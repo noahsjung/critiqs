@@ -1,5 +1,6 @@
 import { TRACKERS, type TicketsConfig, type TrackerAccountView, type TrackerDisconnected, type TrackerId, type TrackerSignInStart } from "@critiqs/core";
 import { useEffect, useRef, useState } from "react";
+import { madeUp, useCritiqsRoot } from "../root.ts";
 import { errorMessage, type TicketTransport, useTransport } from "../transport.ts";
 import { Dialog } from "./common.tsx";
 import { DialogHeader, NavRow, SettingRow, Switch, usePageFocus } from "./ds.tsx";
@@ -103,7 +104,7 @@ function sameOrigin(reported: string, origin: string): boolean {
   }
 }
 
-function postToWindow(start: TrackerSignInStart, parent: HTMLElement) {
+function postToWindow(start: TrackerSignInStart, parent: Element | ShadowRoot) {
   const form = document.createElement("form");
   form.method = "POST";
   form.action = start.url;
@@ -146,6 +147,7 @@ export function YourTrackersDialog({ offered, onClose, notify }: { offered: Tick
   const [waiting, setWaiting] = useState<TrackerId | null>(null);
   const [confirming, setConfirming] = useState<TrackerId | null>(null);
   const mainRef = useRef<HTMLDivElement>(null);
+  const { shadow, trustedEventsOnly } = useCritiqsRoot();
   usePageFocus(mainRef, page.kind);
   // Stops watching for the page refusing the sign-in form; called when the dialog closes.
   const stopWatching = useRef<(() => void) | null>(null);
@@ -188,7 +190,8 @@ export function YourTrackersDialog({ offered, onClose, notify }: { offered: Tick
       try {
         const start = await tickets.startTrackerSignIn(tracker, site);
         watchBlocked(tracker, popup, start.url);
-        postToWindow(start, mainRef.current ?? document.body);
+        // Inside Critiqs's own root where the page isn't trusted, so the page never sees the sign-in's state and binding.
+        postToWindow(start, mainRef.current ?? (trustedEventsOnly && shadow !== null ? shadow : document.body));
         setWaiting(tracker);
       } catch (failure) {
         popup.close();
@@ -209,6 +212,7 @@ export function YourTrackersDialog({ offered, onClose, notify }: { offered: Tick
     stopWatching.current?.();
     const target = new URL(url).origin;
     const onViolation = (event: SecurityPolicyViolationEvent) => {
+      if (madeUp(event, trustedEventsOnly)) return;
       if (event.effectiveDirective !== "form-action" || event.disposition !== "enforce" || !sameOrigin(event.blockedURI, target)) return;
       stop();
       popup.close();
