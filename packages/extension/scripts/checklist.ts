@@ -836,7 +836,26 @@ await run.case("A6.3", "Keys typed into Critiqs's fields never reach the page's 
   return `0 keys reached the page's listeners; ${modes.join(", ")}; Escape closed the comment box; Ctrl+\\ hid and showed Critiqs`;
 });
 
-await run.case("A6.4", "In a 600 px wide window: the sidebar fills the window, the toolbar fits, the comment box stays inside the viewport", async () => {
+/** How wide the installed Critiqs (the page with Critiqs installed) draws its sidebar in a window this size, with this stored width. */
+async function installedSidebarWidth(size: { width: number; height: number }, storedWidth: string | null): Promise<number> {
+  if (elementScript === "") throw new NotRun("the critiqs package isn't built (bun run build in packages/critiqs), so the installed sample can't load to compare with");
+  const fresh = await browser.browser.newContext({ ignoreHTTPSErrors: true, viewport: size });
+  try {
+    const page = await fresh.newPage();
+    if (storedWidth !== null) await page.addInitScript((width: string) => localStorage.setItem("critiqs:sidebar-width", width), storedWidth);
+    await page.goto(site("installed"));
+    const widget = page.locator("critiqs-root").first();
+    await widget.locator('[role="toolbar"]').first().waitFor({ timeout: 30_000 });
+    await widget.getByRole("button", { name: /^(Project|Comments)/ }).first().click();
+    const sidebar = widget.locator("aside.sidebar").first();
+    await sidebar.waitFor({ timeout: 10_000 });
+    return (await sidebar.boundingBox())!.width;
+  } finally {
+    await fresh.close();
+  }
+}
+
+await run.case("A6.4", "In a 600 px wide window: the sidebar is as wide as the installed package makes it (within 2 px of the installed sample in the same window), the toolbar fits, the comment box stays inside the viewport", async () => {
   const { overlay, tab } = await reviewing();
   await tab.page.setViewportSize({ width: 600, height: 800 });
   try {
@@ -844,14 +863,17 @@ await run.case("A6.4", "In a 600 px wide window: the sidebar fills the window, t
     if (seen.toolbar!.x < 0 || seen.toolbar!.x + seen.toolbar!.width > 600) throw new Error(`The toolbar at ${box(seen.toolbar)} doesn't fit 600 px.`);
     if (seen.sidebar === null) await overlay.click({ button: { pattern: "^(Project|Comments)" } });
     const open = await overlay.waitFor("no sidebar", (now) => now.sidebar !== null, 5000);
-    if (open.sidebar!.width < 598) throw new Error(`The sidebar is ${Math.round(open.sidebar!.width)} px wide in a 600 px window.`);
+    // The installed sample, in the same window, with the width this site's Critiqs remembers (A5.1 may have dragged it).
+    const stored = (await tab.page.evaluate(() => localStorage.getItem("critiqs:sidebar-width"))) as string | null;
+    const installedWidth = await installedSidebarWidth({ width: 600, height: 800 }, stored);
+    if (Math.abs(open.sidebar!.width - installedWidth) > 2) throw new Error(`The sidebar is ${Math.round(open.sidebar!.width)} px wide in a 600 px window; the installed sample's is ${Math.round(installedWidth)} px.`);
     await overlay.click({ button: "Close sidebar" });
     await commentMode(overlay);
     await overlay.pick('[data-critiqs-id="team.save"]');
     const composing = await overlay.waitFor("no comment box", (now) => now.commentBox !== null, 5000);
     const r = composing.commentBox!;
     if (r.x < 0 || r.y < 0 || r.x + r.width > 600 || r.y + r.height > 800) throw new Error(`The comment box at ${box(r)} leaves the 600×800 viewport.`);
-    return `Toolbar at ${box(seen.toolbar)}; sidebar ${Math.round(open.sidebar!.width)} px; comment box at ${box(r)}`;
+    return `Toolbar at ${box(seen.toolbar)}; sidebar ${Math.round(open.sidebar!.width)} px, the installed sample's ${Math.round(installedWidth)} px (stored width ${stored ?? "none"}); comment box at ${box(r)}`;
   } finally {
     await tab.page.close();
   }
