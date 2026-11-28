@@ -446,7 +446,7 @@ async function keystrokeAttacks(): Promise<{ tried: number; failed: string[]; fi
   return { tried: results.length, failed, fields: [...new Set(results.map((result) => result.field))], saved: savedNotes.join("; ") };
 }
 
-await run.case("A8.6", "Made-up events from the page change nothing: click() and dispatchEvent on critiqs-root, made-up keydown for C, M, V and Escape; and in Comment mode with a draft open, a made-up click on another element, the page's execCommand insertText, selectAll and delete, and made-up pointer, mouse, input, beforeinput, paste, drop and focus events", async () => {
+await run.case("A8.6", "Made-up events from the page change nothing: click() and dispatchEvent on Critiqs's host element, made-up keydown for C, M, V and Escape; and in Comment mode with a draft open, a made-up click on another element, the page's execCommand insertText, selectAll and delete, and made-up pointer, mouse, input, beforeinput, paste, drop and focus events", async () => {
   const open = await reviewing();
   const seen = await open.overlay.waitFor("no pin to open", (now) => now.pins.length > 0, 10_000);
   const pin = seen.pins[0]!;
@@ -454,7 +454,7 @@ await run.case("A8.6", "Made-up events from the page change nothing: click() and
   const before = await open.overlay.waitFor("no thread window after clicking a pin", (now) => now.threadWindow !== null, 5000);
   const data = await savedState();
   await open.tab.page.evaluate(() => {
-    for (const host of document.querySelectorAll("critiqs-root")) {
+    for (const host of document.querySelectorAll("critiqs-root, [data-critiqs-host]")) {
       (host as HTMLElement).click();
       host.dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true }));
     }
@@ -494,7 +494,7 @@ await run.case("A8.6", "Made-up events from the page change nothing: click() and
     // Made-up input, paste, drop and focus events, at the page and at Critiqs's element.
     const data = new DataTransfer();
     data.setData("text/plain", "INJECTED-PASTE");
-    for (const element of [document, window, document.body, target, ...document.querySelectorAll("critiqs-root")]) {
+    for (const element of [document, window, document.body, target, ...document.querySelectorAll("critiqs-root, [data-critiqs-host]")]) {
       element.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: "INJECTED-BEFOREINPUT", bubbles: true, composed: true, cancelable: true }));
       element.dispatchEvent(new InputEvent("input", { inputType: "insertText", data: "INJECTED-INPUT", bubbles: true, composed: true }));
       element.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, composed: true, cancelable: true }));

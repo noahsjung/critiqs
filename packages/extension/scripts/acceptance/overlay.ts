@@ -57,7 +57,7 @@ export interface Seen {
 function helpers() {
   const runtime = (globalThis as any).chrome;
   const openRoot = (host: Element): ShadowRoot | null => runtime?.dom?.openOrClosedShadowRoot?.(host) ?? host.shadowRoot ?? null;
-  const hosts = () => Array.from(document.querySelectorAll("critiqs-root"));
+  const hosts = () => Array.from(document.querySelectorAll("critiqs-root, [data-critiqs-host]"));
   /** Critiqs's own root: the one with its toolbar or a card, else the first one drawn. */
   const root = (): ShadowRoot | null => {
     const roots = hosts().map(openRoot).filter((found): found is ShadowRoot => found !== null);
@@ -219,7 +219,7 @@ export class Overlay {
   /** What a person sees of Critiqs now; `script: false` when its content script never ran here. */
   async seen(): Promise<Seen> {
     if (!this.hasScript()) {
-      const roots = await this.page.evaluate(() => document.querySelectorAll("critiqs-root").length).catch(() => 0);
+      const roots = await this.page.evaluate(() => document.querySelectorAll("critiqs-root, [data-critiqs-host]").length).catch(() => 0);
       return { script: false, roots, toolbar: null, mode: null, pins: [], pinLabels: [], outline: null, threadWindow: null, commentBox: null, commentText: null, focusInCommentBox: false, sidebar: null, mockupPanel: null, copy: null, dialogs: [], headings: [], text: "", viewport: { width: 0, height: 0 } };
     }
     return (await this.read((h) => h.seen())) as Seen;
@@ -342,9 +342,9 @@ export function label(spec: Find): string {
 /** One line on what Critiqs shows, for failure messages. */
 export function describe(seen: Seen | null): string {
   if (seen === null) return "nothing could be read";
-  if (!seen.script) return `Critiqs's content script isn't on the page; ${seen.roots} critiqs-root`;
+  if (!seen.script) return `Critiqs's content script isn't on the page; ${seen.roots} Critiqs host element${seen.roots === 1 ? "" : "s"}`;
   const parts = [
-    `${seen.roots} critiqs-root`,
+    `${seen.roots} Critiqs host element${seen.roots === 1 ? "" : "s"}`,
     seen.toolbar === null ? "no toolbar" : `toolbar at ${box(seen.toolbar)}${seen.mode === null ? "" : `, ${seen.mode} mode`}`,
     `${seen.pins.length} pins`,
   ];
