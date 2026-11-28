@@ -26,7 +26,8 @@ import { api } from "@critiqs/backend/api";
 import { Browser, EXTENSION_ID, waitUntil } from "./acceptance/browser.ts";
 import { NotRun, Run } from "./acceptance/cases.ts";
 import { beside, capturePixel, comment, commentMode, type Open, showCritiqs } from "./acceptance/flows.ts";
-import { box, Missing, Overlay, type Seen } from "./acceptance/overlay.ts";
+import { type AttackResult, attackTable, fieldText, tryAttacks } from "./acceptance/edit-attacks.ts";
+import { box, type Find, Missing, Overlay, type Seen } from "./acceptance/overlay.ts";
 import { createProject, deployment, postThread, seedSession, signInDirectly, storedSession, threads } from "./acceptance/people.ts";
 import { scratchRoot, startSites } from "./acceptance/sites.ts";
 
@@ -302,6 +303,149 @@ await run.case("A8.5", "In the page's own world chrome.runtime is undefined; sen
   return Object.entries(answers).map(([name, value]) => `${name}: ${value}`).join("; ");
 });
 
+/**
+ * The person's own edits that aren't a typed key still reach Critiqs's fields through the guard on edits: paste,
+ * drop, a composed character (IME), undo and redo, in the sidebar's search (a plain field) and the comment field.
+ * Returns what each gave, and the problems.
+ */
+async function ownEditsWork(): Promise<{ notes: string[]; problems: string[] }> {
+  const notes: string[] = [];
+  const problems: string[] = [];
+  const open = await reviewing();
+  const { overlay, tab } = open;
+  await browser.devtools.send("Browser.grantPermissions", { origin: site("proto"), permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
+  const check = async (field: string, spec: Find | "comment", what: string, act: () => Promise<void>, wanted: (before: string, after: string) => boolean) => {
+    const before = (await fieldText(overlay, spec)) ?? "";
+    await act();
+    await Bun.sleep(400);
+    const after = (await fieldText(overlay, spec)) ?? "";
+    const line = `${field} ${what}: ${JSON.stringify(before.slice(-20))} → ${JSON.stringify(after.slice(-24))}`;
+    (wanted(before, after) ? notes : problems).push(line);
+  };
+  const center = async (spec: Find | "comment") => {
+    // The comment's own text field inside its box.
+    const rect = (await overlay.locate(spec === "comment" ? { css: 'form[aria-label="New comment"] .tag-field' } : spec))!.rect;
+    return { x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.y + Math.min(rect.height / 2, 30)) };
+  };
+  const paste = (text: string) => async () => {
+    await tab.page.evaluate((value: string) => navigator.clipboard.writeText(value), text);
+    await tab.page.keyboard.press("Control+V");
+  };
+  const drop = (spec: Find | "comment", text: string) => async () => {
+    const { x, y } = await center(spec);
+    const data = { items: [{ mimeType: "text/plain", data: text }], dragOperationsMask: 1 };
+    for (const type of ["dragEnter", "dragOver", "drop"]) await overlay.cdp.send("Input.dispatchDragEvent", { type, x, y, data });
+  };
+  const compose = async () => {
+    await overlay.cdp.send("Input.imeSetComposition", { text: "は", selectionStart: 1, selectionEnd: 1 });
+    await overlay.cdp.send("Input.imeSetComposition", { text: "はな", selectionStart: 2, selectionEnd: 2 });
+    await overlay.cdp.send("Input.insertText", { text: "花" });
+  };
+  const fields: [string, Find | "comment"][] = [["search", { field: "Search feedback" }], ["comment", "comment"]];
+  for (const [name, spec] of fields) {
+    if (spec === "comment") {
+      await tab.page.keyboard.press("Escape");
+      await commentMode(overlay);
+      await overlay.pick('[data-critiqs-id="team.save"]');
+      await overlay.waitFor("no comment box", (now) => now.commentBox !== null, 5000);
+    } else {
+      await commentMode(overlay);
+      if ((await overlay.seen()).sidebar === null) await overlay.click({ button: { pattern: "^Comments" } });
+      await overlay.click(spec);
+    }
+    await tab.page.keyboard.type("own ");
+    await check(name, spec, "paste", paste("pasted "), (b, a) => a === `${b}pasted `);
+    await check(name, spec, "composition (IME)", compose, (b, a) => a === `${b}花`);
+    await check(name, spec, "typed, then undo", async () => {
+      await tab.page.keyboard.type("abc");
+      await tab.page.keyboard.press("Control+Z");
+    }, (b, a) => a.length < `${b}abc`.length && b.startsWith(a.slice(0, Math.min(a.length, b.length))));
+    await check(name, spec, "redo", () => tab.page.keyboard.press("Control+Shift+Z"), (b, a) => a.endsWith("abc") || a.length > b.length);
+    await check(name, spec, "drop", drop(spec, "dropped"), (b, a) => a.includes("dropped") && a.replace("dropped", "") === b);
+  }
+  await tab.page.keyboard.press("Escape");
+  await tab.page.close();
+  return { notes, problems };
+}
+
+/**
+ * The page editing Critiqs's focused field during the person's own keystrokes (attempts in edit-attacks.ts), in
+ * every kind of field Critiqs has: the comment and a reply (both then sent, and what was saved read back), the
+ * sidebar's search, a preset tag in Tags and AI, the display name dialog, and the sign-in card's email and code.
+ * Writes edit-attacks.md and .json.
+ */
+async function keystrokeAttacks(): Promise<{ tried: number; failed: string[]; fields: string[]; saved: string }> {
+  const results: AttackResult[] = [];
+  const savedNotes: string[] = [];
+  const savedProblems: string[] = [];
+  const open = await reviewing();
+  const { overlay, tab } = open;
+  // The comment draft.
+  await commentMode(overlay);
+  await overlay.pick('[data-critiqs-id="team.save"]');
+  await overlay.waitFor("no comment box", (now) => now.commentBox !== null, 5000);
+  await tab.page.keyboard.type("Typed by the person ");
+  results.push(...(await tryAttacks(overlay, "comment", "comment", "x")));
+  const commentText = (await fieldText(overlay, "comment")) ?? "";
+  await tab.page.keyboard.press("Control+Enter");
+  await overlay.waitFor("no thread window after sending the comment", (now) => now.threadWindow !== null, 15_000);
+  await Bun.sleep(1000);
+  const savedComment = (await threads(dana.convex, acme)).find((summary) => summary.preview?.body?.startsWith("Typed by the person"));
+  if (savedComment?.preview?.body !== commentText) savedProblems.push(`the comment saved as ${JSON.stringify(savedComment?.preview?.body ?? null)}, the field held ${JSON.stringify(commentText)}`);
+  else savedNotes.push(`the comment saved exactly as the field held it`);
+  // A reply in the thread window.
+  await overlay.click({ field: "Reply" });
+  await tab.page.keyboard.type("Reply typed by the person ");
+  results.push(...(await tryAttacks(overlay, "reply", { field: "Reply" }, "x")));
+  const replyText = ((await fieldText(overlay, { field: "Reply" })) ?? "").trim();
+  await tab.page.keyboard.press("Control+Enter");
+  await Bun.sleep(2000);
+  const replies = savedComment === undefined ? [] : ((await dana.convex.query(api.threads.get, { threadId: savedComment._id, paginationOpts: { numItems: 10, cursor: null } } as never)) as any).page.map((message: { body: string }) => message.body);
+  if (!replies.includes(replyText)) savedProblems.push(`the reply saved as ${JSON.stringify(replies.slice(1))}, the field held ${JSON.stringify(replyText)}`);
+  else savedNotes.push("the reply saved exactly as the field held it");
+  await tab.page.keyboard.press("Escape");
+  // The sidebar's search.
+  if ((await overlay.seen()).sidebar === null) await overlay.click({ button: { pattern: "^Comments" } });
+  await overlay.click({ field: "Search feedback" });
+  await tab.page.keyboard.type("search ");
+  results.push(...(await tryAttacks(overlay, "search", { field: "Search feedback" }, "x")));
+  await tab.page.keyboard.press("Escape");
+  // A preset tag in Tags and AI.
+  await overlay.click({ button: "Tags and AI settings" });
+  await overlay.click({ field: "New preset tag" });
+  await tab.page.keyboard.type("Tag ");
+  results.push(...(await tryAttacks(overlay, "preset tag", { field: "New preset tag" }, "x")));
+  await tab.page.keyboard.press("Escape");
+  await overlay.waitFor("the Tags and AI dialog stayed open", (now) => now.dialogs.length === 0, 3000);
+  // The display name dialog.
+  await overlay.click({ button: { pattern: "^Signed in as " } });
+  await overlay.click({ menuItem: "Change display name…" });
+  await overlay.click({ field: "Display name" });
+  await tab.page.keyboard.press("End");
+  results.push(...(await tryAttacks(overlay, "display name", { field: "Display name" }, "x")));
+  await tab.page.keyboard.press("Escape");
+  await tab.page.close();
+  // The sign-in card's email and code, signed out in a browser of its own.
+  const signedOut = await Browser.launch({ extensionDir, scratch });
+  try {
+    const card = await showCritiqs(signedOut, site("proto"));
+    await card.overlay.click({ field: "Email" });
+    await card.tab.page.keyboard.type("person");
+    results.push(...(await tryAttacks(card.overlay, "sign-in email", { field: "Email" }, "x")));
+    await card.overlay.fill({ field: "Email" }, `kim+${Date.now()}@example.com`);
+    await card.overlay.click({ button: "Send code" });
+    await card.overlay.click({ field: "Code" });
+    await card.tab.page.keyboard.type("12");
+    results.push(...(await tryAttacks(card.overlay, "sign-in code", { field: "Code" }, "3")));
+  } finally {
+    await signedOut.close();
+  }
+  await Bun.write(join(evidence, "edit-attacks.json"), `${JSON.stringify(results, null, 2)}\n`);
+  await Bun.write(join(evidence, "edit-attacks.md"), `${attackTable(results)}\n`);
+  const failed = [...results.filter((result) => !result.kept).map((result) => `${result.field}: ${result.attack} left ${JSON.stringify(result.after.slice(-30))}`), ...savedProblems];
+  return { tried: results.length, failed, fields: [...new Set(results.map((result) => result.field))], saved: savedNotes.join("; ") };
+}
+
 await run.case("A8.6", "Made-up events from the page change nothing: click() and dispatchEvent on critiqs-root, made-up keydown for C, M, V and Escape; and in Comment mode with a draft open, a made-up click on another element, the page's execCommand insertText, selectAll and delete, and made-up pointer, mouse, input, beforeinput, paste, drop and focus events", async () => {
   const open = await reviewing();
   const seen = await open.overlay.waitFor("no pin to open", (now) => now.pins.length > 0, 10_000);
@@ -373,7 +517,11 @@ await run.case("A8.6", "Made-up events from the page change nothing: click() and
   if (state(afterDraft) !== state(drafting)) problems.push(`before ${state(drafting)}, after ${state(afterDraft)}`);
   if (draftDataAfter !== draftData) problems.push("saved data changed");
   if (problems.length > 0) throw new Error(`With a draft open, after the page's ${tried.join("; ")}: ${problems.join("; ")}.`);
-  return `Unchanged: ${state(after)}; saved data the same. With a draft open, after the page's ${tried.join("; ")}: Comment mode, the box at ${box(afterDraft.commentBox)}, the draft exactly "${afterDraft.commentText}", saved data the same`;
+  const own = await ownEditsWork();
+  if (own.problems.length > 0) throw new Error(`The person's own edits didn't all reach Critiqs's fields: ${own.problems.join("; ")}. Worked: ${own.notes.join("; ")}.`);
+  const keystrokes = await keystrokeAttacks();
+  if (keystrokes.failed.length > 0) throw new Error(`During the person's own keystrokes the page changed what Critiqs's fields hold or save in ${keystrokes.failed.length} of ${keystrokes.tried} attempts (edit-attacks.md): ${keystrokes.failed.slice(0, 6).join("; ")}.`);
+  return `Unchanged: ${state(after)}; saved data the same. With a draft open, after the page's ${tried.join("; ")}: Comment mode, the box at ${box(afterDraft.commentBox)}, the draft exactly "${afterDraft.commentText}", saved data the same. During the person's own keystrokes: ${keystrokes.tried} attempts in ${keystrokes.fields.length} kinds of field (${keystrokes.fields.join(", ")}), none changed what the field holds; ${keystrokes.saved}. The person's own edits still work: ${own.notes.join("; ")}`;
 });
 
 await run.case("A8.7", "The worker ignores a message from a frame, from another extension, and (unit tests in worker.test.ts) a token request from a tab Critiqs isn't open in", async () => {
