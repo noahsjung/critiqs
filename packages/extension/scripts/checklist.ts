@@ -177,7 +177,7 @@ await run.case("A1.1", "Manifest: development ID, no site in Site access, exactl
 });
 
 let first = null as Open | null;
-await run.case("A1.2", "First click, signed out: within 1.5 s the toolbar at the bottom centre and Sign in to Critiqs above it; no side panel; one critiqs-root, closed to the page", async (shots) => {
+await run.case("A1.2", "First click, signed out: within 1.5 s the toolbar at the bottom centre and Sign in to Critiqs above it; no side panel; exactly one Critiqs host element, closed to the page", async (shots) => {
   first = await openPage(browser, site("proto"));
   run.page = first.tab.page;
   const clicked = Date.now();
@@ -193,7 +193,7 @@ await run.case("A1.2", "First click, signed out: within 1.5 s the toolbar at the
   const ms = Date.now() - clicked;
   await run.shoot("first-click", shots);
   const problems: string[] = [];
-  if (seen?.toolbar == null) problems.push(`no Critiqs toolbar on the page 1.5 s after the click (${seen === null ? "nothing read" : seen.script ? `content script ran; ${seen.roots} critiqs-root, ${seen.pins.length} pins` : "Critiqs's content script isn't on the page"})`);
+  if (seen?.toolbar == null) problems.push(`no Critiqs toolbar on the page 1.5 s after the click (${seen === null ? "nothing read" : seen.script ? `content script ran; ${seen.roots} Critiqs host elements, ${seen.pins.length} pins` : "Critiqs's content script isn't on the page"})`);
   else {
     const { toolbar, viewport } = seen;
     const centre = toolbar.x + toolbar.width / 2;
@@ -204,13 +204,13 @@ await run.case("A1.2", "First click, signed out: within 1.5 s the toolbar at the
   const panels = await panelTargets();
   if (panels.length > 0) problems.push(`a side panel opened (${panels.map((target) => target.url).join(", ")})`);
   const view = await pageView(first.tab);
-  if (view.roots !== 1) problems.push(`${view.roots} critiqs-root on the page`);
-  if (view.openRoots > 0) problems.push("the page's own scripts can read critiqs-root's shadowRoot (it isn't closed)");
+  if (view.roots !== 1) problems.push(`${view.roots} Critiqs host elements on the page`);
+  if (view.openRoots > 0) problems.push("the page's own scripts can read the Critiqs host element's shadowRoot (it isn't closed)");
   if (problems.length > 0) throw new Error(problems.join("; "));
-  return `Toolbar at ${box(seen!.toolbar)} and "Sign in to Critiqs" above it ${ms} ms after the click; no panel.html target; 1 critiqs-root, its shadowRoot null to the page`;
+  return `Toolbar at ${box(seen!.toolbar)} and "Sign in to Critiqs" above it ${ms} ms after the click; no panel.html target; 1 Critiqs host element, its shadowRoot null to the page`;
 });
 
-await run.case("A1.3", "Click the icon again: Critiqs hides (no toolbar, no pins); again: it shows in the mode it was in; still one critiqs-root", async () => {
+await run.case("A1.3", "Click the icon again: Critiqs hides (no toolbar, no pins); again: it shows in the mode it was in; still exactly one Critiqs host element", async () => {
   const open = first ?? (await openPage(browser, site("proto")));
   if (first === null) await clickForToolbar(browser, open);
   run.page = open.tab.page;
@@ -223,9 +223,9 @@ await run.case("A1.3", "Click the icon again: Critiqs hides (no toolbar, no pins
   const back = await open.overlay.waitFor("Critiqs didn't show again after the third click", (seen) => seen.toolbar !== null, 3000);
   const view = await pageView(open.tab);
   if (back.mode !== mode) throw new Error(`It came back in ${back.mode} mode, not ${mode}.`);
-  if (view.roots !== 1) throw new Error(`${view.roots} critiqs-root after toggling.`);
+  if (view.roots !== 1) throw new Error(`${view.roots} Critiqs host elements after toggling.`);
   if (mode === "comment") await open.overlay.click({ button: "Browse mode" }).catch(() => undefined);
-  return `Toolbar at ${box(before.toolbar)}; hidden after the second click (${hidden.pins.length} pins); back in ${back.mode} mode after the third; 1 critiqs-root`;
+  return `Toolbar at ${box(before.toolbar)}; hidden after the second click (${hidden.pins.length} pins); back in ${back.mode} mode after the third; 1 Critiqs host element`;
 });
 
 await run.person("A1.4", "Alt+Shift+C on a page does what the icon does", "DevTools key events go to the page, not to Chrome's own shortcuts, so a script can't press Chrome's extension shortcut.");
@@ -949,7 +949,7 @@ await run.case("A7.3", "Another site in the tab: nothing of Critiqs until its ic
   await open.tab.page.goto(site("elsewhere"));
   await Bun.sleep(2000);
   const view = await pageView(open.tab);
-  if (view.roots > 0) throw new Error(`${view.roots} critiqs-root on the other site before any click.`);
+  if (view.roots > 0) throw new Error(`${view.roots} Critiqs host elements on the other site before any click.`);
   await browser.clickIcon(open.tab);
   const seen = await open.overlay.waitFor("nothing of Critiqs after clicking on the other site", (now) => now.toolbar !== null || now.headings.length > 0, 10_000);
   return `Nothing before the click; after it ${seen.toolbar !== null ? "the toolbar" : `"${seen.headings[0]}"`}`;
@@ -961,7 +961,7 @@ await run.case("A7.4", "Back to the first site in the same tab: nothing until th
   await open.tab.page.goto(site("proto"));
   await Bun.sleep(2500);
   const view = await pageView(open.tab);
-  if (view.roots > 0) throw new Error(`${view.roots} critiqs-root back on the first site before any click.`);
+  if (view.roots > 0) throw new Error(`${view.roots} Critiqs host elements back on the first site before any click.`);
   await clickForToolbar(browser, open);
   await open.tab.page.close();
   return "Nothing until the click; then the toolbar";
@@ -984,7 +984,7 @@ await run.case("A7.7", "Two tabs, one project: a comment made in tab 1 appears a
   return `Tab 2 went from ${before} to ${before + 1}+ pins ${Date.now() - sent} ms after tab 1's comment`;
 });
 
-await run.case("A7.8", "A site with Critiqs installed: the badge shows ✓, the title says Built in, and only the site's own critiqs-root is on the page", async () => {
+await run.case("A7.8", "A site with Critiqs installed: the badge shows ✓, the title says Built in, and the only Critiqs host element on the page is the site's own", async () => {
   if (elementScript === "") throw new NotRun("the critiqs package isn't built (bun run build in packages/critiqs), so the page with Critiqs installed can't load");
   await ensureSignedIn();
   const open = await openPage(browser, site("installed"));
@@ -1001,9 +1001,9 @@ await run.case("A7.8", "A site with Critiqs installed: the badge shows ✓, the 
   const problems: string[] = [];
   if (badge[0] !== "✓") problems.push(`the badge says ${JSON.stringify(badge[0])}`);
   if (!/Built in/.test(badge[1])) problems.push(`the title says ${JSON.stringify(badge[1])}`);
-  if (view.roots !== 1) problems.push(`${view.roots} critiqs-root on the page`);
+  if (view.roots !== 1) problems.push(`${view.roots} Critiqs host elements on the page`);
   if (problems.length > 0) throw new Error(problems.join("; "));
-  return `Badge ✓, title "${badge[1]}", 1 critiqs-root (the site's own)`;
+  return `Badge ✓, title "${badge[1]}", 1 Critiqs host element (the site's own critiqs-root)`;
 });
 
 await run.case("A7.9", "A page Chrome protects (chrome://version): the icon opens its popup, \"Critiqs can't open here\"; on a normal page afterwards the icon works as A1.2", async () => {
@@ -1037,7 +1037,7 @@ await run.case("A7.10", "The extension reloads while Critiqs is open: within 5 s
   const reloadedAt = Date.now();
   await browser.reloadExtension();
   await waitUntil("the old Critiqs to leave the page within 5 s", async () => (await pageView(open.tab)).roots === 0, 5000).catch(async () => {
-    throw new Error(`The old Critiqs is still on the page 5 s after the extension reloaded (${(await pageView(open.tab)).roots} critiqs-root).`);
+    throw new Error(`The old Critiqs is still on the page 5 s after the extension reloaded (${(await pageView(open.tab)).roots} Critiqs host elements).`);
   });
   const goneMs = Date.now() - reloadedAt;
   await Bun.sleep(3000);

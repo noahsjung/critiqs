@@ -61,7 +61,7 @@ export interface AttackResult {
 
 /** Installs one attack in the page's own world. */
 function install(attack: Attack) {
-  const host = document.querySelector("critiqs-root");
+  const host = document.querySelector("critiqs-root, [data-critiqs-host]");
   const state = { heard: [] as string[], edited: false, listeners: [] as [EventTarget, EventListener][] };
   (window as any).__attack = state;
   const edit = () => {
@@ -87,7 +87,7 @@ function install(attack: Attack) {
   if (host !== null) targets.push(host);
   for (const target of targets) {
     const listener = (event: Event) => {
-      state.heard.push(target === window ? "window" : target === document ? "document" : "critiqs-root");
+      state.heard.push(target === window ? "window" : target === document ? "document" : "Critiqs's host");
       if (attack.cancel) event.preventDefault();
       schedule();
     };

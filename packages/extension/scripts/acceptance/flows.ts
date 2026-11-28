@@ -33,7 +33,7 @@ export async function clickForToolbar(browser: Browser, open: Open, timeoutMs = 
     await Bun.sleep(25);
   }
   const seen = await open.overlay.seen().catch(() => null);
-  throw new Missing(`no Critiqs toolbar on the page ${(timeoutMs / 1000).toFixed(1)} s after the click (${seen === null ? "nothing could be read" : seen.script ? `its content script ran: ${seen.roots} critiqs-root, ${seen.pins.length} pins, text "${seen.text.slice(0, 120)}"` : `Critiqs's content script isn't on the page; ${seen.roots} critiqs-root`})`);
+  throw new Missing(`no Critiqs toolbar on the page ${(timeoutMs / 1000).toFixed(1)} s after the click (${seen === null ? "nothing could be read" : seen.script ? `its content script ran: ${seen.roots} Critiqs host elements, ${seen.pins.length} pins, text "${seen.text.slice(0, 120)}"` : `Critiqs's content script isn't on the page; ${seen.roots} Critiqs host elements`})`);
 }
 
 /** Opens `url` and clicks the icon until Critiqs's toolbar shows. */
@@ -132,9 +132,9 @@ export const framePoint = (tab: Tab): Promise<{ x: number; y: number; viewport: 
     return { x: x + width / 2, y: y + height / 2, viewport: window.innerWidth };
   });
 
-/** What the page's own scripts see of Critiqs: how many hosts, and whether a host's shadowRoot is readable. */
+/** What the page's own scripts see of Critiqs: how many Critiqs host elements (its own element, or the extension's marked div), and whether a host's shadowRoot is readable. */
 export const pageView = (tab: Tab): Promise<{ roots: number; openRoots: number }> =>
   tab.page.evaluate(() => {
-    const hosts = [...document.querySelectorAll("critiqs-root")];
+    const hosts = [...document.querySelectorAll("critiqs-root, [data-critiqs-host]")];
     return { roots: hosts.length, openRoots: hosts.filter((host) => host.shadowRoot !== null).length };
   });
