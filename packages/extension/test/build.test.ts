@@ -60,6 +60,17 @@ test("every build takes the Critiqs packages' shared version; the development bu
   }
 }, 60_000);
 
+test("CRITIQS_EXTENSION_KEY gives an unpacked build another key, and so the ID a deployment lists", async () => {
+  const out = await build({ CRITIQS_EXTENSION_KEY: "QUJDRA==" });
+  try {
+    expect((await Bun.file(join(out, "manifest.json")).json()).key).toBe("QUJDRA==");
+  } finally {
+    await rm(out, { recursive: true, force: true });
+  }
+  const refused = Bun.spawn(["bun", "scripts/build.ts"], { cwd: join(import.meta.dir, ".."), env: { ...process.env, CRITIQS_EXTENSION_KEY: "not a key", CRITIQS_EXTENSION_OUT: join(process.env.TMPDIR ?? tmpdir(), "critiqs-refused") }, stderr: "pipe" });
+  expect(await refused.exited).not.toBe(0);
+}, 60_000);
+
 test("the Chrome Web Store's build has no development key and refuses a test build or another backend", async () => {
   const out = await build({ CRITIQS_STORE: "1" });
   try {
@@ -71,7 +82,7 @@ test("the Chrome Web Store's build has no development key and refuses a test bui
   } finally {
     await rm(out, { recursive: true, force: true });
   }
-  for (const env of [{ CRITIQS_TEST: "1" }, { CRITIQS_BACKEND: "http://127.0.0.1:3210" }]) {
+  for (const env of [{ CRITIQS_TEST: "1" }, { CRITIQS_BACKEND: "http://127.0.0.1:3210" }, { CRITIQS_EXTENSION_KEY: "AAAA" }]) {
     const refused = Bun.spawn(["bun", "scripts/build.ts"], { cwd: join(import.meta.dir, ".."), env: { ...process.env, CRITIQS_STORE: "1", ...env, CRITIQS_EXTENSION_OUT: join(process.env.TMPDIR ?? tmpdir(), "critiqs-refused") }, stderr: "pipe" });
     expect(await refused.exited).not.toBe(0);
   }
