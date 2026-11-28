@@ -6,19 +6,24 @@ const manifest = await Bun.file(new URL("../static/manifest.json", import.meta.u
 /** The ID Chrome gives an extension with this manifest key, as `CRITIQS_EXTENSION_IDS` lists it. */
 export const DEVELOPMENT_ID = "pfdpnmmiemejphfghkalofichdcoandg";
 
-test("installing asks for no site access: only the click's access, the side panel, scripts, and storage", () => {
+test("installing asks for no site access: only the click's access, scripts, and storage", () => {
   expect(manifest.manifest_version).toBe(3);
-  expect([...manifest.permissions].sort()).toEqual(["activeTab", "scripting", "sidePanel", "storage"]);
+  expect([...manifest.permissions].sort()).toEqual(["activeTab", "scripting", "storage"]);
   expect(manifest.host_permissions).toBeUndefined();
   expect(manifest.content_scripts).toBeUndefined();
   // Sites are asked for one at a time, when the person turns on "Show comments here automatically".
   expect(manifest.optional_host_permissions).toEqual(["<all_urls>"]);
 });
 
-test("the icon doesn't open the side panel by itself, which would keep Chrome from granting the page", () => {
+test("the icon runs the worker's click, which Chrome grants the page for, rather than a popup of its own", () => {
   expect(manifest.side_panel).toBeUndefined();
   expect(manifest.background).toEqual({ service_worker: "worker.js" });
   expect(manifest.action.default_popup).toBeUndefined();
+});
+
+test("pages can reach only allow.html, and only through an address Chrome changes each session", () => {
+  expect(manifest.web_accessible_resources).toEqual([{ resources: ["allow.html"], matches: ["<all_urls>"], use_dynamic_url: true }]);
+  expect(manifest.externally_connectable).toBeUndefined();
 });
 
 test("the manifest key gives the development build a stable ID", () => {
@@ -29,4 +34,12 @@ test("the manifest key gives the development build a stable ID", () => {
 
 test("Chrome before 121 isn't supported: the screenshot check reads Tab.lastAccessed, which it lacks", () => {
   expect(Number(manifest.minimum_chrome_version)).toBeGreaterThanOrEqual(121);
+});
+
+test("the store listing justifies exactly the manifest's permissions", async () => {
+  const listing = await Bun.file(new URL("../store/listing.md", import.meta.url)).text();
+  const table = listing.slice(listing.indexOf("## Permission justifications"), listing.indexOf("**Remote code:**"));
+  const named = [...table.matchAll(/^\| `([\w.]+)` \|/gm)].map((match) => match[1]);
+  expect(named.sort()).toEqual([...manifest.permissions].sort());
+  expect(table).toContain("Optional host access (`<all_urls>`)");
 });

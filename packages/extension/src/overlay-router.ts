@@ -5,7 +5,7 @@ import type { ChromeApi, MessageSender, Tab } from "./chrome.ts";
 import { Choices, findProject, pageOrigin, type ProjectChoice, StartKeys, addToProject, startReviewing } from "./lookup.ts";
 import type { OverlayAnswers, OverlayFailure, OverlayRefusal, OverlayRequest, ProjectView, SignInFailure, SignInHandle } from "./overlay-protocol.ts";
 import type { ExtensionSession, Locks } from "./session.ts";
-import { showsAutomatically } from "./site-access.ts";
+import { showsAutomatically, stopShowingAutomatically } from "./site-access.ts";
 
 /**
  * The worker's answers to Critiqs drawn on a page. Every request passes the
@@ -31,7 +31,8 @@ const ATTEMPT_MS = 30 * 60_000;
 
 /** The worker's mark on a tab it opened Critiqs in: the origin of the page it was opened on. */
 export const openKey = (tabId: number) => `overlay:${tabId}`;
-const hiddenKey = (tabId: number) => `hidden:${tabId}`;
+/** Whether the person hid Critiqs in this tab (the icon clicked again, or Ctrl or Cmd + \\), so it stays hidden after a reload. */
+export const hiddenKey = (tabId: number) => `hidden:${tabId}`;
 const handleKey = (handle: string) => `sign-in:${handle}`;
 
 /** A sign-in attempt kept in the worker's session storage, which content scripts can't read. */
@@ -112,7 +113,26 @@ export function overlayRouter(
     const connection = await connect();
     const reviewer = connection.session.reviewer;
     if (reviewer === null) return { ready: false, view: { kind: "signed-out" } };
-    return { ready: true, origin, reviewerId: reviewer.id, connection, projects: convexProjects(connection.url, connection.session), choices: new Choices(chrome.storage.local, connection.signInUrl) };
+    const projects = convexProjects(connection.url, connection.session);
+    await synced(reviewer.id, projects);
+    return { ready: true, origin, reviewerId: reviewer.id, connection, projects, choices: new Choices(chrome.storage.local, connection.signInUrl) };
+  };
+
+  /**
+   * Once per reviewer for each start of the worker, before a lookup: the reviewer's record brought up to date, as
+   * Critiqs does when it first loads, so an invitation to an organization counts before the reviewer ever opened
+   * Critiqs elsewhere, and its projects are found. A failure here doesn't stop the lookup.
+   */
+  const syncs = new Map<string, Promise<void>>();
+  const synced = (reviewerId: string, projects: { sync(): Promise<void> }) => {
+    let done = syncs.get(reviewerId);
+    if (done === undefined) {
+      done = projects.sync().catch(() => {
+        syncs.delete(reviewerId);
+      });
+      syncs.set(reviewerId, done);
+    }
+    return done;
   };
 
   async function answer(request: OverlayRequest, tab: Tab, tabId: number): Promise<OverlayAnswers[OverlayRequest["type"]] | OverlayRefusal | OverlayFailure> {
@@ -216,6 +236,11 @@ export function overlayRouter(
       case "critiqs:auto": {
         const site = pageOrigin(tab.url);
         return { on: site !== null && (await showsAutomatically(chrome, site)) };
+      }
+      case "critiqs:auto/off": {
+        const site = pageOrigin(tab.url);
+        if (site !== null) await stopShowingAutomatically(chrome, site);
+        return { on: false };
       }
       case "critiqs:hidden":
         await chrome.storage.session.set({ [hiddenKey(tabId)]: request.hidden });

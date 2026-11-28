@@ -1,4 +1,4 @@
-import type { ChromeApi, ChromeEvent, MessageSender, Port, RegisteredContentScript, StorageArea, StorageChange, Tab } from "../src/chrome.ts";
+import type { ChromeApi, ChromeEvent, MessageSender, RegisteredContentScript, StorageArea, StorageChange, Tab } from "../src/chrome.ts";
 
 // A small stand-in for Chrome's extension API: storage in memory, events the
 // test can fire, and every call recorded in order.
@@ -47,38 +47,6 @@ function fakeStorage(name: string, onChanged: ReturnType<typeof fakeEvent<(chang
   return area;
 }
 
-/** One end of a fake port pair: what one side posts, the other receives, a moment later as Chrome delivers it. */
-export function fakePorts(name: string, sender?: { tab?: Tab }): [Port & { disconnected: boolean }, Port & { disconnected: boolean }] {
-  const make = () => ({ onMessage: fakeEvent<(message: unknown) => void>(), onDisconnect: fakeEvent<() => void>() });
-  const sides = [make(), make()];
-  const ends = sides.map((own, index) => {
-    const other = sides[1 - index]!;
-    const end = {
-      name,
-      sender,
-      disconnected: false,
-      postMessage(message: unknown) {
-        if (end.disconnected) throw new Error("Attempting to use a disconnected port object");
-        const copy = JSON.parse(JSON.stringify(message));
-        queueMicrotask(() => other.onMessage.fire(copy));
-      },
-      onMessage: own.onMessage,
-      onDisconnect: own.onDisconnect,
-      disconnect() {
-        if (end.disconnected) return;
-        end.disconnected = true;
-        const peer = ends[1 - index]!;
-        if (!peer.disconnected) {
-          peer.disconnected = true;
-          queueMicrotask(() => other.onDisconnect.fire());
-        }
-      },
-    };
-    return end;
-  });
-  return [ends[0]!, ends[1]!];
-}
-
 export interface FakeChrome extends ChromeApi {
   calls: string[];
   /** Every use of extension storage, in order: `local.get`, `session.set`, `local.setAccessLevel TRUSTED_CONTEXTS`, … */
@@ -89,7 +57,7 @@ export interface FakeChrome extends ChromeApi {
   action: ChromeApi["action"] & { onClicked: ReturnType<typeof fakeEvent<(tab: Tab) => void>> };
   runtime: ChromeApi["runtime"] & {
     onMessage: ReturnType<typeof fakeEvent<(message: unknown, sender: MessageSender, respond: (answer: unknown) => void) => boolean | void>>;
-    onConnect: ReturnType<typeof fakeEvent<(port: Port) => void>>;
+    onStartup: ReturnType<typeof fakeEvent<() => void>>;
   };
   storage: ChromeApi["storage"] & { local: ChromeApi["storage"]["local"] & { items: Map<string, unknown> }; session: StorageArea & { items: Map<string, unknown> } };
   /** What the fake does when asked; tests change these. */
@@ -98,7 +66,10 @@ export interface FakeChrome extends ChromeApi {
     permissionRequest: (origins: string[]) => boolean;
     capture: (windowId: number) => Promise<string>;
     tab: (tabId: number) => Tab;
-    connect: (tabId: number, name: string) => Port;
+    /** What a tab's content script answers a message with; it throws as Chrome does when no script listens. */
+    tabReply: (tabId: number, message: unknown) => Promise<unknown>;
+    /** Whether the icon's popup opens; Chrome refuses while the window isn't focused. */
+    popupOpens: boolean;
     registerFails: boolean;
     /** The tabs `tabs.query` lists. */
     tabs: () => Tab[];
@@ -119,11 +90,10 @@ export function fakeChrome(): FakeChrome {
     permissionRequest: () => true,
     capture: async () => `data:image/png;base64,${btoa("png")}`,
     tab: (tabId) => ({ id: tabId, windowId: 1, active: true, lastAccessed: 1, url: "https://acme-proto.vercel.app/users/42" }),
-    connect: (tabId, name) => {
-      const [, panel] = fakePorts(name);
-      queueMicrotask(() => panel.disconnect());
-      return panel;
+    tabReply: async () => {
+      throw new Error("Could not establish connection. Receiving end does not exist.");
     },
+    popupOpens: true,
     registerFails: false,
     tabs: () => [behavior.tab(7)],
   };
@@ -139,14 +109,16 @@ export function fakeChrome(): FakeChrome {
       getURL: (path) => `chrome-extension://pfdpnmmiemejphfghkalofichdcoandg/${path}`,
       sendMessage: async (message) => (calls.push(`runtime.sendMessage ${JSON.stringify(message)}`), undefined),
       onMessage: fakeEvent(),
-      onConnect: fakeEvent(),
+      onStartup: fakeEvent(),
     },
     tabs: {
       get: async (tabId) => behavior.tab(tabId),
       captureVisibleTab: async (windowId, options) => (calls.push(`tabs.captureVisibleTab ${windowId} ${options.format}`), await behavior.capture(windowId)),
       query: async () => behavior.tabs(),
-      sendMessage: async (tabId, message) => void tabMessages.push([tabId, JSON.parse(JSON.stringify(message))]),
-      connect: (tabId, info) => (calls.push(`tabs.connect ${tabId} ${info.name}`), behavior.connect(tabId, info.name)),
+      sendMessage: async (tabId, message) => {
+        tabMessages.push([tabId, JSON.parse(JSON.stringify(message))]);
+        return await behavior.tabReply(tabId, message);
+      },
       onRemoved: fakeEvent(),
       onUpdated: fakeEvent(),
     },
@@ -154,12 +126,13 @@ export function fakeChrome(): FakeChrome {
       onClicked: fakeEvent(),
       setTitle: async ({ tabId, title }) => void calls.push(`action.setTitle ${tabId} ${title}`),
       setBadgeText: async ({ tabId, text }) => void calls.push(`action.setBadgeText ${tabId} ${text}`),
+      setPopup: async ({ tabId, popup }) => void calls.push(`action.setPopup ${tabId} ${popup}`),
+      openPopup: async (options) => {
+        calls.push(`action.openPopup ${options?.windowId}`);
+        if (!behavior.popupOpens) throw new Error("Cannot show popup for an inactive window.");
+      },
     },
-    sidePanel: {
-      setPanelBehavior: async (behavior) => void calls.push(`sidePanel.setPanelBehavior ${JSON.stringify(behavior)}`),
-      setOptions: async (options) => void calls.push(`sidePanel.setOptions ${JSON.stringify(options)}`),
-      open: async (options) => void calls.push(`sidePanel.open ${JSON.stringify(options)}`),
-    },
+
     scripting: {
       executeScript: async ({ target, files }) => {
         calls.push(`scripting.executeScript ${target.tabId} ${files.join(",")}`);

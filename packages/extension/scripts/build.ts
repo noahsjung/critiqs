@@ -1,7 +1,9 @@
 // Builds the unpacked extension into dist/: the worker, the content script
-// (Critiqs's page layer), the side panel, and the Mockup tab, each one
-// self-contained file, plus the manifest and icons. Load dist/ with "Load unpacked" in
-// chrome://extensions.
+// that draws Critiqs on the page (overlay.js), and the two small extension
+// pages (allow.html, framed in Critiqs on the page to ask Chrome for a site,
+// and notice.html, the icon's popup on pages Chrome protects), each script one
+// self-contained file, plus the manifest and icons. Load dist/ with "Load
+// unpacked" in chrome://extensions.
 //
 // CRITIQS_BACKEND names another Convex deployment than Critiqs Cloud, such as
 // a local one. CRITIQS_TEST=1 makes a test build for the automated Chrome
@@ -30,7 +32,7 @@ await rm(out, { recursive: true, force: true });
 await mkdir(out, { recursive: true });
 
 const result = await Bun.build({
-  entrypoints: [`${directory}src/worker.ts`, `${directory}src/page.ts`, `${directory}src/panel/main.tsx`, `${directory}src/mockup/main.tsx`],
+  entrypoints: [`${directory}src/worker.ts`, `${directory}src/overlay.tsx`, `${directory}src/allow.ts`, `${directory}src/notice.ts`],
   outdir: out,
   naming: "[dir]/[name].js",
   target: "browser",
@@ -50,11 +52,9 @@ if (!result.success) throw new AggregateError(result.logs, "The extension didn't
 // encoded". The bundler writes them out raw; written as escapes they mean the same.
 const escapeNoncharacters = (code: string) =>
   code.replace(/[\uFDD0-\uFDEF\uFFFE\uFFFF]/g, (char) => `\\u${char.charCodeAt(0).toString(16).toUpperCase()}`);
-for (const [from, to] of [["worker.js", "worker.js"], ["page.js", "page.js"], ["panel/main.js", "panel.js"], ["mockup/main.js", "mockup.js"]] as const) {
-  await Bun.write(`${out}/${to}`, escapeNoncharacters(await Bun.file(`${out}/${from}`).text()));
+for (const file of ["worker.js", "overlay.js", "allow.js", "notice.js"]) {
+  await Bun.write(`${out}/${file}`, escapeNoncharacters(await Bun.file(`${out}/${file}`).text()));
 }
-await rm(`${out}/panel`, { recursive: true });
-await rm(`${out}/mockup`, { recursive: true });
 
 const manifest = { ...(await Bun.file(`${directory}static/manifest.json`).json()), version };
 if (store) delete manifest.key;
@@ -64,7 +64,7 @@ if (test) {
   manifest.host_permissions = hosts;
 }
 await Bun.write(`${out}/manifest.json`, `${JSON.stringify(manifest, null, 2)}\n`);
-await cp(`${directory}static/panel.html`, `${out}/panel.html`);
-await cp(`${directory}static/mockup.html`, `${out}/mockup.html`);
+await cp(`${directory}static/allow.html`, `${out}/allow.html`);
+await cp(`${directory}static/notice.html`, `${out}/notice.html`);
 await cp(`${directory}static/icons`, `${out}/icons`, { recursive: true });
 console.error(`Built the Critiqs extension ${version} in ${out}${test ? " (test build)" : store ? " (for the Chrome Web Store)" : ""}.`);

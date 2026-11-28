@@ -1,0 +1,254 @@
+import { createRoot, type Root } from "react-dom/client";
+import { attachHost } from "../../react/src/connect.tsx";
+import { HOST_TAG } from "../../react/src/constants.ts";
+import type { ChromeApi, MessageSender } from "./chrome.ts";
+import { BACKEND_URL, BUILT_IN } from "./config.ts";
+import { Gate, type Store } from "./overlay/Gate.tsx";
+import { OVERLAY_STYLES } from "./overlay/styles.ts";
+import { workerSend, WorkerSession } from "./overlay/WorkerSession.ts";
+import { isWorkerMessage } from "./overlay-protocol.ts";
+
+/**
+ * The content script: Critiqs's own interface on the reviewed page, as an
+ * install draws it (toolbar, Comment mode, the comment box and thread window
+ * beside the element, the sidebar, Mockup mode over the page), in a closed
+ * shadow root the page's scripts can't read. It holds no refresh token and
+ * uses no extension storage: the worker signs the reviewer in, finds the
+ * page's project from Chrome's address for the tab, and hands it 15-minute
+ * access tokens. Events the page makes up never reach Critiqs's controls.
+ *
+ * On a page with Critiqs installed it draws nothing, and says so. When the
+ * extension reloads under it, it removes itself.
+ */
+
+export type OverlayChrome = { runtime: Pick<ChromeApi["runtime"], "id" | "sendMessage" | "onMessage" | "getURL"> };
+
+export interface RunningOverlay {
+  /** Hides Critiqs, or shows it again as it was: the icon clicked again. */
+  toggle(): void;
+  stop(): void;
+}
+
+/** The `critiqs` package's element for pages without a build (`critiqs/element`). */
+const ELEMENT_TAG = "critiqs-app";
+
+/** Critiqs installed by the site itself: its element, or its host that isn't the extension's own. */
+export function installedCritiqs(root: ParentNode, own: ReadonlySet<Element>): boolean {
+  if (root.querySelector(ELEMENT_TAG) !== null) return true;
+  return Array.from(root.querySelectorAll(HOST_TAG)).some((host) => !own.has(host));
+}
+
+/** Whether nodes just added to the page bring the site's own Critiqs. */
+function bringsCritiqs(nodes: Iterable<Node>, own: ReadonlySet<Element>): boolean {
+  for (const node of nodes) {
+    if (!(node instanceof Element)) continue;
+    if (node.localName === ELEMENT_TAG || (node.localName === HOST_TAG && !own.has(node))) return true;
+    if (node.firstElementChild !== null && installedCritiqs(node, own)) return true;
+  }
+  return false;
+}
+
+/**
+ * Events a page's script could make up to drive Critiqs's controls. Inside
+ * Critiqs's root only the person's own (`isTrusted`) get through; the
+ * package ignores made-up shortcut keys on the window itself.
+ */
+const GUARDED = ["click", "dblclick", "auxclick", "contextmenu", "pointerdown", "pointerup", "mousedown", "mouseup", "keydown", "keyup", "keypress", "beforeinput", "input", "change", "submit", "paste", "drop"] as const;
+
+/** A value that changes, for React to follow. */
+function store<T>(initial: T): Store<T> & { set(value: T): void } {
+  let value = initial;
+  const listeners = new Set<() => void>();
+  return {
+    get: () => value,
+    set(next) {
+      if (Object.is(next, value)) return;
+      value = next;
+      for (const listener of [...listeners]) listener();
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+  };
+}
+
+/** How often the overlay checks that its extension is still there; Chrome gives no event when it reloads. */
+const ALIVE_CHECK_MS = 500;
+/** How long the overlay says it is leaving before it goes. */
+const LEAVING_MS = 2500;
+
+export function startOverlay(chrome: OverlayChrome, document: Document): RunningOverlay {
+  const send = workerSend((message) => chrome.runtime.sendMessage(message));
+  const own = new Set<Element>();
+  let stopped = false;
+  let root: Root | null = null;
+  let host: HTMLElement | null = null;
+  let observer: MutationObserver | null = null;
+  let alive: ReturnType<typeof setInterval> | null = null;
+  const hidden = store(false);
+  const changes = store(0);
+  const asks = store(0);
+
+  const onWorker = (message: unknown, sender: MessageSender, respond: (answer: unknown) => void) => {
+    // Only the worker's own messages: from this extension, and from no tab.
+    if (stopped || sender.id !== chrome.runtime.id || sender.tab !== undefined || !isWorkerMessage(message)) return;
+    if (message.type === "critiqs:present") return respond({ present: true });
+    if (message.type === "critiqs:toggle") {
+      running.toggle();
+      return respond({ toggled: true });
+    }
+    changes.set(changes.get() + 1);
+    void session.refresh();
+  };
+  const session = new WorkerSession(send, () => asks.set(asks.get() + 1));
+
+  /** Whether the extension is still there: after it reloads, this script's `chrome.runtime` loses its ID. */
+  const extensionGone = () => {
+    try {
+      return chrome.runtime.id === undefined;
+    } catch {
+      return true;
+    }
+  };
+
+  const unmount = () => {
+    root?.unmount();
+    root = null;
+    host?.remove();
+    host = null;
+  };
+
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    observer?.disconnect();
+    if (alive !== null) clearInterval(alive);
+    try {
+      chrome.runtime.onMessage.removeListener(onWorker);
+    } catch {
+      // Gone with the extension.
+    }
+    unmount();
+  };
+
+  /** The extension reloaded or was removed: say so briefly, then leave the page, closing Critiqs's connection. */
+  const leave = () => {
+    if (stopped) return;
+    const shadow = shadowRoot;
+    root?.unmount();
+    root = null;
+    if (shadow !== null) {
+      const note = document.createElement("div");
+      note.className = "xt-toast";
+      note.setAttribute("role", "status");
+      note.textContent = "Critiqs was updated. Click its icon to open it again.";
+      shadow.append(note);
+      host?.style.removeProperty("display");
+    }
+    setTimeout(stop, LEAVING_MS);
+    stopped = true;
+    observer?.disconnect();
+    if (alive !== null) clearInterval(alive);
+  };
+
+  const standAside = () => {
+    unmount();
+    stop();
+    void send(BUILT_IN as never);
+  };
+
+  let shadowRoot: ShadowRoot | null = null;
+  const draw = () => {
+    const attached = attachHost(document.body ?? document.documentElement, { mode: "closed" });
+    host = attached.host;
+    shadowRoot = attached.shadow;
+    own.add(attached.host);
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(OVERLAY_STYLES);
+    attached.shadow.adoptedStyleSheets = [...attached.shadow.adoptedStyleSheets, sheet];
+    for (const type of GUARDED) {
+      attached.shadow.addEventListener(
+        type,
+        (event) => {
+          if (!event.isTrusted) event.stopImmediatePropagation();
+        },
+        true,
+      );
+    }
+    const supplyCapture = async () => {
+      const answer = await send({ type: "critiqs:capture" });
+      const image = answer !== null && "image" in answer ? answer.image : null;
+      return image === null ? null : dataUrlBlob(image);
+    };
+    root = createRoot(attached.container);
+    root.render(
+      <Gate
+        send={send}
+        session={session}
+        host={attached.host}
+        shadow={attached.shadow}
+        backend={BACKEND_URL}
+        supplyCapture={supplyCapture}
+        hidden={hidden}
+        onHiddenChange={(value) => hidden.set(value)}
+        changes={changes}
+        asks={asks}
+        allowUrl={chrome.runtime.getURL("allow.html")}
+      />,
+    );
+  };
+
+  const running: RunningOverlay = {
+    toggle: () => hidden.set(!hidden.get()),
+    stop,
+  };
+
+  if (installedCritiqs(document, own)) {
+    void send(BUILT_IN as never);
+    // Still answers the icon, so a click doesn't add a second Critiqs.
+    chrome.runtime.onMessage.addListener((message: unknown, sender: MessageSender, respond: (answer: unknown) => void) => {
+      if (sender.id !== chrome.runtime.id || sender.tab !== undefined || !isWorkerMessage(message) || message.type === "critiqs:session-changed") return;
+      void send(BUILT_IN as never);
+      respond(message.type === "critiqs:toggle" ? { toggled: true } : { present: true });
+    });
+    return { toggle: () => undefined, stop: () => undefined };
+  }
+
+  chrome.runtime.onMessage.addListener(onWorker);
+  // The worker keeps whether Critiqs is hidden in this tab, so it stays hidden after a reload.
+  hidden.subscribe(() => void send({ type: "critiqs:hidden", hidden: hidden.get() }));
+  draw();
+  void session.refresh();
+  let reattached = false;
+  // A site's own Critiqs may start after this script, such as once its app has loaded. A page that removes
+  // Critiqs's element gets it back once (as a page that replaces its body would remove it).
+  observer = new MutationObserver((records) => {
+    if (records.some((record) => bringsCritiqs(record.addedNodes, own))) return standAside();
+    if (host !== null && !host.isConnected && !reattached) {
+      reattached = true;
+      (document.body ?? document.documentElement).appendChild(host);
+    }
+  });
+  observer.observe(document.documentElement, { childList: true, subtree: true });
+  alive = setInterval(() => extensionGone() && leave(), ALIVE_CHECK_MS);
+  return running;
+}
+
+function dataUrlBlob(dataUrl: string): Blob | null {
+  const match = /^data:([^;,]+);base64,(.*)$/.exec(dataUrl);
+  if (match === null) return null;
+  const binary = atob(match[2]!);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+  return new Blob([bytes], { type: match[1] });
+}
+
+// The worker adds this script after the icon's click, again after a reload, and Chrome runs it on sites whose
+// comments show automatically; the page keeps the one already running.
+const RUNNING = Symbol.for("critiqs.extension.overlay");
+const scope = globalThis as { [RUNNING]?: RunningOverlay };
+const chrome = (globalThis as { chrome?: OverlayChrome }).chrome;
+if (chrome?.runtime?.id !== undefined && typeof document !== "undefined" && scope[RUNNING] === undefined) {
+  scope[RUNNING] = startOverlay(chrome, document);
+}
