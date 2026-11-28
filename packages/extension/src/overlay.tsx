@@ -5,6 +5,7 @@ import type { ChromeApi, MessageSender } from "./chrome.ts";
 import { BACKEND_URL, BUILT_IN } from "./config.ts";
 import { Gate, type Store } from "./overlay/Gate.tsx";
 import { guardEdits } from "./overlay/edits.ts";
+import { lockSelection, type SelectionLock } from "./overlay/selection-lock.ts";
 import { OVERLAY_STYLES } from "./overlay/styles.ts";
 import { workerSend, WorkerSession } from "./overlay/WorkerSession.ts";
 import { isWorkerMessage } from "./overlay-protocol.ts";
@@ -88,13 +89,6 @@ function unsentText(shadow: ShadowRoot): string[] {
     .filter((text) => text !== "");
 }
 
-/**
- * Critiqs's text can't be selected, except where the person is selecting it themself: a page's script can't
- * select it to read it (`window.find`, then extending the selection). Fields stay selectable for typing.
- */
-const UNSELECTABLE = `* { -webkit-user-select: none !important; user-select: none !important; }
-input, textarea, [contenteditable], [contenteditable] * { -webkit-user-select: text !important; user-select: text !important; }`;
-
 export function startOverlay(chrome: OverlayChrome, document: Document, { onEnd }: { onEnd?: () => void } = {}): RunningOverlay {
   // Chrome ended this tab's grant (the page came back from the back-forward cache, or the tab is no longer one
   // Critiqs is open in), unless the person allowed the site: Critiqs leaves, as it does when the extension reloads.
@@ -147,8 +141,7 @@ export function startOverlay(chrome: OverlayChrome, document: Document, { onEnd 
     observer?.disconnect();
     if (alive !== null) clearInterval(alive);
     window.removeEventListener("pageshow", onPageShow);
-    window.removeEventListener("pointerdown", onPointerOutside, true);
-    document.removeEventListener("selectionchange", onSelection);
+    selectionLock?.stop();
     onEnd?.();
     try {
       chrome.runtime.onMessage.removeListener(onWorker);
@@ -184,7 +177,7 @@ export function startOverlay(chrome: OverlayChrome, document: Document, { onEnd 
           : `Critiqs closed: Chrome ended its access to this page when you left it. Click the Critiqs icon to open it again. Not sent: “${unsent.join(" / ")}”`;
       shadowRoot.append(note);
       host?.style.removeProperty("display");
-      lock.disabled = true;
+      selectionLock?.unlockAll();
     }
     setTimeout(end, why === "updated" ? LEAVING_MS : UNSENT_MS);
   };
@@ -194,23 +187,18 @@ export function startOverlay(chrome: OverlayChrome, document: Document, { onEnd 
     if (event.persisted) void send({ type: "critiqs:session" });
   };
 
-  // Text the person selects themself, with a real press inside Critiqs, can be selected (and copied) until the
-  // selection ends or they press elsewhere.
-  const lock = new CSSStyleSheet();
-  lock.replaceSync(UNSELECTABLE);
-  const selection = () => (shadowRoot as (ShadowRoot & { getSelection?: () => Selection | null }) | null)?.getSelection?.() ?? null;
-  const relock = () => {
-    const now = selection();
-    if (now === null || now.isCollapsed) lock.disabled = false;
-  };
-  const onPointerOutside = (event: PointerEvent) => {
-    if (!event.isTrusted || host === null) return;
-    const path = event.composedPath();
-    const inside = path.includes(host) || (shadowRoot?.contains(path[0] as Node) ?? false);
-    if (!inside) lock.disabled = false;
-  };
-  const onSelection = () => {
-    if (lock.disabled) relock();
+  let selectionLock: SelectionLock | null = null;
+
+  /**
+   * Critiqs's element was taken out of where it was put: into a frame, another document, a template or another
+   * parent. Its interface comes down at once and Critiqs leaves; nothing readable goes with the element.
+   */
+  const takenAway = () => {
+    if (stopped) return;
+    root?.unmount();
+    root = null;
+    shadowRoot?.replaceChildren();
+    end();
   };
 
   const standAside = () => {
@@ -227,15 +215,8 @@ export function startOverlay(chrome: OverlayChrome, document: Document, { onEnd 
     own.add(attached.host);
     const sheet = new CSSStyleSheet();
     sheet.replaceSync(OVERLAY_STYLES);
-    attached.shadow.adoptedStyleSheets = [...attached.shadow.adoptedStyleSheets, sheet, lock];
-    attached.shadow.addEventListener(
-      "pointerdown",
-      (event) => {
-        if (event.isTrusted) lock.disabled = true;
-      },
-      true,
-    );
-    attached.shadow.addEventListener("pointerup", (event) => event.isTrusted && setTimeout(relock, 0));
+    attached.shadow.adoptedStyleSheets = [...attached.shadow.adoptedStyleSheets, sheet];
+    selectionLock = lockSelection(attached.shadow, document);
     for (const type of GUARDED) {
       attached.shadow.addEventListener(
         type,
@@ -290,18 +271,22 @@ export function startOverlay(chrome: OverlayChrome, document: Document, { onEnd 
   hidden.subscribe(() => void send({ type: "critiqs:hidden", hidden: hidden.get() }));
   draw();
   window.addEventListener("pageshow", onPageShow);
-  window.addEventListener("pointerdown", onPointerOutside, true);
-  document.addEventListener("selectionchange", onSelection);
   void session.refresh();
   let reattached = false;
+  let home = (host as HTMLElement | null)?.parentNode ?? null;
   // A site's own Critiqs may start after this script, such as once its app has loaded. A page that removes
-  // Critiqs's element gets it back once (as a page that replaces its body would remove it).
+  // Critiqs's element gets it back once (as a page that replaces its body would remove it); one that moves it
+  // anywhere else (another parent, a frame, another document, a template) loses it.
   observer = new MutationObserver((records) => {
     if (records.some((record) => bringsCritiqs(record.addedNodes, own))) return standAside();
-    if (host !== null && !host.isConnected && !reattached) {
-      reattached = true;
-      (document.body ?? document.documentElement).appendChild(host);
-    }
+    if (host === null) return;
+    if (host.ownerDocument !== document || (host.isConnected && host.parentNode !== home)) return takenAway();
+    if (host.isConnected) return;
+    // Out of the page (removed, or left in a body the page replaced): back once, then gone.
+    if (reattached) return takenAway();
+    reattached = true;
+    home = document.body ?? document.documentElement;
+    home.appendChild(host);
   });
   observer.observe(document.documentElement, { childList: true, subtree: true });
   alive = setInterval(() => extensionGone() && leave("updated"), ALIVE_CHECK_MS);
