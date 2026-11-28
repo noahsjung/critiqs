@@ -37,9 +37,9 @@ test("with the extension's surface, a new thread is sent with madeWith extension
     await convexTransport(client, deployment, session, "extension").createThread(thread);
     expect(created.map((args) => args.madeWith)).toEqual(["extension"]);
   }
-  expect(madeWithArg(deployment, { protocol: "https:" }, "extension")).toEqual({ madeWith: "extension" });
+  expect(madeWithArg(deployment, "extension")).toEqual({ madeWith: "extension" });
   // An older backend would refuse an argument it doesn't know.
-  expect(madeWithArg({ threadMadeWith: false } as Deployment, { protocol: "https:" }, "extension")).toEqual({});
+  expect(madeWithArg({ threadMadeWith: false } as Deployment, "extension")).toEqual({});
 });
 
 test("without a surface, an install's new thread has no madeWith, whatever the page's protocol", async () => {
@@ -50,5 +50,5 @@ test("without a surface, an install's new thread has no madeWith, whatever the p
     expect(created).toHaveLength(1);
     expect("madeWith" in created[0]!).toBe(false);
   }
-  for (const protocol of ["https:", "http:", "file:"]) expect(madeWithArg(deployment, { protocol })).toEqual({});
+  expect(madeWithArg(deployment)).toEqual({});
 });

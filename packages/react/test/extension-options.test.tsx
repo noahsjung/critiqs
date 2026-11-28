@@ -37,7 +37,7 @@ async function frames() {
   for (let i = 0; i < 3; i++) await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
 }
 
-type Options = { trustedEventsOnly?: boolean; accountItems?: { label: string; onSelect(): void }[] };
+type Options = { trustedEventsOnly?: boolean; accountItems?: { label: string; onSelect(): void }[]; hidden?: boolean; onHiddenChange?: (hidden: boolean) => void };
 
 async function mount(options: Options = {}) {
   (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL("https://prototype.example/pilot");
@@ -48,16 +48,22 @@ async function mount(options: Options = {}) {
   root = createRoot(attached.container);
   const session = new Session(SIGN_IN, localStorage, async () => new Response(null, { status: 204 }));
   const deployment = { backendUrl: "https://backend.convex.cloud", siteUrl: "https://backend.convex.site", signInUrl: SIGN_IN, transport: "convex", signIn: null, mockups: true } as const;
-  await act(async () =>
-    root!.render(
-      <TransportContext.Provider value={fakeTransport(backend())}>
-        <App props={{ projectId: "project", getContext: () => ({ screen: "pilot" }) }} deployment={deployment} session={session} host={attached.host} shadow={attached.shadow} {...options} />
-      </TransportContext.Provider>,
-    ),
-  );
-  await frames();
+  const transport = fakeTransport(backend());
+  const render = async (current: Options) => {
+    await act(async () =>
+      root!.render(
+        <TransportContext.Provider value={transport}>
+          <App props={{ projectId: "project", getContext: () => ({ screen: "pilot" }) }} deployment={deployment} session={session} host={attached.host} shadow={attached.shadow} {...current} />
+        </TransportContext.Provider>,
+      ),
+    );
+    await frames();
+  };
+  await render(options);
+  rerender = render;
   return attached.shadow;
 }
+let rerender: (options: Options) => Promise<void> = async () => undefined;
 
 const keydown = (init: KeyboardEventInit) => new KeyboardEvent("keydown", { bubbles: true, composed: true, cancelable: true, ...init });
 async function send(target: EventTarget, event: Event) {
@@ -170,4 +176,28 @@ test("without accountItems, the account menu is as today", async () => {
   expect(labels.at(-1)).toBe("Sign out");
   expect(labels).not.toContain("Show comments here automatically");
   expect(labels[0]).toBe("Project setup");
+});
+
+test("the surface hides and shows Critiqs as the shortcut does, and hears of every change, the shortcut's included", async () => {
+  const told: boolean[] = [];
+  const onHiddenChange = (hidden: boolean) => told.push(hidden);
+  const shadow = await mount({ trustedEventsOnly: true, hidden: false, onHiddenChange });
+  await send(document.body, real(keydown({ key: "c" })));
+  expect(mode(shadow)).toBe("Comment mode");
+  await rerender({ trustedEventsOnly: true, hidden: true, onHiddenChange });
+  expect(host!.style.getPropertyValue("display")).toBe("none");
+  // Hidden, Critiqs's keys belong to the page.
+  await send(document.body, real(keydown({ key: "v" })));
+  await rerender({ trustedEventsOnly: true, hidden: false, onHiddenChange });
+  expect(host!.style.getPropertyValue("display")).toBe("");
+  // Back in the mode it was in.
+  expect(mode(shadow)).toBe("Comment mode");
+  await send(document.body, real(keydown(hide)));
+  expect(host!.style.getPropertyValue("display")).toBe("none");
+  expect(told).toEqual([false, true, false, true]);
+});
+
+test("without the surface's hidden, Critiqs starts shown, as installed", async () => {
+  await mount();
+  expect(host!.style.getPropertyValue("display")).toBe("");
 });

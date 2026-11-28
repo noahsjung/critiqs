@@ -163,14 +163,12 @@ test("reads single-address edits, keyed creates, preset tag edits, connections, 
   expect(await resolveDeployment("https://team.convex.cloud", config("yes"))).toMatchObject(off);
 });
 
-test("a new thread says it was left with the extension only from the extension's own page, and only to backends that record it", async () => {
+test("a new thread says it was left with the extension only from the extension's surface, and only to backends that record it", () => {
   const records = { threadMadeWith: true } as Deployment;
-  expect(madeWithArg(records, { protocol: "chrome-extension:" })).toEqual({ madeWith: "extension" });
-  expect(madeWithArg(records, { protocol: "https:" })).toEqual({});
-  expect(madeWithArg(records, { protocol: "http:" })).toEqual({});
+  expect(madeWithArg(records, "extension")).toEqual({ madeWith: "extension" });
+  expect(madeWithArg(records)).toEqual({});
   // An older backend would refuse an argument it doesn't know.
-  expect(madeWithArg({ threadMadeWith: false } as Deployment, { protocol: "chrome-extension:" })).toEqual({});
-  expect(madeWithArg(records, undefined)).toEqual({});
+  expect(madeWithArg({ threadMadeWith: false } as Deployment, "extension")).toEqual({});
 });
 
 test("offers the cap on extra Critiqs AI credits only where the backend reports it", async () => {
