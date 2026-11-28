@@ -4,7 +4,7 @@
 // grants the page for, as `activeTab` does), and the real mouse and keyboard.
 // Shared by the acceptance checks (checklist.ts, check-overlay.ts).
 import { existsSync, readdirSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -123,6 +123,12 @@ export interface LaunchOptions {
   flags?: string[];
   width?: number;
   height?: number;
+  /** A profile folder to use again, as a person's Chrome does from one start to the next; a new one by default. */
+  profile?: string;
+  /** The page Chrome opens as it starts, instead of a blank one. */
+  startUrl?: string;
+  /** Wait for the extension's worker to run before returning (default true). */
+  waitForWorker?: boolean;
 }
 
 let launches = 0;
@@ -145,7 +151,7 @@ export class Browser {
   ) {}
 
   static async launch(options: LaunchOptions): Promise<Browser> {
-    const profile = join(options.scratch, `profile-${Date.now()}`);
+    const profile = options.profile ?? join(options.scratch, `profile-${Date.now()}`);
     const extensions = [options.extensionDir, ...(options.others ?? [])].join(",");
     // A fixed port (CRITIQS_DEVTOOLS_PORT) is the first Chrome's; each further Chrome the run opens takes the next one.
     const port = process.env.CRITIQS_DEVTOOLS_PORT ? Number(process.env.CRITIQS_DEVTOOLS_PORT) + launches++ : 0;
@@ -166,14 +172,15 @@ export class Browser {
         `--window-size=${options.width ?? 1400},${options.height ?? 900}`,
         ...(options.flags ?? []),
         ...(process.env.CRITIQS_CHROME_FLAGS ?? "").split(" ").filter(Boolean),
-        "about:blank",
+        options.startUrl ?? "about:blank",
       ],
       { stdout: "ignore", stderr: "ignore" },
     );
     process.once("exit", () => chrome.kill());
     let debugging = "";
     for (let attempt = 0; attempt < 150 && debugging === ""; attempt++) {
-      // Chrome writes DevToolsActivePort for a port it picks; a given port is asked directly.
+      // Chrome writes DevToolsActivePort for a port it picks (a profile used again may hold the last start's); a given port is asked directly.
+    if (port === 0) await rm(join(profile, "DevToolsActivePort"), { force: true });
       const active = port === 0 ? await Bun.file(join(profile, "DevToolsActivePort")).text().catch(() => "") : `${port}\n`;
       const candidate = active.includes("\n") ? `http://127.0.0.1:${active.split("\n")[0]}` : "";
       if (candidate !== "" && (await fetch(`${candidate}/json/version`).then((response) => response.ok, () => false))) debugging = candidate;
@@ -186,7 +193,7 @@ export class Browser {
     const devtools = await DevTools.open((await (await fetch(`${debugging}/json/version`)).json()).webSocketDebuggerUrl);
     const run = new Browser(chrome, browser, context, devtools, chromium, debugging);
     await run.#watch();
-    await waitUntil(`Chrome to run the extension ${EXTENSION_ID}'s worker`, () => run.workerRunning(), 15_000);
+    if (options.waitForWorker !== false) await waitUntil(`Chrome to run the extension ${EXTENSION_ID}'s worker`, () => run.workerRunning(), 15_000);
     return run;
   }
 

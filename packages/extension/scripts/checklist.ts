@@ -692,6 +692,35 @@ await run.case("A5.4", "Project setup, Tags and AI, and Your trackers open their
   return opened.join("; ");
 });
 
+await run.case("A5.9", "Who has access, in the sidebar on the page: an admin adds a person by email and sees Invited; once they joined, the admin removes them", async (shots) => {
+  const { overlay, tab } = await a4Tab();
+  if ((await overlay.seen()).mode !== "browse") await tab.page.keyboard.press("v");
+  await overlay.waitFor("not in Browse mode", (seen) => seen.mode === "browse", 3000);
+  if ((await overlay.seen()).sidebar === null) await overlay.click({ button: { pattern: "^Project" } });
+  // The project panel's Project setup may still be the sidebar's panel from A5.4.
+  if (await overlay.has({ heading: "Project setup" })) await overlay.click({ button: { pattern: "^Back to (comments|project)$" } });
+  await overlay.expect({ field: "Add people" });
+  const address = `ivy+${stamp}@example.com`;
+  await overlay.fill({ field: "Add people" }, address);
+  await overlay.click({ css: "form.add-people button", text: "Add" });
+  const invitedRow = await overlay.expect({ css: ".people li", text: `${address}` }, 10_000);
+  const invitedText = (await overlay.locate({ css: ".people li", text: address }))!.text;
+  if (!invitedText.includes("Invited")) throw new Error(`The new row says "${invitedText}".`);
+  await run.shoot("access-invited", shots);
+  // Ivy signs in and joins, as anyone invited does on first opening Critiqs.
+  const ivy = await signInDirectly(where, address, "Ivy Invitee");
+  await ivy.convex.mutation(api.users.sync, {});
+  await overlay.expect({ button: "Remove Ivy Invitee" }, 15_000);
+  await overlay.click({ button: "Remove Ivy Invitee" });
+  await overlay.click({ button: `Remove Ivy Invitee from ${organization.name}` });
+  await overlay.waitFor("Ivy is still listed after Remove", (seen) => !seen.text.includes("Ivy Invitee") || seen.text.includes("Ivy Invitee was removed"), 10_000);
+  await waitUntil("Ivy out of the organization", async () => !((await ivy.convex.query(api.organizations.mine, {})) as { id: string }[]).some((each) => each.id === organization.id), 10_000);
+  const listed = await overlay.has({ button: "Remove Ivy Invitee" });
+  await run.shoot("access-removed", shots);
+  if (listed) throw new Error("Ivy's Remove button is still in the card.");
+  return `Added ${address}: its row at ${box(invitedRow)} says "${invitedText}"; once Ivy joined, Remove → confirm took her out of ${organization.name} (the backend lists her in none of its organizations; the card no longer lists her)`;
+});
+
 /** The middle of an element of the frozen copy, in the page's coordinates. */
 const inCopy = (overlay: Overlay, selector: string) =>
   overlay.read((h, query) => {
