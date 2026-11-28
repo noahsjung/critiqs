@@ -239,3 +239,19 @@ test("each start registers Critiqs again for the sites turned on, only after clo
   // Chrome starts the worker with the browser, so those sites get their script from the first page.
   expect(chrome.runtime.onStartup.count()).toBe(1);
 });
+
+test("when Chrome refuses to close storage to content scripts, the worker answers every request with a refusal and hands out nothing", async () => {
+  backend = fakeBackend();
+  const chrome = fakeChrome();
+  chrome.storage.local.setAccessLevel = async () => {
+    throw new Error("Chrome refused");
+  };
+  startWorker(chrome, BACKEND);
+  signIn(chrome);
+  await clickIcon(chrome, tabOf(7));
+  for (const message of [{ type: "critiqs:token", force: false }, { type: "critiqs:session" }, { type: "critiqs:project" }, { type: "critiqs:capture" }]) {
+    const answer = await ask(chrome, message, fromTab(chrome, tabOf(7)));
+    expect(Object.keys(answer)).toEqual(["refused"]);
+  }
+  expect(chrome.calls.filter((call) => call.startsWith("tabs.captureVisibleTab"))).toEqual([]);
+});
