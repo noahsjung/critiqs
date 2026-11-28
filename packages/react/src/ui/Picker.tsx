@@ -8,7 +8,7 @@ import { EMPTY_MENTION_TEXT, MentionInput, type MentionText } from "./MentionInp
 import { InfoIcon } from "./icons.tsx";
 import { useHidden } from "./hidden.ts";
 import { openLayer } from "./common.tsx";
-import { eventPath, useCritiqsRoot } from "../root.ts";
+import { eventPath, madeUp, useCritiqsRoot } from "../root.ts";
 
 export interface PickedTarget {
   element: Element;
@@ -43,7 +43,7 @@ export function Picker({
   const onOutsideRef = useRef(onOutsideClick);
   onOutsideRef.current = onOutsideClick;
 
-  const { shadow } = useCritiqsRoot();
+  const { shadow, trustedEventsOnly } = useCritiqsRoot();
   useEffect(() => {
     if (paused) setHovered(null);
     const fromCritiqs = (event: Event) => event.composedPath().includes(host);
@@ -54,6 +54,8 @@ export function Picker({
       return { element: targetElement, target };
     };
     const onMove = (event: PointerEvent) => {
+      // A pointer the page's own script made up picks nothing.
+      if (madeUp(event, trustedEventsOnly)) return;
       if (paused || fromCritiqs(event)) return setHovered(null);
       setHovered(pick(event));
     };
@@ -70,6 +72,7 @@ export function Picker({
     const onClick = (event: MouseEvent) => {
       if (fromCritiqs(event)) return;
       block(event);
+      if (madeUp(event, trustedEventsOnly)) return;
       if (paused) return onOutsideRef.current?.();
       const picked = pick(event);
       if (picked !== null) onPickRef.current(picked);
@@ -100,7 +103,7 @@ export function Picker({
       for (const type of blocked) window.removeEventListener(type, block, true);
       document.documentElement.style.cursor = previousCursor;
     };
-  }, [host, shadow, paused]);
+  }, [host, shadow, paused, trustedEventsOnly]);
 
   const rect = useElementRect(hovered?.element ?? null);
   const label = hovered?.target.purposeId ?? hovered?.target.clues.label ?? hovered?.target.clues.tagName;
@@ -233,15 +236,16 @@ export function Composer({
     };
   }, helpOpen && !hidden, sameHelpPosition);
 
-  const { shadow } = useCritiqsRoot();
+  const { shadow, trustedEventsOnly } = useCritiqsRoot();
   useEffect(() => {
     if (!helpOpen || hidden) return;
     const closeOutside = (event: PointerEvent) => {
+      if (madeUp(event, trustedEventsOnly)) return;
       if (helpAnchor.current !== null && !eventPath(event, shadow).includes(helpAnchor.current)) setHelp(null);
     };
     window.addEventListener("pointerdown", closeOutside, true);
     return () => window.removeEventListener("pointerdown", closeOutside, true);
-  }, [helpOpen, hidden, shadow]);
+  }, [helpOpen, hidden, shadow, trustedEventsOnly]);
 
   const submit = () => {
     if (body.text.trim() !== "" && !saving) onSubmit();

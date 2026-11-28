@@ -177,26 +177,26 @@ function pinTickets(tickets: ThreadSummary["tickets"]): TicketBadge[] {
 }
 
 export function App({ page, ...args }: AppProps) {
-  const own = useInDocumentPage(page === undefined ? args.host : null, args.shadow, args.props);
+  const own = useInDocumentPage(page === undefined ? args.host : null, args.shadow, args.props, args.trustedEventsOnly === true);
   const link = page ?? own;
   return link === null ? null : <PanelApp {...args} page={link} />;
 }
 
 /** Runs the page layer in this document for as long as the panel is shown. */
-function useInDocumentPage(host: HTMLElement | null, shadow: ShadowRoot, props: CritiqsProps): PageLink | null {
+function useInDocumentPage(host: HTMLElement | null, shadow: ShadowRoot, props: CritiqsProps, trustedEventsOnly: boolean): PageLink | null {
   const [made, setMade] = useState<ReturnType<typeof inDocumentPage> | null>(null);
   const { getContext, restoreContext } = props;
   const pageHost = useRef({ getContext, restoreContext });
   pageHost.current = { getContext, restoreContext };
   useLayoutEffect(() => {
     if (host === null) return;
-    const created = inDocumentPage(host, shadow, pageHost.current);
+    const created = inDocumentPage(host, shadow, pageHost.current, { trustedEventsOnly });
     setMade(created);
     return () => {
       created.destroy();
       setMade((current) => (current === created ? null : current));
     };
-  }, [host, shadow]);
+  }, [host, shadow, trustedEventsOnly]);
   // The host's functions as of its latest render: a restore changes the app's
   // state, and the context Critiqs checks afterwards must be the new one.
   useLayoutEffect(() => {

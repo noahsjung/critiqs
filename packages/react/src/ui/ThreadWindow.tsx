@@ -1,7 +1,7 @@
 import { type Rect, recordKeyOf } from "@critiqs/core";
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useFrameValue } from "../hooks.ts";
-import { useCritiqsRoot } from "../root.ts";
+import { madeUp, useCritiqsRoot } from "../root.ts";
 import { type Bounds, placeBeside } from "./Picker.tsx";
 import { useHidden } from "./hidden.ts";
 import { visibleRect } from "./Pins.tsx";
@@ -97,14 +97,15 @@ export function ThreadWindow({
   close.current = onClose;
   // While Critiqs is hidden, clicks on the page belong to it and keep the window for later.
   const hidden = useHidden();
+  const { trustedEventsOnly } = useCritiqsRoot();
   useEffect(() => {
     if (hidden) return;
     const onPointer = (event: PointerEvent) => {
-      if (!event.composedPath().includes(host)) close.current();
+      if (!madeUp(event, trustedEventsOnly) && !event.composedPath().includes(host)) close.current();
     };
     window.addEventListener("pointerdown", onPointer, true);
     return () => window.removeEventListener("pointerdown", onPointer, true);
-  }, [host, hidden]);
+  }, [host, hidden, trustedEventsOnly]);
 
   // Take focus each time the thread is opened, without remounting it, so a reply
   // in progress keeps its state. Closing gives focus back to the latest opener,
