@@ -702,9 +702,10 @@ await run.case("A5.9", "Who has access, in the sidebar on the page: an admin add
   await overlay.expect({ field: "Add people" });
   const address = `ivy+${stamp}@example.com`;
   await overlay.fill({ field: "Add people" }, address);
-  await overlay.click({ css: "form.add-people button", text: "Add" });
-  const invitedRow = await overlay.expect({ css: ".people li", text: `${address}` }, 10_000);
-  const invitedText = (await overlay.locate({ css: ".people li", text: address }))!.text;
+  await overlay.click({ button: "Add" });
+  const invitedRow = await overlay.expect({ text: address }, 10_000);
+  // The whole row of the card's list that names the address.
+  const invitedText = await overlay.read((h, wanted) => h.text(h.all(h.root()).find((element) => element.matches(".people li") && h.text(element).includes(wanted))!), address);
   if (!invitedText.includes("Invited")) throw new Error(`The new row says "${invitedText}".`);
   await run.shoot("access-invited", shots);
   // Ivy signs in and joins, as anyone invited does on first opening Critiqs.

@@ -28,11 +28,15 @@ for (const [name, command] of [
   const results = await Bun.file(join(evidence, name, "results.md")).text().catch(() => "");
   summary.push(`${name}: ${/^Result: .*$/m.exec(results)?.[0] ?? `no results (exit ${code})`}`);
 }
-const documents = Bun.spawn(["bun", "test", "./test/documents.test.ts"], { cwd: here, stdout: "pipe", stderr: "pipe" });
+// Each A13 case's outcome from Bun's JUnit report: its console output lists passing tests only in some terminals.
+const report = join(evidence, "documents.xml");
+const documents = Bun.spawn(["bun", "test", "./test/documents.test.ts", "--reporter=junit", `--reporter-outfile=${report}`], { cwd: here, stdout: "pipe", stderr: "pipe" });
 const output = (await new Response(documents.stdout).text()) + (await new Response(documents.stderr).text());
 const documentsCode = await documents.exited;
 failed ||= documentsCode !== 0;
 await Bun.write(join(evidence, "documents.txt"), output);
-summary.push(`documents (A13): ${output.split("\n").filter((line) => /^\((pass|fail)\) A13/.test(line.trim())).map((line) => line.trim().replace(/ \[.*$/, "")).join("; ")}`);
+const xml = await Bun.file(report).text().catch(() => "");
+const outcomes = [...xml.matchAll(/<testcase name="(A13\.\d+)[^"]*"[^>]*?(\/?)>/g)].map((match) => `(${match[2] === "/" || !/^\s*<(failure|error|skipped)\b/.test(xml.slice((match.index ?? 0) + match[0].length)) ? "pass" : "fail"}) ${match[1]}`);
+summary.push(`documents (A13): ${outcomes.join("; ") || `no report (exit ${documentsCode})`}`);
 console.log(`\n${summary.join("\n")}\nEvidence: ${evidence}`);
 process.exit(failed ? 1 : 0);
