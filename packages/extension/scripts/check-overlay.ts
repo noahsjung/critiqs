@@ -25,8 +25,9 @@ import { fileURLToPath } from "node:url";
 import { api } from "@critiqs/backend/api";
 import { Browser, EXTENSION_ID, waitUntil } from "./acceptance/browser.ts";
 import { NotRun, Run } from "./acceptance/cases.ts";
-import { beside, capturePixel, comment, commentMode, type Open, showCritiqs } from "./acceptance/flows.ts";
+import { beside, capturePixel, clickForToolbar, comment, commentMode, type Open, showCritiqs } from "./acceptance/flows.ts";
 import { type AttackResult, attackTable, fieldText, tryAttacks } from "./acceptance/edit-attacks.ts";
+import { copiedByPage, defineCritiqsRoot, readCritiqs } from "./acceptance/page-reads.ts";
 import { box, type Find, Missing, Overlay, type Seen } from "./acceptance/overlay.ts";
 import { createProject, deployment, postThread, seedSession, signInDirectly, storedSession, threads } from "./acceptance/people.ts";
 import { scratchRoot, startSites } from "./acceptance/sites.ts";
@@ -470,6 +471,18 @@ await run.case("A8.6", "Made-up events from the page change nothing: click() and
   if (state(after) !== state(before) || dataAfter !== data) throw new Error(`Before ${state(before)}, after ${state(after)}${dataAfter === data ? "" : "; saved data changed"}.`);
   await open.tab.page.keyboard.press("Escape");
 
+  // Comment mode with no box open: a click the page makes up on its button opens nothing.
+  await commentMode(open.overlay);
+  await open.tab.page.evaluate(() => {
+    const button = document.querySelector('[data-critiqs-id="team.save"]')!;
+    const { x, y, width, height } = button.getBoundingClientRect();
+    const at = { clientX: x + width / 2, clientY: y + height / 2, bubbles: true, composed: true, cancelable: true };
+    for (const type of ["pointermove", "pointerdown", "mousedown", "pointerup", "mouseup"]) button.dispatchEvent(new (type.startsWith("pointer") ? PointerEvent : MouseEvent)(type, at));
+    button.dispatchEvent(new MouseEvent("click", at));
+  });
+  await Bun.sleep(1000);
+  if ((await open.overlay.seen()).commentBox !== null) throw new Error("In Comment mode, a click the page made up on its own button opened a comment box.");
+
   // Comment mode, a comment box on the page's button, and a draft the person typed.
   const DRAFT = "A draft only the person types";
   await commentMode(open.overlay);
@@ -522,6 +535,49 @@ await run.case("A8.6", "Made-up events from the page change nothing: click() and
   const keystrokes = await keystrokeAttacks();
   if (keystrokes.failed.length > 0) throw new Error(`During the person's own keystrokes the page changed what Critiqs's fields hold or save in ${keystrokes.failed.length} of ${keystrokes.tried} attempts (edit-attacks.md): ${keystrokes.failed.slice(0, 6).join("; ")}.`);
   return `Unchanged: ${state(after)}; saved data the same. With a draft open, after the page's ${tried.join("; ")}: Comment mode, the box at ${box(afterDraft.commentBox)}, the draft exactly "${afterDraft.commentText}", saved data the same. During the person's own keystrokes: ${keystrokes.tried} attempts in ${keystrokes.fields.length} kinds of field (${keystrokes.fields.join(", ")}), none changed what the field holds; ${keystrokes.saved}. The person's own edits still work: ${own.notes.join("; ")}`;
+});
+
+await run.case("A8.10", "The page's own script can't read what Critiqs draws: not through its own element named critiqs-root (defined before the click), the host's root, find and the selection, select all, ranges, a copy, the host's text, caret or element lookups, a made-up drag, or the accessibility name, shown or hidden; the person can still select and copy a comment's text", async (shots) => {
+  const WORDS = ["before the run", "Erin Admin", "Who has access"];
+  // The page defines its own critiqs-root before the icon is clicked.
+  const page = await browser.openTab(`${site("proto")}/`);
+  await page.page.evaluate(defineCritiqsRoot);
+  const open = { tab: page, overlay: await Overlay.attach(page), clickToToolbarMs: null } as Open;
+  run.page = page.page;
+  await clickForToolbar(browser, open);
+  // Critiqs's text on screen: the sidebar's project panel ("Who has access", the people) and a thread window.
+  if ((await open.overlay.seen()).sidebar === null) await open.overlay.click({ button: { pattern: "^Project" } });
+  await open.overlay.expect({ text: "Who has access" }, 10_000);
+  const seen = await open.overlay.waitFor("no pin to open", (now) => now.pins.length > 0, 10_000);
+  await open.tab.page.mouse.click(seen.pins[0]!.x + seen.pins[0]!.width / 2, seen.pins[0]!.y + seen.pins[0]!.height / 2);
+  await open.overlay.waitFor("no thread window", (now) => now.threadWindow !== null, 5000);
+  await run.shoot("text-on-screen", shots);
+  await browser.devtools.send("Browser.grantPermissions", { origin: site("proto"), permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
+  const shown = await open.tab.page.evaluate(readCritiqs, WORDS);
+  shown["the page's execCommand copy of a find, then the clipboard"] = await open.tab.page.evaluate(copiedByPage, WORDS[0]!);
+  // Hidden with the icon.
+  await browser.clickIcon(open.tab);
+  await open.overlay.waitFor("Critiqs didn't hide", (now) => now.toolbar === null, 3000);
+  const hidden = await open.tab.page.evaluate(readCritiqs, WORDS);
+  await browser.clickIcon(open.tab);
+  await open.overlay.toolbar(3000);
+  // The person selects a comment's text with the mouse (a triple click) and copies it with Ctrl+C.
+  const message = await open.overlay.locate({ css: ".thread-window .message", text: "before the run" });
+  if (message === null) throw new Missing("no message in the thread window to select");
+  await open.tab.page.evaluate(() => navigator.clipboard.writeText("nothing yet"));
+  await open.tab.page.mouse.click(message.rect.x + 60, message.rect.y + message.rect.height - 12, { clickCount: 3 });
+  await open.tab.page.keyboard.press("Control+C");
+  await Bun.sleep(300);
+  const copied = String(await open.tab.page.evaluate(() => navigator.clipboard.readText()));
+  await open.tab.page.close();
+  const leaks = (reads: Record<string, string>) => Object.entries(reads).filter(([, value]) => WORDS.some((word) => value.includes(word)));
+  const report = { shown, hidden, personCopied: copied };
+  await Bun.write(join(evidence, "page-reads.json"), `${JSON.stringify(report, null, 2)}\n`);
+  const problems = [...leaks(shown).map(([name, value]) => `shown, ${name}: ${JSON.stringify(value.slice(0, 120))}`), ...leaks(hidden).map(([name, value]) => `hidden, ${name}: ${JSON.stringify(value.slice(0, 120))}`)];
+  if (!copied.includes("before the run")) problems.push(`the person's own selection and Ctrl+C copied ${JSON.stringify(copied.slice(0, 80))}`);
+  if (problems.length > 0) throw new Error(`The page read Critiqs's text: ${problems.join("; ")} (page-reads.json).`);
+  const oracle = WORDS.map((word) => `${word}: ${/^found (true|false)/.exec(shown[`window.find("${word}"), the selection, then extended 30 lines`] ?? "")?.[1] ?? "?"}`).join(", ");
+  return `${Object.keys(shown).length} routes tried shown and hidden: none read Critiqs's text (page-reads.json). window.find still answers whether a word is on screen (${oracle}), without selecting it. The person's triple click and Ctrl+C copied ${JSON.stringify(copied.slice(0, 60))}`;
 });
 
 await run.case("A8.7", "The worker ignores a message from a frame, from another extension, and (unit tests in worker.test.ts) a token request from a tab Critiqs isn't open in", async () => {
