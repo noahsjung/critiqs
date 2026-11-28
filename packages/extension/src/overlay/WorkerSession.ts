@@ -4,10 +4,13 @@ import type { OverlayAnswer, OverlayRequest } from "../overlay-protocol.ts";
 /** Asks the worker; null when no answer came (the extension reloaded, or the worker couldn't answer). */
 export type Send = <T extends OverlayRequest>(request: T) => Promise<OverlayAnswer<T["type"]> | null>;
 
-export function workerSend(sendMessage: (message: unknown) => Promise<unknown>): Send {
+export function workerSend(sendMessage: (message: unknown) => Promise<unknown>, onClosed: () => void = () => undefined): Send {
   return async (request) => {
     try {
-      return ((await sendMessage(request)) ?? null) as never;
+      const answer = (await sendMessage(request)) ?? null;
+      // The worker no longer counts this tab as one Critiqs is open in.
+      if ((answer as { notOpen?: unknown } | null)?.notOpen === true) onClosed();
+      return answer as never;
     } catch {
       // The extension reloaded under the page, or the worker failed to answer.
       return null;

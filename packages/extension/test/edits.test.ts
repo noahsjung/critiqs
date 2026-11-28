@@ -12,7 +12,7 @@ afterEach(() => {
 });
 
 function setUp(field: "textarea" | "editable") {
-  host = document.createElement("critiqs-root");
+  host = document.createElement("div");
   document.body.append(host);
   const shadow = host.attachShadow({ mode: "open" });
   guardEdits(shadow);
