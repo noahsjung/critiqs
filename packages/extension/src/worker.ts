@@ -23,8 +23,9 @@ import { enableSite, OVERLAY_SCRIPT, restoreSites, SITES_CHANGED } from "./site-
  * sign-in attempt key.
  */
 export function startWorker(chrome: ChromeApi, backendUrl: string = BACKEND_URL, options: { now?: () => number } = {}) {
-  // First of all: content scripts lose access to extension storage. Chrome doesn't keep this
-  // across restarts of the browser, so every start of the worker asks again.
+  // First of all: content scripts lose access to extension storage. Chrome keeps this setting on
+  // disk, across restarts of the browser too; every start asks again all the same, so nothing
+  // depends on a setting made by an earlier version or lost with the profile's files.
   let storageClosed = true;
   const locked: Promise<void> = chrome.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" }).catch((error) => {
     storageClosed = false;

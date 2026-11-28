@@ -675,11 +675,18 @@ opens, as an install does, for teams that installed nothing.
   the worker behind an opaque handle.
 - **Storage is locked to trusted contexts.** At every start, before anything
   else, the worker closes `chrome.storage` to content scripts
-  (`setAccessLevel`). Chrome forgets that lock when the browser restarts, so
-  the content script for sites whose comments show automatically is registered
-  for one browser session only, and the worker registers it again at its first
-  start in the next session, after the lock: no Critiqs content script ever
-  runs before it.
+  (`setAccessLevel`). Chrome keeps the lock on disk, across browser restarts
+  too. As a second guard, the content script for sites whose comments show
+  automatically is registered for one browser session only, and the worker
+  registers it again at its first start in the next session, after the lock:
+  no Critiqs content script ever runs before the worker has set it.
+- **Made-up events.** Inside Critiqs's root, only the person's own events
+  reach its controls. With `trustedEventsOnly` the package also ignores
+  made-up keys and made-up pointer events on the window (Comment mode's
+  picking, closing a menu or the thread window, the Mockup copy). The page's
+  `document.execCommand` can still edit the field that has focus, with
+  trusted `input` events but never a `beforeinput` first, so the content
+  script puts any such edit back before Critiqs hears of it.
 - **What the page can reach.** The page's own scripts can't read Critiqs's
   root, reach the extension (no `externally_connectable`, no window message
   listener, one web-accessible page behind an address Chrome changes each

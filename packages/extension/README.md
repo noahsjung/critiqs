@@ -62,7 +62,10 @@ extension instead.
   removes itself; the next click starts the new version.
 - **What the page can see:** the reviewed page's own scripts can see keys
   typed into Critiqs on that page, as with anything typed on a page. They
-  can't read Critiqs's interface, reach the extension, or read the sign-in.
+  can't read Critiqs's interface, reach the extension, or read the sign-in,
+  and they can't drive Critiqs: clicks and keys they make up are ignored, and
+  an edit their script makes in Critiqs's fields (`document.execCommand`) is
+  put back.
 
 | File | Runs in |
 | --- | --- |

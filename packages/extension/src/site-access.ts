@@ -8,8 +8,9 @@ import type { ChromeApi } from "./chrome.ts";
  *
  * The registrations end with the browser session. The worker registers them
  * again at its first start in a new session (`restoreSites`), after it has
- * closed extension storage to content scripts, so no Critiqs content script
- * ever runs in a session before that lock does.
+ * closed extension storage to content scripts. Chrome keeps that lock on
+ * disk anyway; this way no Critiqs content script runs in a session before
+ * the worker has set it, whatever Chrome kept.
  */
 
 /** Chrome's match pattern for every page of one origin, such as `https://acme.dev/*` or `http://localhost:5173/*`. */
