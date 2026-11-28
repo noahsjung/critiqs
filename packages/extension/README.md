@@ -64,16 +64,16 @@ extension instead.
   comment in it (`?critiqs=`), which Critiqs opens once it is on that page.
 - **When the extension updates or reloads**, Critiqs on open pages says so and
   removes itself; the next click starts the new version.
-- **What the page can see:** treat a page you review as able to see what
-  Critiqs shows on it. Critiqs is drawn in that page's own document, so its
-  text is in the page's process. Critiqs keeps its interface in a closed root
-  the page's code can't open, on an element the page can't define, keeps its
-  text unselectable except while the person selects it, and blocks the other
-  known ways to read it; `window.find` can still tell whether a word is on
-  screen. The page also sees keys typed into Critiqs there, as with anything
-  typed on a page. It can't read the sign-in, call Critiqs as the reviewer, or
-  see other projects, and it can't drive Critiqs: clicks and keys it makes up
-  are ignored, and edits its script makes in Critiqs's fields are put back.
+- **What the page can see:** Critiqs draws inside the page you review. Treat
+  that page as able to read what Critiqs shows on it (comments, and the names
+  and email addresses shown there) and to see what you type into Critiqs
+  there. The closed root, the text that stays unselectable except while you
+  hold a selection of your own, taking the interface down when the page moves
+  Critiqs's element, and the blocks on other simple ways to read it are
+  hardening, not a guarantee. The page can't read your sign-in, call Critiqs
+  as you, or reach projects that don't list its site, and it can't drive
+  Critiqs: clicks and keys it makes up are ignored, and edits its script makes
+  in Critiqs's fields are put back.
 
 | File | Runs in |
 | --- | --- |
