@@ -42,3 +42,10 @@ test("a screenshot is kept only when the tab can be shown to have stayed in fron
   chrome.behavior.tab = (tabId) => ({ id: tabId, windowId: 1, active: true });
   expect(await captureTab(chrome, 7)).toBeNull();
 });
+
+test("a screenshot taken while the tab went to another page is thrown away", async () => {
+  const chrome = fakeChrome();
+  let reads = 0;
+  chrome.behavior.tab = (tabId) => ({ id: tabId, windowId: 1, active: true, lastAccessed: 1, url: reads++ === 0 ? "https://acme.dev/a" : "https://elsewhere.example/" });
+  expect(await captureTab(chrome, 7)).toBeNull();
+});
