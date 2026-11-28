@@ -26,7 +26,8 @@ extension instead.
   the page's project by its origin among the projects the reviewer can reach:
   the project, a choice between several, or **Start reviewing this site** and
   **Add to a project**. Then it shows Critiqs's own interface for that project,
-  drawn in a closed shadow root the page's scripts can't read.
+  drawn in a closed shadow root on a plain element, which the page's code
+  can't open.
 - **The worker holds the sign-in.** Sign-in, the refresh token, renewals, the
   project lookup (from Chrome's own address for the tab, never from the page)
   and screenshots run in the extension's worker. The page gets 15-minute
@@ -38,7 +39,10 @@ extension instead.
   as on screen. Critiqs's own toolbar and windows aren't in them.
 - **After a reload** Critiqs comes back by itself, unless it was hidden. On
   another site in the tab it needs a click there, and again when the tab comes
-  back to the first site, since Chrome's grant ended.
+  back to the first site, since Chrome's grant ended. A page Chrome brings back
+  with Back or Forward (from its back-forward cache) still holds the Critiqs it
+  had, which then leaves; text the person hadn't sent is shown as it goes. On a
+  site whose comments show automatically, it stays.
 - **Show comments here automatically**, in the account menu behind your
   picture on the toolbar, opens a small card with **Allow Critiqs on this
   site**: an extension page framed in it, since Chrome asks for a site only
@@ -60,12 +64,16 @@ extension instead.
   comment in it (`?critiqs=`), which Critiqs opens once it is on that page.
 - **When the extension updates or reloads**, Critiqs on open pages says so and
   removes itself; the next click starts the new version.
-- **What the page can see:** the reviewed page's own scripts can see keys
-  typed into Critiqs on that page, as with anything typed on a page. They
-  can't read Critiqs's interface, reach the extension, or read the sign-in,
-  and they can't drive Critiqs: clicks and keys they make up are ignored, and
-  an edit their script makes in Critiqs's fields (`document.execCommand`) is
-  put back.
+- **What the page can see:** treat a page you review as able to see what
+  Critiqs shows on it. Critiqs is drawn in that page's own document, so its
+  text is in the page's process. Critiqs keeps its interface in a closed root
+  the page's code can't open, on an element the page can't define, keeps its
+  text unselectable except while the person selects it, and blocks the other
+  known ways to read it; `window.find` can still tell whether a word is on
+  screen. The page also sees keys typed into Critiqs there, as with anything
+  typed on a page. It can't read the sign-in, call Critiqs as the reviewer, or
+  see other projects, and it can't drive Critiqs: clicks and keys it makes up
+  are ignored, and edits its script makes in Critiqs's fields are put back.
 
 | File | Runs in |
 | --- | --- |

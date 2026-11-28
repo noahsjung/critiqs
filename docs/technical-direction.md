@@ -657,7 +657,9 @@ opens, as an install does, for teams that installed nothing.
 
 - **The interface runs on the page as installed.** A content script mounts the
   package's own panel (`Connect`, with no remote page layer) in a **closed**
-  shadow root on the page, so the in-document page layer, Comment mode, the
+  shadow root on the page, on a plain `div` host (a page can define its own
+  element named `critiqs-root` and so reach a root attached to it; no page can
+  define or upgrade a `div`), so the in-document page layer, Comment mode, the
   comment box and thread window beside the element, the sidebar over the right
   edge and Mockup mode over the page all take the installed code path. It
   passes `surface: "extension"` (threads record `madeWith: "extension"`, and
@@ -687,14 +689,23 @@ opens, as an install does, for teams that installed nothing.
   `document.execCommand` can still edit the field that has focus, with
   trusted `input` events but never a `beforeinput` first, so the content
   script puts any such edit back before Critiqs hears of it.
-- **What the page can reach.** The page's own scripts can't read Critiqs's
-  root, reach the extension (no `externally_connectable`, no window message
+- **What the page can reach.** Critiqs's interface is drawn in the reviewed
+  page's own document, so its text is in that page's process: treat the page
+  as able to see what Critiqs shows on it. The page's code can't open
+  Critiqs's root, and Critiqs's text can't be selected except while the
+  person selects it themself, so `window.find` and the selection don't read
+  it; `window.find` still says whether a word is on screen. The page can't
+  reach the extension (no `externally_connectable`, no window message
   listener, one web-accessible page behind an address Chrome changes each
-  session), or read the session. They can see keys typed into Critiqs on that
-  page, as on any page; the privacy page says so.
+  session), read the session, call Critiqs as the reviewer, or see other
+  projects. It sees keys typed into Critiqs on that page, as on any page; the
+  privacy page says so. The person's own edit events stay inside Critiqs's
+  root, so no page script runs between their announcement and their edit.
 - **The icon.** A click adds Critiqs (`activeTab`); another hides or shows it.
   Chrome keeps the click's grant while the tab stays on the site, so Critiqs
-  comes back by itself after a reload, unless it was hidden. On pages Chrome
+  comes back by itself after a reload, unless it was hidden. A page restored
+  from the back-forward cache has lost the grant: its Critiqs leaves, unless
+  the site shows comments automatically. On pages Chrome
   protects, the icon's popup says Critiqs can't open there. Where a site has
   Critiqs installed, the extension stands aside.
 - **Gone:** the side panel and the Mockup tab it opened, which the extension
