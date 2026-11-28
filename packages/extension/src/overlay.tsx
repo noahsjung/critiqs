@@ -4,6 +4,7 @@ import { HOST_TAG } from "../../react/src/constants.ts";
 import type { ChromeApi, MessageSender } from "./chrome.ts";
 import { BACKEND_URL, BUILT_IN } from "./config.ts";
 import { Gate, type Store } from "./overlay/Gate.tsx";
+import { guardEdits } from "./overlay/edits.ts";
 import { OVERLAY_STYLES } from "./overlay/styles.ts";
 import { workerSend, WorkerSession } from "./overlay/WorkerSession.ts";
 import { isWorkerMessage } from "./overlay-protocol.ts";
@@ -53,7 +54,7 @@ function bringsCritiqs(nodes: Iterable<Node>, own: ReadonlySet<Element>): boolea
  * Critiqs's root only the person's own (`isTrusted`) get through; the
  * package ignores made-up shortcut keys on the window itself.
  */
-const GUARDED = ["click", "dblclick", "auxclick", "contextmenu", "pointerdown", "pointerup", "mousedown", "mouseup", "keydown", "keyup", "keypress", "beforeinput", "input", "change", "submit", "paste", "drop"] as const;
+const GUARDED = ["click", "dblclick", "auxclick", "contextmenu", "pointerdown", "pointerup", "pointermove", "mousedown", "mouseup", "mousemove", "keydown", "keyup", "keypress", "beforeinput", "input", "change", "submit", "paste", "cut", "drop", "dragstart", "dragover", "focus", "focusin", "compositionstart", "compositionend"] as const;
 
 /** A value that changes, for React to follow. */
 function store<T>(initial: T): Store<T> & { set(value: T): void } {
@@ -177,6 +178,7 @@ export function startOverlay(chrome: OverlayChrome, document: Document): Running
         true,
       );
     }
+    guardEdits(attached.shadow);
     const supplyCapture = async () => {
       const answer = await send({ type: "critiqs:capture" });
       const image = answer !== null && "image" in answer ? answer.image : null;
