@@ -26,9 +26,9 @@ Page address: ________________
 | Case | Do | Expect | Result |
 | --- | --- | --- | --- |
 | A1.4 | Open the page in a new tab. Don't click anything. Press **Alt+Shift+C** (on a Mac, **Option+Shift+C**). If nothing happens, check `chrome://extensions/shortcuts`: Critiqs's shortcut may be unassigned, so assign it and try again. | Exactly what clicking the Critiqs icon does: Critiqs's toolbar appears at the bottom of the page. Pressing it again hides Critiqs; once more shows it again. | |
-| A7.5 | With Critiqs showing on the page, open the menu behind your picture on the toolbar and choose **Show comments here automatically**. | Chrome asks whether Critiqs may read and change this one site (it names the site). Choose **Allow**. The menu shows the setting as on. | |
+| A7.5 | With Critiqs showing on the page, open the menu behind your picture on the toolbar and choose **Show comments here automatically: Off**. A card appears above the toolbar; choose **Allow Critiqs on this site** in it. | Chrome asks whether Critiqs may read and change this one site (it names the site). Choose **Allow**. The card closes, and the menu says **Show comments here automatically: On**. | |
 | A7.5 | Open the same page in a new tab. Don't click the icon. | Critiqs's toolbar and the comment pins appear by themselves within 3 seconds. | |
-| A7.6 | In the menu, choose **Show comments here automatically** again to turn it off. Reload the page. | Nothing of Critiqs appears until you click the Critiqs icon. Chrome doesn't ask anything. | |
+| A7.6 | In that new tab, choose **Show comments here automatically: On** in the menu to turn it off. Reload the tab. | Nothing of Critiqs appears until you click the Critiqs icon. Chrome doesn't ask anything. | |
 | A7.6 | Open `chrome://extensions`, find Critiqs, choose **Details**, and look at **Site access**. | The page's site is no longer listed. | |
 
 Write down any case whose result differs, with a screenshot of the page.

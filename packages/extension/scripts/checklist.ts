@@ -7,7 +7,7 @@
 // each named by its number, end pass, fail, "not run" with the reason, or "not
 // automatable" with the reason (those stay in MANUAL_TEST.md). Results go to
 // results.md with a screenshot per case. check-overlay.ts runs A8, A11 and
-// A12; test/documents.acceptance.ts runs A13.
+// A12; test/documents.test.ts runs A13.
 //
 //   CRITIQS_BACKEND=http://127.0.0.1:3210 bun run check:checklist
 //

@@ -120,7 +120,8 @@ critiqs.app is hosted on Vercel. Its pages load fonts from Google Fonts, so your
 The extension:
 
 - **Asks for no site access when you install it.** It reads a page only after you click its icon there (or press Alt+Shift+C), or on a site where you turned on **Show comments here automatically**. Chrome asks you before that setting takes effect, for that one site.
-- **When you click its icon:** adds Critiqs's comment layer to the page, finds the page's project by the page's origin, and takes a screenshot of the visible tab for a new comment.
+- **When you click its icon:** adds Critiqs's toolbar and comments to the page, finds the page's project by the page's origin, and takes a screenshot of the visible tab for a new comment.
+- Critiqs runs inside the page you're reviewing, so that page's own code can see what you type into Critiqs there, as with anything you type on a page. It can't read your sign-in.
 - **Keeps on your computer**, in the extension's own storage: your sign-in, the project you chose for each site, and your settings. Removing the extension deletes them.
 - **Sends to Critiqs Cloud** only what this policy lists: your sign-in, the page's origin to find its project, and the comments, screenshots, page details, and page copies you create.
 
