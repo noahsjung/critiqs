@@ -1,5 +1,5 @@
 import type { Rect } from "@critiqs/core";
-import { HOST_TAG, MASK_ATTRIBUTE } from "./constants.ts";
+import { isCritiqsHostElement, MASK_ATTRIBUTE } from "./constants.ts";
 import type { CaptureResult } from "./capture.ts";
 
 const MARKER_COLOR = "#0d63f3";
@@ -12,7 +12,7 @@ const MAX_CAPTURE_BYTES = 8 * 1024 * 1024;
 export function hasMasks(root: ParentNode = document): boolean {
   const visit = (scope: ParentNode): boolean => {
     for (const element of Array.from(scope.querySelectorAll("*"))) {
-      if (element.localName === HOST_TAG) continue;
+      if (isCritiqsHostElement(element)) continue;
       if (element.hasAttribute(MASK_ATTRIBUTE)) return true;
       if (element.shadowRoot !== null && visit(element.shadowRoot)) return true;
     }

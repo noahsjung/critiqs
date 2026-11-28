@@ -2,7 +2,7 @@ import type { ConvexReactClient } from "convex/react";
 import { useEffect, useMemo, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { type AccountItem, App, type MockupPlace, type ReviewSurface, type SupplyCapture } from "./App.tsx";
-import { HOST_TAG } from "./constants.ts";
+import { HOST_TAG, PLAIN_HOST_ATTRIBUTE } from "./constants.ts";
 import { convexClient } from "./convex/client.ts";
 import { convexTransport } from "./convex/transport.tsx";
 import { checkProject, type Deployment, HOSTED_BACKEND_URL, type PanelSurface, resolveDeployment } from "./deployment.ts";
@@ -44,11 +44,13 @@ export function mountShadowRoot(): { root: Root; host: HTMLElement; shadow: Shad
 /**
  * Critiqs's element in `parent`, with a shadow root holding Critiqs's styles
  * and an empty container to render into. The root is open unless `mode` says
- * closed, as the browser extension draws it, so the page can't read Critiqs;
+ * closed, as the browser extension draws it, so the page's code can't open it;
  * either way it is returned, for everything that draws into it.
  */
-export function attachHost(parent: Element, { mode = "open" }: { mode?: ShadowRootMode } = {}): { host: HTMLElement; shadow: ShadowRoot; container: HTMLElement } {
-  const host = document.createElement(HOST_TAG);
+export function attachHost(parent: Element, { mode = "open", plain = false }: { mode?: ShadowRootMode; plain?: boolean } = {}): { host: HTMLElement; shadow: ShadowRoot; container: HTMLElement } {
+  // `plain`: a `div`, marked, rather than Critiqs's own element, which a page could define itself and so reach the root.
+  const host = document.createElement(plain ? "div" : HOST_TAG);
+  if (plain) host.setAttribute(PLAIN_HOST_ATTRIBUTE, "");
   // Inline and important, so page rules such as `* { font-family: … }` cannot
   // style the host element and be inherited into Critiqs.
   host.style.setProperty("all", "initial", "important");
