@@ -1,4 +1,5 @@
 import { type KeyboardEvent, type PointerEvent, useEffect, useRef, useSyncExternalStore } from "react";
+import { madeUp, useCritiqsRoot } from "../root.ts";
 
 // The right-hand sidebar's width, which people set by dragging its left edge.
 // One width for every panel (comments, project, mockups), remembered in this
@@ -100,6 +101,7 @@ export function useSidebarWidth(): number {
  * Home and End go to the limits, and a double click restores the default.
  */
 export function SidebarResizer() {
+  const { trustedEventsOnly } = useCritiqsRoot();
   const width = useSidebarWidth();
   // The limits follow the window even when the width itself doesn't change.
   useWindowWidth();
@@ -138,7 +140,7 @@ export function SidebarResizer() {
       }
     };
     const stop = (next: globalThis.PointerEvent) => {
-      if (next.pointerId === pointer) end();
+      if (next.pointerId === pointer && !madeUp(next, trustedEventsOnly)) end();
     };
     ending.current = end;
     handle.addEventListener("pointermove", move);

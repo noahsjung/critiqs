@@ -220,8 +220,8 @@ function guard(doc: Document, onChoose: (element: Element) => void, onHover: (re
     const element = chosenElement(event.target);
     onHover(element === null || frame === null ? null : windowRect(element, frame));
   });
-  doc.addEventListener("mouseleave", () => onHover(null));
-  doc.defaultView?.addEventListener("scroll", () => onHover(null), { passive: true });
+  doc.addEventListener("mouseleave", (event) => madeUp(event, trustedEventsOnly) || onHover(null));
+  doc.defaultView?.addEventListener("scroll", (event) => madeUp(event, trustedEventsOnly) || onHover(null), { passive: true });
   for (const type of ["keydown", "keyup"] as const) {
     doc.addEventListener(type, (event) => {
       // Typing into the copy's fields does nothing, since nothing in it runs.

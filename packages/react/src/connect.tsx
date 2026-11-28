@@ -55,8 +55,10 @@ export function attachHost(parent: Element, { mode = "open" }: { mode?: ShadowRo
   // Turbo 8's morph refresh removes elements the server's new page lacks; it
   // leaves permanent ones. (Without an id, the mark does nothing on visits.)
   host.setAttribute("data-turbo-permanent", "");
+  // A closed root is attached before the element joins the page, so no page script sees the element without it.
+  const early = mode === "closed" ? host.attachShadow({ mode }) : null;
   parent.appendChild(host);
-  const shadow = host.attachShadow({ mode });
+  const shadow = early ?? host.attachShadow({ mode });
   const container = document.createElement("div");
   shadow.append(container);
   adoptStyles(shadow);
