@@ -464,7 +464,7 @@ export function MockupMode(props: {
       setOriginal(true);
     };
     const onUp = (event: KeyboardEvent) => {
-      if (isO(event)) setOriginal(false);
+      if (isO(event) && !madeUp(event, trustedEventsOnly)) setOriginal(false);
     };
     const release = () => setOriginal(false);
     window.addEventListener("keydown", onDown, true);

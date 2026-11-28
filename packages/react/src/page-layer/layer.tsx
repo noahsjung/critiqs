@@ -76,6 +76,7 @@ export function createPageLayer({
   shadow,
   container,
   pageHost = {},
+  trustedEventsOnly = false,
 }: {
   transport: PageTransport;
   channel: string;
@@ -83,6 +84,8 @@ export function createPageLayer({
   shadow: ShadowRoot;
   container: HTMLElement;
   pageHost?: PageHost;
+  /** Pointer events the page's own scripts make up don't pick elements, as where Critiqs runs inside a page it doesn't trust. */
+  trustedEventsOnly?: boolean;
 }): PageLayer {
   let current = pageHost;
   /** Names this page layer for the panel; a new document gets a new one. */
@@ -153,7 +156,7 @@ export function createPageLayer({
 
   const root: Root = createRoot(container);
   // Its own React root: Critiqs's shadow root reaches it here, not through the panel's tree.
-  const inRoot = { shadow, trustedEventsOnly: false };
+  const inRoot = { shadow, trustedEventsOnly };
   const draw = () => {
     if (destroyed) return;
     const pins: PinTarget[] = display.pins.flatMap((pin) => {

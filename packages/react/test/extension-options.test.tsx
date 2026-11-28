@@ -211,3 +211,47 @@ test("with trustedEventsOnly, a key Critiqs passes on from the person's key in i
   await send(window, passedOnFrom(madeUp(keydown({ key: "c" })), real(keydown({ key: "c" }))));
   expect(mode(shadow)).toBe("Comment mode");
 });
+
+/** A button of the prototype's own, which Comment mode picks: whatever is under the pointer. */
+function pageButton() {
+  const button = document.createElement("button");
+  button.textContent = "Save changes";
+  button.setAttribute("data-critiqs-id", "team.save");
+  document.body.append(button);
+  document.elementFromPoint = () => button;
+  return button;
+}
+const clickAt = (init: MouseEventInit = {}) => new MouseEvent("click", { bubbles: true, composed: true, cancelable: true, clientX: 40, clientY: 40, ...init });
+const pointerAt = () => new PointerEvent("pointerdown", { bubbles: true, composed: true, cancelable: true, clientX: 600, clientY: 500 });
+const commentBox = (shadow: ShadowRoot) => shadow.querySelector('form[aria-label="New comment"]');
+
+test("with trustedEventsOnly, a click the page makes up in Comment mode opens no comment box; the person's click does", async () => {
+  const button = pageButton();
+  const shadow = await mount({ trustedEventsOnly: true });
+  await send(document.body, real(keydown({ key: "c" })));
+  expect(mode(shadow)).toBe("Comment mode");
+  await send(button, madeUp(clickAt()));
+  expect(commentBox(shadow)).toBeNull();
+  await send(button, real(clickAt()));
+  expect(commentBox(shadow)).not.toBeNull();
+  button.remove();
+});
+
+test("without trustedEventsOnly, Comment mode picks with any click, as installed", async () => {
+  const button = pageButton();
+  const shadow = await mount();
+  await send(document.body, real(keydown({ key: "c" })));
+  await send(button, madeUp(clickAt()));
+  expect(commentBox(shadow)).not.toBeNull();
+  button.remove();
+});
+
+test("with trustedEventsOnly, a press the page makes up doesn't close an open menu; the person's press does", async () => {
+  const shadow = await mount({ trustedEventsOnly: true });
+  await send(shadow.querySelector("button.who")!, real(clickAt()));
+  expect(shadow.querySelector("[role='menu']")).not.toBeNull();
+  await send(document.body, madeUp(pointerAt()));
+  expect(shadow.querySelector("[role='menu']")).not.toBeNull();
+  await send(document.body, real(pointerAt()));
+  expect(shadow.querySelector("[role='menu']")).toBeNull();
+});

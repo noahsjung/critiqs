@@ -11,12 +11,12 @@ const CHANNEL = "in-document";
  * closed root is hidden from `host.shadowRoot`), under it, and the two talk
  * through direct calls.
  */
-export function inDocumentPage(host: HTMLElement, shadow: ShadowRoot, pageHost: PageHost): { layer: PageLayer; link: PageLink; destroy(): void } {
+export function inDocumentPage(host: HTMLElement, shadow: ShadowRoot, pageHost: PageHost, { trustedEventsOnly = false }: { trustedEventsOnly?: boolean } = {}): { layer: PageLayer; link: PageLink; destroy(): void } {
   const [panelSide, pageSide] = directTransports();
   // After the panel's own content; its layer sits under the panel's, so the toolbar, sidebar, and windows stay above pins.
   const container = document.createElement("div");
   shadow.append(container);
-  const layer = createPageLayer({ transport: pageSide, channel: CHANNEL, host, shadow, container, pageHost });
+  const layer = createPageLayer({ transport: pageSide, channel: CHANNEL, host, shadow, container, pageHost, trustedEventsOnly });
   const link = new PageLink(panelEndpoint(panelSide, { channel: CHANNEL }), { initial: layer.state(), element: layer.element });
   return {
     layer,
