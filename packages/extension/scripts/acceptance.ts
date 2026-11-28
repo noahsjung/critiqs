@@ -28,7 +28,7 @@ for (const [name, command] of [
   const results = await Bun.file(join(evidence, name, "results.md")).text().catch(() => "");
   summary.push(`${name}: ${/^Result: .*$/m.exec(results)?.[0] ?? `no results (exit ${code})`}`);
 }
-const documents = Bun.spawn(["bun", "test", "./test/documents.acceptance.ts"], { cwd: here, stdout: "pipe", stderr: "pipe" });
+const documents = Bun.spawn(["bun", "test", "./test/documents.test.ts"], { cwd: here, stdout: "pipe", stderr: "pipe" });
 const output = (await new Response(documents.stdout).text()) + (await new Response(documents.stderr).text());
 const documentsCode = await documents.exited;
 failed ||= documentsCode !== 0;

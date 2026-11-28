@@ -1,6 +1,6 @@
 // Acceptance A13: the documents describe Critiqs on the page, not the side
-// panel. Run with `bun test ./test/documents.acceptance.ts` (the file name
-// keeps it out of the unit tests until the documents are rewritten).
+// panel the extension had before. Part of the unit tests; `bun run
+// check:documents` runs it alone.
 import { expect, test } from "bun:test";
 
 const read = (path: string) => Bun.file(new URL(path, import.meta.url)).text();

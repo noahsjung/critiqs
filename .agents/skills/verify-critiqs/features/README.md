@@ -10,7 +10,7 @@ feature file as the recipe. Driven features have a journey in `../scripts/walk.m
 | Thread page on the website | [thread-page.md](thread-page.md) | `--feature comment` (last step) |
 | Who has access in the project panel | [access.md](access.md) | `--feature access` |
 | Setup page | [setup-page.md](setup-page.md) | not yet |
-| Chrome extension side panel | [extension.md](extension.md) | not yet |
+| Chrome extension: Critiqs on the page | [extension.md](extension.md) | `bun run check:acceptance` in packages/extension |
 | Plan and billing | [plan-and-billing.md](plan-and-billing.md) | not yet |
 
 ## Baseline

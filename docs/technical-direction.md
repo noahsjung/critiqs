@@ -499,17 +499,20 @@ the website (`apps/web`) shows it at `/t/<key>` for Convex.
   organization, `requireThread` refuses outsiders. A saved page address that
   can't be read opens the review address itself, as email links do. Without
   a review address it isn't offered, and the page says the comment was left on its saved
-  address. Each thread records how it was left (`madeWith`): the panel says
-  `extension` when it runs in the browser extension's own page, and anything
-  else, including every older component, is an install. The page offers the
+  address. Each thread records how it was left (`madeWith`): the panel sends
+  `extension` when its surface is the browser extension's (`surface:
+  "extension"`, which the extension passes because it draws the panel inside
+  the reviewed page, whose address can't say so), and anything else, including
+  every older component, is an install. The page offers the
   browser extension only for a thread left with it, saying whether the
   project is installed now (`connectedAt`). A thread left with an install,
   or from before this was recorded (when the extension wasn't published, so
   every thread came from an install), opens where it was left, however long
   ago the project last loaded. Backends report `threadMadeWith`, and
-  components send `madeWith` only to those. The extension
-  doesn't read `?critiqs=`, so the page says to click Critiqs on the opened
-  page. Where the project has a review link for that address, the page
+  components send `madeWith` only to those. The extension reads `?critiqs=`
+  on the page once Critiqs is open there (after a click on its icon, or by
+  itself on a site whose comments show automatically), as an install does, so
+  the page says to click Critiqs on the opened page. Where the project has a review link for that address, the page
   offers it too (see Review links).
 - **Where pages are served.** A page link names no deployment, so the website
   at the configured address must reach the backend that holds the thread.
@@ -646,14 +649,56 @@ another tab. Browser support is still an open choice.
 without installing verifies their email inside Critiqs's panel (email, code,
 and a display name on a first sign-in), with no popup. Review links ask at the
 first comment; the extension asks when Critiqs first opens on a page. Built
-in the extension's side panel and on the review-link page.
+in the extension's card on the page and on the review-link page.
+
+**Built: the browser extension** (`packages/extension`, shipped through the
+Chrome Web Store, not a package). It draws Critiqs on the page a reviewer
+opens, as an install does, for teams that installed nothing.
+
+- **The interface runs on the page as installed.** A content script mounts the
+  package's own panel (`Connect`, with no remote page layer) in a **closed**
+  shadow root on the page, so the in-document page layer, Comment mode, the
+  comment box and thread window beside the element, the sidebar over the right
+  edge and Mockup mode over the page all take the installed code path. It
+  passes `surface: "extension"` (threads record `madeWith: "extension"`, and
+  the Connected report never fires), `trustedEventsOnly` (keys a page's script
+  makes up don't run Critiqs's shortcuts; a capture listener on the root stops
+  every made-up event inside it), its own account menu items, and its shadow
+  root, which a closed root hides from `host.shadowRoot`.
+- **The worker holds the session.** Sign-in (email, code, name), the refresh
+  token, renewals, the project lookup (from Chrome's own address for the tab,
+  never from the page), and `captureVisibleTab` run in the extension's worker,
+  which answers only the top frame of a tab Critiqs is open in, from this
+  extension. The content script gets 15-minute access tokens by message and
+  holds the Convex connection itself, so live comments keep coming while
+  Chrome stops the worker; a renewal wakes it. The sign-in attempt key stays in
+  the worker behind an opaque handle.
+- **Storage is locked to trusted contexts.** At every start, before anything
+  else, the worker closes `chrome.storage` to content scripts
+  (`setAccessLevel`). Chrome forgets that lock when the browser restarts, so
+  the content script for sites whose comments show automatically is registered
+  for one browser session only, and the worker registers it again at its first
+  start in the next session, after the lock: no Critiqs content script ever
+  runs before it.
+- **What the page can reach.** The page's own scripts can't read Critiqs's
+  root, reach the extension (no `externally_connectable`, no window message
+  listener, one web-accessible page behind an address Chrome changes each
+  session), or read the session. They can see keys typed into Critiqs on that
+  page, as on any page; the privacy page says so.
+- **The icon.** A click adds Critiqs (`activeTab`); another hides or shows it.
+  Chrome keeps the click's grant while the tab stays on the site, so Critiqs
+  comes back by itself after a reload, unless it was hidden. On pages Chrome
+  protects, the icon's popup says Critiqs can't open there. Where a site has
+  Critiqs installed, the extension stands aside.
+- **Gone:** the side panel and the Mockup tab it opened, which the extension
+  had before.
 
 **Proposed, built:** the sign-in service behind that, for Critiqs's own panels
-only. The extension's side panel and the review-link page use it.
+only. The extension's worker and the review-link page use it.
 
 - **Panel origins.** `CRITIQS_WEB_ORIGINS` lists Critiqs's website origins
   (a review link's panel) and `CRITIQS_EXTENSION_IDS` the extension IDs whose
-  side panel (`chrome-extension://<id>`) may sign in, separated by commas or
+  worker (`chrome-extension://<id>`) may sign in, separated by commas or
   spaces. Each must match exactly: a website origin must be a bare `https:`
   origin, or `http:` on this computer, and an ID 32 letters from a to p.
   Patterns, paths, and other entries are ignored. With neither set, no panel
@@ -996,7 +1041,7 @@ counts a report only when the origin the browser sent is the project's
 review address or matches its address list, with the same matching the
 extension's lookup uses, so anyone who knows a project's ID can claim
 nothing but an address its owners listed, and a developer's own computer or
-the extension's side panel doesn't count. It keeps the latest such load, as
+the browser extension, which never reports it, doesn't count. It keeps the latest such load, as
 `connectedAt` and that origin (`connectedOrigin`), writing at most once every
 ten minutes per project and inserting nothing, so a wrong record is replaced
 by the next real load and no table grows. It keeps the origin as the lookup
@@ -2111,14 +2156,10 @@ and can fail when elements it owns are removed.
 - **Showing it.** The copy is shown in an `<iframe sandbox="allow-same-origin">`
   covering the page: no script in it runs, and the prototype's own styles can't
   reach it.
-- **In the browser extension.** The side panel has no page beneath it to
-  cover, so its Mockup mode button opens Mockup mode in a tab of its own
-  beside the page, the Mockup tab (`mockups: { kind: "elsewhere" }` on the
-  panel). That tab runs the same panel in Mockup mode alone (`kind: "window"`)
-  and freezes the reviewed tab's page through a page layer of its own there,
-  beside the side panel's. Holding O to compare isn't offered, since the live
-  page isn't beneath the copy, and neither is a copy at the tab's width, since
-  the page keeps its own. Leaving Mockup mode closes the tab.
+- **In the browser extension.** Critiqs runs on the reviewed page, so Mockup
+  mode covers the page with its copy as installed, holding O included. On a
+  page with a strict Content-Security-Policy the copy's refused styles are
+  applied through the CSS object model, as for installs.
 - **One mockup per thread.** Each mockup thread is its own proposal, so
   starting one first saves the frozen page as a new mockup, named after the
   message, then creates the thread on it. Comments added beforehand go to
