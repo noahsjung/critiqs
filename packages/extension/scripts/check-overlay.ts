@@ -26,7 +26,7 @@ import { api } from "@critiqs/backend/api";
 import { Browser, EXTENSION_ID, waitUntil } from "./acceptance/browser.ts";
 import { NotRun, Run } from "./acceptance/cases.ts";
 import { beside, capturePixel, comment, type Open, showCritiqs } from "./acceptance/flows.ts";
-import { box, Missing, type Overlay, type Seen } from "./acceptance/overlay.ts";
+import { box, Missing, Overlay, type Seen } from "./acceptance/overlay.ts";
 import { createProject, deployment, postThread, seedSession, signInDirectly, storedSession, threads } from "./acceptance/people.ts";
 import { scratchRoot, startSites } from "./acceptance/sites.ts";
 
@@ -215,6 +215,56 @@ await run.case("A8.4", "A content script can't read chrome.storage.local or chro
   const open_ = [...(before ?? []), ...(after ?? [])].filter((line) => !refused(line));
   if (open_.length > 0) throw new Error(`The content script could read storage: ${[...new Set(open_)].join("; ")} (before the restart: ${JSON.stringify(before)}).`);
   return `Before: ${JSON.stringify(before)}; right after the worker restarted: ${JSON.stringify(after)}`;
+});
+
+await run.case("A8.9", "After the whole browser is closed and opened again, on a site whose comments show automatically: Critiqs shows by itself, and no Critiqs content script can read extension storage, not even before the worker's first start", async () => {
+  // A test build: Chrome's prompt for a site's access can't be answered by a script, so the test build is granted the
+  // run's sites at install, and the run turns one on through the worker's own function, as the prompt's answer would.
+  const testBuild = join(scratch, "extension-test");
+  const built = Bun.spawn(["bun", "scripts/build.ts"], { cwd: here, env: { ...process.env, CRITIQS_TEST: "1", CRITIQS_TEST_HOSTS: "https://*.critiqs.test/*", CRITIQS_EXTENSION_OUT: testBuild }, stderr: "inherit" });
+  if ((await built.exited) !== 0) throw new Error("The test build didn't build.");
+  const profile = join(scratch, "profile-restarted");
+  const auto = site("auto");
+  const read = `Promise.all(["local", "session"].map((area) => chrome.storage[area].get(null).then((items) => area + ": read " + Object.keys(items).length + " keys", (error) => area + ": " + error.message)))`;
+  const first = await Browser.launch({ extensionDir: testBuild, scratch, profile });
+  let before: string;
+  try {
+    const on = await first.inWorker((origin: string) => (globalThis as any).critiqsTest.enableSite(origin), auto);
+    if (on !== true) throw new Error(`The worker couldn't turn ${auto} on (${JSON.stringify(on)}).`);
+    const tab = await first.openTab(`${auto}/`);
+    const overlay = await Overlay.attach(tab);
+    await waitUntil("Critiqs on the site turned on, with no click", () => overlay.hasScript(), 10_000);
+    before = ((await overlay.evaluate(read)).value as string[]).join(", ");
+  } finally {
+    await first.close();
+  }
+  // Opened again: the site's page loads as Chrome starts, while the worker starts too.
+  const launched = Date.now();
+  const again = await Browser.launch({ extensionDir: testBuild, scratch, profile, startUrl: `${auto}/`, waitForWorker: false });
+  try {
+    let page: any;
+    await waitUntil("the site's page as Chrome opens", () => (page = again.context.pages().find((each: any) => each.url().startsWith(auto))) !== undefined, 10_000);
+    const overlay = await Overlay.attach({ page, id: -1 });
+    await waitUntil("Critiqs's content script on the site after the restart", () => overlay.hasScript(), 15_000).catch(() => {
+      throw new Error(`Critiqs didn't show by itself on ${auto} within 15 s of the browser opening again (worker starts: ${again.workerStarts.map((at) => at - launched).join(", ") || "none"} ms).`);
+    });
+    const appeared = Date.now() - launched;
+    const lines = (await overlay.evaluate(`(async () => {
+      const seen = new Set();
+      const end = Date.now() + 3000;
+      while (Date.now() < end) {
+        for (const line of await ${read}) seen.add(line.replace(/read \\d+ keys/, "read keys"));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      return [...seen];
+    })()`)).value as string[];
+    const workerFirst = again.workerStarts[0] === undefined ? null : again.workerStarts[0] - launched;
+    const open = (lines ?? []).filter((line) => !line.includes("Access to storage is not allowed from this context"));
+    if (open.length > 0) throw new Error(`After the restart the content script could read storage: ${open.join("; ")} (its world appeared ${appeared} ms after launch; the worker first ran at ${workerFirst ?? "never"} ms).`);
+    return `Before closing: ${before}. Opened again: Critiqs's content script appeared ${appeared} ms after launch, the worker's first start was seen at ${workerFirst ?? "never"} ms; every read for 3 s from then: ${JSON.stringify(lines)}`;
+  } finally {
+    await again.close();
+  }
 });
 
 await run.case("A8.5", "In the page's own world chrome.runtime is undefined; sendMessage and connect to the extension's ID fail; fetching manifest.json, worker.js and allow.html fails", async () => {
