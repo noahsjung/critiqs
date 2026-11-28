@@ -75,3 +75,16 @@ test("without trusted events only, any pointerup ends the drag, as installed", a
   await act(async () => void window.dispatchEvent(madeUp(new PointerEvent("pointerup", { pointerId: 1 }))));
   expect(handle.classList.contains("dragging")).toBe(false);
 });
+
+test("the extension's plain host is a marked div that a page can't define; an install keeps critiqs-root", async () => {
+  const { isCritiqsHostElement } = await import("../src/constants.ts");
+  const parent = document.createElement("div");
+  document.body.append(parent);
+  const plain = attachHost(parent, { mode: "closed", plain: true });
+  const installed = attachHost(parent);
+  expect(plain.host.localName).toBe("div");
+  expect(plain.host.hasAttribute("data-critiqs-host")).toBe(true);
+  expect(installed.host.localName).toBe("critiqs-root");
+  expect([isCritiqsHostElement(plain.host), isCritiqsHostElement(installed.host), isCritiqsHostElement(parent)]).toEqual([true, true, false]);
+  parent.remove();
+});

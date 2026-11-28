@@ -1,5 +1,5 @@
 import { MOCKUP_NODE_ATTRIBUTE } from "@critiqs/core";
-import { HOST_TAG, MASK_ATTRIBUTE } from "../constants.ts";
+import { HOST_TAG, isCritiqsHostElement, MASK_ATTRIBUTE, PLAIN_HOST_ATTRIBUTE } from "../constants.ts";
 
 /** A page copy (snapshot): the page's HTML, styles, and state, with nothing that runs. */
 export interface FrozenPage {
@@ -133,7 +133,7 @@ function copyElement(original: Element, copy: Element, context: Context): void {
   const copies = Array.from(copy.children);
 
   const shadow = original.shadowRoot;
-  if (shadow !== null && original.localName !== HOST_TAG) {
+  if (shadow !== null && !isCritiqsHostElement(original)) {
     const template = context.inert.createElement("template");
     template.setAttribute("shadowrootmode", "open");
     if (shadow.delegatesFocus) template.setAttribute("shadowrootdelegatesfocus", "");
@@ -158,7 +158,7 @@ function copyElement(original: Element, copy: Element, context: Context): void {
 /** Copies one child, or replaces or removes it in the copy. */
 function replaceChild(original: Element, copy: Element, context: Context): void {
   const name = original.localName;
-  if (REMOVED.has(name) || (name === "meta" && original.hasAttribute("http-equiv"))) {
+  if (REMOVED.has(name) || original.hasAttribute(PLAIN_HOST_ATTRIBUTE) || (name === "meta" && original.hasAttribute("http-equiv"))) {
     copy.remove();
   } else if (original.hasAttribute(MASK_ATTRIBUTE)) {
     copy.replaceWith(cover(original, context));
@@ -421,7 +421,7 @@ function resolve(url: string, base: string): string {
 export function pageRecordKey(root: HTMLElement): string | null {
   const keys = new Set<string>();
   for (const element of Array.from(root.querySelectorAll("[data-critiqs-record]"))) {
-    if (element.closest(HOST_TAG) !== null) continue;
+    if (element.closest(`${HOST_TAG}, [${PLAIN_HOST_ATTRIBUTE}]`) !== null) continue;
     const key = element.getAttribute("data-critiqs-record");
     if (key) keys.add(key);
   }
