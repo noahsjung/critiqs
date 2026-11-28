@@ -1,6 +1,7 @@
 import { MOCKUP_NODE_ATTRIBUTE, type MockupEdit, type Rect } from "@critiqs/core";
 import { type Ref, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { useFrameValue } from "../../hooks.ts";
+import { passedOnFrom } from "../../root.ts";
 import { renderSnapshot } from "../../mockup/render.ts";
 import type { ElementChoice } from "../../mockup/state.ts";
 import { initials } from "../format.ts";
@@ -220,7 +221,8 @@ function guard(doc: Document, onChoose: (element: Element) => void, onHover: (re
   for (const type of ["keydown", "keyup"] as const) {
     doc.addEventListener(type, (event) => {
       // Typing into the copy's fields does nothing, since nothing in it runs.
-      const forwarded = new KeyboardEvent(type, {
+      // Passed on as the person's own key only when it was: a page's script can reach the copy's document.
+      const forwarded = passedOnFrom(new KeyboardEvent(type, {
         key: event.key,
         code: event.code,
         repeat: event.repeat,
@@ -230,7 +232,7 @@ function guard(doc: Document, onChoose: (element: Element) => void, onHover: (re
         metaKey: event.metaKey,
         bubbles: true,
         cancelable: true,
-      });
+      }), event);
       if (!window.dispatchEvent(forwarded)) event.preventDefault();
     });
   }

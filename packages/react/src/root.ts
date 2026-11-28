@@ -14,9 +14,18 @@ export const CritiqsRootContext = createContext<CritiqsRoot>({ shadow: null, tru
 
 export const useCritiqsRoot = (): CritiqsRoot => useContext(CritiqsRootContext);
 
+/** Key events Critiqs passed on itself from the person's own keys in a frame of its own, such as Mockup mode's copy of the page. */
+const passedOn = new WeakSet<Event>();
+
+/** Marks a key event Critiqs made from a person's key, which counts as theirs; any other made-up event doesn't. */
+export function passedOnFrom<T extends Event>(event: T, from: Event): T {
+  if (from.isTrusted) passedOn.add(event);
+  return event;
+}
+
 /** A key event a page's script made, where only the person's own keys count. */
 export function madeUp(event: Event, trustedEventsOnly: boolean): boolean {
-  return trustedEventsOnly && event.isTrusted === false;
+  return trustedEventsOnly && event.isTrusted === false && !passedOn.has(event);
 }
 
 /**
