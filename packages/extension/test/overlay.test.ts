@@ -10,6 +10,8 @@ import { installedCritiqs, type OverlayChrome, type RunningOverlay, startOverlay
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 const ID = "pfdpnmmiemejphfghkalofichdcoandg";
+/** Critiqs's host on the page: a plain, marked element, which no page can define as a custom element. */
+const HOST = "div[data-critiqs-host]";
 type Listener = (message: unknown, sender: MessageSender, respond: (answer: unknown) => void) => boolean | void;
 
 interface FakeRuntime {
@@ -98,19 +100,19 @@ test("on a page with Critiqs installed the extension adds nothing, says Built in
   document.body.innerHTML = '<critiqs-app project-id="p"></critiqs-app>';
   const runtime = fakeRuntime();
   await start(runtime);
-  expect(document.querySelectorAll("critiqs-root")).toHaveLength(0);
+  expect(document.querySelectorAll(HOST)).toHaveLength(0);
   expect(runtime.sent).toEqual([{ type: "critiqs:built-in" }]);
   expect(runtime.fromWorker({ type: "critiqs:toggle" })).toEqual({ toggled: true });
-  expect(document.querySelectorAll("critiqs-root")).toHaveLength(0);
+  expect(document.querySelectorAll(HOST)).toHaveLength(0);
 });
 
 test("a site whose own Critiqs starts after the extension's gets the page back", async () => {
   const runtime = fakeRuntime();
   await start(runtime);
-  expect(document.querySelectorAll("critiqs-root")).toHaveLength(1);
+  expect(document.querySelectorAll(HOST)).toHaveLength(1);
   await act(async () => void document.body.append(document.createElement("critiqs-app")));
   await frames();
-  expect(document.querySelectorAll("critiqs-root")).toHaveLength(0);
+  expect(document.querySelectorAll(HOST)).toHaveLength(0);
   expect(runtime.sent).toContainEqual({ type: "critiqs:built-in" });
   expect(installedCritiqs(document, new Set())).toBe(true);
 });
@@ -119,7 +121,7 @@ test("signed out: the toolbar and the sign-in card, in a closed root, and the co
   const runtime = fakeRuntime();
   const root = await start(runtime);
   expect(root.mode).toBe("closed");
-  expect((document.querySelector("critiqs-root") as HTMLElement).shadowRoot).toBeNull();
+  expect((document.querySelector(HOST) as HTMLElement).shadowRoot).toBeNull();
   expect(headings(root)).toEqual(["Sign in to Critiqs"]);
   expect(root.querySelector('[role="toolbar"]')).not.toBeNull();
   expect(runtime.sent).toEqual([{ type: "critiqs:session" }]);
@@ -158,7 +160,7 @@ test("a click the page makes up inside Critiqs's root does nothing; the person's
 test("the icon clicked again hides Critiqs and tells the worker, so it stays hidden after a reload; again shows it", async () => {
   const runtime = fakeRuntime();
   await start(runtime);
-  const host = document.querySelector("critiqs-root") as HTMLElement;
+  const host = document.querySelector(HOST) as HTMLElement;
   let answer: unknown;
   await act(async () => void (answer = runtime.fromWorker({ type: "critiqs:toggle" })));
   expect(answer).toEqual({ toggled: true });
@@ -172,7 +174,7 @@ test("the icon clicked again hides Critiqs and tells the worker, so it stays hid
 test("only the worker's own messages count: one from a tab or another extension is ignored", async () => {
   const runtime = fakeRuntime();
   await start(runtime);
-  const host = document.querySelector("critiqs-root") as HTMLElement;
+  const host = document.querySelector(HOST) as HTMLElement;
   expect(runtime.fromWorker({ type: "critiqs:toggle" }, { id: "another-extension" })).toBeUndefined();
   expect(runtime.fromWorker({ type: "critiqs:toggle" }, { id: ID, tab: { windowId: 1, active: true } })).toBeUndefined();
   expect(host.style.getPropertyValue("display")).toBe("");
@@ -210,5 +212,31 @@ test("when the extension reloads under the page, Critiqs says so and removes its
   await act(async () => new Promise((resolve) => setTimeout(resolve, 700)));
   expect(root.textContent).toContain("Critiqs was updated. Click its icon to open it again.");
   await act(async () => new Promise((resolve) => setTimeout(resolve, 2700)));
-  expect(document.querySelectorAll("critiqs-root")).toHaveLength(0);
+  expect(document.querySelectorAll(HOST)).toHaveLength(0);
 }, 10_000);
+
+test("Critiqs's host is a plain div, never critiqs-root, which a page could define as its own custom element and so reach the root", async () => {
+  // A page's own element named critiqs-root, defined before Critiqs starts.
+  let reached: ShadowRoot | null = null;
+  customElements.define(
+    "critiqs-root",
+    class extends HTMLElement {
+      internals = this.attachInternals();
+      connectedCallback() {
+        reached = this.internals.shadowRoot;
+      }
+    },
+  );
+  const root = await start(fakeRuntime());
+  expect(document.querySelectorAll("critiqs-root")).toHaveLength(0);
+  expect(document.querySelector(HOST)?.localName).toBe("div");
+  expect(reached).toBeNull();
+  expect(root.mode).toBe("closed");
+});
+
+test("when the worker says Critiqs isn't open in this tab any more, such as back from the back-forward cache, Critiqs leaves", async () => {
+  const runtime = fakeRuntime({ "critiqs:session": { refused: "Critiqs isn't open in this tab. Click the Critiqs icon.", notOpen: true } });
+  await start(runtime);
+  await frames();
+  expect(document.querySelectorAll(HOST)).toHaveLength(0);
+});

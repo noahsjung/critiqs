@@ -261,7 +261,7 @@ export function overlayRouter(
       const tabId = tab?.id;
       // Only the content script in a tab's top page, from this extension.
       if (sender.id !== chrome.runtime.id || sender.frameId !== 0 || tab === undefined || tabId === undefined) return refused("Critiqs answers only its own page in a tab.");
-      if (!(await critiqsOpen(tab, tabId))) return refused("Critiqs isn't open in this tab. Click the Critiqs icon.");
+      if (!(await critiqsOpen(tab, tabId))) return { ...refused("Critiqs isn't open in this tab. Click the Critiqs icon."), notOpen: true };
       try {
         return await answer(request, tab, tabId);
       } catch (error) {

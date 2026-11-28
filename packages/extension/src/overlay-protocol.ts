@@ -44,7 +44,7 @@ export type ProjectView =
   | { kind: "unsupported" };
 
 /** The worker won't answer this sender: a frame, another extension, no tab, or a tab Critiqs isn't open in. */
-export type OverlayRefusal = { refused: string };
+export type OverlayRefusal = { refused: string; notOpen?: true };
 
 /** The worker tried and the backend refused or couldn't be reached; `message` is Critiqs's own sentence. */
 export type OverlayFailure = { failed: string };

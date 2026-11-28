@@ -78,9 +78,30 @@ function store<T>(initial: T): Store<T> & { set(value: T): void } {
 const ALIVE_CHECK_MS = 500;
 /** How long the overlay says it is leaving before it goes. */
 const LEAVING_MS = 2500;
+/** How long it shows text the person hadn't sent, when it leaves. */
+const UNSENT_MS = 8000;
 
-export function startOverlay(chrome: OverlayChrome, document: Document): RunningOverlay {
-  const send = workerSend((message) => chrome.runtime.sendMessage(message));
+/** Text the person typed into Critiqs's comment and reply fields and hadn't sent. */
+function unsentText(shadow: ShadowRoot): string[] {
+  return Array.from(shadow.querySelectorAll<HTMLElement>("form [contenteditable], form textarea"))
+    .map((field) => (field instanceof HTMLTextAreaElement ? field.value : (field.textContent ?? "")).trim())
+    .filter((text) => text !== "");
+}
+
+/**
+ * Critiqs's text can't be selected, except where the person is selecting it themself: a page's script can't
+ * select it to read it (`window.find`, then extending the selection). Fields stay selectable for typing.
+ */
+const UNSELECTABLE = `* { -webkit-user-select: none !important; user-select: none !important; }
+input, textarea, [contenteditable], [contenteditable] * { -webkit-user-select: text !important; user-select: text !important; }`;
+
+export function startOverlay(chrome: OverlayChrome, document: Document, { onEnd }: { onEnd?: () => void } = {}): RunningOverlay {
+  // Chrome ended this tab's grant (the page came back from the back-forward cache, or the tab is no longer one
+  // Critiqs is open in), unless the person allowed the site: Critiqs leaves, as it does when the extension reloads.
+  const send = workerSend(
+    (message) => chrome.runtime.sendMessage(message),
+    () => leave("closed"),
+  );
   const own = new Set<Element>();
   let stopped = false;
   let root: Root | null = null;
@@ -125,6 +146,10 @@ export function startOverlay(chrome: OverlayChrome, document: Document): Running
     stopped = true;
     observer?.disconnect();
     if (alive !== null) clearInterval(alive);
+    window.removeEventListener("pageshow", onPageShow);
+    window.removeEventListener("pointerdown", onPointerOutside, true);
+    document.removeEventListener("selectionchange", onSelection);
+    onEnd?.();
     try {
       chrome.runtime.onMessage.removeListener(onWorker);
     } catch {
@@ -136,22 +161,56 @@ export function startOverlay(chrome: OverlayChrome, document: Document): Running
     if (!stopped) end();
   };
 
-  /** The extension reloaded or was removed: say so briefly, then leave the page. Unmounting closes Critiqs's connection at once. */
-  const leave = () => {
+  /**
+   * Leaves the page: the extension reloaded or was removed ("updated"), or Chrome ended Critiqs's access to the
+   * page ("closed"). It says so briefly; text the person hadn't sent yet is shown in the note, so it isn't lost
+   * unseen. Unmounting closes Critiqs's connection at once.
+   */
+  const leave = (why: "updated" | "closed") => {
     if (stopped) return;
+    const unsent = shadowRoot === null ? [] : unsentText(shadowRoot);
     stopped = true;
     if (alive !== null) clearInterval(alive);
     root?.unmount();
     root = null;
+    if (why === "closed" && unsent.length === 0) return end();
     if (shadowRoot !== null) {
       const note = document.createElement("div");
       note.className = "xt-toast";
       note.setAttribute("role", "status");
-      note.textContent = "Critiqs was updated. Click its icon to open it again.";
+      note.textContent =
+        why === "updated"
+          ? "Critiqs was updated. Click its icon to open it again."
+          : `Critiqs closed: Chrome ended its access to this page when you left it. Click the Critiqs icon to open it again. Not sent: “${unsent.join(" / ")}”`;
       shadowRoot.append(note);
       host?.style.removeProperty("display");
+      lock.disabled = true;
     }
-    setTimeout(end, LEAVING_MS);
+    setTimeout(end, why === "updated" ? LEAVING_MS : UNSENT_MS);
+  };
+
+  /** A page back from the back-forward cache: Chrome ended the grant when the tab left it; asking the worker tells. */
+  const onPageShow = (event: PageTransitionEvent) => {
+    if (event.persisted) void send({ type: "critiqs:session" });
+  };
+
+  // Text the person selects themself, with a real press inside Critiqs, can be selected (and copied) until the
+  // selection ends or they press elsewhere.
+  const lock = new CSSStyleSheet();
+  lock.replaceSync(UNSELECTABLE);
+  const selection = () => (shadowRoot as (ShadowRoot & { getSelection?: () => Selection | null }) | null)?.getSelection?.() ?? null;
+  const relock = () => {
+    const now = selection();
+    if (now === null || now.isCollapsed) lock.disabled = false;
+  };
+  const onPointerOutside = (event: PointerEvent) => {
+    if (!event.isTrusted || host === null) return;
+    const path = event.composedPath();
+    const inside = path.includes(host) || (shadowRoot?.contains(path[0] as Node) ?? false);
+    if (!inside) lock.disabled = false;
+  };
+  const onSelection = () => {
+    if (lock.disabled) relock();
   };
 
   const standAside = () => {
@@ -162,13 +221,21 @@ export function startOverlay(chrome: OverlayChrome, document: Document): Running
 
   let shadowRoot: ShadowRoot | null = null;
   const draw = () => {
-    const attached = attachHost(document.body ?? document.documentElement, { mode: "closed" });
+    const attached = attachHost(document.body ?? document.documentElement, { mode: "closed", plain: true });
     host = attached.host;
     shadowRoot = attached.shadow;
     own.add(attached.host);
     const sheet = new CSSStyleSheet();
     sheet.replaceSync(OVERLAY_STYLES);
-    attached.shadow.adoptedStyleSheets = [...attached.shadow.adoptedStyleSheets, sheet];
+    attached.shadow.adoptedStyleSheets = [...attached.shadow.adoptedStyleSheets, sheet, lock];
+    attached.shadow.addEventListener(
+      "pointerdown",
+      (event) => {
+        if (event.isTrusted) lock.disabled = true;
+      },
+      true,
+    );
+    attached.shadow.addEventListener("pointerup", (event) => event.isTrusted && setTimeout(relock, 0));
     for (const type of GUARDED) {
       attached.shadow.addEventListener(
         type,
@@ -222,6 +289,9 @@ export function startOverlay(chrome: OverlayChrome, document: Document): Running
   // The worker keeps whether Critiqs is hidden in this tab, so it stays hidden after a reload.
   hidden.subscribe(() => void send({ type: "critiqs:hidden", hidden: hidden.get() }));
   draw();
+  window.addEventListener("pageshow", onPageShow);
+  window.addEventListener("pointerdown", onPointerOutside, true);
+  document.addEventListener("selectionchange", onSelection);
   void session.refresh();
   let reattached = false;
   // A site's own Critiqs may start after this script, such as once its app has loaded. A page that removes
@@ -234,7 +304,7 @@ export function startOverlay(chrome: OverlayChrome, document: Document): Running
     }
   });
   observer.observe(document.documentElement, { childList: true, subtree: true });
-  alive = setInterval(() => extensionGone() && leave(), ALIVE_CHECK_MS);
+  alive = setInterval(() => extensionGone() && leave("updated"), ALIVE_CHECK_MS);
   return running;
 }
 
@@ -253,5 +323,6 @@ const RUNNING = Symbol.for("critiqs.extension.overlay");
 const scope = globalThis as { [RUNNING]?: RunningOverlay };
 const chrome = (globalThis as { chrome?: OverlayChrome }).chrome;
 if (chrome?.runtime?.id !== undefined && typeof document !== "undefined" && scope[RUNNING] === undefined) {
-  scope[RUNNING] = startOverlay(chrome, document);
+  // Once it has left the page, a click on the icon adds Critiqs again, in the same page.
+  scope[RUNNING] = startOverlay(chrome, document, { onEnd: () => delete scope[RUNNING] });
 }

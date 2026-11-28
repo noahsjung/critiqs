@@ -416,7 +416,8 @@ test("every request from a frame, another extension, or a tab Critiqs isn't open
   ];
   for (const request of requests) {
     for (const sender of [fromTab(chrome, tabOf(7), { frameId: 2 }), fromTab(chrome, tabOf(8)), fromTab(chrome, tabOf(7), { id: "another-extension" })]) {
-      expect(Object.keys(await ask(chrome, request, sender))).toEqual(["refused"]);
+      // A refusal, and nothing else, besides whether it means Critiqs isn't open in the tab.
+      expect(Object.keys(await ask(chrome, request, sender)).filter((key) => key !== "notOpen")).toEqual(["refused"]);
     }
   }
   // Nothing changed: still signed in, no screenshot taken.
