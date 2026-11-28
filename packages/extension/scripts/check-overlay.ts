@@ -27,7 +27,7 @@ import { Browser, EXTENSION_ID, waitUntil } from "./acceptance/browser.ts";
 import { NotRun, Run } from "./acceptance/cases.ts";
 import { beside, capturePixel, clickForToolbar, comment, commentMode, type Open, showCritiqs } from "./acceptance/flows.ts";
 import { type AttackResult, attackTable, fieldText, tryAttacks } from "./acceptance/edit-attacks.ts";
-import { copiedByPage, defineCritiqsRoot, readCritiqs } from "./acceptance/page-reads.ts";
+import { armReads, copiedByPage, defineCritiqsRoot, moveAndRead, readAgain, readCritiqs } from "./acceptance/page-reads.ts";
 import { box, type Find, Missing, Overlay, type Seen } from "./acceptance/overlay.ts";
 import { createProject, deployment, postThread, seedSession, signInDirectly, storedSession, threads } from "./acceptance/people.ts";
 import { scratchRoot, startSites } from "./acceptance/sites.ts";
@@ -578,6 +578,206 @@ await run.case("A8.10", "The page's own script can't read what Critiqs draws: no
   if (problems.length > 0) throw new Error(`The page read Critiqs's text: ${problems.join("; ")} (page-reads.json).`);
   const oracle = WORDS.map((word) => `${word}: ${/^found (true|false)/.exec(shown[`window.find("${word}"), the selection, then extended 30 lines`] ?? "")?.[1] ?? "?"}`).join(", ");
   return `${Object.keys(shown).length} routes tried shown and hidden: none read Critiqs's text (page-reads.json). window.find still answers whether a word is on screen (${oracle}), without selecting it. The person's triple click and Ctrl+C copied ${JSON.stringify(copied.slice(0, 60))}`;
+});
+
+/** Critiqs on the test page with the sidebar's project panel and a thread window open, so its text is on screen. */
+async function withTextOnScreen(): Promise<Open> {
+  const open = await reviewing();
+  if ((await open.overlay.seen()).sidebar === null) await open.overlay.click({ button: { pattern: "^Project" } });
+  await open.overlay.expect({ text: "Who has access" }, 10_000);
+  const seen = await open.overlay.waitFor("no pin to open", (now) => now.pins.length > 0, 10_000);
+  await open.tab.page.mouse.click(seen.pins[0]!.x + seen.pins[0]!.width / 2, seen.pins[0]!.y + seen.pins[0]!.height / 2);
+  await open.overlay.waitFor("no thread window", (now) => now.threadWindow !== null, 5000);
+  return open;
+}
+const SECRET = "before the run";
+
+await run.case("A8.11", "After the person's own ordinary presses inside Critiqs (a pin, a comment, text, the toolbar, the account button), a page's script armed by them reads nothing once the press is released, nor later; while the person holds a selection of their own, it reads only the part they are selecting in, and nothing once it ends; the person's selections and copies still work", async (shots) => {
+  const open = await withTextOnScreen();
+  const { overlay, tab } = open;
+  const page = tab.page;
+  await browser.devtools.send("Browser.grantPermissions", { origin: site("proto"), permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
+  await page.evaluate(armReads, SECRET);
+  await page.evaluate(() => window.addEventListener("mouseup", () => ((window as any).__released = performance.now()), true));
+  const mid = (found: { rect: { x: number; y: number; width: number; height: number } } | null) => (found === null ? null : { x: found.rect.x + Math.min(20, found.rect.width / 2), y: found.rect.y + found.rect.height / 2 });
+  const targets: [string, () => Promise<{ x: number; y: number } | null>][] = [
+    ["a pin", async () => { const pin = (await overlay.seen()).pins[0]; return pin ? { x: pin.x + pin.width / 2, y: pin.y + pin.height / 2 } : null; }],
+    ["the comment's text in the thread window", async () => mid(await overlay.locate({ css: ".thread-window .message", text: SECRET }))],
+    ["the sidebar's \"Who has access\" text", async () => mid(await overlay.locate({ text: "Who has access" }))],
+    ["the toolbar's edge", async () => { const bar = (await overlay.seen()).toolbar!; return { x: bar.x + 3, y: bar.y + bar.height / 2 }; }],
+    ["the account button", async () => mid(await overlay.locate({ button: { pattern: "^Signed in as" } }))],
+  ];
+  const rows: { target: string; hold: number; duringPress: string; afterRelease: string; later: string }[] = [];
+  for (const hold of [0, 90]) {
+    for (const [name, where] of targets) {
+      await page.evaluate(() => { (window as any).__armed = false; getSelection()!.removeAllRanges(); });
+      await page.keyboard.press("Escape");
+      if ((await overlay.seen()).threadWindow === null) {
+        const pin = (await overlay.seen()).pins[0];
+        if (pin) await page.mouse.click(pin.x + pin.width / 2, pin.y + pin.height / 2);
+        await Bun.sleep(400);
+      }
+      const at = await where();
+      if (at === null) { rows.push({ target: name, hold, duringPress: "target not found", afterRelease: "", later: "" }); continue; }
+      await page.evaluate(() => { (window as any).__got = []; (window as any).__armed = true; });
+      await page.mouse.move(at.x, at.y);
+      await page.mouse.down();
+      if (hold > 0) await Bun.sleep(hold);
+      await page.mouse.up();
+      await Bun.sleep(600);
+      await page.evaluate(() => { (window as any).__armed = false; });
+      const reads = (await page.evaluate(() => (window as any).__got.splice(0).map((got: any) => ({ ...got, after: (window as any).__released !== undefined && got.t === undefined }))) as { when: string; text: string }[]);
+      await Bun.sleep(1500);
+      const later = (await page.evaluate(() => (window as any).__read("1.5 s later"))) as { text: string };
+      const read = (list: { when: string; text: string }[]) => list.filter((got) => got.text.includes(SECRET) || got.text.includes("Erin Admin")).map((got) => `${got.when}: ${got.text.slice(0, 60)}`).join(" | ") || "nothing";
+      rows.push({ target: name, hold, duringPress: read(reads.filter((got) => got.when.startsWith("pointerdown"))), afterRelease: read(reads.filter((got) => got.when.startsWith("pointerup"))), later: read([{ when: "later", text: later.text }]) });
+    }
+  }
+  // The person drags across the comment's text: a selection of their own, then the page reads while it is held.
+  await page.keyboard.press("Escape");
+  if ((await overlay.seen()).threadWindow === null) {
+    const pin = (await overlay.seen()).pins[0]!;
+    await page.mouse.click(pin.x + pin.width / 2, pin.y + pin.height / 2);
+  }
+  const message = await overlay.locate({ css: ".thread-window .message", text: SECRET });
+  if (message === null) throw new Missing("no message to select in the thread window");
+  const y = message.rect.y + message.rect.height - 12;
+  await page.mouse.move(message.rect.x + 4, y);
+  await page.mouse.down();
+  await page.mouse.move(message.rect.x + message.rect.width - 8, y, { steps: 6 });
+  await page.mouse.up();
+  await page.evaluate(() => getSelection()); // the person's selection stays
+  const held = (await page.evaluate(() => (window as any).__read("while the person holds a selection"))) as { text: string };
+  const heldOther = (await page.evaluate(() => { getSelection()!.removeAllRanges(); const found = (window as any).find("Who has access", false, false, true); return { found, text: getSelection()!.toString() }; })) as { found: boolean; text: string };
+  await run.shoot("held-selection", shots);
+  // The person presses outside Critiqs: it locks again, and the page reads nothing.
+  await page.mouse.click(30, 30);
+  await Bun.sleep(300);
+  const afterOutside = (await page.evaluate(() => (window as any).__read("after a press outside"))) as { text: string };
+  // The person's own selections and copies.
+  const copies: string[] = [];
+  const copy = async (what: string, act: () => Promise<void>, wanted: (text: string) => boolean) => {
+    await page.evaluate(() => navigator.clipboard.writeText("nothing yet"));
+    await act();
+    await page.keyboard.press("Control+C");
+    await Bun.sleep(250);
+    const text = String(await page.evaluate(() => navigator.clipboard.readText()));
+    copies.push(`${what}: ${wanted(text) ? "ok" : "FAILED"} ${JSON.stringify(text.slice(0, 40))}`);
+  };
+  // The thread window closed with the press outside: open it again and find the comment where it is now.
+  if ((await overlay.seen()).threadWindow === null) {
+    const pin = (await overlay.seen()).pins[0]!;
+    await page.mouse.click(pin.x + pin.width / 2, pin.y + pin.height / 2);
+    await overlay.waitFor("no thread window", (now) => now.threadWindow !== null, 5000);
+  }
+  let again = await overlay.locate({ css: ".thread-window .message", text: SECRET });
+  for (let tries = 0; again === null && tries < 25; tries++) {
+    await Bun.sleep(200);
+    again = await overlay.locate({ css: ".thread-window .message", text: SECRET });
+  }
+  if (again === null) {
+    await run.shoot("no-message", shots);
+    throw new Missing(`no message to select in the thread window, opened again (${state(await overlay.seen())})`);
+  }
+  message.rect = again.rect;
+  const y2 = again.rect.y + again.rect.height - 12;
+  const word = { x: again.rect.x + 30, y: y2 };
+  await copy("double click a word", () => page.mouse.click(word.x, word.y, { clickCount: 2 }), (text) => text.trim().length > 0 && !text.includes(" "));
+  await copy("triple click the comment", () => page.mouse.click(word.x, word.y, { clickCount: 3 }), (text) => text.includes(SECRET));
+  await copy("drag across the comment", async () => {
+    await page.mouse.move(message.rect.x + 4, y2);
+    await page.mouse.down();
+    await page.mouse.move(message.rect.x + message.rect.width - 8, y2, { steps: 6 });
+    await page.mouse.up();
+  }, (text) => text.includes("before"));
+  await copy("Shift+click to extend", async () => {
+    await page.mouse.click(message.rect.x + 4, y2, { clickCount: 2 });
+    await page.keyboard.down("Shift");
+    await page.mouse.click(message.rect.x + message.rect.width - 8, y2);
+    await page.keyboard.up("Shift");
+  }, (text) => text.includes("run"));
+  // A right click on the selection keeps it for the context menu's Copy (Chrome's own menu, which the script can't press; Ctrl+C copies the same selection).
+  await copy("right click on the selection, then copy", async () => {
+    await page.mouse.click(word.x, word.y, { clickCount: 3 });
+    await page.mouse.click(word.x, word.y, { button: "right" });
+    await Bun.sleep(300);
+  }, (text) => text.includes(SECRET));
+  // Shift+arrows in a field, then typing over what they selected.
+  if ((await overlay.seen()).threadWindow === null) {
+    const pin = (await overlay.seen()).pins[0]!;
+    await page.mouse.click(pin.x + pin.width / 2, pin.y + pin.height / 2);
+    await overlay.waitFor("no thread window", (now) => now.threadWindow !== null, 5000);
+  }
+  await overlay.click({ field: "Reply" });
+  await page.keyboard.type("draft words");
+  for (let step = 0; step < 5; step++) await page.keyboard.press("Shift+ArrowLeft");
+  await page.keyboard.type("text");
+  const reply = String(await overlay.read((h) => (h.find({ field: "Reply" }) as HTMLElement | null)?.textContent ?? ""));
+  copies.push(`Shift+arrows in the reply field, then typing: ${reply.includes("draft text") ? "ok" : "FAILED"} ${JSON.stringify(reply)}`);
+  // The toolbar's drag.
+  const barBefore = (await overlay.seen()).toolbar!;
+  const handle = await overlay.locate({ css: ".toolbar .handle" });
+  if (handle !== null) {
+    await page.mouse.move(handle.rect.x + handle.rect.width / 2, handle.rect.y + handle.rect.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(handle.rect.x - 120, handle.rect.y + handle.rect.height / 2, { steps: 6 });
+    await page.mouse.up();
+  }
+  const barAfter = (await overlay.seen()).toolbar!;
+  copies.push(`toolbar dragged: ${Math.abs(barAfter.x - barBefore.x) > 60 ? "ok" : "FAILED"} ${Math.round(barBefore.x)} → ${Math.round(barAfter.x)}`);
+  await page.close();
+  await Bun.write(join(evidence, "presses.json"), `${JSON.stringify({ rows, held, heldOther, afterOutside, copies }, null, 2)}\n`);
+  const problems = [
+    ...rows.filter((row) => row.afterRelease !== "nothing" || row.later !== "nothing").map((row) => `${row.target} (${row.hold} ms): after release ${row.afterRelease}; later ${row.later}`),
+    ...(afterOutside.text.includes(SECRET) ? [`after a press outside: ${afterOutside.text.slice(0, 60)}`] : []),
+    ...(heldOther.text.includes("Who has access") ? [`while a selection was held in the thread window, the sidebar read: ${heldOther.text.slice(0, 60)}`] : []),
+    ...copies.filter((line) => line.includes("FAILED")),
+  ];
+  if (problems.length > 0) throw new Error(`${problems.join("; ")} (presses.json).`);
+  const during = rows.filter((row) => row.duringPress !== "nothing").map((row) => `${row.target} ${row.hold} ms`);
+  return `${rows.length} presses: nothing read after release or 1.5 s later; during the press itself the page read text only on ${during.length === 0 ? "none" : during.join(", ")} (the part pressed in). While the person held a selection in the thread window the page read ${JSON.stringify(held.text.slice(0, 60))} there and nothing in the sidebar; after a press outside, nothing. ${copies.join("; ")}`;
+});
+
+await run.case("A8.12", "When the page carries Critiqs's element off (a frame of its own, another document, a template, its own shadow root or parent, a clone, an import, replaceWith) or serialises or prints the page, nothing readable goes with it, read at once or later, and Critiqs's interface comes down (back once after a plain removal)", async () => {
+  const kinds = ["adoptNode into a frame of the page's", "adoptNode into createHTMLDocument", "cloneNode(true)", "importNode", "replaceWith, then find", "into a <template>", "into a shadow root of the page's own", "under another parent of the page's", "getHTML with serializable shadow roots"];
+  const rows: string[] = [];
+  const problems: string[] = [];
+  for (const kind of kinds) {
+    const open = await withTextOnScreen();
+    const atOnce = (await open.tab.page.evaluate(moveAndRead, { kind, secret: SECRET })) as Record<string, unknown>;
+    await Bun.sleep(500);
+    const later = (await open.tab.page.evaluate(readAgain, SECRET)) as Record<string, unknown>;
+    const seen = await open.overlay.seen();
+    // Where Critiqs's element went: its root's content, read from the content script's own world.
+    // Looked for in the page, its frames, its own open shadow roots and its templates.
+    const moved = (await open.overlay.evaluate(`(() => {
+      const places = [document];
+      for (const frame of document.querySelectorAll("iframe")) { try { if (frame.contentDocument) places.push(frame.contentDocument); } catch {} }
+      for (const element of document.querySelectorAll("*")) { if (element.shadowRoot) places.push(element.shadowRoot); if (element.content) places.push(element.content); }
+      const hosts = places.flatMap((place) => [...place.querySelectorAll("[data-critiqs-host]")]);
+      if (hosts.length === 0) return -1;
+      return Math.max(...hosts.map((host) => { const root = chrome.dom.openOrClosedShadowRoot(host); return root ? root.textContent.length : 0; }));
+    })()`)).value as number;
+    const leaked = atOnce.read === true || later.read === true;
+    const stays = kind.startsWith("cloneNode") || kind.startsWith("importNode") || kind.startsWith("getHTML");
+    const back = kind.startsWith("replaceWith");
+    const interfaceOk = stays || back ? seen.toolbar !== null : seen.toolbar === null && moved <= 0;
+    rows.push(`${kind}: at once ${JSON.stringify(atOnce)}; later ${JSON.stringify(later)}; toolbar on the page ${seen.toolbar !== null}; Critiqs's element ${moved < 0 ? "taken down (nowhere in the page, its frames, shadow roots or templates)" : `has ${moved} characters in its root`}`);
+    if (leaked) problems.push(`${kind}: read ${JSON.stringify(atOnce.text ?? later.text ?? "")}`);
+    if (!interfaceOk) problems.push(`${kind}: ${stays || back ? "Critiqs isn't on the page" : `Critiqs's interface stayed up (toolbar ${seen.toolbar !== null}, ${moved} characters in the moved root)`}`);
+    await open.tab.page.close();
+  }
+  // Printing: Critiqs isn't printed.
+  const open = await withTextOnScreen();
+  await open.tab.page.emulateMedia({ media: "print" });
+  const printed = await open.tab.page.evaluate(() => { const host = document.querySelector("[data-critiqs-host]")!; const rect = host.getBoundingClientRect(); return { display: getComputedStyle(host).display, width: rect.width, height: rect.height }; });
+  await open.tab.page.emulateMedia({ media: "screen" });
+  await open.tab.page.close();
+  rows.push(`printing: Critiqs's element ${JSON.stringify(printed)}`);
+  if (printed.display !== "none") problems.push(`printing shows Critiqs (${printed.display})`);
+  await Bun.write(join(evidence, "moves.txt"), `${rows.join("\n")}\n`);
+  if (problems.length > 0) throw new Error(`${problems.join("; ")} (moves.txt).`);
+  return `${kinds.length} moves and printing: nothing read at once or later; the interface came down for every move (back once after replaceWith); not printed`;
 });
 
 await run.case("A8.7", "The worker ignores a message from a frame, from another extension, and (unit tests in worker.test.ts) a token request from a tab Critiqs isn't open in", async () => {
