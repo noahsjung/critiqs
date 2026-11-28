@@ -6,9 +6,10 @@ import type { CaptureResult } from "../src/capture.ts";
 // A screenshot supplied from outside the page (an extension's
 // captureVisibleTab) shows masked content, and whatever overflows it, wherever
 // it was at that instant. So the page layer uses one only on a page with
-// nothing masked, and only when nothing changed between hiding the pins and
-// receiving it; otherwise it captures from the page's structure, which leaves
-// masked content out as it copies.
+// nothing masked, and only when the page didn't scroll or resize and the
+// element commented on didn't move between hiding the pins and receiving it;
+// otherwise it captures from the page's structure, which leaves masked content
+// out as it copies.
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -82,17 +83,60 @@ test("a supplied screenshot without the pins hidden first is never used", async 
   expect(used).toEqual(["page"]);
 });
 
-test("anything that changes on the page after the pins are hidden, even if it changes back, means the page's own capture", async () => {
+test("scrolling or resizing after the pins are hidden, even back to where it was, means the page's own capture", async () => {
   const panel = await start();
   await conceal(panel);
   await act(async () => void window.dispatchEvent(new Event("scroll")));
   await capture(panel);
   await conceal(panel);
-  await act(async () => {
-    const moved = document.createElement("p");
-    document.body.append(moved);
-    moved.remove();
-  });
+  await act(async () => void window.dispatchEvent(new Event("resize")));
   await capture(panel);
   expect(used).toEqual(["page", "page"]);
 });
+
+test("changes elsewhere on the page after the pins are hidden, such as an animation, keep the screenshot", async () => {
+  const panel = await start();
+  await conceal(panel);
+  await act(async () => {
+    const moved = document.createElement("p");
+    document.body.append(moved);
+    moved.setAttribute("style", "transform: rotate(10deg)");
+    moved.remove();
+  });
+  await capture(panel);
+  expect(used).toEqual(["supplied"]);
+});
+
+test("the element commented on moving after the pins are hidden means the page's own capture", async () => {
+  const button = document.createElement("button");
+  document.body.append(button);
+  let top = 100;
+  button.getBoundingClientRect = () => ({ x: 10, y: top, width: 80, height: 30, top, left: 10, right: 90, bottom: top + 30, toJSON: () => ({}) }) as DOMRect;
+  document.elementFromPoint = () => button;
+  const { panel, pick } = await startPicking();
+  await pick(button);
+  await conceal(panel);
+  top = 140;
+  await capture(panel);
+  await conceal(panel);
+  await capture(panel);
+  expect(used).toEqual(["page", "supplied"]);
+});
+
+const NOTHING = { hidden: false, exposedRight: null, watch: [], pins: [], selected: null, highlight: null, picking: null, picked: null };
+
+/** The page layer in Comment mode, with a way to pick an element as a person's click does. */
+async function startPicking() {
+  const panel = await start();
+  await act(async () => void (await panel.request("display", { ...NOTHING, picking: { hint: null, paused: false } } as never)));
+  return {
+    panel,
+    pick: async (element: Element) => {
+      let picked: { occurrence: { ref: string } } | null = null;
+      panel.on("picked", (value) => void (picked = value as never));
+      await act(async () => void element.dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true, cancelable: true, clientX: 20, clientY: 110 })));
+      if (picked === null) throw new Error("Nothing was picked.");
+      await act(async () => void (await panel.request("display", { ...NOTHING, picked: picked!.occurrence.ref } as never)));
+    },
+  };
+}
