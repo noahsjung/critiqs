@@ -11,7 +11,10 @@
 // hosts in CRITIQS_TEST_HOSTS at install, which a real build never does.
 // CRITIQS_STORE=1 makes the Chrome Web Store's build (`bun run package`):
 // Critiqs Cloud only, and without the development `key`, since the store
-// gives the published extension its own ID.
+// gives the published extension its own ID. CRITIQS_EXTENSION_KEY replaces
+// the development `key` with another public key, so an unpacked build gets
+// the ID that key gives, such as one a deployment's CRITIQS_EXTENSION_IDS
+// lists (README, "Trying a build against Critiqs Cloud").
 //
 // The version is the Critiqs packages' shared version, from the `critiqs`
 // package: each release moves it, and nothing here is edited by hand.
@@ -22,9 +25,11 @@ const directory = fileURLToPath(new URL("../", import.meta.url));
 const out = process.env.CRITIQS_EXTENSION_OUT ?? `${directory}dist`;
 const test = process.env.CRITIQS_TEST === "1";
 const store = process.env.CRITIQS_STORE === "1";
-if (store && (test || (process.env.CRITIQS_BACKEND ?? "") !== "")) {
-  throw new Error("The store's build is for Critiqs Cloud: unset CRITIQS_TEST and CRITIQS_BACKEND.");
+const key = process.env.CRITIQS_EXTENSION_KEY ?? "";
+if (store && (test || (process.env.CRITIQS_BACKEND ?? "") !== "" || key !== "")) {
+  throw new Error("The store's build is for Critiqs Cloud, with the ID the store gives it: unset CRITIQS_TEST, CRITIQS_BACKEND and CRITIQS_EXTENSION_KEY.");
 }
+if (key !== "" && !/^[A-Za-z0-9+/]+={0,2}$/.test(key)) throw new Error("CRITIQS_EXTENSION_KEY isn't a manifest key: the public key, base64, on one line.");
 const { version } = await Bun.file(`${directory}../critiqs/package.json`).json();
 // Chrome takes one to four numbers, without a prerelease part.
 if (typeof version !== "string" || !/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`The extension can't use the version ${JSON.stringify(version)}: Chrome needs MAJOR.MINOR.PATCH.`);
@@ -58,6 +63,7 @@ for (const file of ["worker.js", "overlay.js", "allow.js", "notice.js"]) {
 
 const manifest = { ...(await Bun.file(`${directory}static/manifest.json`).json()), version };
 if (store) delete manifest.key;
+if (key !== "") manifest.key = key;
 if (test) {
   const hosts = (process.env.CRITIQS_TEST_HOSTS ?? "").split(",").filter(Boolean);
   manifest.name = "Critiqs (test build)";
