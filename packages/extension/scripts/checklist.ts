@@ -685,6 +685,8 @@ await run.case("A5.4", "Project setup, Tags and AI, and Your trackers open their
     await commentMode(overlay);
     if ((await overlay.seen()).sidebar === null) await overlay.click({ button: { pattern: "^Comments" } });
     // A Project setup closed with its Close button stays the sidebar's panel, as installed: back to the comments.
+    // Waits for the sidebar to draw one or the other.
+    await waitUntil("the sidebar's Comments panel or Project setup", async () => (await overlay.has({ button: "Tags and AI settings" })) || (await overlay.has({ heading: "Project setup" })), 5000);
     if (await overlay.has({ heading: "Project setup" })) await overlay.click({ button: { pattern: "^Back to (comments|project)$" } });
     await overlay.click({ button: "Tags and AI settings" });
   });
