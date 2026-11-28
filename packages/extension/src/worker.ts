@@ -151,7 +151,7 @@ export function startWorker(chrome: ChromeApi, backendUrl: string = BACKEND_URL,
     void chrome.action.setBadgeText({ tabId, text: "✓" });
   });
 
-  const forget = (tabId: number) => queue(() => chrome.storage.session.remove(router.forgetKeys(tabId)));
+  const forget = (tabId: number) => queue(async () => chrome.storage.session.remove([...router.forgetKeys(tabId), ...(await router.attemptKeys(tabId))]));
   chrome.tabs.onRemoved.addListener((tabId) => void forget(tabId));
 
   /**
@@ -164,7 +164,7 @@ export function startWorker(chrome: ChromeApi, backendUrl: string = BACKEND_URL,
     queue(async () => {
       const key = openKey(tabId);
       const mark = (await chrome.storage.session.get(key))[key] as { origin?: unknown } | undefined;
-      if (mark !== undefined && mark.origin !== tabOrigin(url)) await chrome.storage.session.remove(router.forgetKeys(tabId));
+      if (mark !== undefined && mark.origin !== tabOrigin(url)) await chrome.storage.session.remove([...router.forgetKeys(tabId), ...(await router.attemptKeys(tabId))]);
     });
   chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
     if (change.status === "loading") void chrome.action.setBadgeText({ tabId, text: "" }).catch(() => undefined);

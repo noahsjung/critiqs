@@ -433,3 +433,33 @@ test("critiqs:auto says whether the tab's site shows comments automatically; cri
   expect(await ask(chrome, { type: "critiqs:auto" }, page)).toEqual({ on: true });
   expect(await ask(chrome, { type: "critiqs:hidden", hidden: true }, page)).toEqual({ hidden: true });
 });
+
+test("a sign-in handle works only on the site its tab was on when the sign-in started, and ends when the tab closes", async () => {
+  const { chrome, tabs } = setUp([tabOf(7), tabOf(8)]);
+  await clickIcon(chrome, tabOf(7));
+  const sent = await ask(chrome, { type: "critiqs:sign-in/email", email: "dana@example.com" }, fromTab(chrome, tabOf(7)));
+  // The same tab, opened again on another site (a click there marks it open for that site).
+  const elsewhere = tabOf(7, "https://elsewhere.example/");
+  tabs.set(7, elsewhere);
+  await clickIcon(chrome, elsewhere);
+  expect(typeof (await ask(chrome, { type: "critiqs:sign-in/code", handle: sent.handle, code: DEVELOPMENT_CODE }, fromTab(chrome, elsewhere))).refused).toBe("string");
+  // Leaving the site ends the tab's sign-ins too.
+  chrome.tabs.onUpdated.fire(7, { url: "https://third.example/" }, tabOf(7, "https://third.example/"));
+  await settle(10);
+  // Closing a tab ends the sign-ins it started.
+  await clickIcon(chrome, tabOf(8));
+  await ask(chrome, { type: "critiqs:sign-in/email", email: "erin@example.com" }, fromTab(chrome, tabOf(8)));
+  expect([...chrome.storage.session.items.keys()].filter((key) => key.startsWith("sign-in:"))).toHaveLength(1);
+  chrome.tabs.onRemoved.fire(8);
+  await settle(10);
+  expect([...chrome.storage.session.items.keys()].filter((key) => key.startsWith("sign-in:"))).toHaveLength(0);
+});
+
+test("pages with no origin of their own, such as file:// pages, are told apart by their address: another one in the tab gets no token", async () => {
+  const { chrome, tabs } = setUp([tabOf(7, "file:///home/dana/a.html")]);
+  signIn(chrome);
+  await clickIcon(chrome, tabOf(7, "file:///home/dana/a.html"));
+  expect((await ask(chrome, { type: "critiqs:token", force: false }, fromTab(chrome, tabOf(7, "file:///home/dana/a.html")))).token).toBe(storedSession().accessToken);
+  tabs.set(7, tabOf(7, "file:///home/dana/b.html"));
+  expect(typeof (await ask(chrome, { type: "critiqs:token", force: false }, fromTab(chrome, tabOf(7, "file:///home/dana/b.html")))).refused).toBe("string");
+});
