@@ -201,3 +201,13 @@ test("without the surface's hidden, Critiqs starts shown, as installed", async (
   await mount();
   expect(host!.style.getPropertyValue("display")).toBe("");
 });
+
+test("with trustedEventsOnly, a key Critiqs passes on from the person's key in its own frame counts; one passed on from a made-up key doesn't", async () => {
+  const { passedOnFrom } = await import("../src/root.ts");
+  const shadow = await mount({ trustedEventsOnly: true });
+  // The event Critiqs makes is itself made up, as every event a script dispatches is.
+  await send(window, passedOnFrom(madeUp(keydown({ key: "c" })), madeUp(keydown({ key: "c" }))));
+  expect(mode(shadow)).toBe("Browse mode");
+  await send(window, passedOnFrom(madeUp(keydown({ key: "c" })), real(keydown({ key: "c" }))));
+  expect(mode(shadow)).toBe("Comment mode");
+});
