@@ -125,6 +125,8 @@ export interface LaunchOptions {
   height?: number;
 }
 
+let launches = 0;
+
 /** Chrome with the extension loaded, a Playwright connection to it, and a DevTools connection to the browser. */
 export class Browser {
   readonly requests: SeenRequest[] = [];
@@ -145,7 +147,8 @@ export class Browser {
   static async launch(options: LaunchOptions): Promise<Browser> {
     const profile = join(options.scratch, `profile-${Date.now()}`);
     const extensions = [options.extensionDir, ...(options.others ?? [])].join(",");
-    const port = Number(process.env.CRITIQS_DEVTOOLS_PORT ?? 0);
+    // A fixed port (CRITIQS_DEVTOOLS_PORT) is the first Chrome's; each further Chrome the run opens takes the next one.
+    const port = process.env.CRITIQS_DEVTOOLS_PORT ? Number(process.env.CRITIQS_DEVTOOLS_PORT) + launches++ : 0;
     const chrome = Bun.spawn(
       [
         chromePath(),
