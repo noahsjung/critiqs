@@ -94,9 +94,9 @@ export function startWorker(chrome: ChromeApi, backendUrl: string = BACKEND_URL,
       // Critiqs already on the page hides or shows; otherwise it is added.
       const answer = await chrome.tabs.sendMessage(clicked.id, TOGGLE, { frameId: 0 }).catch(() => null);
       if ((answer as { toggled?: unknown } | null)?.toggled === true) return;
+      // A page with Critiqs installed sets its own badge (✓) as the script starts, so a successful add leaves the badge alone.
       const refused = await addOverlay(clicked.id);
-      if (refused === null) await chrome.action.setBadgeText({ tabId: clicked.id, text: "" }).catch(() => undefined);
-      else await explain(clicked, refused);
+      if (refused !== null) await explain(clicked, refused);
     })();
   });
 
