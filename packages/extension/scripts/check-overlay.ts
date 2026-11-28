@@ -210,11 +210,17 @@ await run.case("A8.4", "A content script can't read chrome.storage.local or chro
     }
     return [...seen];
   })()`)).value as string[];
+  // Control: with the lock lifted in the worker, the same read from the content script succeeds, so the check can see
+  // an open store. The lock goes back on at once.
+  await browser.inWorker(() => (globalThis as any).chrome.storage.local.setAccessLevel({ accessLevel: "TRUSTED_AND_UNTRUSTED_CONTEXTS" }));
+  const lifted = (await open.overlay.evaluate(read)).value as string[];
+  await browser.inWorker(() => (globalThis as any).chrome.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" }));
   await open.tab.page.close();
   const refused = (line: string) => line.includes("Access to storage is not allowed from this context");
   const open_ = [...(before ?? []), ...(after ?? [])].filter((line) => !refused(line));
   if (open_.length > 0) throw new Error(`The content script could read storage: ${[...new Set(open_)].join("; ")} (before the restart: ${JSON.stringify(before)}).`);
-  return `Before: ${JSON.stringify(before)}; right after the worker restarted: ${JSON.stringify(after)}`;
+  if (!(lifted ?? []).some((line) => /^local: read \d+ keys$/.test(line))) throw new Error(`Control failed: with the lock lifted the content script still couldn't read local storage (${JSON.stringify(lifted)}), so the check can't tell an open store.`);
+  return `Before: ${JSON.stringify(before)}; right after the worker restarted: ${JSON.stringify(after)}; control, lock lifted: ${JSON.stringify(lifted)}`;
 });
 
 await run.case("A8.9", "After the whole browser is closed and opened again, on a site whose comments show automatically: Critiqs shows by itself, and no Critiqs content script can read extension storage, not even before the worker's first start", async () => {
