@@ -24,6 +24,8 @@ const here = fileURLToPath(new URL("./", import.meta.url));
 /** The page's own script: counts keys reaching its bubble-phase listeners and clicks on its button, and moves between screens with pushState. */
 const PAGE_SCRIPT = `
 window.__pageKeys = [];
+window.__restored = false;
+window.addEventListener("pageshow", (event) => { if (event.persisted) window.__restored = true; });
 window.__clicks = 0;
 document.addEventListener("keydown", (event) => window.__pageKeys.push("document:" + event.key));
 window.addEventListener("keydown", (event) => window.__pageKeys.push("window:" + event.key));
