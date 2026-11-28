@@ -119,8 +119,8 @@ export function startOverlay(chrome: OverlayChrome, document: Document): Running
     host = null;
   };
 
-  const stop = () => {
-    if (stopped) return;
+  /** Ends everything this script started: its listeners, its interface and its element. */
+  const end = () => {
     stopped = true;
     observer?.disconnect();
     if (alive !== null) clearInterval(alive);
@@ -131,25 +131,26 @@ export function startOverlay(chrome: OverlayChrome, document: Document): Running
     }
     unmount();
   };
+  const stop = () => {
+    if (!stopped) end();
+  };
 
-  /** The extension reloaded or was removed: say so briefly, then leave the page, closing Critiqs's connection. */
+  /** The extension reloaded or was removed: say so briefly, then leave the page. Unmounting closes Critiqs's connection at once. */
   const leave = () => {
     if (stopped) return;
-    const shadow = shadowRoot;
+    stopped = true;
+    if (alive !== null) clearInterval(alive);
     root?.unmount();
     root = null;
-    if (shadow !== null) {
+    if (shadowRoot !== null) {
       const note = document.createElement("div");
       note.className = "xt-toast";
       note.setAttribute("role", "status");
       note.textContent = "Critiqs was updated. Click its icon to open it again.";
-      shadow.append(note);
+      shadowRoot.append(note);
       host?.style.removeProperty("display");
     }
-    setTimeout(stop, LEAVING_MS);
-    stopped = true;
-    observer?.disconnect();
-    if (alive !== null) clearInterval(alive);
+    setTimeout(end, LEAVING_MS);
   };
 
   const standAside = () => {
