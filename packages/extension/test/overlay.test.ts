@@ -240,3 +240,47 @@ test("when the worker says Critiqs isn't open in this tab any more, such as back
   await frames();
   expect(document.querySelectorAll(HOST)).toHaveLength(0);
 });
+
+test("Critiqs's element moved under another parent, or into another document, takes its interface down at once and Critiqs leaves", async () => {
+  for (const move of ["parent", "document"] as const) {
+    const runtime = fakeRuntime();
+    const root = await start(runtime);
+    const host = document.querySelector(HOST)!;
+    if (move === "parent") {
+      const section = document.createElement("section");
+      document.body.append(section);
+      section.append(host);
+    }
+    else document.implementation.createHTMLDocument("x").body.append(host);
+    await frames();
+    expect(root.childNodes.length).toBe(0);
+    expect(runtime.fromWorker({ type: "critiqs:toggle" })).toBeUndefined();
+    await act(async () => running?.stop());
+    running = null;
+    document.body.replaceChildren();
+  }
+});
+
+test("a page that replaces its body gets Critiqs back in the new body, where it stays while the page changes", async () => {
+  const root = await start(fakeRuntime());
+  const drawn = root.childNodes.length;
+  const old = document.body;
+  document.documentElement.replaceChild(document.createElement("body"), old);
+  await frames();
+  expect(document.body.querySelectorAll(HOST)).toHaveLength(1);
+  document.body.append(document.createElement("main"));
+  await frames();
+  expect(document.body.querySelectorAll(HOST)).toHaveLength(1);
+  expect(drawn).toBeGreaterThan(0);
+  expect(root.childNodes.length).toBe(drawn);
+});
+
+test("Critiqs's element removed by the page comes back once; removed again, it is gone", async () => {
+  await start(fakeRuntime());
+  document.querySelector(HOST)!.remove();
+  await frames();
+  expect(document.querySelectorAll(HOST)).toHaveLength(1);
+  document.querySelector(HOST)!.remove();
+  await frames();
+  expect(document.querySelectorAll(HOST)).toHaveLength(0);
+});
