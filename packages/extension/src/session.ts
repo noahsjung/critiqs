@@ -18,12 +18,12 @@ import type { ChromeApi, StorageArea } from "./chrome.ts";
  * until the service has.
  *
  * A renewal's answer can be lost after the service has made the switch: the
- * side panel closes, Chrome stops the worker, or the network drops. So the
+ * extension page closes, Chrome stops the worker, or the network drops. So the
  * replacement refresh token is chosen here and saved before the renewal is
  * sent, and whichever part of the extension renews next sends the same pair
  * again; the service repeats a renewal sent that way. The lock makes the
- * parts take turns: it is per extension, so the side panel and the worker
- * share it, and Chrome releases it when the part holding it closes. Content
+ * parts take turns: it is per extension, so the worker and any extension
+ * page share it, and Chrome releases it when the part holding it closes. Content
  * scripts never renew; they ask the worker.
  */
 

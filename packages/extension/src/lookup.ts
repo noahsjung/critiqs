@@ -3,14 +3,14 @@ import type { StorageArea } from "./chrome.ts";
 import type { Locks } from "./session.ts";
 
 /**
- * Which project the side panel shows for a page: the backend's lookup by the
+ * Which project Critiqs shows on a page: the backend's lookup by the
  * page's origin (only among projects the person can already reach), plus the
  * person's own answer when it asked, remembered in the extension for that
  * person and origin. The same `localhost` address is a different app on each
  * computer, so the answer is never saved on the server.
  */
 
-/** What the side panel needs from the backend, signed in as the reviewer. */
+/** What the worker needs from the backend for the lookup, signed in as the reviewer. */
 export interface ProjectsApi {
   findForOrigin(origin: string): Promise<ProjectLookup>;
   /** Projects whose address lists the person may change: those in organizations they're an admin of, and those they created. */
