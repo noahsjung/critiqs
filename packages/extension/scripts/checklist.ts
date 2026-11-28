@@ -943,32 +943,83 @@ await run.case("A7.2", "Client-side navigation (pushState): the toolbar stays an
   return `${before.pins.length} pins on /, then ${after.pins.length} beside the billing screen's button after pushState; toolbar kept`;
 });
 
-await run.case("A7.3", "Another site in the tab: nothing of Critiqs until its icon is clicked; clicking there works", async () => {
+/** A comment on the test page's button, sent, and its saved capture's status. */
+async function commentCaptured(open: Open, text: string): Promise<string> {
+  await comment(open.overlay, '[data-critiqs-id="team.save"]', text);
+  const saved = await savedThread(await asDana(), acme, text);
+  await open.tab.page.keyboard.press("Escape");
+  return String(saved.capture?.status);
+}
+
+await run.case("A7.3", "Another site in the tab: nothing of Critiqs until its icon is clicked; clicking there works, and a comment's capture is captured", async () => {
   const open = life ?? (await reviewing());
   run.page = open.tab.page;
-  await open.tab.page.goto(site("elsewhere"));
+  await open.tab.page.goto(site("two"));
   await Bun.sleep(2000);
   const view = await pageView(open.tab);
   if (view.roots > 0) throw new Error(`${view.roots} Critiqs host elements on the other site before any click.`);
-  await browser.clickIcon(open.tab);
-  const seen = await open.overlay.waitFor("nothing of Critiqs after clicking on the other site", (now) => now.toolbar !== null || now.headings.length > 0, 10_000);
-  return `Nothing before the click; after it ${seen.toolbar !== null ? "the toolbar" : `"${seen.headings[0]}"`}`;
+  await clickForToolbar(browser, open);
+  const capture = await commentCaptured(open, "Left on the other site");
+  if (capture !== "captured") throw new Error(`The comment's capture is ${capture}.`);
+  return `Nothing before the click; after it the toolbar; a comment's capture ${capture}`;
 });
 
-await run.case("A7.4", "Back to the first site in the same tab: nothing until the icon is clicked", async () => {
+await run.case("A7.4", "Back to the first site with the Back button (Chrome restores it from its back-forward cache): nothing of Critiqs until the icon is clicked, then a comment's capture is captured; the same after Forward", async () => {
   const open = life ?? (await reviewing());
   run.page = open.tab.page;
-  await open.tab.page.goto(site("proto"));
-  await Bun.sleep(2500);
-  const view = await pageView(open.tab);
-  if (view.roots > 0) throw new Error(`${view.roots} Critiqs host elements back on the first site before any click.`);
-  await clickForToolbar(browser, open);
+  const steps: string[] = [];
+  for (const [direction, go] of [["Back", () => open.tab.page.goBack({ waitUntil: "commit" })], ["Forward", () => open.tab.page.goForward({ waitUntil: "commit" })]] as const) {
+    // A page restored from the back-forward cache fires no load event: wait for the navigation to commit.
+    await go();
+    await Bun.sleep(500);
+    const restored = await open.tab.page.evaluate(() => (window as any).__restored === true);
+    if (!restored) throw new Error(`After ${direction} Chrome loaded ${open.tab.page.url()} afresh, not from its back-forward cache, so the case can't tell.`);
+    await Bun.sleep(2500);
+    const view = await pageView(open.tab);
+    if (view.roots > 0) throw new Error(`After ${direction}, ${view.roots} Critiqs host elements on the page restored from the back-forward cache before any click.`);
+    await clickForToolbar(browser, open);
+    const capture = await commentCaptured(open, `After ${direction} and a click`);
+    if (capture !== "captured") throw new Error(`After ${direction} and a click, the comment's capture is ${capture}.`);
+    steps.push(`${direction}: restored from the cache with nothing of Critiqs; after the click a comment's capture ${capture}`);
+  }
   await open.tab.page.close();
-  return "Nothing until the click; then the toolbar";
+  return steps.join("; ");
 });
 
 await run.person("A7.5", "Show comments here automatically → on: Chrome asks for that one site; a new tab on the site shows Critiqs within 3 s with no click", "Chrome's own permission prompt can't be answered through DevTools.");
 await run.person("A7.6", "→ off: reloading shows nothing until a click, and Details → Site access no longer lists the site", "Follows A7.5, which needs Chrome's own prompt; whether Site access drops a site allowed through the prompt needs that prompt.");
+
+await run.case("A7.11", "On a site the person allowed (Show comments here automatically), Back from another site keeps Critiqs, working: a comment's capture is captured", async () => {
+  // A test build: Chrome's prompt can't be answered by a script, so the run's sites are granted at install and the
+  // run turns one on through the worker's own function, as the prompt's answer would.
+  const testBuild = join(scratch, "extension-test");
+  const built = Bun.spawn(["bun", "scripts/build.ts"], { cwd: here, env: { ...process.env, CRITIQS_TEST: "1", CRITIQS_TEST_HOSTS: "https://*.critiqs.test/*", CRITIQS_EXTENSION_OUT: testBuild }, stderr: "inherit" });
+  if ((await built.exited) !== 0) throw new Error("The test build didn't build.");
+  const allowed = await Browser.launch({ extensionDir: testBuild, scratch });
+  try {
+    const dana = await signInDirectly(where, DANA.email, DANA.name);
+    await seedSession(allowed, where, dana.signedIn);
+    await Bun.sleep(1500);
+    const on = await allowed.inWorker((origin: string) => (globalThis as any).critiqsTest.enableSite(origin), site("proto"));
+    if (on !== true) throw new Error(`The worker couldn't turn ${site("proto")} on.`);
+    const open = await openPage(allowed, `${site("proto")}/`);
+    run.page = open.tab.page;
+    await open.overlay.toolbar(10_000);
+    await open.tab.page.goto(site("elsewhere"));
+    // A page restored from the back-forward cache fires no load event: wait for the navigation to commit.
+    await open.tab.page.goBack({ waitUntil: "commit" });
+    await Bun.sleep(500);
+    const restored = await open.tab.page.evaluate(() => (window as any).__restored === true);
+    await Bun.sleep(2000);
+    const seen = await open.overlay.toolbar(5000);
+    const capture = await commentCaptured(open, "On the allowed site after Back");
+    await open.tab.page.close();
+    if (capture !== "captured") throw new Error(`After Back on the allowed site the comment's capture is ${capture}.`);
+    return `Restored from the back-forward cache: ${restored}; Critiqs still there (toolbar at ${box(seen.toolbar)}); a comment's capture ${capture}`;
+  } finally {
+    await allowed.close();
+  }
+});
 
 await run.case("A7.7", "Two tabs, one project: a comment made in tab 1 appears as a pin in tab 2 within 5 s, with no click in tab 2", async () => {
   const one = await reviewing();
