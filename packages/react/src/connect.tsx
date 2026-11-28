@@ -92,6 +92,10 @@ export interface PanelPage {
   trustedEventsOnly?: boolean;
   /** More items in the account menu, after Critiqs's own, such as the extension's. */
   accountItems?: AccountItem[];
+  /** Hides or shows all of Critiqs, as its Ctrl or Cmd + \ shortcut does, such as from the extension's icon. */
+  hidden?: boolean;
+  /** Told whenever Critiqs is hidden or shown, by the shortcut or by `hidden`. */
+  onHiddenChange?: (hidden: boolean) => void;
 }
 
 /** Critiqs's element, and the shadow root it renders in, which a closed root hides from `host.shadowRoot`. */
@@ -139,7 +143,7 @@ function Connected(args: ConnectedProps) {
 }
 
 /** A server in the host app: cookie sign-in on this site, checked for changes every few seconds. */
-function ConnectedHttp({ props, host, shadow, deployment, page, supplyCapture, review, surface, trustedEventsOnly, accountItems }: ConnectedProps) {
+function ConnectedHttp({ props, host, shadow, deployment, page, supplyCapture, review, surface, trustedEventsOnly, accountItems, hidden, onHiddenChange }: ConnectedProps) {
   const session = useMemo(() => new CookieSession(deployment.backendUrl, deployment.signIn), [deployment.backendUrl, deployment.signIn]);
   const transport = useMemo(() => httpTransport(deployment, session), [deployment, session]);
   useEffect(() => {
@@ -147,7 +151,7 @@ function ConnectedHttp({ props, host, shadow, deployment, page, supplyCapture, r
   }, [session]);
   return (
     <TransportContext.Provider value={transport}>
-      <App props={props} deployment={deployment} session={session} host={host} shadow={shadow} page={page} supplyCapture={supplyCapture} review={review} surface={surface} trustedEventsOnly={trustedEventsOnly} accountItems={accountItems} />
+      <App props={props} deployment={deployment} session={session} host={host} shadow={shadow} page={page} supplyCapture={supplyCapture} review={review} surface={surface} trustedEventsOnly={trustedEventsOnly} accountItems={accountItems} hidden={hidden} onHiddenChange={onHiddenChange} />
     </TransportContext.Provider>
   );
 }

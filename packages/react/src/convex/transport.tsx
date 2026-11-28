@@ -55,7 +55,7 @@ export function convexTransport(client: ConvexReactClient, deployment: Deploymen
       tags: args.tags,
       mentions: args.mentions.map(({ userId, label }) => ({ userId: userId as Id<"users">, label })),
       capture: capture.status === "captured" ? { status: "captured", storageId: capture.fileId as Id<"_storage"> | Id<"captureFiles"> } : capture,
-      ...madeWithArg(deployment, undefined, surface),
+      ...madeWithArg(deployment, surface),
       ...(args.mockup === undefined
         ? {}
         : {
