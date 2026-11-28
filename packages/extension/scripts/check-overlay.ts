@@ -289,10 +289,18 @@ await run.case("A8.7", "The worker ignores a message from a frame, from another 
     fromExtension = await browser.evaluateIn(other.targetId, (id: string) => (globalThis as any).chrome.runtime.sendMessage(id, { type: "critiqs:token", force: false }).then((answer: unknown) => JSON.stringify(answer ?? null), (error: Error) => `refused: ${error.message}`), EXTENSION_ID);
   }
   await open.tab.page.close();
-  const tested = Bun.spawn(["bun", "test", "test/worker.test.ts"], { cwd: here, stdout: "pipe", stderr: "pipe" });
-  const output = (await new Response(tested.stderr).text()) + (await new Response(tested.stdout).text());
+  // Test names from Bun's JUnit report: its console output lists passing tests only in some terminals.
+  const report = join(scratch, "worker-tests.xml");
+  const tested = Bun.spawn(["bun", "test", "test/worker.test.ts", "--reporter=junit", `--reporter-outfile=${report}`], { cwd: here, stdout: "pipe", stderr: "pipe" });
+  await new Response(tested.stderr).text();
+  await new Response(tested.stdout).text();
   const passed = (await tested.exited) === 0;
-  const names = output.split("\n").filter((line) => /^\s*\(pass\)|^\s*✓/.test(line)).join("\n");
+  const xml = await Bun.file(report).text().catch(() => "");
+  const names = [...xml.matchAll(/<testcase name="([^"]*)"[^>]*?(\/?)>/g)]
+    // A test that passed has no failure, error or skip inside its element.
+    .filter((match) => match[2] === "/" || !/^\s*<(failure|error|skipped)\b/.test(xml.slice((match.index ?? 0) + match[0].length)))
+    .map((match) => match[1]!.replace(/&apos;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&"))
+    .join("\n");
   const unit = { frame: /frame/i.test(names), extension: /(another|other) extension/i.test(names), tab: /token/i.test(names) && /tab/i.test(names) && /(not|isn't|without|never)/i.test(names) };
   const problems: string[] = [];
   if (fromFrame.length === 0) problems.push("no frame of the page answered the run's message (the test page's same-origin frame)");
