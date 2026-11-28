@@ -39,6 +39,8 @@ const handleKey = (handle: string) => `sign-in:${handle}`;
 interface HeldAttempt {
   attempt: string;
   tabId: number;
+  /** The site of the tab's page when the sign-in started: another page in the tab can't finish it. */
+  origin: string | null;
   email: string;
   createdAt: number;
   step: "code" | "name";
@@ -48,7 +50,11 @@ interface HeldAttempt {
 export function tabOrigin(url: string | undefined): string | null {
   if (url === undefined) return null;
   try {
-    return new URL(url).origin;
+    const parsed = new URL(url);
+    if (parsed.origin !== "null") return parsed.origin;
+    // Pages with no origin of their own, such as every file:// page, all say "null": told apart by their whole address.
+    parsed.hash = "";
+    return `opaque:${parsed.href}`;
   } catch {
     return null;
   }
@@ -78,7 +84,7 @@ export function overlayRouter(
     return site !== null && (await showsAutomatically(chrome, site));
   };
 
-  const readAttempt = async (handle: SignInHandle, tabId: number): Promise<HeldAttempt | null> => {
+  const readAttempt = async (handle: SignInHandle, tab: Tab, tabId: number): Promise<HeldAttempt | null> => {
     const key = handleKey(handle);
     const held = (await chrome.storage.session.get(key))[key] as HeldAttempt | undefined;
     if (held === undefined) return null;
@@ -87,7 +93,7 @@ export function overlayRouter(
       return null;
     }
     // A handle is its tab's own: another tab, even one Critiqs is open in, can't finish that sign-in.
-    return held.tabId === tabId ? held : null;
+    return held.tabId === tabId && held.origin === tabOrigin(tab.url) ? held : null;
   };
 
   const signInFailure = async (error: unknown, handle: SignInHandle | null): Promise<SignInFailure> => {
@@ -146,12 +152,12 @@ export function overlayRouter(
         return { token: await (await connect()).session.fetchAccessToken({ forceRefreshToken: request.force }) };
       case "critiqs:sign-in/email": {
         const { client } = await connect();
-        const held = request.again === undefined ? null : await readAttempt(request.again, tabId);
+        const held = request.again === undefined ? null : await readAttempt(request.again, tab, tabId);
         if (request.again !== undefined && held === null) return refused("That sign-in has ended. Start again.");
         try {
           const sent = await client.sendCode(request.email, held?.attempt);
           const handle = request.again ?? newHandle();
-          const kept: HeldAttempt = { attempt: sent.attempt, tabId, email: sent.email, createdAt: held?.createdAt ?? now(), step: "code" };
+          const kept: HeldAttempt = { attempt: sent.attempt, tabId, origin: tabOrigin(tab.url), email: sent.email, createdAt: held?.createdAt ?? now(), step: "code" };
           await chrome.storage.session.set({ [handleKey(handle)]: kept });
           return { handle, email: sent.email, ...(sent.developmentCode === undefined ? {} : { developmentCode: sent.developmentCode }) };
         } catch (error) {
@@ -159,7 +165,7 @@ export function overlayRouter(
         }
       }
       case "critiqs:sign-in/code": {
-        const held = await readAttempt(request.handle, tabId);
+        const held = await readAttempt(request.handle, tab, tabId);
         if (held === null || held.step !== "code") return refused("That sign-in has ended. Start again.");
         const { client, session } = await connect();
         try {
@@ -176,7 +182,7 @@ export function overlayRouter(
         }
       }
       case "critiqs:sign-in/name": {
-        const held = await readAttempt(request.handle, tabId);
+        const held = await readAttempt(request.handle, tab, tabId);
         if (held === null || held.step !== "name") return refused("That sign-in has ended. Start again.");
         const { client, session } = await connect();
         try {
@@ -264,6 +270,11 @@ export function overlayRouter(
     },
     /** Forgets what the worker knew about a tab's page: a new page, or the tab closed. */
     forgetKeys: (tabId: number) => [openKey(tabId), hiddenKey(tabId)],
+    /** The sign-in attempts a tab started, which end when it closes or leaves the site. */
+    async attemptKeys(tabId: number): Promise<string[]> {
+      const items = await chrome.storage.session.get(null);
+      return Object.entries(items).filter(([key, value]) => key.startsWith("sign-in:") && (value as HeldAttempt | undefined)?.tabId === tabId).map(([key]) => key);
+    },
   };
 }
 
