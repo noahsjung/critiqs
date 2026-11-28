@@ -1,5 +1,5 @@
 import { api } from "@critiqs/backend/api";
-import type { ManageableProjects, Page, ProjectInfo, ProjectLookup, ThreadSummary } from "@critiqs/core";
+import type { ManageableProjects, ProjectInfo, ProjectLookup } from "@critiqs/core";
 import { ConvexHttpClient } from "convex/browser";
 import type { GenericId as Id } from "convex/values";
 import type { Deployment } from "../../react/src/deployment.ts";
@@ -7,11 +7,11 @@ import type { TokenSession } from "../../react/src/session.ts";
 import type { ProjectsApi } from "./lookup.ts";
 
 /**
- * Critiqs's Convex functions the extension calls outside the panel itself:
- * the project lookup and setup, and the threads behind pins shown with no
- * side panel open. Every call carries the signed-in reviewer's current token.
+ * Critiqs's Convex functions the extension's worker calls outside Critiqs's
+ * own interface: the project lookup and setup. Every call carries the
+ * signed-in reviewer's current token.
  */
-export function convexProjects(backendUrl: string, session: TokenSession): ProjectsApi & { threads(projectId: string): Promise<ThreadSummary[]> } {
+export function convexProjects(backendUrl: string, session: TokenSession): ProjectsApi & { sync(): Promise<void> } {
   const client = new ConvexHttpClient(backendUrl);
   const signedIn = async () => {
     const token = await session.fetchAccessToken({ forceRefreshToken: false });
@@ -20,19 +20,6 @@ export function convexProjects(backendUrl: string, session: TokenSession): Proje
     return client;
   };
   const project = (projectId: string) => projectId as Id<"projects">;
-  /** The most items the backend returns a page. */
-  const PAGE = 40;
-  const allPages = async <T,>(read: (cursor: string | null) => Promise<Page<T>>, limit: number): Promise<T[]> => {
-    const items: T[] = [];
-    let cursor: string | null = null;
-    for (let page = 0; page < limit; page++) {
-      const result: Page<T> = await read(cursor);
-      items.push(...result.page);
-      if (result.isDone) break;
-      cursor = result.continueCursor;
-    }
-    return items;
-  };
   return {
     async findForOrigin(origin) {
       return (await (await signedIn()).query(api.projects.findForOrigin, { origin })) as ProjectLookup;
@@ -49,9 +36,9 @@ export function convexProjects(backendUrl: string, session: TokenSession): Proje
     async get(projectId) {
       return (await (await signedIn()).query(api.projects.get, { projectId: project(projectId) })) as ProjectInfo;
     },
-    async threads(projectId) {
-      const convex = await signedIn();
-      return await allPages<ThreadSummary>((cursor) => convex.query(api.threads.list, { projectId: project(projectId), paginationOpts: { numItems: PAGE, cursor } }) as Promise<Page<ThreadSummary>>, 25);
+    /** Brings the reviewer's record up to date, as Critiqs does when it first loads, which accepts their invitations to organizations. */
+    async sync() {
+      await (await signedIn()).mutation(api.users.sync, {});
     },
   };
 }

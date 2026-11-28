@@ -1,0 +1,351 @@
+import type { ManageableProjects, ProjectInfo } from "@critiqs/core";
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import type { AccountItem, SupplyCapture } from "../../../react/src/App.tsx";
+import { Connect } from "../../../react/src/connect.tsx";
+import { CritiqsRootContext } from "../../../react/src/root.ts";
+import { NavRow } from "../../../react/src/ui/ds.tsx";
+import { BackIcon } from "../../../react/src/ui/icons.tsx";
+import { Toolbar } from "../../../react/src/ui/Toolbar.tsx";
+import { inSeveralOrganizations, siteName } from "../lookup.ts";
+import type { ProjectView } from "../overlay-protocol.ts";
+import { SignInCard } from "./SignInCard.tsx";
+import { problemOf, type Send, type WorkerSession } from "./WorkerSession.ts";
+
+/** Something that changes now and then, such as whether Critiqs is hidden. */
+export interface Store<T> {
+  get(): T;
+  subscribe(listener: () => void): () => void;
+}
+
+/** Where the page's project stands. */
+type Place =
+  | { name: "looking" }
+  | { name: "error"; message: string }
+  | { name: "unsupported" }
+  | { name: "none"; origin: string }
+  /** `request` tells this list's answer from one the person already left. */
+  | { name: "add"; origin: string; request: number; projects: ManageableProjects | null; failure: string | null }
+  /** `back`: the project shown before, when the person asked to change it. */
+  | { name: "choose"; origin: string; projects: ProjectInfo[]; back: Shown | null }
+  | Shown;
+type Shown = { name: "show"; origin: string; project: ProjectInfo; choices: ProjectInfo[] | null };
+
+export interface GateProps {
+  send: Send;
+  session: WorkerSession;
+  host: HTMLElement;
+  shadow: ShadowRoot;
+  backend: string;
+  supplyCapture: SupplyCapture;
+  /** Whether the person hid Critiqs (the icon clicked again, or the shortcut). */
+  hidden: Store<boolean>;
+  onHiddenChange: (hidden: boolean) => void;
+  /** Ticks when the worker says something changed (the sign-in, or this site's automatic comments). */
+  changes: Store<number>;
+  /** Ticks each time Critiqs asks the reviewer to sign in, such as after the sign-in ended. */
+  asks: Store<number>;
+  /** The extension's page that asks Chrome for this site, framed in a card. */
+  allowUrl: string;
+}
+
+/**
+ * Critiqs on the page: the sign-in card while nobody is signed in, then the
+ * page's project (found by the worker from Chrome's address for the tab),
+ * then Critiqs's own interface, as installed, for that project.
+ */
+export function Gate({ send, session, host, shadow, backend, supplyCapture, hidden: hiddenStore, onHiddenChange, changes, asks, allowUrl }: GateProps) {
+  const { reviewer, ready, problem } = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  const hidden = useSyncExternalStore(hiddenStore.subscribe, hiddenStore.get);
+  const heard = useSyncExternalStore(changes.subscribe, changes.get);
+  const [place, setPlace] = useState<Place>({ name: "looking" });
+  const [lookups, setLookups] = useState(0);
+  const askedAt = useSyncExternalStore(asks.subscribe, asks.get);
+  const [answeredAt, setAnsweredAt] = useState(askedAt);
+  const asked = askedAt > answeredAt;
+  const answerAsk = () => setAnsweredAt(askedAt);
+  const [allowing, setAllowing] = useState(false);
+  const [automatic, setAutomatic] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const requests = useRef(0);
+  const email = useRef<HTMLInputElement | null>(null);
+  const root = useMemo(() => ({ shadow, trustedEventsOnly: true }), [shadow]);
+
+  // Critiqs's own interface hides itself; until it shows, these cards hide the same way.
+  useLayoutEffect(() => {
+    if (place.name === "show" && reviewer !== null) return;
+    if (hidden) host.style.setProperty("display", "none", "important");
+    else host.style.removeProperty("display");
+  }, [hidden, host, place.name, reviewer]);
+
+  const reviewerId = reviewer?.id ?? null;
+  useEffect(() => {
+    if (reviewerId === null) return;
+    let live = true;
+    setPlace({ name: "looking" });
+    setError(null);
+    void send({ type: "critiqs:project" }).then((answer) => live && setPlace(placeOf(answer, () => void session.refresh())));
+    return () => {
+      live = false;
+    };
+  }, [reviewerId, lookups, send, session]);
+
+  // Whether this site's comments show automatically, for the account menu; asked again when the worker says it changed.
+  const shownProject = place.name === "show" ? place.project._id : null;
+  useEffect(() => {
+    if (shownProject === null) return;
+    let live = true;
+    void send({ type: "critiqs:auto" }).then((answer) => live && setAutomatic(answer !== null && "on" in answer ? answer.on : null));
+    return () => {
+      live = false;
+    };
+  }, [shownProject, heard, send]);
+  useEffect(() => {
+    if (automatic === true) setAllowing(false);
+  }, [automatic]);
+
+  const act = async (work: () => Promise<unknown>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const answer = await work();
+      const failure = problemOf(answer);
+      if (failure !== null) return setError(failure);
+      setPlace((current) => placeOf(answer, () => void session.refresh(), current));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!ready) return null;
+
+  if (reviewer === null) {
+    const focusEmail = () => email.current?.focus();
+    return (
+      <CritiqsRootContext.Provider value={root}>
+        <div className="layer">
+          {problem !== null ? (
+            <Card title="Critiqs can't connect" line={problem}>
+              <div className="ds-actions">
+                <button type="button" className="btn primary" onClick={() => void session.refresh()}>Try again</button>
+              </div>
+            </Card>
+          ) : (
+            <SignInCard send={send} emailRef={email} onSignedIn={() => void session.refresh()} />
+          )}
+          <Toolbar
+            mode="browse"
+            onMode={focusEmail}
+            sidebarOpen={false}
+            onToggleSidebar={focusEmail}
+            unreadCount={0}
+            reviewer={null}
+            onSignIn={focusEmail}
+            onSignOut={() => undefined}
+            onRename={() => undefined}
+            onYourAi={null}
+            onYourTrackers={null}
+            onOrganization={null}
+            onBilling={null}
+            onNotifications={null}
+            mockupAvailable={false}
+            needsSetup={false}
+            onSetup={focusEmail}
+            avoid={null}
+          />
+        </div>
+      </CritiqsRootContext.Provider>
+    );
+  }
+
+  const site = place.name === "looking" || place.name === "error" || place.name === "unsupported" ? "" : siteName(place.origin);
+  const who = (
+    <p className="xt-who">
+      Signed in as {reviewer.name} ({reviewer.email}).{" "}
+      <button type="button" className="btn ghost small" onClick={() => void session.signOut()}>Sign out</button>
+    </p>
+  );
+
+  switch (place.name) {
+    case "looking":
+      return null;
+    case "error":
+      return (
+        <Layer>
+          <Card title="Critiqs can't find this site's project" line={place.message} alone>
+            <div className="ds-actions">
+              <button type="button" className="btn primary" onClick={() => setLookups((value) => value + 1)}>Try again</button>
+            </div>
+            {who}
+          </Card>
+        </Layer>
+      );
+    case "unsupported":
+      return (
+        <Layer>
+          <Card title="Critiqs can't comment here" line="Critiqs comments on web pages: addresses that start with http or https." alone>
+            {who}
+          </Card>
+        </Layer>
+      );
+    case "choose":
+      return (
+        <Layer>
+          <Card title="Which project is this?" line={<>Projects you can reach list <span className="xt-site">{site}</span>.</>} alone onBack={place.back === null ? undefined : () => setPlace(place.back!)}>
+            {error !== null && <p className="error" role="alert">{error}</p>}
+            <div className="xt-list">
+              {place.projects.map((project) => (
+                <NavRow key={project._id} label={project.name} value={project.organization?.name} disabled={busy} onClick={() => void act(() => send({ type: "critiqs:project/choose", projectId: project._id }))} />
+              ))}
+            </div>
+          </Card>
+        </Layer>
+      );
+    case "none":
+      return (
+        <Layer>
+          <Card title="No project for this site yet" line={<span className="xt-site">{site}</span>} alone>
+            {error !== null && <p className="error" role="alert">{error}</p>}
+            <div className="ds-actions">
+              <button type="button" className="btn primary" disabled={busy} onClick={() => void act(() => send({ type: "critiqs:project/start" }))}>
+                Start reviewing this site
+              </button>
+            </div>
+            <div className="xt-quiet">
+              <button
+                type="button"
+                className="btn ghost"
+                disabled={busy}
+                onClick={() => {
+                  setError(null);
+                  const request = ++requests.current;
+                  const origin = place.origin;
+                  setPlace({ name: "add", origin, request, projects: null, failure: null });
+                  void send({ type: "critiqs:project/manageable" }).then((answer) => {
+                    const failure = problemOf(answer);
+                    const change = failure === null ? { projects: answer as ManageableProjects, failure: null } : { projects: null, failure };
+                    // An answer that comes after the person went back is dropped.
+                    setPlace((current) => (current.name === "add" && current.request === request ? { ...current, ...change } : current));
+                  });
+                }}
+              >
+                Add to a project
+              </button>
+            </div>
+            {who}
+          </Card>
+        </Layer>
+      );
+    case "add": {
+      const named = place.projects !== null && inSeveralOrganizations(place.projects.projects);
+      return (
+        <Layer>
+          <Card title="Add this site to a project" line={<span className="xt-site">{site}</span>} alone onBack={() => (setError(null), setPlace({ name: "none", origin: place.origin }))}>
+            {error !== null && <p className="error" role="alert">{error}</p>}
+            {place.failure !== null && <p className="error" role="alert">{place.failure}</p>}
+            {place.projects === null ? null : place.projects.projects.length === 0 ? (
+              <p className="note">
+                {place.projects.complete
+                  ? "Projects you created, and projects in organizations you're an admin of, show here. You don't have one yet."
+                  : "Critiqs couldn't list the projects you manage here. You belong to more organizations than it reads."}
+              </p>
+            ) : (
+              <>
+                <div className="xt-list">
+                  {place.projects.projects.map((project) => (
+                    <NavRow key={project._id} label={project.name} value={named ? project.organization?.name : undefined} disabled={busy} onClick={() => void act(() => send({ type: "critiqs:project/add", projectId: project._id }))} />
+                  ))}
+                </div>
+                {!place.projects.complete && <p className="note">Showing the first {place.projects.projects.length} projects.</p>}
+              </>
+            )}
+          </Card>
+        </Layer>
+      );
+    }
+    case "show": {
+      const accountItems: AccountItem[] = [
+        {
+          label: `Show comments here automatically: ${automatic === true ? "On" : "Off"}`,
+          onSelect: () => {
+            if (automatic !== true) return setAllowing(true);
+            void send({ type: "critiqs:auto/off" }).then((answer) => setAutomatic(answer !== null && "on" in answer ? answer.on : null));
+          },
+        },
+        ...(place.choices !== null && place.choices.length > 1 ? [{ label: "Change project for this site", onSelect: () => setPlace({ name: "choose", origin: place.origin, projects: place.choices!, back: place }) }] : []),
+      ];
+      return (
+        <>
+          <Connect
+            key={place.project._id}
+            props={{ projectId: place.project._id, backend }}
+            host={host}
+            shadow={shadow}
+            session={session}
+            supplyCapture={supplyCapture}
+            surface="extension"
+            trustedEventsOnly
+            accountItems={accountItems}
+            hidden={hidden}
+            onHiddenChange={onHiddenChange}
+          />
+          {(asked || allowing) && !hidden && (
+            <Layer>
+              {asked ? (
+                <SignInCard send={send} onSignedIn={() => (answerAsk(), void session.refresh())} onClose={answerAsk} />
+              ) : (
+                <Card title="Show comments here automatically" line={<>Allow Critiqs on <span className="xt-site">{site}</span> in Chrome, and it shows on this site's pages without a click.</>}>
+                  <iframe className="xt-allow" title="Allow Critiqs on this site" src={allowUrl} />
+                  <div className="xt-quiet">
+                    <button type="button" className="btn ghost" onClick={() => setAllowing(false)}>Not now</button>
+                  </div>
+                </Card>
+              )}
+            </Layer>
+          )}
+        </>
+      );
+    }
+  }
+}
+
+/** What the worker's answer about the page's project means for the page; a sign-out asks who is signed in again. */
+function placeOf(answer: unknown, signedOut: () => void, current?: Place): Place {
+  const problem = problemOf(answer);
+  if (problem !== null) return { name: "error", message: problem };
+  const view = answer as ProjectView;
+  switch (view.kind) {
+    case "show":
+      return { name: "show", origin: view.origin, project: view.project, choices: view.choices ?? (current?.name === "choose" ? current.projects : null) };
+    case "choose":
+      return { name: "choose", origin: view.origin, projects: view.projects, back: null };
+    case "none":
+      return { name: "none", origin: view.origin };
+    case "signed-out":
+      signedOut();
+      return { name: "looking" };
+    case "unsupported":
+      return { name: "unsupported" };
+  }
+}
+
+function Layer({ children }: { children: ReactNode }) {
+  return <div className="layer">{children}</div>;
+}
+
+function Card({ title, line, alone = false, onBack, children }: { title: string; line?: ReactNode; alone?: boolean; onBack?: () => void; children?: ReactNode }) {
+  return (
+    <section className={alone ? "xt-card alone" : "xt-card"} aria-label={title}>
+      {onBack !== undefined && (
+        <div>
+          <button type="button" className="icon-btn" aria-label="Back" onClick={onBack}>
+            <BackIcon />
+          </button>
+        </div>
+      )}
+      <h1>{title}</h1>
+      {line !== undefined && <p className="xt-line">{line}</p>}
+      {children}
+    </section>
+  );
+}

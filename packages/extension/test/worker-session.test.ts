@@ -162,10 +162,19 @@ test("case 3: the tab's grant is for the site Critiqs was opened on: the same ta
   expect(typeof answer.refused).toBe("string");
 });
 
-test("case 3: a new page in the tab ends the grant; a refused click grants nothing", async () => {
-  const { chrome } = setUp([tabOf(7), tabOf(8)]);
+test("case 3: a page on another site in the tab ends the grant, a reload on the same site keeps it; a refused click grants nothing", async () => {
+  const { chrome, tabs } = setUp([tabOf(7), tabOf(8)]);
   signIn(chrome);
   await clickIcon(chrome, tabOf(7));
+  // A reload: Chrome keeps the click's grant for the same site, and so does the worker.
+  chrome.tabs.onUpdated.fire(7, { status: "loading" }, tabOf(7));
+  await settle(10);
+  expect(await ask(chrome, { type: "critiqs:token", force: false }, fromTab(chrome, tabOf(7)))).toEqual({ token: storedSession().accessToken });
+  // Another site in the tab: Chrome's grant ends there, and coming back needs a click again.
+  tabs.set(7, tabOf(7, "https://elsewhere.example/"));
+  chrome.tabs.onUpdated.fire(7, { status: "loading" }, tabOf(7, "https://elsewhere.example/"));
+  await settle(10);
+  tabs.set(7, tabOf(7));
   chrome.tabs.onUpdated.fire(7, { status: "loading" }, tabOf(7));
   await settle(10);
   expect(typeof (await ask(chrome, { type: "critiqs:token", force: false }, fromTab(chrome, tabOf(7)))).refused).toBe("string");
@@ -292,7 +301,7 @@ test("case 5: choose remembers one of the projects offered; another project is r
   expect(await ask(chrome, { type: "critiqs:project" }, page)).toEqual({ kind: "show", project: project("p2"), choices: offered, origin: ORIGIN });
 });
 
-test("case 5: start, manageable and add answer as the side panel's calls do, for the tab's own site", async () => {
+test("case 5: start, manageable and add answer for the tab's own site", async () => {
   const { chrome, backend } = setUp();
   signIn(chrome);
   await clickIcon(chrome, tabOf(7));
@@ -359,7 +368,7 @@ test("case 7: signing out and changing the name reach every tab with Critiqs ope
   expect(await ask(chrome, { type: "critiqs:session" }, fromTab(chrome, tabOf(9, "https://other.example/")))).toEqual({ reviewer: null });
 });
 
-test("case 7: signing in, renaming or out in the side panel reaches every tab too; a renewal alone doesn't", async () => {
+test("case 7: signing in, renaming or out elsewhere in the extension reaches every tab too; a renewal alone doesn't", async () => {
   const { chrome } = setUp([tabOf(7), tabOf(9, "https://other.example/")]);
   signIn(chrome);
   await clickIcon(chrome, tabOf(7));
@@ -368,7 +377,7 @@ test("case 7: signing in, renaming or out in the side panel reaches every tab to
   await ask(chrome, { type: "critiqs:token", force: true }, fromTab(chrome, tabOf(7)));
   await settle(10);
   expect(chrome.tabMessages).toEqual([]);
-  // The side panel, an extension page, keeps its own session over the same storage.
+  // Another extension page keeps its own session over the same storage.
   const panel = new ExtensionSession(SIGN_IN, panelSignIn(SIGN_IN), chrome.storage.local, chrome.storage.onChanged);
   await panel.ready;
   await chrome.storage.local.set({ [sessionKey(SIGN_IN)]: storedSession({ reviewer: { id: "dana", name: "Dana Lee", email: "dana@example.com" } }) });
@@ -379,7 +388,7 @@ test("case 7: signing in, renaming or out in the side panel reaches every tab to
   await settle(10);
   // Told at the sign-out mark, and again as the session leaves storage: each tab at least once.
   expect([...new Set(chrome.tabMessages.map(([tabId]) => tabId))].sort()).toEqual([7, 9]);
-  // Signing in again in the side panel.
+  // Signing in again there.
   chrome.tabMessages.length = 0;
   await panel.signedIn(storedSession());
   await settle(10);

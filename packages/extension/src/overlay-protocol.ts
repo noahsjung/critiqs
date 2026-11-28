@@ -23,6 +23,8 @@ export type OverlayRequest =
   | { type: "critiqs:project/add"; projectId: string }
   | { type: "critiqs:capture" }
   | { type: "critiqs:auto" }
+  /** Stops showing this site's comments automatically; turning it on needs Chrome's prompt, which only `allow.html` can ask for. */
+  | { type: "critiqs:auto/off" }
   | { type: "critiqs:hidden"; hidden: boolean };
 
 /** The worker's answer about the reviewer: no tokens. */
@@ -63,6 +65,7 @@ export interface OverlayAnswers {
   "critiqs:project/add": ProjectView;
   "critiqs:capture": { image: string | null };
   "critiqs:auto": { on: boolean };
+  "critiqs:auto/off": { on: boolean };
   "critiqs:hidden": { hidden: boolean };
 }
 
@@ -71,11 +74,15 @@ export type OverlayAnswer<T extends OverlayRequest["type"]> = OverlayAnswers[T] 
 /**
  * Worker to page (`chrome.tabs.sendMessage`). `session-changed`: the reviewer
  * signed in or out, changed their name, or this site's automatic comments
- * were turned on or off; ask again. `toggle`: the icon was clicked again.
+ * were turned on or off; ask again. `toggle`: the icon was clicked again,
+ * answered with `{ toggled: true }`. `present`: whether Critiqs already runs
+ * in the page, answered with `{ present: true }`.
  */
-export type WorkerMessage = { type: "critiqs:session-changed" } | { type: "critiqs:toggle" };
+export type WorkerMessage = { type: "critiqs:session-changed" } | { type: "critiqs:toggle" } | { type: "critiqs:present" };
 
 export const SESSION_CHANGED = { type: "critiqs:session-changed" } as const satisfies WorkerMessage;
+export const TOGGLE = { type: "critiqs:toggle" } as const satisfies WorkerMessage;
+export const PRESENT = { type: "critiqs:present" } as const satisfies WorkerMessage;
 
 /** Longest strings the worker accepts; anything longer is not a request it answers. */
 const LIMITS = { email: 320, code: 32, name: 200, id: 64, handle: 64 } as const;
@@ -99,6 +106,7 @@ export function parseOverlayRequest(value: unknown): OverlayRequest | null {
     case "critiqs:project/manageable":
     case "critiqs:capture":
     case "critiqs:auto":
+    case "critiqs:auto/off":
       return { type: message.type };
     case "critiqs:token":
       return { type: message.type, force: message.force === true };
@@ -126,5 +134,5 @@ export function parseOverlayRequest(value: unknown): OverlayRequest | null {
 export function isWorkerMessage(value: unknown): value is WorkerMessage {
   if (typeof value !== "object" || value === null) return false;
   const type = (value as { type?: unknown }).type;
-  return type === "critiqs:session-changed" || type === "critiqs:toggle";
+  return type === "critiqs:session-changed" || type === "critiqs:toggle" || type === "critiqs:present";
 }
