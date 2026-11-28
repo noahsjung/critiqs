@@ -255,3 +255,32 @@ test("when Chrome refuses to close storage to content scripts, the worker answer
   }
   expect(chrome.calls.filter((call) => call.startsWith("tabs.captureVisibleTab"))).toEqual([]);
 });
+
+test("when Chrome refuses to close storage to content scripts, a click adds Critiqs to no page, and says why", async () => {
+  backend = fakeBackend();
+  const chrome = fakeChrome();
+  chrome.storage.local.setAccessLevel = async () => {
+    throw new Error("Chrome refused");
+  };
+  startWorker(chrome, BACKEND);
+  await clickIcon(chrome, tabOf(7));
+  expect(injections(chrome)).toEqual([]);
+  expect(chrome.calls).toContain("action.setBadgeText 7 !");
+});
+
+test("a new address on another site ends Critiqs in the tab even when Chrome reports it without a new page loading", async () => {
+  const { chrome } = setUp();
+  await clickIcon(chrome, tabOf(7));
+  chrome.tabs.onUpdated.fire(7, { url: "https://elsewhere.example/" }, tabOf(7, "https://elsewhere.example/"));
+  await settle(10);
+  expect(chrome.storage.session.items.get("overlay:7")).toBeUndefined();
+});
+
+test("a page that finished loading on another site than the mark's ends the mark", async () => {
+  const { chrome } = setUp();
+  await clickIcon(chrome, tabOf(7));
+  chrome.tabs.onUpdated.fire(7, { status: "complete" }, tabOf(7, "https://elsewhere.example/"));
+  await settle(10);
+  expect(chrome.storage.session.items.get("overlay:7")).toBeUndefined();
+  expect(injections(chrome)).toHaveLength(1);
+});
