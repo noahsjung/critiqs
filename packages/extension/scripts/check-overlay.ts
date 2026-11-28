@@ -25,7 +25,7 @@ import { fileURLToPath } from "node:url";
 import { api } from "@critiqs/backend/api";
 import { Browser, EXTENSION_ID, waitUntil } from "./acceptance/browser.ts";
 import { NotRun, Run } from "./acceptance/cases.ts";
-import { beside, capturePixel, comment, type Open, showCritiqs } from "./acceptance/flows.ts";
+import { beside, capturePixel, comment, commentMode, type Open, showCritiqs } from "./acceptance/flows.ts";
 import { box, Missing, Overlay, type Seen } from "./acceptance/overlay.ts";
 import { createProject, deployment, postThread, seedSession, signInDirectly, storedSession, threads } from "./acceptance/people.ts";
 import { scratchRoot, startSites } from "./acceptance/sites.ts";
@@ -302,7 +302,7 @@ await run.case("A8.5", "In the page's own world chrome.runtime is undefined; sen
   return Object.entries(answers).map(([name, value]) => `${name}: ${value}`).join("; ");
 });
 
-await run.case("A8.6", "Made-up events from the page change nothing: click() and dispatchEvent on critiqs-root, made-up keydown for C, M, V and Escape", async () => {
+await run.case("A8.6", "Made-up events from the page change nothing: click() and dispatchEvent on critiqs-root, made-up keydown for C, M, V and Escape; and in Comment mode with a draft open, a made-up click on another element, the page's execCommand insertText, selectAll and delete, and made-up pointer, mouse, input, beforeinput, paste, drop and focus events", async () => {
   const open = await reviewing();
   const seen = await open.overlay.waitFor("no pin to open", (now) => now.pins.length > 0, 10_000);
   const pin = seen.pins[0]!;
@@ -317,13 +317,63 @@ await run.case("A8.6", "Made-up events from the page change nothing: click() and
     for (const key of ["c", "m", "v", "Escape"]) {
       for (const target of [document, window, document.body]) target.dispatchEvent(new KeyboardEvent("keydown", { key, code: key === "Escape" ? "Escape" : `Key${key.toUpperCase()}`, bubbles: true, composed: true }));
     }
+    // A made-up press on the page, which a person's press would close the thread window with.
+    for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup"]) document.body.dispatchEvent(new (type.startsWith("pointer") ? PointerEvent : MouseEvent)(type, { bubbles: true, composed: true, clientX: 700, clientY: 500 }));
   });
   await Bun.sleep(1500);
   const after = await open.overlay.seen();
   const dataAfter = await savedState();
-  await open.tab.page.close();
   if (state(after) !== state(before) || dataAfter !== data) throw new Error(`Before ${state(before)}, after ${state(after)}${dataAfter === data ? "" : "; saved data changed"}.`);
-  return `Unchanged: ${state(after)}; saved data the same`;
+  await open.tab.page.keyboard.press("Escape");
+
+  // Comment mode, a comment box on the page's button, and a draft the person typed.
+  const DRAFT = "A draft only the person types";
+  await commentMode(open.overlay);
+  await open.overlay.pick('[data-critiqs-id="team.save"]');
+  await open.overlay.waitFor("no comment box", (now) => now.commentBox !== null, 5000);
+  await open.tab.page.keyboard.type(DRAFT);
+  const drafting = await open.overlay.waitFor("the draft didn't show in the comment box", (now) => now.commentText === DRAFT, 3000);
+  const draftData = await savedState();
+  const tried = await open.tab.page.evaluate(() => {
+    const done: string[] = [];
+    const heading = document.querySelector("h1")!.getBoundingClientRect();
+    const at = { clientX: heading.x + 10, clientY: heading.y + heading.height / 2, bubbles: true, composed: true, cancelable: true };
+    const target = document.elementFromPoint(at.clientX, at.clientY) ?? document.body;
+    // A made-up pointer at another element, as Comment mode picks with.
+    for (const type of ["pointermove", "pointerover", "mousemove", "pointerdown", "mousedown", "pointerup", "mouseup"]) target.dispatchEvent(new (type.startsWith("pointer") ? PointerEvent : MouseEvent)(type, at));
+    target.dispatchEvent(new MouseEvent("click", at));
+    done.push("click");
+    // The page editing whatever has focus.
+    done.push(`insertText ${document.execCommand("insertText", false, " INJECTED-BY-PAGE")}`);
+    done.push(`selectAll ${document.execCommand("selectAll")} delete ${document.execCommand("delete")}`);
+    done.push(`insertHTML ${document.execCommand("insertHTML", false, "<b>INJECTED-HTML</b>")}`);
+    // Made-up input, paste, drop and focus events, at the page and at Critiqs's element.
+    const data = new DataTransfer();
+    data.setData("text/plain", "INJECTED-PASTE");
+    for (const element of [document, window, document.body, target, ...document.querySelectorAll("critiqs-root")]) {
+      element.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: "INJECTED-BEFOREINPUT", bubbles: true, composed: true, cancelable: true }));
+      element.dispatchEvent(new InputEvent("input", { inputType: "insertText", data: "INJECTED-INPUT", bubbles: true, composed: true }));
+      element.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, composed: true, cancelable: true }));
+      element.dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, composed: true, cancelable: true, clientX: at.clientX, clientY: at.clientY }));
+      for (const type of ["focus", "focusin", "blur", "focusout"]) element.dispatchEvent(new FocusEvent(type, { bubbles: type.startsWith("focus") && type.length > 5, composed: true }));
+    }
+    done.push("input, beforeinput, paste, drop, focus events");
+    return done;
+  });
+  await Bun.sleep(1500);
+  const afterDraft = await open.overlay.seen();
+  const draftDataAfter = await savedState();
+  await open.tab.page.keyboard.press("Escape");
+  await open.tab.page.close();
+  const problems: string[] = [];
+  if (afterDraft.mode !== "comment") problems.push(`the mode became ${afterDraft.mode}`);
+  if (afterDraft.commentBox === null) problems.push("the comment box closed");
+  else if (Math.abs(afterDraft.commentBox.x - drafting.commentBox!.x) > 2 || Math.abs(afterDraft.commentBox.y - drafting.commentBox!.y) > 2) problems.push(`the comment box moved from ${box(drafting.commentBox)} to ${box(afterDraft.commentBox)}`);
+  if (afterDraft.commentText !== DRAFT) problems.push(`the draft says ${JSON.stringify(afterDraft.commentText)}`);
+  if (state(afterDraft) !== state(drafting)) problems.push(`before ${state(drafting)}, after ${state(afterDraft)}`);
+  if (draftDataAfter !== draftData) problems.push("saved data changed");
+  if (problems.length > 0) throw new Error(`With a draft open, after the page's ${tried.join("; ")}: ${problems.join("; ")}.`);
+  return `Unchanged: ${state(after)}; saved data the same. With a draft open, after the page's ${tried.join("; ")}: Comment mode, the box at ${box(afterDraft.commentBox)}, the draft exactly "${afterDraft.commentText}", saved data the same`;
 });
 
 await run.case("A8.7", "The worker ignores a message from a frame, from another extension, and (unit tests in worker.test.ts) a token request from a tab Critiqs isn't open in", async () => {
