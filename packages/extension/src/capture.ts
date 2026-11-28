@@ -23,5 +23,7 @@ export async function captureTab(chrome: Pick<ChromeApi, "tabs">, tabId: number)
   const after = await chrome.tabs.get(tabId);
   // Not Chrome refusing: the next comment's screenshot may well work, so there's nothing to tell.
   if (tab.lastAccessed === undefined || !after.active || after.windowId !== tab.windowId || after.lastAccessed !== tab.lastAccessed) return null;
+  // Nor if the tab went to another page meanwhile.
+  if (after.url !== tab.url) return null;
   return dataUrl;
 }
