@@ -367,7 +367,13 @@ async function clickOpen(url: string): Promise<Open> {
 async function sidebarTitle(overlay: Overlay): Promise<string> {
   if ((await overlay.seen()).sidebar === null) await overlay.click({ button: { pattern: "^(Project|Comments)" } });
   await overlay.expect({ css: ".sidebar-header" }, 5000);
-  return (await overlay.locate({ css: ".sidebar-header h2" }))?.text ?? "";
+  // The header says "Project" until the project's name has loaded, as installed.
+  let title = "";
+  await waitUntil("the sidebar's header to name the project", async () => {
+    title = (await overlay.locate({ css: ".sidebar-header h2" }))?.text ?? "";
+    return title !== "" && title !== "Project";
+  }, 5000).catch(() => undefined);
+  return title;
 }
 
 await run.case("A3.1", "A site no project lists: No project for this site yet → Start reviewing this site shows the toolbar, and the sidebar's header names the new project", async () => {
@@ -675,8 +681,11 @@ await run.case("A5.4", "Project setup, Tags and AI, and Your trackers open their
     opened.push("Your trackers not checked: this backend offers no trackers, so the account menu has no Your trackers… (installed too)");
   }
   await dialog("Tags and AI", async () => {
-    await tab.page.keyboard.press("c");
+    // Comment mode (pressing C only when it isn't on, since C turns it off), with its Comments panel.
+    await commentMode(overlay);
     if ((await overlay.seen()).sidebar === null) await overlay.click({ button: { pattern: "^Comments" } });
+    // A Project setup closed with its Close button stays the sidebar's panel, as installed: back to the comments.
+    if (await overlay.has({ heading: "Project setup" })) await overlay.click({ button: { pattern: "^Back to (comments|project)$" } });
     await overlay.click({ button: "Tags and AI settings" });
   });
   await tab.page.keyboard.press("v");
