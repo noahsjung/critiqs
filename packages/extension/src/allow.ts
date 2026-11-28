@@ -10,10 +10,12 @@ import { showAutomatically } from "./site-access.ts";
 // page that frames it can only ever ask for itself. When it works, the worker
 // tells the page, which shows the setting as on.
 
-const site = pageOrigin(location.ancestorOrigins?.[0]);
+// Only straight inside a tab's top page, where Critiqs draws its card: framed deeper, the site asked for wouldn't be the tab's.
+const ancestors = location.ancestorOrigins;
+const site = ancestors?.length === 1 ? pageOrigin(ancestors[0]) : null;
 const button = document.getElementById("allow") as HTMLButtonElement;
 const status = document.getElementById("status")!;
-if (site === null || window.parent === window) {
+if (site === null || window.parent === window || window.parent !== window.top) {
   button.disabled = true;
   status.textContent = "Open this from Critiqs on a web page.";
 } else {
