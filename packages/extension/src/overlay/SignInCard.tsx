@@ -82,7 +82,11 @@ export function SignInCard({ send, onSignedIn, emailRef, onClose }: { send: Send
                 else if (emailRef != null) (emailRef as { current: HTMLInputElement | null }).current = element;
               }}
               className="field"
-              type="email"
+              // Text with an email keyboard, not type="email", which has no caret position to check edits against.
+              type="text"
+              inputMode="email"
+              spellCheck={false}
+              autoCapitalize="none"
               name="email"
               autoComplete="email"
               required

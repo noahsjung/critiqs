@@ -77,3 +77,78 @@ test("Chrome's autofill (a plain input event, not an edit) is kept", () => {
   element.dispatchEvent(trusted(new Event("input", { bubbles: true, composed: true })));
   expect(read(element)).toBe("dana@example.com");
 });
+
+test("the person's edit events never leave Critiqs's root, so no page listener runs between their beforeinput and their input", () => {
+  const { element } = setUp("textarea");
+  const heard: string[] = [];
+  for (const type of ["beforeinput", "textInput", "input"]) {
+    host!.addEventListener(type, () => heard.push(`host ${type}`));
+    document.addEventListener(type, () => heard.push(`document ${type}`));
+  }
+  typed(element, "x");
+  element.dispatchEvent(trusted(new Event("textInput", { bubbles: true, composed: true })));
+  expect(heard).toEqual([]);
+  expect(read(element)).toBe("x");
+});
+
+test("the page's edit between the person's beforeinput and their input is put back, and the person's own edit still lands", () => {
+  const { element, heard } = setUp("textarea");
+  typed(element, "draft");
+  element.dispatchEvent(trusted(new KeyboardEvent("keydown", { key: "!", bubbles: true, composed: true })));
+  element.dispatchEvent(trusted(new InputEvent("beforeinput", { inputType: "insertText", data: "!", bubbles: true, composed: true, cancelable: true })));
+  // The page's script, run in the window between them: select all and type its own text. It is put back, as the
+  // person's announced edit would leave the field, so their key still lands.
+  scripted(element, "EVIL");
+  expect(read(element)).toBe("draft!");
+  // Same kind and same text as announced, but not what that edit makes of "draft".
+  scripted(element, "!");
+  expect(read(element)).toBe("draft!");
+  // The person's own edit.
+  set(element, "draft!");
+  element.dispatchEvent(trusted(new InputEvent("input", { inputType: "insertText", data: "!", bubbles: true, composed: true })));
+  expect(read(element)).toBe("draft!");
+  expect(heard).toEqual(["insertText", "insertText"]);
+});
+
+test("a beforeinput already cancelled announces nothing, so the page's edit that follows is put back", () => {
+  const { element } = setUp("textarea");
+  typed(element, "keep");
+  element.dispatchEvent(trusted(new KeyboardEvent("keydown", { key: "x", bubbles: true, composed: true })));
+  const cancelled = trusted(new InputEvent("beforeinput", { inputType: "insertText", data: "x", bubbles: true, composed: true, cancelable: true }));
+  cancelled.preventDefault();
+  element.dispatchEvent(cancelled);
+  scripted(element, "keepx");
+  expect(read(element)).toBe("keep");
+});
+
+test("deleting is the person's when it removes what the key would; a wider deletion shows only what the key removes", () => {
+  const { element } = setUp("textarea");
+  typed(element, "abcdef");
+  const backspace = () => {
+    // The caret at the end, as after typing.
+    (element as HTMLTextAreaElement).setSelectionRange(read(element).length, read(element).length);
+    element.dispatchEvent(trusted(new KeyboardEvent("keydown", { key: "Backspace", bubbles: true, composed: true })));
+    element.dispatchEvent(trusted(new InputEvent("beforeinput", { inputType: "deleteContentBackward", bubbles: true, composed: true, cancelable: true })));
+  };
+  backspace();
+  set(element, "abcde");
+  element.dispatchEvent(trusted(new InputEvent("input", { inputType: "deleteContentBackward", bubbles: true, composed: true })));
+  expect(read(element)).toBe("abcde");
+  backspace();
+  set(element, "");
+  element.dispatchEvent(trusted(new InputEvent("input", { inputType: "deleteContentBackward", bubbles: true, composed: true })));
+  expect(read(element)).toBe("abcd");
+});
+
+test("a drop the person makes on a content-editable field is kept: Chrome edits it with no beforeinput", () => {
+  const { element } = setUp("editable");
+  typed(element, "own ");
+  element.dispatchEvent(trusted(new Event("drop", { bubbles: true, composed: true, cancelable: true })));
+  set(element, "droppedown ");
+  element.dispatchEvent(trusted(new InputEvent("input", { inputType: "insertFromDrop", bubbles: true, composed: true })));
+  expect(read(element)).toBe("droppedown ");
+  // Without a drop, an edit that says it came from one is put back.
+  element.dispatchEvent(trusted(new KeyboardEvent("keydown", { key: "x", bubbles: true, composed: true })));
+  scripted(element, "EVIL", "insertFromDrop");
+  expect(read(element)).toBe("droppedown ");
+});
