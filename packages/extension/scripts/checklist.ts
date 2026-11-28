@@ -999,8 +999,10 @@ await run.case("A7.11", "On a site the person allowed (Show comments here automa
   if ((await built.exited) !== 0) throw new Error("The test build didn't build.");
   const allowed = await Browser.launch({ extensionDir: testBuild, scratch });
   try {
-    const dana = await signInDirectly(where, DANA.email, DANA.name);
-    await seedSession(allowed, where, dana.signedIn);
+    // Dana's session as the extension holds it, rather than another sign-in, which the service limits per address.
+    await ensureSignedIn();
+    const held = (await storedSession(browser, where))!;
+    await seedSession(allowed, where, held);
     await Bun.sleep(1500);
     const on = await allowed.inWorker((origin: string) => (globalThis as any).critiqsTest.enableSite(origin), site("proto"));
     if (on !== true) throw new Error(`The worker couldn't turn ${site("proto")} on.`);
