@@ -6,7 +6,7 @@ import { CritiqsRootContext } from "../../../react/src/root.ts";
 import { NavRow } from "../../../react/src/ui/ds.tsx";
 import { BackIcon } from "../../../react/src/ui/icons.tsx";
 import { Toolbar } from "../../../react/src/ui/Toolbar.tsx";
-import { inSeveralOrganizations, siteName } from "../lookup.ts";
+import { inSeveralOrganizations, siteName, waitingFor } from "../lookup.ts";
 import type { ProjectView } from "../overlay-protocol.ts";
 import { SignInCard } from "./SignInCard.tsx";
 import { problemOf, type Send, type WorkerSession } from "./WorkerSession.ts";
@@ -225,7 +225,7 @@ export function Gate({ send, session, host, shadow, backend, supplyCapture, hidd
                     const failure = problemOf(answer);
                     const change = failure === null ? { projects: answer as ManageableProjects, failure: null } : { projects: null, failure };
                     // An answer that comes after the person went back is dropped.
-                    setPlace((current) => (current.name === "add" && current.request === request ? { ...current, ...change } : current));
+                    setPlace((current) => (waitingFor(current, request) ? { ...current, ...change } : current));
                   });
                 }}
               >

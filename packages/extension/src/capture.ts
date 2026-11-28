@@ -3,26 +3,10 @@ import type { ChromeApi } from "./chrome.ts";
 /**
  * Real-pixel screenshots for new comments: Chrome's `captureVisibleTab`, so
  * canvases, video, and frames appear as on screen. Chrome allows it only
- * after the person clicked the Critiqs icon on this page (or allowed every
+ * after the person clicked the Critiqs icon on this page (or allowed the
  * site), and nothing here assumes it does: each screenshot is tried, and a
- * refusal hands the comment to the page's own capture. The first refusal
- * tells the person, once, how to get real pixels.
+ * refusal hands the comment to the page's own capture.
  */
-export function tabScreenshots(chrome: Pick<ChromeApi, "tabs">, tabId: number, onFirstRefusal: () => void): () => Promise<Blob | null> {
-  let told = false;
-  return async () => {
-    try {
-      const dataUrl = await captureTab(chrome, tabId);
-      return dataUrl === null ? null : dataUrlBlob(dataUrl);
-    } catch {
-      if (!told) {
-        told = true;
-        onFirstRefusal();
-      }
-      return null;
-    }
-  };
-}
 
 /**
  * Chrome's PNG of one tab, as a data URL: null when the picture may be of
@@ -40,13 +24,4 @@ export async function captureTab(chrome: Pick<ChromeApi, "tabs">, tabId: number)
   // Not Chrome refusing: the next comment's screenshot may well work, so there's nothing to tell.
   if (tab.lastAccessed === undefined || !after.active || after.windowId !== tab.windowId || after.lastAccessed !== tab.lastAccessed) return null;
   return dataUrl;
-}
-
-function dataUrlBlob(dataUrl: string): Blob {
-  const match = /^data:([^;,]+);base64,(.*)$/.exec(dataUrl);
-  if (match === null) throw new Error("Chrome's screenshot wasn't an image.");
-  const binary = atob(match[2]!);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
-  return new Blob([bytes], { type: match[1] });
 }
