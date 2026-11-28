@@ -57,6 +57,9 @@ export function startWorker(chrome: ChromeApi, backendUrl: string = BACKEND_URL,
    */
   const addOverlay = async (tabId: number): Promise<string | null> => {
     const mark = openKey(tabId);
+    // Critiqs goes on no page while content scripts could still read extension storage.
+    await locked;
+    if (!storageClosed) return UNLOCKED;
     try {
       // Chrome hides the address of a page it won't give the extension; Chrome's own refusal below says why.
       const origin = tabOrigin((await chrome.tabs.get(tabId).catch(() => undefined))?.url);
@@ -97,7 +100,10 @@ export function startWorker(chrome: ChromeApi, backendUrl: string = BACKEND_URL,
       if ((answer as { toggled?: unknown } | null)?.toggled === true) return;
       // A page with Critiqs installed sets its own badge (✓) as the script starts, so a successful add leaves the badge alone.
       const refused = await addOverlay(clicked.id);
-      if (refused !== null) await explain(clicked, refused);
+      if (refused === UNLOCKED) {
+        await chrome.action.setBadgeText({ tabId: clicked.id, text: "!" }).catch(() => undefined);
+        await chrome.action.setTitle({ tabId: clicked.id, title: `Critiqs can't open: ${UNLOCKED}` }).catch(() => undefined);
+      } else if (refused !== null) await explain(clicked, refused);
     })();
   });
 
@@ -153,15 +159,17 @@ export function startWorker(chrome: ChromeApi, backendUrl: string = BACKEND_URL,
    * by itself once the page has loaded, unless the person had hidden it. On another site the grant ends, and so
    * does the mark: coming back to the first site needs a click again.
    */
+  /** Forgets that Critiqs was open in a tab whose page is no longer on the site it was opened on. */
+  const forgetIfMoved = (tabId: number, url: string | undefined) =>
+    queue(async () => {
+      const key = openKey(tabId);
+      const mark = (await chrome.storage.session.get(key))[key] as { origin?: unknown } | undefined;
+      if (mark !== undefined && mark.origin !== tabOrigin(url)) await chrome.storage.session.remove(router.forgetKeys(tabId));
+    });
   chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
-    if (change.status === "loading") {
-      void chrome.action.setBadgeText({ tabId, text: "" }).catch(() => undefined);
-      void queue(async () => {
-        const key = openKey(tabId);
-        const mark = (await chrome.storage.session.get(key))[key] as { origin?: unknown } | undefined;
-        if (mark !== undefined && mark.origin !== tabOrigin(tab.url)) await chrome.storage.session.remove(router.forgetKeys(tabId));
-      });
-    }
+    if (change.status === "loading") void chrome.action.setBadgeText({ tabId, text: "" }).catch(() => undefined);
+    // Any new address, with or without a new page, so a mark never outlives its site.
+    if (change.status === "loading" || change.url !== undefined) void forgetIfMoved(tabId, change.url ?? tab.url);
     if (change.status === "complete") void comeBack(tabId, tab);
   });
 
@@ -171,7 +179,8 @@ export function startWorker(chrome: ChromeApi, backendUrl: string = BACKEND_URL,
       const items = await chrome.storage.session.get([open, hide]);
       return { mark: items[open] as { origin?: unknown } | undefined, hidden: items[hide] === true };
     });
-    if (mark === undefined || hidden || mark.origin !== tabOrigin(tab.url)) return;
+    if (mark !== undefined && mark.origin !== tabOrigin(tab.url)) return void forgetIfMoved(tabId, tab.url);
+    if (mark === undefined || hidden || !storageClosed) return;
     // Already there, such as after a change of address within the page, or on a site whose comments show automatically.
     const present = await chrome.tabs.sendMessage(tabId, PRESENT, { frameId: 0 }).catch(() => null);
     if ((present as { present?: unknown } | null)?.present === true) return;
@@ -180,6 +189,9 @@ export function startWorker(chrome: ChromeApi, backendUrl: string = BACKEND_URL,
 
   return { addOverlay };
 }
+
+/** Why Critiqs isn't added when Chrome refused to close extension storage to content scripts. */
+const UNLOCKED = "Chrome didn't let Critiqs keep its sign-in from pages in this browser.";
 
 /** Whether a change to extension storage changes what tabs show: the reviewer, a sign-out, or a site's automatic comments. */
 function tellsTabs(key: string, change: StorageChange): boolean {
