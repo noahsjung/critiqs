@@ -1,3 +1,4 @@
+import { SECRET_SCREEN_UNAVAILABLE, type SecretOutcome } from "../../../react/src/secrets.ts";
 import { type Ref, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { type CardNonce, cardPortName, parseCardNote } from "../card-protocol.ts";
 import type { Port } from "../chrome.ts";
@@ -39,7 +40,7 @@ export interface SignInFrameProps {
   onClose?: () => void;
   onSignedIn: () => void;
   /** Something on the page covers the card: the person signs in in the Critiqs window instead. */
-  onWindow: () => void;
+  onWindow: () => Promise<SecretOutcome>;
   handle?: Ref<SignInFrameHandle>;
 }
 
@@ -77,6 +78,8 @@ export function SignInFrame({ send, connect, frameUrl, reattached, shadow, onClo
   }, [height]);
   const [coveredSince, setCoveredSince] = useState<number | null>(null);
   const [covered, setCovered] = useState(false);
+  // Chrome refused the Critiqs window the person asked to sign in in: the same line the key rows show.
+  const [windowProblem, setWindowProblem] = useState<string | null>(null);
   const frame = useRef<HTMLIFrameElement | null>(null);
   const loads = useRef(0);
   // Whether the frame's own document says it has focus.
@@ -232,13 +235,19 @@ export function SignInFrame({ send, connect, frameUrl, reattached, shadow, onClo
         }}
         onMouseDown={(event) => event.preventDefault()}
       />
-      {covered && (
+      {(covered || windowProblem !== null) && (
         // Above the frame, never over it: anything painted over the frame keeps Chrome saying it is covered.
-        <p className="xt-covered" role="status" style={{ bottom: `${72 + shownHeight + 8}px` }}>
-          Something on this page is covering Critiqs's sign-in.{" "}
-          <button type="button" className="btn small" onClick={onWindow}>
-            Sign in in a window
-          </button>
+        <p className="xt-covered" role={windowProblem === null ? "status" : "alert"} style={{ bottom: `${72 + shownHeight + 8}px` }}>
+          {windowProblem ?? "Something on this page is covering Critiqs's sign-in."}{" "}
+          {windowProblem === null && (
+            <button
+              type="button"
+              className="btn small"
+              onClick={() => void onWindow().then((outcome) => outcome === "unavailable" && setWindowProblem(SECRET_SCREEN_UNAVAILABLE))}
+            >
+              Sign in in a window
+            </button>
+          )}
         </p>
       )}
       <iframe
