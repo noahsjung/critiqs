@@ -195,7 +195,7 @@ test("a card the worker keeps refusing stops joining after three quick drops and
   expect(button(root, "Try again")).not.toBeUndefined();
 });
 
-test("covered, Sign in in a window that Chrome refuses says so, as the key rows do", async () => {
+test("covered, Sign in in a window that Chrome refuses says so in a sentence of its own, not the key rows' set-it-up-elsewhere one", async () => {
   const runtime = fakeRuntime({ "critiqs:window/open": { failed: "Chrome didn't let Critiqs open its window." } });
   const root = await start(runtime);
   await act(async () => runtime.ports[0]!.emit({ type: "covered", covered: true }));
@@ -203,7 +203,8 @@ test("covered, Sign in in a window that Chrome refuses says so, as the key rows 
   await click(button(root, "Sign in in a window")!);
   await frames();
   expect(runtime.sent).toContainEqual({ type: "critiqs:window/open", screen: { kind: "sign-in" } });
-  expect(root.textContent).toContain("Critiqs couldn't open its window. Set this up on critiqs.app instead.");
+  expect(root.textContent).toContain("Critiqs couldn't open its sign-in window. Move what covers this card to sign in here, or try again.");
+  expect(root.textContent).not.toContain("critiqs.app");
 });
 
 test("a second load of the frame, whatever loaded it, takes the card down too", async () => {

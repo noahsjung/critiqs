@@ -1,4 +1,7 @@
-import { SECRET_SCREEN_UNAVAILABLE, type SecretOutcome } from "../../../react/src/secrets.ts";
+import type { SecretOutcome } from "../../../react/src/secrets.ts";
+
+/** Said when Chrome refused to open the Critiqs window for the sign-in: the card is covered, so it says how to sign in anyway. */
+export const SIGN_IN_WINDOW_UNAVAILABLE = "Critiqs couldn't open its sign-in window. Move what covers this card to sign in here, or try again.";
 import { type Ref, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { type CardNonce, cardPortName, parseCardNote } from "../card-protocol.ts";
 import type { Port } from "../chrome.ts";
@@ -243,7 +246,7 @@ export function SignInFrame({ send, connect, frameUrl, reattached, shadow, onClo
             <button
               type="button"
               className="btn small"
-              onClick={() => void onWindow().then((outcome) => outcome === "unavailable" && setWindowProblem(SECRET_SCREEN_UNAVAILABLE))}
+              onClick={() => void onWindow().then((outcome) => outcome === "unavailable" && setWindowProblem(SIGN_IN_WINDOW_UNAVAILABLE))}
             >
               Sign in in a window
             </button>
