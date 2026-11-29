@@ -1,9 +1,11 @@
 import { TRACKERS, type TicketsConfig, type TrackerAccountView, type TrackerDisconnected, type TrackerId, type TrackerSignInStart } from "@critiqs/core";
 import { useEffect, useRef, useState } from "react";
 import { madeUp, useCritiqsRoot } from "../root.ts";
+import { useSecretScreen } from "../secrets.ts";
 import { errorMessage, type TicketTransport, useTransport } from "../transport.ts";
 import { Dialog } from "./common.tsx";
 import { DialogHeader, NavRow, SettingRow, Switch, usePageFocus } from "./ds.tsx";
+import { SecretScreenLine } from "./SecretScreenLine.tsx";
 
 /** Where people create a personal token, for trackers that accept pasted tokens. */
 const TOKEN_PAGES: Partial<Record<TrackerId, string>> = {
@@ -134,11 +136,31 @@ function postToWindow(start: TrackerSignInStart, parent: Element | ShadowRoot) {
  * backend, or with a personal token pasted here, which is also offered where
  * the tracker has sign-in. Each change saves at once.
  * Only offered on backends whose transport has `tickets`.
+ *
+ * The token page takes a key or token, so where the surface draws such
+ * screens elsewhere (`SecretScreens`, the browser extension's window), it
+ * opens there and this dialog says so; `only: { token }` is that page, drawn
+ * alone, ending with `onDone`. Connecting by sign-in is unchanged.
  */
-export function YourTrackersDialog({ offered, onClose, notify }: { offered: TicketsConfig; onClose: () => void; notify: (message: string) => void }) {
+export function YourTrackersDialog({
+  offered,
+  onClose,
+  notify,
+  only,
+  onDone,
+}: {
+  offered: TicketsConfig;
+  onClose: () => void;
+  notify: (message: string) => void;
+  only?: { token: TrackerId };
+  onDone?: (outcome: "saved" | "closed") => void;
+}) {
   const tickets = useTransport().tickets!;
   const state = tickets.useTrackerAccounts(true);
-  const [page, setPage] = useState<{ kind: "main" } | { kind: "token"; tracker: TrackerId } | { kind: "site"; tracker: TrackerId }>({ kind: "main" });
+  const [page, setPage] = useState<{ kind: "main" } | { kind: "token"; tracker: TrackerId } | { kind: "site"; tracker: TrackerId }>(only === undefined ? { kind: "main" } : { kind: "token", tracker: only.token });
+  // The tracker whose token page the surface drew elsewhere: connected there, the dialog says so.
+  const elsewhere = useRef<TrackerId | null>(null);
+  const secret = useSecretScreen(() => elsewhere.current !== null && notify(`${label(elsewhere.current)} connected`));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // What the last disconnect left working at the tracker, said plainly.
@@ -233,9 +255,15 @@ export function YourTrackersDialog({ offered, onClose, notify }: { offered: Tick
     stopWatching.current = stop;
   };
 
+  /** Another page; the token page opens where the surface draws key screens, if it does. */
   const go = (next: typeof page) => {
     setError(null);
     setConfirming(null);
+    if (next.kind === "token" && secret !== null) {
+      elsewhere.current = next.tracker;
+      return secret.open({ kind: "tracker-token", tracker: next.tracker });
+    }
+    if (next.kind === "main" && only !== undefined) return onDone?.("closed");
     setPage(next);
   };
 
@@ -265,6 +293,7 @@ export function YourTrackersDialog({ offered, onClose, notify }: { offered: Tick
           onBack={() => go({ kind: "main" })}
           onConnected={(account) => {
             notify(`${label(account.tracker)} connected`);
+            if (only !== undefined) return onDone?.("saved");
             go({ kind: "main" });
           }}
         />
@@ -293,6 +322,7 @@ export function YourTrackersDialog({ offered, onClose, notify }: { offered: Tick
             Finish connecting in the {label(waiting)} window.
           </p>
         )}
+        <SecretScreenLine secret={secret} onShow={() => elsewhere.current !== null && secret?.open({ kind: "tracker-token", tracker: elsewhere.current })} />
         {state.status === "ready" &&
           offered.trackers.map(({ id, signIn: method, installUrl }) => {
             const account = accounts.find((entry) => entry.tracker === id);

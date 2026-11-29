@@ -10,6 +10,7 @@ import type { CritiqsProps } from "./host.ts";
 import { CookieSession } from "./http/session.ts";
 import { httpTransport } from "./http/transport.tsx";
 import type { PageLink } from "./page-layer/link.ts";
+import type { SecretScreens } from "./secrets.ts";
 import { Session, type TokenSession } from "./session.ts";
 import { TransportContext } from "./transport.ts";
 
@@ -53,6 +54,12 @@ export interface PanelPage {
   hidden?: boolean;
   /** Told whenever Critiqs is hidden or shown, by the shortcut or by `hidden`. */
   onHiddenChange?: (hidden: boolean) => void;
+  /**
+   * Where screens that take a key or token are drawn instead of in their
+   * dialogs, as the browser extension draws them in a window of its own,
+   * out of the reviewed page's reach. Convex backends only.
+   */
+  secretScreens?: SecretScreens;
 }
 
 /** Critiqs's element, and the shadow root it renders in, which a closed root hides from `host.shadowRoot`. */
