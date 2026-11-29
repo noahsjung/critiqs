@@ -30,7 +30,7 @@ import { Browser, EXTENSION_ID, type Page, waitUntil } from "./acceptance/browse
 import { NotRun, Run } from "./acceptance/cases.ts";
 import { commentMode, type Open, openPage, showCritiqs } from "./acceptance/flows.ts";
 import { box, Missing, type Overlay, type Rect, type Seen } from "./acceptance/overlay.ts";
-import { createProject, deployment, type Person, postThread, seedSession, signInDirectly, storedSession } from "./acceptance/people.ts";
+import { createProject, deployment, postThread, signInDirectly, storedSession } from "./acceptance/people.ts";
 import { silence } from "./acceptance/silencer.ts";
 import { scratchRoot, startSites } from "./acceptance/sites.ts";
 import {
@@ -91,17 +91,27 @@ async function opened(url = `${site("proto")}/`, on = browser): Promise<Open> {
   return open;
 }
 const cardOf = (open: Open) => new SignInFrame(open.tab, open.overlay);
+/**
+ * The newest session the extension held for Dana. The sign-in service sends an address five codes in 15 minutes,
+ * so the run signs Dana in once and puts her own latest session back when a case needs her again (its refresh token
+ * unused since, as the extension no longer held it).
+ */
+let danaHeld: Record<string, unknown> = { ...dana.signedIn };
+async function keepDana(on = browser) {
+  const held = await stored(on);
+  if (held?.reviewer?.email === DANA.email) danaHeld = held as unknown as Record<string, unknown>;
+}
 /** Nobody signed in: the run removes the session where the extension keeps it, as a sign-out does. */
 async function signedOut(on = browser) {
+  await keepDana(on);
   await on.inWorker((key: string) => (globalThis as any).chrome.storage.local.remove(key), sessionKey);
   await Bun.sleep(800);
 }
-/** Dana signed in, by the run (a new sign-in each time, so no refresh token is used twice). */
-async function asDana(on = browser): Promise<Person> {
-  const fresh = await signInDirectly(where, DANA.email, DANA.name);
-  await seedSession(on, where, fresh.signedIn);
+/** Dana signed in, by the run: her latest session put back where the extension keeps it. */
+async function asDana(on = browser): Promise<void> {
+  if ((await stored(on))?.reviewer?.email === DANA.email) return;
+  await on.inWorker(({ key, value }: { key: string; value: unknown }) => (globalThis as any).chrome.storage.local.set({ [key]: value }), { key: sessionKey, value: danaHeld });
   await Bun.sleep(1500);
-  return fresh;
 }
 const stored = (on = browser) => storedSession(on, where).catch(() => null);
 const pageUrl = (tab: { page: Page }) => tab.page.url();
@@ -156,7 +166,10 @@ await run.case("T1.1", "Signed out, the icon on the test page: within 1.5 s the 
   const frame = await card.frame(Math.max(100, 1500 - (Date.now() - clicked))).catch((error: Error) => error);
   const ms = Date.now() - clicked;
   await run.shoot("T1.1-card", shots);
-  if (frame instanceof Error) throw frame;
+  if (frame instanceof Error) {
+    const inline = await open.overlay.read((h) => h.rect(h.find({ css: ".xt-card" }))).catch(() => null);
+    throw new Missing(`${frame.message}${inline === null ? "" : `; the card is drawn in Critiqs's root at ${box(inline)}`}`);
+  }
   const seen = await open.overlay.seen();
   if (seen.toolbar === null) throw new Missing(`no toolbar within 1.5 s of the click`);
   const inRoot = await card.iframesInRoot();
@@ -922,9 +935,9 @@ await run.case("T4.1", "No credential field on the page: walking every screen (a
     for (const field of found) walked.found.push(`${name}: ${field}`);
   };
   const escape = async () => {
-    for (let presses = 0; presses < 3; presses++) {
+    for (let presses = 0; presses < 4; presses++) {
       const seen = await overlay.seen();
-      if (seen.dialogs.length === 0 && !/role="menu"/.test(seen.text)) break;
+      if (seen.dialogs.length === 0 && !(await overlay.has({ css: '[role="menu"]' }))) break;
       await tab.page.keyboard.press("Escape");
       await Bun.sleep(200);
     }
@@ -969,11 +982,10 @@ await run.case("T4.1", "No credential field on the page: walking every screen (a
   await scan("Toolbar");
   await explore("Account menu", async () => void (await overlay.click({ button: { pattern: "^Signed in as " } })), '[role="menu"]', 0);
   for (const item of ["Change display name", "Your AI", "Your trackers", "Organization", "Plan and billing", "Email notifications"]) {
-    if (!(await overlay.click({ button: { pattern: "^Signed in as " } }).then(() => overlay.has({ menuItem: { pattern: `^${item}` } })))) {
-      await escape();
-      continue;
-    }
     await escape();
+    const offered = await overlay.click({ button: { pattern: "^Signed in as " } }).then(() => overlay.expect({ menuItem: { pattern: `^${item}` } }, 2000).then(() => true, () => false));
+    await escape();
+    if (!offered) continue;
     await explore(item, () => menu(item));
   }
   // The sidebar and its panels (Tags and AI and Who has access live there).
@@ -1443,11 +1455,11 @@ await run.case("T8.2", "Documents: store/listing.md names signin.html and says k
  */
 async function unitCase(id: string, file: string, cwd = here): Promise<string> {
   const report = join(scratch, `unit-${id}-${Date.now()}.xml`);
-  const child = Bun.spawn(["bun", "test", file, "--test-name-pattern", `^${id.replace(".", "\\.")}\\b`, "--reporter=junit", `--reporter-outfile=${report}`], { cwd, stdout: "pipe", stderr: "pipe", env: { ...process.env, CRITIQS_BACKEND: "" } });
+  const child = Bun.spawn(["bun", "test", file.startsWith(".") ? file : `./${file}`, "--test-name-pattern", `^${id.replace(".", "\\.")}\\b`, "--reporter=junit", `--reporter-outfile=${report}`], { cwd, stdout: "pipe", stderr: "pipe", env: { ...process.env, CRITIQS_BACKEND: "" } });
   const output = (await new Response(child.stdout).text()) + (await new Response(child.stderr).text());
   await child.exited;
   const xml = await Bun.file(report).text().catch(() => "");
-  const cases = [...xml.matchAll(/<testcase name="([^"]*)"[^>]*?(\/>|>([\s\S]*?)<\/testcase>)/g)].map((match) => ({ name: match[1]!.replace(/&quot;/g, '"').replace(/&amp;/g, "&"), failed: /<(failure|error)\b/.test(match[3] ?? ""), skipped: /<skipped\b/.test(match[3] ?? "") }));
+  const cases = [...xml.matchAll(/<testcase name="([^"]*)"[^>]*?(\/>|>([\s\S]*?)<\/testcase>)/g)].map((match) => ({ name: match[1]!.replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&"), failed: /<(failure|error)\b/.test(match[3] ?? ""), skipped: /<skipped\b/.test(match[3] ?? "") }));
   await Bun.write(join(evidence, `unit-${id}.txt`), output);
   if (cases.length === 0) throw new Error(`no test named ${id} ran from ${file} (unit-${id}.txt: ${output.trim().split("\n").filter((line) => /error|fail/i.test(line)).slice(0, 2).join(" ").slice(0, 300)})`);
   const failed = cases.filter((test) => test.failed);
