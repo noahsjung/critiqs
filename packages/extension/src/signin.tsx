@@ -33,7 +33,7 @@ const REJOIN_MS = 300;
 
 /** The card filling the frame: the frame itself sits where the card sits, with its radius and shadow. */
 const FRAME_PAGE_STYLES = `
-.xt-page { font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--text); text-align: left; }
+.xt-page { font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--text); text-align: left; height: 100%; overflow: auto; }
 .xt-card { position: static; left: auto; bottom: auto; transform: none; width: 100%; max-height: none; overflow: visible; box-shadow: none; }
 .xt-refused { margin: 0; padding: var(--space-4); color: var(--muted); }
 `;
@@ -46,7 +46,12 @@ const send: CardSend = async (request) => {
   }
 };
 
-const { shadow, container } = attachHost(document.body);
+const { host, shadow, container } = attachHost(document.body);
+// The page's body is exactly the frame's size (signin.html), and the card scrolls inside it on a short window: a body
+// taller than the frame would make Chrome count the frame as not fully visible, as if something covered it.
+host.style.setProperty("display", "block", "important");
+host.style.setProperty("height", "100%", "important");
+container.style.height = "100%";
 const sheet = new CSSStyleSheet();
 sheet.replaceSync(OVERLAY_STYLES + FRAME_PAGE_STYLES);
 shadow.adoptedStyleSheets = [...shadow.adoptedStyleSheets, sheet];
