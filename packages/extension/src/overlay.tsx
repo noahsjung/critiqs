@@ -77,9 +77,8 @@ function store<T>(initial: T): Store<T> & { set(value: T): void } {
   };
 }
 
-/** Set by the build: true only in test builds (`CRITIQS_TEST=1`). */
+/** Set by the build: true only in test builds (`CRITIQS_TEST=1`), so real builds leave the test hooks out entirely. */
 declare const CRITIQS_TEST_HOOKS: boolean;
-const testHooks = typeof CRITIQS_TEST_HOOKS !== "undefined" && CRITIQS_TEST_HOOKS;
 
 /** How often the overlay checks that its extension is still there; Chrome gives no event when it reloads. */
 const ALIVE_CHECK_MS = 500;
@@ -132,7 +131,7 @@ export function startOverlay(chrome: OverlayChrome, document: Document, { onEnd 
   const onWorker = (message: unknown, sender: MessageSender, respond: (answer: unknown) => void) => {
     // Only the worker's own messages: from this extension, and from no tab.
     if (stopped || sender.id !== chrome.runtime.id || sender.tab !== undefined || !isWorkerMessage(message)) return;
-    if (testHooks) heard.push({ at: Date.now(), type: message.type });
+    if (CRITIQS_TEST_HOOKS) heard.push({ at: Date.now(), type: message.type });
     if (message.type === "critiqs:present") return respond({ present: true });
     if (message.type === "critiqs:toggle") {
       running.toggle();
@@ -339,7 +338,7 @@ export function startOverlay(chrome: OverlayChrome, document: Document, { onEnd 
     return activation == null ? "" : `${activation.navigationType}|${activation.from?.key ?? ""}|${activation.entry?.key ?? ""}`;
   };
   let restored = restores();
-  if (testHooks) {
+  if (CRITIQS_TEST_HOOKS) {
     (globalThis as { critiqsOverlayTest?: unknown }).critiqsOverlayTest = {
       state: () => ({ ...session.getSnapshot(), reviewer: session.getSnapshot().reviewer?.id ?? null, heard: heard.slice(-20), ticks, lastTickAt, timerRunning: alive !== null && !stopped, stopped, now: Date.now() }),
     };

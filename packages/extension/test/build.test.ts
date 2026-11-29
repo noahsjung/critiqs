@@ -23,7 +23,7 @@ test("a real build asks for no site at install, and its scripts are files Chrome
       // Chrome refuses a content script holding a Unicode noncharacter as "isn't UTF-8 encoded".
       expect(/[﷐-﷯￾￿]/.test(code)).toBe(false);
       // Test hooks stay out of real builds.
-      expect(code.includes("critiqsTest")).toBe(false);
+      for (const hook of ["critiqsTest", "critiqsOverlayTest", "test:clock-ahead", "test:trace"]) expect(code.includes(hook)).toBe(false);
     }
     expect(await Bun.file(join(out, "signin.html")).exists()).toBe(true);
     expect(await Bun.file(join(out, "secrets.html")).exists()).toBe(true);
