@@ -363,6 +363,7 @@ await tcase("T1.5", "Asked again: signed in, the session expires in the worker (
       return null;
     });
     if (hook !== null) throw new Missing(hook);
+    const refreshBefore = await other.inWorker(async (key: string) => ((await (globalThis as any).chrome.storage.local.get(key))[key] as { refreshToken?: string } | undefined)?.refreshToken ?? null, sessionKey).catch(() => null);
     // An expired session reaches an open page when its interface next asks the worker for a token: when the page's
     // own 15-minute token falls due. Until then the page keeps working with the token it holds; then its comments go.
     const fallsDue = signedInAt + 15 * 60_000;
@@ -379,10 +380,14 @@ await tcase("T1.5", "Asked again: signed in, the session expires in the worker (
       5000,
     ).catch(() => undefined);
     await run.shoot("T1.5-token-fell-due", shots, open.tab.page);
+    // Whether the worker renewed the session meanwhile (it shouldn't: the session is over in its clock).
+    const renewed = await other.inWorker(async (key: string) => ((await (globalThis as any).chrome.storage.local.get(key))[key] as { refreshToken?: string } | undefined)?.refreshToken ?? null, sessionKey).catch(() => null);
+    const renewedNote = renewed === refreshBefore ? "the worker didn't renew the session" : "the worker renewed the session meanwhile";
     // An action that needs the sign-in: Comment mode, with its key.
     await open.tab.page.keyboard.press("c");
     const card = cardOf(open);
-    await card.frame(10_000);
+    const asked = await card.frame(10_000).then(() => null, (error: Error) => error);
+    if (asked !== null) throw new Missing(`${asked.message}; ${renewedNote}; ${(await open.overlay.seen()).pins.length} pins, mode ${(await open.overlay.seen()).mode}`);
     await run.shoot("T1.5-asked", shots, open.tab.page);
     const notNow = (await open.overlay.has({ button: "Not now" })) || (await card.locate({ button: "Not now" })) !== null;
     if (!notNow) throw new Error("The card after the session ended shows no Not now (the signed-out card, not the asked one).");
