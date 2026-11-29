@@ -1141,19 +1141,35 @@ async function pasteKey(win: CritiqsWindow, key: string) {
   await win.page.keyboard.press("Control+V");
 }
 
-/** In the window: chooses a provider, pastes the key, saves (a model typed when the backend asks for one). */
+/**
+ * In the window: chooses a provider, pastes the key, saves. The key step's own way to save: with the backend's model
+ * lists on (this test backend always has them), Continue asks the provider for its models, which a made-up key can't
+ * list, so "Name models instead" and a model typed by name, then Save key; with them off, a model name and Save key.
+ */
 async function saveKeyInWindow(win: CritiqsWindow, key: string) {
   await win.expect({ text: "Choose a provider" }, 5000);
   await pasteKey(win, key);
   await win.page.keyboard.press("Enter");
-  await Bun.sleep(800);
-  if (!win.closed() && (await win.has({ field: "Model" }))) {
-    await win.fill({ field: "Model" }, "gpt-4o-mini");
-    await win.page.keyboard.press("Enter");
-  }
-  for (const label of ["Save", "Save key", "Continue"]) {
-    if (win.closed()) break;
-    if (await win.has({ button: label })) await win.click({ button: label }, 1000).catch(() => undefined);
+  let named = false;
+  const end = Date.now() + 20_000;
+  while (Date.now() < end && !win.closed()) {
+    const step = await win
+      .read((h) => ({
+        nameInstead: h.find({ button: "Name models instead" }) !== null,
+        modelName: h.find({ field: "Model name" }) !== null,
+        model: (h.all().find((element) => element.matches("input") && h.shown(element) && /^Model\b/.test(h.labelOf(element)) && (element as HTMLInputElement).value === "") ?? null) !== null,
+        save: h.find({ button: "Save key" }) !== null,
+      }))
+      .catch(() => null);
+    if (step === null) break;
+    if (step.nameInstead) await win.click({ button: "Name models instead" }, 1000).catch(() => undefined);
+    else if (step.modelName && !named) {
+      await win.fill({ field: "Model name" }, "gpt-4o-mini");
+      await win.page.keyboard.press("Enter");
+      named = true;
+    } else if (step.model) await win.fill({ field: "Model" }, "gpt-4o-mini");
+    else if (step.save) await win.click({ button: "Save key" }, 1000).catch(() => undefined);
+    await Bun.sleep(400);
   }
 }
 
