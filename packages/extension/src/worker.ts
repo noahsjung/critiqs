@@ -3,6 +3,7 @@ import { type Deployment, resolveDeployment } from "../../react/src/deployment.t
 import { backendProblem } from "./backend.ts";
 import type { ChromeApi, MessageSender, StorageChange, Tab } from "./chrome.ts";
 import { parseCardRequest } from "./card-protocol.ts";
+import { WINDOW_SESSION_CHANGED } from "./secrets-window.ts";
 import { parseWindowRequest } from "./window-protocol.ts";
 import { BACKEND_URL, isBuiltIn } from "./config.ts";
 import { PRESENT, parseOverlayRequest, SESSION_CHANGED, TOGGLE } from "./overlay-protocol.ts";
@@ -137,6 +138,8 @@ export function startWorker(chrome: ChromeApi, backendUrl: string = BACKEND_URL,
   // on or off, so what they show follows. A renewal alone changes nothing they show, so it isn't told.
   chrome.storage.onChanged.addListener((changes: Record<string, StorageChange>, area: string) => {
     if (area !== "local" || !Object.entries(changes).some(([key, change]) => tellsTabs(key, change))) return;
+    // The Critiqs window too, which works only for the reviewer it opened with.
+    void chrome.runtime.sendMessage(WINDOW_SESSION_CHANGED).catch(() => undefined);
     void chrome.tabs.query({}).then(
       (tabs) => tabs.forEach((tab) => tab.id !== undefined && void chrome.tabs.sendMessage(tab.id, SESSION_CHANGED, { frameId: 0 }).catch(() => undefined)),
       () => undefined,

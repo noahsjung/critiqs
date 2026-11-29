@@ -9,7 +9,7 @@ import type { ExtensionSession, Locks } from "./session.ts";
 import { type HeldWindow, type SecretsWindow, secretsWindow } from "./secrets-window.ts";
 import { type SignInCards, signInCards } from "./sign-in-cards.ts";
 import { showsAutomatically, stopShowingAutomatically } from "./site-access.ts";
-import type { WindowAnswers, WindowRequest } from "./window-protocol.ts";
+import { WINDOW_SIGNED_OUT, type WindowAnswers, type WindowRequest } from "./window-protocol.ts";
 
 /**
  * The worker's answers to Critiqs drawn on a page, to its sign-in frame, and
@@ -339,7 +339,9 @@ export function overlayRouter(
           const shown = (await chrome.storage.session.get(shownKey(tabId)))[shownKey(tabId)];
           if (shown !== screen.projectId) return refused("Critiqs shows another project here. Open Tags and AI again.");
         }
-        return await keeper.open(screen, { ...tab, id: tabId });
+        // The window works for whoever is signed in now; a sign-out or another reviewer later ends that.
+        const reviewer = screen.kind === "sign-in" ? null : ((await connect()).session.reviewer?.id ?? null);
+        return await keeper.open(screen, { ...tab, id: tabId }, reviewer);
       }
     }
   }
@@ -359,6 +361,10 @@ export function overlayRouter(
 
   /** A request from the Critiqs window: its screen and ending, a token for its screen, and sign-in while it shows the sign-in. */
   async function fromWindow(request: AnyRequest, held: HeldWindow): Promise<unknown> {
+    // A key or token screen saves for the reviewer it opened for, never for whoever signed in since.
+    if (held.screen.kind !== "sign-in" && request.type !== "critiqs:window/done" && (await connect()).session.reviewer?.id !== held.reviewerId) {
+      return refused(WINDOW_SIGNED_OUT);
+    }
     if (isWindowRequest(request)) return await answerWindow(request, held);
     if (request.type === "critiqs:token") return { token: await (await connect()).session.fetchAccessToken({ forceRefreshToken: request.force }) };
     if (!isCardRequest(request)) return refused("The Critiqs window doesn't ask that.");

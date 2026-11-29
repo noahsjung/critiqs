@@ -23,6 +23,8 @@ export interface HeldWindow {
   screen: WindowScreen;
   /** Names this opening in `critiqs:window/ended`, so the tab knows which of its requests ended. */
   ticket: number;
+  /** Who was signed in when the window opened (null for the sign-in screen): the window works for them only. */
+  reviewerId: string | null;
 }
 
 const WINDOW_KEY = "secrets-window";
@@ -35,6 +37,8 @@ export const SECRETS_PAGE = "secrets.html";
 
 /** The worker tells the window its screen changed, and the window draws the new one. */
 export const SCREEN_CHANGED = { type: "critiqs:window/screen-changed" } as const;
+/** The worker tells the window the sign-in changed: the window asks again whether it may still work. */
+export const WINDOW_SESSION_CHANGED = { type: "critiqs:window/session-changed" } as const;
 
 export function secretsWindow(chrome: Api) {
   const read = async (): Promise<HeldWindow | null> => {
@@ -70,7 +74,7 @@ export function secretsWindow(chrome: Api) {
     read,
 
     /** Opens the window at `screen` for the tab that asked, or brings the open one forward. */
-    async open(screen: WindowScreen, opener: Tab & { id: number }): Promise<{ opened: true; ticket: number } | { failed: string }> {
+    async open(screen: WindowScreen, opener: Tab & { id: number }, reviewerId: string | null): Promise<{ opened: true; ticket: number } | { failed: string }> {
       if (chrome.windows === undefined) return { failed: "Chrome didn't let Critiqs open its window." };
       const held = await read();
       if (held !== null) {
@@ -80,12 +84,12 @@ export function secretsWindow(chrome: Api) {
           () => false,
         );
         if (reached) {
-          if (same && held.openerTabId === opener.id) return { opened: true, ticket: held.ticket };
+          if (same && held.openerTabId === opener.id && held.reviewerId === reviewerId) return { opened: true, ticket: held.ticket };
           // Another screen, or another tab: the window is the new request's now, and the first hears it closed.
           tell(held, "closed");
           const ticket = await nextTicket();
-          await chrome.storage.session.set({ [WINDOW_KEY]: { ...held, openerTabId: opener.id, screen, ticket } satisfies HeldWindow });
-          if (!same) void chrome.runtime.sendMessage(SCREEN_CHANGED).catch(() => undefined);
+          await chrome.storage.session.set({ [WINDOW_KEY]: { ...held, openerTabId: opener.id, screen, ticket, reviewerId } satisfies HeldWindow });
+          if (!same || held.reviewerId !== reviewerId) void chrome.runtime.sendMessage(SCREEN_CHANGED).catch(() => undefined);
           return { opened: true, ticket };
         }
         // The window went without the worker hearing (it was stopped then).
@@ -95,7 +99,7 @@ export function secretsWindow(chrome: Api) {
         const made = await create(opener);
         if (made.id === undefined) return { failed: "Chrome didn't let Critiqs open its window." };
         const ticket = await nextTicket();
-        await chrome.storage.session.set({ [WINDOW_KEY]: { windowId: made.id, openerTabId: opener.id, screen, ticket } satisfies HeldWindow });
+        await chrome.storage.session.set({ [WINDOW_KEY]: { windowId: made.id, openerTabId: opener.id, screen, ticket, reviewerId } satisfies HeldWindow });
         return { opened: true, ticket };
       } catch {
         return { failed: "Chrome didn't let Critiqs open its window." };

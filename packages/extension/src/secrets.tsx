@@ -7,9 +7,9 @@ import type { ChromeApi, MessageSender } from "./chrome.ts";
 import { BACKEND_URL } from "./config.ts";
 import type { SessionView } from "./overlay-protocol.ts";
 import { OVERLAY_STYLES } from "./overlay/styles.ts";
-import { SCREEN_CHANGED } from "./secrets-window.ts";
+import { SCREEN_CHANGED, WINDOW_SESSION_CHANGED } from "./secrets-window.ts";
 import { SignInCard } from "./signin/SignInCard.tsx";
-import { type WindowScreen, windowTitle } from "./window-protocol.ts";
+import { WINDOW_SIGNED_OUT, type WindowScreen, windowTitle } from "./window-protocol.ts";
 
 /**
  * The Critiqs window, `secrets.html`: a popup window of the extension's own,
@@ -73,25 +73,33 @@ const sheet = new CSSStyleSheet();
 sheet.replaceSync(OVERLAY_STYLES + WINDOW_STYLES);
 shadow.adoptedStyleSheets = [...shadow.adoptedStyleSheets, sheet];
 
-/** Opened any other way than by Critiqs on a page: no field, only why. */
-function refuse() {
+let unmount: (() => void) | null = null;
+
+/** Opened any other way than by Critiqs on a page, or no longer for the person signed in: no field, only why. */
+function refuse(why = "Open this from Critiqs on a web page.") {
+  unmount?.();
+  unmount = null;
   document.title = "Critiqs";
-  createRoot(container).render(
+  const root = createRoot(container);
+  root.render(
     <div className="layer xt-window">
       <p className="xt-refused" role="status">
-        Open this from Critiqs on a web page.
+        {why}
       </p>
     </div>,
   );
+  unmount = () => root.unmount();
 }
 
 async function draw() {
-  const answer = (await ask({ type: "critiqs:window/screen" })) as { screen?: WindowScreen; reviewer?: SessionView["reviewer"] } | null;
-  if (answer?.screen === undefined) return refuse();
+  const answer = (await ask({ type: "critiqs:window/screen" })) as { screen?: WindowScreen; reviewer?: SessionView["reviewer"]; refused?: string } | null;
+  if (answer?.screen === undefined) return refuse(answer?.refused === WINDOW_SIGNED_OUT ? WINDOW_SIGNED_OUT : undefined);
   const { screen } = answer;
   document.title = windowTitle(screen);
   if (screen.kind === "sign-in") {
-    createRoot(container).render(
+    const root = createRoot(container);
+    unmount = () => root.unmount();
+    root.render(
       <div className="layer xt-window">
         <SignInCard send={cardSend} onSignedIn={() => done("saved")} />
         <p className="secret-screen-footer">{FOOTER}</p>
@@ -100,7 +108,7 @@ async function draw() {
     return;
   }
   const reviewer = answer.reviewer ?? null;
-  mountSecretScreen(container, {
+  unmount = mountSecretScreen(container, {
     screen,
     backend: BACKEND_URL,
     session: new WindowSession(reviewer === null ? null : { ...reviewer, pictureUrl: null }),
@@ -113,7 +121,14 @@ async function draw() {
 // Another key row asked for the window: the worker holds the new screen, which this window draws.
 chrome.runtime.onMessage.addListener((message: unknown, sender: MessageSender) => {
   if (sender.id !== chrome.runtime.id || sender.tab !== undefined) return;
-  if ((message as { type?: unknown } | null)?.type === SCREEN_CHANGED.type) location.reload();
+  const type = (message as { type?: unknown } | null)?.type;
+  if (type === SCREEN_CHANGED.type) location.reload();
+  // The sign-in changed: a key or token screen still works only for the reviewer it opened with.
+  if (type === WINDOW_SESSION_CHANGED.type) {
+    void ask({ type: "critiqs:window/screen" }).then((answer) => {
+      if ((answer as { refused?: unknown } | null)?.refused === WINDOW_SIGNED_OUT) refuse(WINDOW_SIGNED_OUT);
+    });
+  }
 });
 
 void draw();

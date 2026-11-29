@@ -14,6 +14,9 @@ import type { SessionView } from "./overlay-protocol.ts";
  * no part in any of it.
  */
 
+/** Why the Critiqs window won't work any more: the sign-in it opened with has ended or changed. */
+export const WINDOW_SIGNED_OUT = "You signed out of Critiqs, or another account signed in, after this window opened, so it won't save. Close it, and start again from the page.";
+
 /** What the window can show: a secret screen, or the sign-in. */
 export type WindowScreen = SecretScreen | { kind: "sign-in" };
 
