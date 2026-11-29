@@ -143,7 +143,7 @@ export function Gate({ send, session, host, shadow, backend, supplyCapture, hidd
               </div>
             </Card>
           ) : (
-            <SignInFrame send={send} connect={connect} frameUrl={signInUrl} reattached={reattached} handle={card} onSignedIn={() => void session.refresh()} />
+            <SignInFrame send={send} connect={connect} frameUrl={signInUrl} reattached={reattached} shadow={shadow} handle={card} onSignedIn={() => void session.refresh()} />
           )}
           <Toolbar
             mode="browse"
@@ -304,7 +304,7 @@ export function Gate({ send, session, host, shadow, backend, supplyCapture, hidd
           {(asked || allowing) && !hidden && (
             <Layer>
               {asked ? (
-                <SignInFrame send={send} connect={connect} frameUrl={signInUrl} reattached={reattached} onSignedIn={() => (answerAsk(), setSignIns((count) => count + 1), void session.refresh())} onClose={answerAsk} />
+                <SignInFrame send={send} connect={connect} frameUrl={signInUrl} reattached={reattached} shadow={shadow} onSignedIn={() => (answerAsk(), setSignIns((count) => count + 1), void session.refresh())} onClose={answerAsk} />
               ) : (
                 <Card title="Show comments here automatically" line={<>Allow Critiqs on <span className="xt-site">{site}</span> in Chrome, and it shows on this site's pages without a click.</>}>
                   <iframe className="xt-allow" title="Allow Critiqs on this site" src={allowUrl} />

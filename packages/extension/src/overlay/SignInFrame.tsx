@@ -33,6 +33,8 @@ export interface SignInFrameProps {
   frameUrl: (nonce: CardNonce) => string;
   /** Ticks each time the overlay put its element back after the page removed it. */
   reattached: Store<number>;
+  /** Critiqs's own root, whose focused element counts as much as the page's. */
+  shadow: ShadowRoot;
   /** The card asked for after the sign-in ended: Not now, or Escape in the frame. */
   onClose?: () => void;
   onSignedIn: () => void;
@@ -50,7 +52,7 @@ const REJOIN_MS = 300;
 
 type Shown = { name: "asking" } | { name: "frame"; nonce: CardNonce; src: string } | { name: "interrupted" } | { name: "problem"; message: string };
 
-export function SignInFrame({ send, connect, frameUrl, reattached, onClose, onSignedIn, handle }: SignInFrameProps) {
+export function SignInFrame({ send, connect, frameUrl, reattached, shadow, onClose, onSignedIn, handle }: SignInFrameProps) {
   const [attempt, setAttempt] = useState(0);
   const [shown, setShown] = useState<Shown>({ name: "asking" });
   const [height, setHeight] = useState(FIRST_HEIGHT);
@@ -59,6 +61,10 @@ export function SignInFrame({ send, connect, frameUrl, reattached, onClose, onSi
   const frame = useRef<HTMLIFrameElement | null>(null);
   const loads = useRef(0);
   const first = useRef(true);
+  // Where focus was when the card appeared: the frame takes the caret once it has loaded only if nothing else took
+  // focus meanwhile (the frame loads a moment later, and the person may be typing somewhere else by then).
+  const focused = () => [document.activeElement, shadow.activeElement];
+  const focusAtStart = useRef(focused());
   // The latest callbacks, so the port's listener never holds an old one.
   const latest = useRef({ onClose, onSignedIn });
   latest.current = { onClose, onSignedIn };
@@ -203,7 +209,8 @@ export function SignInFrame({ send, connect, frameUrl, reattached, onClose, onSi
           }
           if (first.current) {
             first.current = false;
-            frame.current?.focus();
+            const now = focused();
+            if (now[0] === focusAtStart.current[0] && now[1] === focusAtStart.current[1]) frame.current?.focus();
           }
         }}
       />
