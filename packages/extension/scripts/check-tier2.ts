@@ -864,7 +864,7 @@ await tcase("T2.6", "Page storage and DOM: after a whole sign-in on the hostile 
   return `Signed in as ${email} on the hostile page; ${gathered.length} characters gathered by the page searched for ${secrets.emails.length} emails, ${secrets.codes.length} codes, the key, ${tokens.length} session tokens and signin.html addresses: none found`;
 });
 
-await tcase("T2.7", "The worker's gate (unit, worker test): frame ports and card requests refused for a wrong path, a top frame, another tab, another extension, an unknown or used nonce, a second document; every critiqs:sign-in/* from the content script refused; accepted again after a worker restart; sign-in/resume answers only the tab's own attempt", async () => await unitCase("T2.7", "test/tier2-card.acceptance.ts"));
+await tcase("T2.7", "The worker's gate (unit, worker test): frame ports and card requests refused for a wrong path, a top frame, another tab, another extension, an unknown or used nonce, a second document; every critiqs:sign-in/* from the content script refused; accepted again after a worker restart; sign-in/resume answers only the tab's own attempt", async () => await unitCase("T2.7", "test/tier2-card.test.ts"));
 
 // ---------------------------------------------------------------------------
 // T3. Nothing typed or pasted is heard; nothing is readable

@@ -7,10 +7,7 @@
 // (`critiqs:sign-in/*`) are answered only for that pinned document, never for
 // the content script.
 //
-// Named so the default `bun test` doesn't pick it up until the frame is built
-// (tier 2's first pull request): `bun test ./test/tier2-card.acceptance.ts`
-// runs it, and `bun run check:tier2` reports it as T2.7. The builder renames
-// it to `tier2-card.test.ts` once it passes.
+// Part of the default `bun test`; `bun run check:tier2` reports it as T2.7.
 import { afterEach, expect, test } from "bun:test";
 import type { MessageSender, Tab } from "../src/chrome.ts";
 import { startWorker } from "../src/worker.ts";
