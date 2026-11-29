@@ -1695,7 +1695,7 @@ await tcase("T8.1", "Manifest and bundles: permissions exactly activeTab, script
   else if (!(await secretsJs.text()).includes("mountSecretScreen")) problems.push("secrets.js doesn't hold mountSecretScreen");
   if (overlay.includes("mountSecretScreen")) problems.push("overlay.js holds mountSecretScreen");
   // Which modules the sign-in page bundles, and the manifest and bundles of a fresh build (its unit file).
-  const bundles = await unitCase("T8.1", "test/tier2-build.acceptance.ts").catch((error: Error) => `fails: ${error.message}`);
+  const bundles = await unitCase("T8.1", "test/tier2-build.test.ts").catch((error: Error) => `fails: ${error.message}`);
   if (bundles.startsWith("fails")) problems.push(`tier2-build ${bundles}`);
   const source = await unitCase("T8.1", "./test/secret-fields.test.ts", join(here, "../react")).catch((error: Error) => `fails: ${error.message}`);
   if (source.startsWith("fails")) problems.push(`secret-fields.test.ts ${source}`);
