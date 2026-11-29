@@ -123,6 +123,9 @@ async function inDocument<T, A>(target: any, fn: (h: DocumentHelpers, arg: A) =>
   return (await target.evaluate(expression)) as T;
 }
 
+/** What an extension document (a frame or page handle) shows, shadow roots included. */
+export const documentSeen = (target: any): Promise<DocumentSeen> => inDocument(target, (h) => h.seen());
+
 /** Critiqs's sign-in frame in one tab, read through Playwright's frame handle, driven with the real mouse and keyboard. */
 export class SignInFrame {
   constructor(
