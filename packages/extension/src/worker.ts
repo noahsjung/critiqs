@@ -7,7 +7,7 @@ import { WINDOW_SESSION_CHANGED } from "./secrets-window.ts";
 import { parseWindowRequest } from "./window-protocol.ts";
 import { BACKEND_URL, isBuiltIn } from "./config.ts";
 import { PRESENT, parseOverlayRequest, SESSION_CHANGED, TOGGLE } from "./overlay-protocol.ts";
-import { type Connection, hiddenKey, openKey, overlayRouter, tabOrigin } from "./overlay-router.ts";
+import { type Connection, hiddenKey, openKey, overlayRouter, type Trace, tabOrigin } from "./overlay-router.ts";
 import { ExtensionSession } from "./session.ts";
 import { enableSite, OVERLAY_SCRIPT, restoreSites, SITES_CHANGED } from "./site-access.ts";
 
@@ -28,7 +28,7 @@ import { enableSite, OVERLAY_SCRIPT, restoreSites, SITES_CHANGED } from "./site-
  * pairs that frame with the card over two ports and answers its sign-in
  * requests only from the frame document it pinned.
  */
-export function startWorker(chrome: ChromeApi, backendUrl: string = BACKEND_URL, options: { now?: () => number } = {}) {
+export function startWorker(chrome: ChromeApi, backendUrl: string = BACKEND_URL, options: { now?: () => number; trace?: Trace } = {}) {
   // First of all: content scripts lose access to extension storage. Chrome keeps this setting on
   // disk, across restarts of the browser too; every start asks again all the same, so nothing
   // depends on a setting made by an earlier version or lost with the profile's files.
@@ -141,7 +141,10 @@ export function startWorker(chrome: ChromeApi, backendUrl: string = BACKEND_URL,
     // The Critiqs window too, which works only for the reviewer it opened with.
     void chrome.runtime.sendMessage(WINDOW_SESSION_CHANGED).catch(() => undefined);
     void chrome.tabs.query({}).then(
-      (tabs) => tabs.forEach((tab) => tab.id !== undefined && void chrome.tabs.sendMessage(tab.id, SESSION_CHANGED, { frameId: 0 }).catch(() => undefined)),
+      (tabs) => {
+        options.trace?.({ type: "session-changed", tabs: tabs.map((tab) => tab.id) });
+        tabs.forEach((tab) => tab.id !== undefined && void chrome.tabs.sendMessage(tab.id, SESSION_CHANGED, { frameId: 0 }).catch(() => undefined));
+      },
       () => undefined,
     );
   });
@@ -225,13 +228,29 @@ if (chrome?.runtime?.id !== undefined) {
   if (CRITIQS_TEST_HOOKS) {
     // Automated runs that can't answer Chrome's prompts, or wait for a sign-in to expire, use test builds: they can
     // turn a granted site on directly, and move the worker's clock past the session's end, as time passing does.
-    const clock = { ahead: 0 };
+    const clock = { ahead: 0, restored: false };
     // Kept in session storage too, so a worker Chrome stopped and started again keeps the moved clock.
     const CLOCK_KEY = "test:clock-ahead";
+    // What the worker told tabs about the sign-in, and each start of the worker, kept across restarts so a run can
+    // explain a sign-in card that didn't come.
+    const TRACE_KEY = "test:trace";
+    const traceLog: Record<string, unknown>[] = [];
+    let traceWrites = Promise.resolve();
+    const trace: Trace = (event) => {
+      const entry = { at: Date.now(), workerNow: Date.now() + clock.ahead, clockRestored: clock.restored, ...event };
+      traceLog.push(entry);
+      traceWrites = traceWrites.then(async () => {
+        const kept = ((await chrome.storage.session.get(TRACE_KEY))[TRACE_KEY] as unknown[] | undefined) ?? [];
+        await chrome.storage.session.set({ [TRACE_KEY]: [...kept, entry].slice(-300) });
+      }).catch(() => undefined);
+    };
+    trace({ type: "worker-start" });
     void chrome.storage.session.get(CLOCK_KEY).then((items) => {
       if (typeof items[CLOCK_KEY] === "number") clock.ahead = items[CLOCK_KEY];
+      clock.restored = true;
+      trace({ type: "clock-restored", ahead: clock.ahead });
     });
-    const worker = startWorker(chrome, BACKEND_URL, { now: () => Date.now() + clock.ahead });
+    const worker = startWorker(chrome, BACKEND_URL, { now: () => Date.now() + clock.ahead, trace });
     const sessionKey = (key: string) => key.startsWith("session:");
     // A new sign-in brings the clock back to now.
     chrome.storage.onChanged.addListener((changes, area) => {
@@ -251,8 +270,16 @@ if (chrome?.runtime?.id !== undefined) {
         if (typeof stored?.sessionEndsAt !== "number") throw new Error("Nobody is signed in.");
         clock.ahead = stored.sessionEndsAt - Date.now() + 1;
         await chrome.storage.session.set({ [CLOCK_KEY]: clock.ahead });
+        trace({ type: "expired", ahead: clock.ahead, sessionEndsAt: stored.sessionEndsAt });
       },
+      /** The worker's clock: how far it was moved, whether a restarted worker has read that back yet, and its time now. */
+      clock: () => ({ ahead: clock.ahead, restored: clock.restored, workerNow: Date.now() + clock.ahead, now: Date.now() }),
     };
-    Object.assign(globalThis, { critiqsTest: { ...worker, enableSite: (origin: string) => enableSite(chrome, origin), session } });
+    /** Everything traced since the browser session began, across restarts of the worker. */
+    const traced = async () => {
+      await traceWrites;
+      return ((await chrome.storage.session.get(TRACE_KEY))[TRACE_KEY] as unknown[] | undefined) ?? traceLog;
+    };
+    Object.assign(globalThis, { critiqsTest: { ...worker, enableSite: (origin: string) => enableSite(chrome, origin), session, trace: traced } });
   } else startWorker(chrome);
 }

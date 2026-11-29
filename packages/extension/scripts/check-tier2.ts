@@ -1728,7 +1728,8 @@ async function shortReviewer(stack: ShortStack, name: string): Promise<{ email: 
   return { email, name, person, project: projectId };
 }
 /** The session ends as time ends it: the test build's worker clock moves just past the session's end. */
-async function endSession(chrome: Browser): Promise<void> {
+async function endSession(chrome: Browser): Promise<Ended> {
+  const ended: Ended = { at: Date.now(), starts: chrome.workerStarts.length };
   const hook = await chrome.inWorker(async () => {
     const test = (globalThis as any).critiqsTest;
     if (typeof test?.session?.expire !== "function") return `the test build's worker exposes ${test === undefined ? "no critiqsTest" : `critiqsTest with ${Object.keys(test).join(", ")}, no session.expire`}`;
@@ -1736,6 +1737,63 @@ async function endSession(chrome: Browser): Promise<void> {
     return null;
   });
   if (hook !== null) throw new Missing(hook);
+  return ended;
+}
+/** When a session was ended, and how many times the worker had started by then. */
+interface Ended {
+  at: number;
+  starts: number;
+}
+let whyCount = 0;
+/**
+ * When no card came after the session ended: what the worker and the tab knew, written to `<id>-why-<n>.json` in the
+ * evidence folder, and a summary for the failure. From the worker (the run's privilege, test build): the stored
+ * session and its end, the moved clock, the worker's own clock, its starts since the end, and every answer it gave a
+ * tab about the sign-in and every sign-in change it told tabs of; from the run: every /auth/ request since the end and
+ * its answer; from the content script's world: who the tab believes is signed in, what it heard, and whether its
+ * timer still runs.
+ */
+async function whyNoCard(id: string, chrome: Browser, open: Open, ended: Ended): Promise<string> {
+  const since = (at: number) => `${((at - ended.at) / 1000).toFixed(1)} s`;
+  const worker = await chrome
+    .inWorker(async () => {
+      const api = (globalThis as any).chrome;
+      const test = (globalThis as any).critiqsTest;
+      const entry = Object.entries(await api.storage.local.get(null)).find(([key]) => key.startsWith("session:"))?.[1] as any;
+      return {
+        stored: entry === undefined ? null : { expiresAt: entry.expiresAt, sessionEndsAt: entry.sessionEndsAt, reviewer: entry.reviewer?.id ?? null, renewalPending: entry.nextRefreshToken !== undefined },
+        clock: test?.session?.clock?.() ?? null,
+        trace: (await test?.trace?.()) ?? [],
+      };
+    })
+    .catch((error: Error) => ({ error: error.message }) as any);
+  const auth = chrome.requests.filter((request) => request.at >= ended.at && /\/auth\//.test(new URL(request.url).pathname)).map((request) => ({ after: since(request.at), path: new URL(request.url).pathname, status: request.status ?? null, failure: request.failure ?? null, from: request.from === "worker" ? "worker" : "tab" }));
+  const tab = await open.overlay.evaluate("JSON.stringify(globalThis.critiqsOverlayTest?.state?.() ?? null)").then((answer) => (typeof answer.value === "string" ? JSON.parse(answer.value) : { error: answer.error ?? "no state" }), (error: Error) => ({ error: error.message }));
+  const starts = chrome.workerStarts.filter((at) => at > ended.at).map(since);
+  const record = { case: id, endedAt: ended.at, scene: await scene(open), worker, workerStartsSinceEnd: starts, auth, tab };
+  const file = `${id}-why-${++whyCount}.json`;
+  await Bun.write(join(evidence, file), JSON.stringify(record, null, 2));
+  const trace = (worker.trace ?? []) as Record<string, any>[];
+  const after = trace.filter((event) => event.at >= ended.at);
+  const last = (type: string) => after.findLast((event) => event.type === type);
+  const lastSession = last("critiqs:session");
+  const lastToken = last("critiqs:token");
+  const told = after.filter((event) => event.type === "session-changed");
+  const heard = ((tab as any).heard ?? []).filter((event: { at: number }) => event.at >= ended.at).map((event: { at: number; type: string }) => `${event.type} at ${since(event.at)}`);
+  const clock = worker.clock;
+  const stored = worker.stored;
+  const parts = [
+    stored === null || stored === undefined ? "the worker holds no session" : `the worker holds a session (reviewer ${stored.reviewer}; its end ${clock === null ? "?" : `${((clock.workerNow - stored.sessionEndsAt) / 1000).toFixed(0)} s before the worker's clock`}; access token expires ${since(stored.expiresAt)} after the end${stored.renewalPending ? "; a renewal pending" : ""})`,
+    clock === null ? "no clock from the test hook" : `clock moved ${(clock.ahead / 86_400_000).toFixed(1)} days, ${clock.restored ? "restored" : "NOT restored"}`,
+    `${starts.length} worker starts since the end${starts.length > 0 ? ` (${starts.join(", ")})` : ""}`,
+    lastSession === undefined ? "no critiqs:session answered since the end" : `last critiqs:session answer: ${JSON.stringify(lastSession.answer)} at ${since(lastSession.at)}${lastSession.clockRestored ? "" : " (clock not restored)"}`,
+    lastToken === undefined ? "no critiqs:token answered since the end" : `last critiqs:token answer: ${JSON.stringify(lastToken.answer)} at ${since(lastToken.at)}${lastToken.clockRestored ? "" : " (clock not restored)"}`,
+    told.length === 0 ? "the worker told tabs of no sign-in change" : `the worker told tabs of a sign-in change at ${told.map((event) => since(event.at)).join(", ")}`,
+    heard.length === 0 ? "the tab heard nothing from the worker" : `the tab heard ${heard.join(", ")}`,
+    (tab as any).error !== undefined ? `the tab's state: ${(tab as any).error}` : `the tab believes ${(tab as any).reviewer ?? "nobody"} is signed in; its timer ${(tab as any).timerRunning ? `runs (last tick ${(((tab as any).now - (tab as any).lastTickAt) / 1000).toFixed(1)} s before)` : "has stopped"}`,
+    `${auth.length} /auth/ requests since the end${auth.length > 0 ? ` (${auth.map((request) => `${request.path} ${request.status ?? "no answer"} at ${request.after}`).join("; ")})` : ""}`,
+  ];
+  return `${parts.join("; ")} (${file})`;
 }
 const signedInShown = (open: Open) => open.overlay.has({ button: { pattern: "^Signed in as " } });
 /** What the person sees on the page, in a few words, for a failure. */
@@ -1804,11 +1862,11 @@ await tcase("T9.1", "Told, not dropped: page open, signed in, a pin showing, the
   const reviewer = await shortReviewer(stack, "Tess Told");
   const { chrome, open } = await shortPage(stack, reviewer.person.signedIn);
   try {
-    await endSession(chrome);
+    const ended = await endSession(chrome);
     const watch = await untilCard(open, 45_000);
     await run.shoot("T9.1-after-end", shots, open.tab.page);
     const problem = toldNotDropped(watch, 45_000, await scene(open));
-    if (problem !== null) throw new Error(problem);
+    if (problem !== null) throw new Error(`${problem}. Why: ${await whyNoCard("T9.1", chrome, open, ended)}`);
     return `The card showed ${(watch.cardMs! / 1000).toFixed(1)} s after the session ended, with no action; pins gone while shown signed in: ${(watch.droppedMs / 1000).toFixed(1)} s at most`;
   } finally {
     run.page = null;
@@ -1840,7 +1898,7 @@ await tcase("T9.2", "Never a dead control: in a fresh page for each, after the s
     const reviewer = await shortReviewer(stack, `Dee Dead ${control.id}`);
     const { chrome, open } = await shortPage(stack, reviewer.person.signedIn);
     try {
-      await endSession(chrome);
+      const ended = await endSession(chrome);
       // The page keeps the token it holds until it falls due; then it asks the worker again.
       await Bun.sleep((stack.lifetime + 10) * 1000);
       // The keyboard goes to the page, as after the person clicks somewhere on it.
@@ -1876,6 +1934,7 @@ await tcase("T9.2", "Never a dead control: in a fresh page for each, after the s
         } else problems.push(`(${control.id}) the person ${control.what}: within 5 s nothing worked and no card or Sign in showed (${await scene(open)})`);
       }
       if (verdict !== null) outcomes.push(`(${control.id}) ${control.what}: ${verdict}`);
+      else problems.push(`(${control.id}) why: ${await whyNoCard(`T9.2${control.id}`, chrome, open, ended)}`);
     } finally {
       run.page = null;
       await chrome.close();
@@ -1893,9 +1952,9 @@ await tcase("T9.3", "Back without a reload: the session ends, the card shows; th
   try {
     await open.tab.page.keyboard.press("c");
     const modeBefore = (await open.overlay.waitFor("Comment mode", (seen) => seen.mode === "comment", 5000).catch(() => open.overlay.seen())).mode;
-    await endSession(chrome);
+    const ended = await endSession(chrome);
     const watch = await untilCard(open, 45_000);
-    if (watch.cardMs === null) throw new Error(`45 s after the sign-in ended no sign-in card showed to sign in again in; now: ${await scene(open)}`);
+    if (watch.cardMs === null) throw new Error(`45 s after the sign-in ended no sign-in card showed to sign in again in; now: ${await scene(open)}. Why: ${await whyNoCard("T9.3", chrome, open, ended)}`);
     await signInAgain(open, reviewer.email, reviewer.name);
     const signedAt = Date.now();
     const back = await open.overlay.waitFor("the pins back", (seen) => seen.pins.length > 0, 5000).then(() => true, () => false);
@@ -1926,9 +1985,9 @@ await tcase("T9.4", "The draft survives: a comment typed on an element and not s
   try {
     const text = `Half-written before the end ${secrets.run}`;
     await draftOn(open, text);
-    await endSession(chrome);
+    const ended = await endSession(chrome);
     const watch = await untilCard(open, 45_000);
-    if (watch.cardMs === null) throw new Error(`45 s after the sign-in ended no sign-in card showed to sign in again in; now: ${await scene(open)}`);
+    if (watch.cardMs === null) throw new Error(`45 s after the sign-in ended no sign-in card showed to sign in again in; now: ${await scene(open)}. Why: ${await whyNoCard("T9.4", chrome, open, ended)}`);
     if (await listed(stack, reviewer.email, reviewer.name, reviewer.project, text)) throw new Error("The backend received the unsent comment after the session ended.");
     await signInAgain(open, reviewer.email, reviewer.name);
     await open.overlay.waitFor("the pins back", (seen) => seen.pins.length > 0, 5000).catch(() => undefined);
@@ -1963,9 +2022,9 @@ await tcase("T9.5", "Not someone else's draft: as T9.4, but a different reviewer
   try {
     const text = `Fay's unsent words ${secrets.run}`;
     await draftOn(open, text);
-    await endSession(chrome);
+    const ended = await endSession(chrome);
     const watch = await untilCard(open, 45_000);
-    if (watch.cardMs === null) throw new Error(`45 s after the sign-in ended no sign-in card showed to sign in again in; now: ${await scene(open)}`);
+    if (watch.cardMs === null) throw new Error(`45 s after the sign-in ended no sign-in card showed to sign in again in; now: ${await scene(open)}. Why: ${await whyNoCard("T9.5", chrome, open, ended)}`);
     await signInAgain(open, secondEmail, "Sol Second");
     await signedInOnPage(open, "the second reviewer signed in", 10_000);
     // The case can tell only if the second reviewer is shown the same project, where a carried draft would show.

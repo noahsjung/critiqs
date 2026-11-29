@@ -120,12 +120,30 @@ type ProjectContext =
 
 const refused = (reason: string): OverlayRefusal => ({ refused: reason });
 
+/** Told what the worker answered a tab about the sign-in; test builds keep it to explain a failure. */
+export type Trace = (event: Record<string, unknown>) => void;
+
+/** What an answer about the sign-in said, without the token itself: who, or whether a token came and when it expires. */
+function traced(answer: unknown): Record<string, unknown> {
+  const value = (answer ?? {}) as { reviewer?: { id?: string } | null; token?: unknown; refused?: unknown; failed?: unknown };
+  if (typeof value.refused === "string" || typeof value.failed === "string") return { problem: value.refused ?? value.failed };
+  if ("reviewer" in value) return { reviewer: value.reviewer?.id ?? null };
+  if (typeof value.token !== "string") return { token: null };
+  try {
+    const claims = JSON.parse(atob(value.token.split(".")[1]!.replace(/-/g, "+").replace(/_/g, "/"))) as { exp?: number };
+    return { token: true, expiresAt: (claims.exp ?? 0) * 1000 };
+  } catch {
+    return { token: true };
+  }
+}
+
 export function overlayRouter(
   chrome: Api,
   connect: () => Promise<Connection>,
-  options: { now?: () => number; locks?: Locks | null; cards?: SignInCards; window?: SecretsWindow } = {},
+  options: { now?: () => number; locks?: Locks | null; cards?: SignInCards; window?: SecretsWindow; trace?: Trace } = {},
 ) {
   const now = options.now ?? Date.now;
+  const trace = options.trace ?? null;
   const cards = options.cards ?? signInCards(chrome, { now });
   const keeper = options.window ?? secretsWindow(chrome);
   const locks = options.locks === undefined ? ((globalThis.navigator as { locks?: Locks } | undefined)?.locks ?? null) : options.locks;
@@ -402,6 +420,7 @@ export function overlayRouter(
         if (isCardRequest(request)) return await answerCard(request, caller.tab, caller.tabId);
         if (isWindowRequest(request)) return refused("Critiqs answers only its own page in a tab.");
         const answered = await answer(request, caller.tab, caller.tabId);
+        if (trace !== null && (request.type === "critiqs:session" || request.type === "critiqs:token")) trace({ type: request.type, tabId: caller.tabId, answer: traced(answered) });
         // The project shown in the tab, for the Critiqs window's project screens.
         if ((answered as { kind?: unknown } | null)?.kind === "show") await chrome.storage.session.set({ [shownKey(caller.tabId)]: (answered as Extract<ProjectView, { kind: "show" }>).project._id });
         return answered;

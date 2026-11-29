@@ -112,6 +112,9 @@ export interface SeenRequest {
   origin: string | null;
   /** Where it was seen: a tab's page (with its own address) or the extension's worker. */
   from: string;
+  /** The answer's HTTP status once it came; 0 when the request failed, with why. */
+  status?: number;
+  failure?: string;
 }
 
 export interface LaunchOptions {
@@ -221,11 +224,25 @@ export class Browser {
     const poll = setInterval(() => void look(), 200);
     this.chrome.exited.then(() => clearInterval(poll));
     await look();
+    const byId = new Map<string, SeenRequest>();
     this.devtools.on("Network.requestWillBeSent", (params, sessionId) => {
       if (sessionId === undefined || !sessions.has(sessionId)) return;
       const headers = params.request.headers ?? {};
       const origin = headers.Origin ?? headers.origin ?? extraInfo.get(params.requestId) ?? null;
-      this.requests.push({ at: Date.now(), url: params.request.url, method: params.request.method, origin, from: "worker" });
+      const seen: SeenRequest = { at: Date.now(), url: params.request.url, method: params.request.method, origin, from: "worker" };
+      byId.set(`${sessionId}:${params.requestId}`, seen);
+      this.requests.push(seen);
+    });
+    this.devtools.on("Network.responseReceived", (params, sessionId) => {
+      const seen = byId.get(`${sessionId}:${params.requestId}`);
+      if (seen !== undefined) seen.status = params.response?.status;
+    });
+    this.devtools.on("Network.loadingFailed", (params, sessionId) => {
+      const seen = byId.get(`${sessionId}:${params.requestId}`);
+      if (seen !== undefined) {
+        seen.status = 0;
+        seen.failure = params.errorText;
+      }
     });
     this.devtools.on("Network.requestWillBeSentExtraInfo", (params, sessionId) => {
       if (sessionId === undefined || !sessions.has(sessionId)) return;
@@ -238,9 +255,23 @@ export class Browser {
 
   #watchPage(page: Page) {
     page.on("pageerror", (error: Error) => this.pageErrors.push(`${page.url()}: ${error.message}`));
+    const seenOf = new WeakMap<object, SeenRequest>();
     page.on("request", (request: any) => {
       const headers = request.headers();
-      this.requests.push({ at: Date.now(), url: request.url(), method: request.method(), origin: headers.origin ?? null, from: page.url() });
+      const seen: SeenRequest = { at: Date.now(), url: request.url(), method: request.method(), origin: headers.origin ?? null, from: page.url() };
+      seenOf.set(request, seen);
+      this.requests.push(seen);
+    });
+    page.on("response", (response: any) => {
+      const seen = seenOf.get(response.request());
+      if (seen !== undefined) seen.status = response.status();
+    });
+    page.on("requestfailed", (request: any) => {
+      const seen = seenOf.get(request);
+      if (seen !== undefined) {
+        seen.status = 0;
+        seen.failure = request.failure()?.errorText;
+      }
     });
   }
 
