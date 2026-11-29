@@ -1,19 +1,25 @@
 import { type PanelSignIn, PanelSignInError, type ProjectInfo } from "@critiqs/core";
 import { backendMessage, convexProjects } from "./backend.ts";
 import { captureTab } from "./capture.ts";
+import type { CardAnswers, CardRequest, ResumedStep } from "./card-protocol.ts";
 import type { ChromeApi, MessageSender, Tab } from "./chrome.ts";
 import { Choices, findProject, pageOrigin, type ProjectChoice, StartKeys, addToProject, startReviewing } from "./lookup.ts";
 import type { OverlayAnswers, OverlayFailure, OverlayRefusal, OverlayRequest, ProjectView, SignInFailure, SignInHandle } from "./overlay-protocol.ts";
 import type { ExtensionSession, Locks } from "./session.ts";
+import { type SignInCards, signInCards } from "./sign-in-cards.ts";
 import { showsAutomatically, stopShowingAutomatically } from "./site-access.ts";
 
 /**
- * The worker's answers to Critiqs drawn on a page. Every request passes the
- * same gate first: the top frame of a tab, from this extension, in a tab the
- * worker opened Critiqs in (for the site it was opened on) or on a site the
- * person allowed. The page's address always comes from Chrome's `sender.tab`.
- * Sign-in attempts stay here: the page holds an opaque handle, good for its
- * own tab only, for as long as the service keeps the attempt.
+ * The worker's answers to Critiqs drawn on a page and to its sign-in frame.
+ * Every request passes the same gate first: who is asking (`callerOf`), and
+ * whether that caller may ask it (`ALLOWED`). The content script in a tab's
+ * top page asks everything but sign-in; Critiqs's sign-in frame, the document
+ * the worker pinned for that tab's card, asks only sign-in. Either way the
+ * tab must be one the worker opened Critiqs in (for the site it was opened
+ * on) or on a site the person allowed, and the page's address always comes
+ * from Chrome's `sender.tab`. Sign-in attempts stay here: the frame holds an
+ * opaque handle, good for its own tab only, for as long as the service keeps
+ * the attempt.
  */
 
 /** What the router needs from the worker: the signed-in session, made once per worker start. */
@@ -25,6 +31,41 @@ export interface Connection {
 }
 
 type Api = Pick<ChromeApi, "runtime" | "storage" | "tabs" | "permissions" | "scripting">;
+
+/** Any request the worker answers through this router. */
+export type AnyRequest = OverlayRequest | CardRequest;
+
+/** Who sent a request, once Chrome's record of the sender passes the checks for one. */
+export type Caller =
+  /** The content script in a tab's top page. */
+  | { kind: "page"; tab: Tab; tabId: number }
+  /** Critiqs's sign-in page, framed in a tab's card, from the document pinned for that card. */
+  | { kind: "card"; tab: Tab; tabId: number; documentId: string };
+
+/** Which callers may ask each request. Sign-in is the frame's alone: the reviewed page can't see what is typed there. */
+const ALLOWED: { readonly [T in AnyRequest["type"]]: readonly Caller["kind"][] } = {
+  "critiqs:session": ["page"],
+  "critiqs:token": ["page"],
+  "critiqs:card": ["page"],
+  "critiqs:sign-out": ["page"],
+  "critiqs:set-name": ["page"],
+  "critiqs:project": ["page"],
+  "critiqs:project/choose": ["page"],
+  "critiqs:project/start": ["page"],
+  "critiqs:project/manageable": ["page"],
+  "critiqs:project/add": ["page"],
+  "critiqs:capture": ["page"],
+  "critiqs:auto": ["page"],
+  "critiqs:auto/off": ["page"],
+  "critiqs:hidden": ["page"],
+  "critiqs:open": ["page"],
+  "critiqs:sign-in/email": ["card"],
+  "critiqs:sign-in/code": ["card"],
+  "critiqs:sign-in/name": ["card"],
+  "critiqs:sign-in/resume": ["card"],
+};
+
+const isCardRequest = (request: AnyRequest): request is CardRequest => request.type.startsWith("critiqs:sign-in/");
 
 /** The service keeps a sign-in attempt this long (the backend's `ATTEMPT_MINUTES`). */
 const ATTEMPT_MS = 30 * 60_000;
@@ -69,9 +110,10 @@ const refused = (reason: string): OverlayRefusal => ({ refused: reason });
 export function overlayRouter(
   chrome: Api,
   connect: () => Promise<Connection>,
-  options: { now?: () => number; locks?: Locks | null } = {},
+  options: { now?: () => number; locks?: Locks | null; cards?: SignInCards } = {},
 ) {
   const now = options.now ?? Date.now;
+  const cards = options.cards ?? signInCards(chrome, { now });
   const locks = options.locks === undefined ? ((globalThis.navigator as { locks?: Locks } | undefined)?.locks ?? null) : options.locks;
 
   /** Whether Critiqs is open in this tab: the worker opened it there for this page's site, or the person allowed the site. */
@@ -141,15 +183,22 @@ export function overlayRouter(
     return done;
   };
 
-  async function answer(request: OverlayRequest, tab: Tab, tabId: number): Promise<OverlayAnswers[OverlayRequest["type"]] | OverlayRefusal | OverlayFailure> {
+  /** The tab's own sign-in attempt, newest first, for a frame drawn again in the middle of it. */
+  const resumed = async (tab: Tab, tabId: number): Promise<ResumedStep> => {
+    const items = await chrome.storage.session.get(null);
+    const held = Object.entries(items)
+      .filter(([key]) => key.startsWith("sign-in:"))
+      .map(([key, value]) => ({ handle: key.slice("sign-in:".length) as SignInHandle, attempt: value as HeldAttempt }))
+      .filter(({ attempt }) => attempt?.tabId === tabId && attempt.origin === tabOrigin(tab.url) && now() - attempt.createdAt <= ATTEMPT_MS)
+      .sort((a, b) => b.attempt.createdAt - a.attempt.createdAt)[0];
+    if (held === undefined) return { step: "email" };
+    return held.attempt.step === "code" ? { step: "code", handle: held.handle, email: held.attempt.email } : { step: "name", handle: held.handle };
+  };
+
+  async function answerCard(request: CardRequest, tab: Tab, tabId: number): Promise<CardAnswers[CardRequest["type"]] | OverlayRefusal | OverlayFailure> {
     switch (request.type) {
-      case "critiqs:session": {
-        const { session } = await connect();
-        const reviewer = session.reviewer;
-        return { reviewer: reviewer === null ? null : { id: reviewer.id, name: reviewer.name, email: reviewer.email } };
-      }
-      case "critiqs:token":
-        return { token: await (await connect()).session.fetchAccessToken({ forceRefreshToken: request.force }) };
+      case "critiqs:sign-in/resume":
+        return await resumed(tab, tabId);
       case "critiqs:sign-in/email": {
         const { client } = await connect();
         const held = request.again === undefined ? null : await readAttempt(request.again, tab, tabId);
@@ -194,6 +243,20 @@ export function overlayRouter(
           return await signInFailure(error, request.handle);
         }
       }
+    }
+  }
+
+  async function answer(request: OverlayRequest, tab: Tab, tabId: number): Promise<OverlayAnswers[OverlayRequest["type"]] | OverlayRefusal | OverlayFailure> {
+    switch (request.type) {
+      case "critiqs:session": {
+        const { session } = await connect();
+        const reviewer = session.reviewer;
+        return { reviewer: reviewer === null ? null : { id: reviewer.id, name: reviewer.name, email: reviewer.email } };
+      }
+      case "critiqs:token":
+        return { token: await (await connect()).session.fetchAccessToken({ forceRefreshToken: request.force }) };
+      case "critiqs:card":
+        return await cards.issue(tabId);
       case "critiqs:sign-out":
         await (await connect()).session.signOut();
         return { signedOut: true };
@@ -257,22 +320,35 @@ export function overlayRouter(
     }
   }
 
+  /** Who sent a message, from Chrome's record of the sender; null for anyone the worker doesn't answer. */
+  const callerOf = async (sender: MessageSender): Promise<Caller | null> => {
+    if (sender.id !== chrome.runtime.id) return null;
+    const tab = sender.tab;
+    const tabId = tab?.id;
+    if (tab === undefined || tabId === undefined) return null;
+    // The content script in a tab's top page (its address is the page's, never one of the extension's own pages).
+    if (sender.frameId === 0 && !(sender.url ?? "").startsWith(`chrome-extension://${chrome.runtime.id}/`)) return { kind: "page", tab, tabId };
+    const frame = await cards.frameOf(sender, "pinned");
+    return frame === null ? null : { kind: "card", tab: frame.tab, tabId: frame.tabId, documentId: sender.documentId! };
+  };
+
   return {
     /** Answers one request, or refuses its sender. Never throws: a failure is answered as one. */
-    async handle(request: OverlayRequest, sender: MessageSender): Promise<unknown> {
-      const tab = sender.tab;
-      const tabId = tab?.id;
-      // Only the content script in a tab's top page, from this extension.
-      if (sender.id !== chrome.runtime.id || sender.frameId !== 0 || tab === undefined || tabId === undefined) return refused("Critiqs answers only its own page in a tab.");
-      if (!(await critiqsOpen(tab, tabId))) return { ...refused("Critiqs isn't open in this tab. Click the Critiqs icon."), notOpen: true };
+    async handle(request: AnyRequest, sender: MessageSender): Promise<unknown> {
+      const caller = await callerOf(sender);
+      if (caller === null) return refused("Critiqs answers only its own page in a tab.");
+      if (!ALLOWED[request.type].includes(caller.kind)) return refused(isCardRequest(request) ? "Sign in in Critiqs's own sign-in card." : "Critiqs answers only its own page in a tab.");
+      if (!(await critiqsOpen(caller.tab, caller.tabId))) return { ...refused("Critiqs isn't open in this tab. Click the Critiqs icon."), notOpen: true };
       try {
-        return await answer(request, tab, tabId);
+        return isCardRequest(request) ? await answerCard(request, caller.tab, caller.tabId) : await answer(request, caller.tab, caller.tabId);
       } catch (error) {
         return { failed: failureMessage(error) } satisfies OverlayFailure;
       }
     },
+    /** The sign-in frames' keeper, whose ports the worker hands over. */
+    cards,
     /** Forgets what the worker knew about a tab's page: a new page, or the tab closed. */
-    forgetKeys: (tabId: number) => [openKey(tabId), hiddenKey(tabId)],
+    forgetKeys: (tabId: number) => [openKey(tabId), hiddenKey(tabId), ...cards.keys(tabId)],
     /** The sign-in attempts a tab started, which end when it closes or leaves the site. */
     async attemptKeys(tabId: number): Promise<string[]> {
       const items = await chrome.storage.session.get(null);

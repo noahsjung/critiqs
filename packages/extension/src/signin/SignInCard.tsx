@@ -1,27 +1,44 @@
 import { type FormEvent, type Ref, useState } from "react";
+import type { CardSend } from "../card-protocol.ts";
 import type { SignInFailure, SignInHandle } from "../overlay-protocol.ts";
-import { problemOf, type Send } from "./WorkerSession.ts";
+import { problemOf } from "../overlay/WorkerSession.ts";
 
-type Step =
+export type SignInStep =
   | { name: "email" }
   | { name: "code"; handle: SignInHandle; email: string; developmentCode?: string }
   | { name: "name"; handle: SignInHandle };
+type Step = SignInStep;
 
 /** A failure that needs a new attempt, from the email step. */
 const RESTARTS = new Set(["expired", "locked", "too-many-codes"]);
 
 /**
- * Signing in on the page, with no popup: an email address, the code sent to
- * it, and on a first sign-in a display name. Every request goes through the
- * extension's worker, which keeps the sign-in attempt; this card holds only
- * an opaque handle for it.
+ * Signing in to Critiqs, with no popup: an email address, the code sent to
+ * it, and on a first sign-in a display name. Drawn in Critiqs's sign-in page
+ * (`signin.html`), which the extension frames in Critiqs's card on the
+ * reviewed page, or in the Critiqs window: an extension page either way, so
+ * the reviewed page can't see what is typed here. Every request goes through
+ * the extension's worker, which keeps the sign-in attempt; this card holds
+ * only an opaque handle for it.
  */
-export function SignInCard({ send, onSignedIn, emailRef, onClose }: { send: Send; onSignedIn: () => void; emailRef?: Ref<HTMLInputElement>; onClose?: () => void }) {
-  const [step, setStep] = useState<Step>({ name: "email" });
+export function SignInCard({
+  send,
+  onSignedIn,
+  fieldRef,
+  onClose,
+  initial = { name: "email" },
+}: {
+  send: CardSend;
+  onSignedIn: () => void;
+  /** The step's own field (email, code or name), for the sign-in page to put the caret in. */
+  fieldRef?: Ref<HTMLInputElement>;
+  onClose?: () => void;
+  /** Where to start: the code step, when the tab's sign-in was under way before this card was drawn. */
+  initial?: Step;
+}) {
+  const [step, setStep] = useState<Step>(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // What the person entered, held by React, which only the guard on edits lets change: never read back from the
-  // fields, which a page's script could have changed.
   const [emailText, setEmailText] = useState("");
   const [codeText, setCodeText] = useState("");
   const [nameText, setNameText] = useState("");
@@ -81,13 +98,11 @@ export function SignInCard({ send, onSignedIn, emailRef, onClose }: { send: Send
           <label>
             Email
             <input
-              ref={emailRef}
+              ref={fieldRef}
               value={emailText}
               onChange={(event) => setEmailText(event.target.value)}
               className="field"
-              // Text with an email keyboard, not type="email", which has no caret position to check edits against.
-              type="text"
-              inputMode="email"
+              type="email"
               spellCheck={false}
               autoCapitalize="none"
               name="email"
@@ -114,7 +129,7 @@ export function SignInCard({ send, onSignedIn, emailRef, onClose }: { send: Send
         <form onSubmit={submit(async () => finished(await send({ type: "critiqs:sign-in/code", handle: step.handle, code: codeText.trim() }), step.handle))}>
           <label>
             Code
-            <input value={codeText} onChange={(event) => setCodeText(event.target.value)} key={step.handle + (step.developmentCode ?? "")} className="field" name="code" inputMode="numeric" autoComplete="one-time-code" required autoFocus />
+            <input ref={fieldRef} value={codeText} onChange={(event) => setCodeText(event.target.value)} key={step.handle + (step.developmentCode ?? "")} className="field" name="code" inputMode="numeric" autoComplete="one-time-code" required autoFocus />
           </label>
           {step.developmentCode !== undefined && <p className="note">Development code: {step.developmentCode}</p>}
           {error !== null && <p className="error" role="alert">{error}</p>}
@@ -137,7 +152,7 @@ export function SignInCard({ send, onSignedIn, emailRef, onClose }: { send: Send
       <form onSubmit={submit(async () => finished(await send({ type: "critiqs:sign-in/name", handle: step.handle, name: nameText.trim() }), step.handle))}>
         <label>
           Name
-          <input value={nameText} onChange={(event) => setNameText(event.target.value)} className="field" name="name" autoComplete="name" maxLength={60} required autoFocus />
+          <input ref={fieldRef} value={nameText} onChange={(event) => setNameText(event.target.value)} className="field" name="name" autoComplete="name" maxLength={60} required autoFocus />
         </label>
         {error !== null && <p className="error" role="alert">{error}</p>}
         <div className="ds-actions">

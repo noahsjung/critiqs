@@ -1,0 +1,212 @@
+import { type Ref, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type CardNonce, cardPortName, parseCardNote } from "../card-protocol.ts";
+import type { Port } from "../chrome.ts";
+import type { Store } from "./Gate.tsx";
+import { problemOf, type Send } from "./WorkerSession.ts";
+
+/**
+ * Critiqs's sign-in card on the page, drawn as a frame: the content script
+ * draws only an `<iframe>` where the card sits, and Critiqs's sign-in page
+ * (`signin.html`, an extension page) draws the card inside it. So the
+ * reviewed page can't hear what is typed there, read it, or reach the frame.
+ *
+ * The frame's address carries a one-time nonce the worker issued for this
+ * tab. The card's own port to the worker hears the frame's height, whether
+ * Chrome says something covers it, Escape, and the moment the frame's
+ * document goes (`frame-gone`). Then the frame comes down at once, and the
+ * card says the sign-in was interrupted: whatever made the frame show
+ * something else never shows in Critiqs's card. A second `load` of the frame
+ * is a second tripwire for the same. When the page removed Critiqs's element
+ * and the overlay put it back, a new frame picks up the same sign-in instead.
+ */
+
+export interface SignInFrameHandle {
+  /** Puts the caret in the card's field, as the toolbar's Sign in does. */
+  focus(): void;
+}
+
+export interface SignInFrameProps {
+  send: Send;
+  /** Opens a port to the worker (`chrome.runtime.connect`). */
+  connect: (name: string) => Port;
+  /** The sign-in page's address for a nonce, as this content script sees it (Chrome gives each session its own). */
+  frameUrl: (nonce: CardNonce) => string;
+  /** Ticks each time the overlay put its element back after the page removed it. */
+  reattached: Store<number>;
+  /** The card asked for after the sign-in ended: Not now, or Escape in the frame. */
+  onClose?: () => void;
+  onSignedIn: () => void;
+  handle?: Ref<SignInFrameHandle>;
+}
+
+/** The card's height before the frame says, at its first step. */
+const FIRST_HEIGHT = 206;
+/** Room the frame leaves above and below it, as the card's own `max-height` does. */
+const ROOM = 104;
+/** How long Chrome must say the frame is covered before the card says so: real pages overlap cards for a moment innocently. */
+const COVERED_MS = 400;
+/** How soon the card joins the worker again after its port dropped (the worker stopped). */
+const REJOIN_MS = 300;
+
+type Shown = { name: "asking" } | { name: "frame"; nonce: CardNonce; src: string } | { name: "interrupted" } | { name: "problem"; message: string };
+
+export function SignInFrame({ send, connect, frameUrl, reattached, onClose, onSignedIn, handle }: SignInFrameProps) {
+  const [attempt, setAttempt] = useState(0);
+  const [shown, setShown] = useState<Shown>({ name: "asking" });
+  const [height, setHeight] = useState(FIRST_HEIGHT);
+  const [coveredSince, setCoveredSince] = useState<number | null>(null);
+  const [covered, setCovered] = useState(false);
+  const frame = useRef<HTMLIFrameElement | null>(null);
+  const loads = useRef(0);
+  const first = useRef(true);
+  // The latest callbacks, so the port's listener never holds an old one.
+  const latest = useRef({ onClose, onSignedIn });
+  latest.current = { onClose, onSignedIn };
+
+  useImperativeHandle(handle, () => ({ focus: () => frame.current?.focus() }), []);
+
+  // The overlay put Critiqs's element back: the frame's document went with it, so a new frame picks up the sign-in.
+  const reattachedAt = useSyncExternalStore(reattached.subscribe, reattached.get);
+  const seenReattach = useRef(reattachedAt);
+  // Before the put-back frame's own second load could count as an interruption.
+  useLayoutEffect(() => {
+    if (reattachedAt === seenReattach.current) return;
+    seenReattach.current = reattachedAt;
+    setShown({ name: "asking" });
+    setAttempt((value) => value + 1);
+  }, [reattachedAt]);
+
+  useEffect(() => {
+    let live = true;
+    let port: Port | null = null;
+    const interrupt = () => {
+      if (!live) return;
+      live = false;
+      try {
+        port?.disconnect();
+      } catch {
+        // Already gone.
+      }
+      setCovered(false);
+      setCoveredSince(null);
+      setShown({ name: "interrupted" });
+    };
+    const join = (nonce: CardNonce) => {
+      if (!live) return;
+      let joined: Port;
+      try {
+        joined = connect(cardPortName(nonce));
+      } catch {
+        // The extension reloaded under the page; the overlay leaves.
+        return;
+      }
+      port = joined;
+      joined.onMessage.addListener((message) => {
+        if (!live || port !== joined) return;
+        const note = parseCardNote(message);
+        if (note === null) return;
+        switch (note.type) {
+          case "height":
+            return setHeight(note.px);
+          case "covered":
+            return setCoveredSince(note.covered ? Date.now() : null);
+          case "close":
+            return latest.current.onClose?.();
+          case "signed-in":
+            return latest.current.onSignedIn();
+          case "frame-gone":
+            return interrupt();
+        }
+      });
+      // The worker stopped: join it again; it waits a moment for the frame to join too, or says the frame is gone.
+      joined.onDisconnect.addListener(() => {
+        if (live && port === joined) setTimeout(() => join(nonce), REJOIN_MS);
+      });
+    };
+    loads.current = 0;
+    void send({ type: "critiqs:card" }).then((answer) => {
+      if (!live) return;
+      const problem = problemOf(answer);
+      if (problem !== null || answer === null || !("nonce" in answer)) return setShown({ name: "problem", message: problem ?? "Critiqs couldn't show its sign-in. Try again." });
+      // The address as this content script sees it: Chrome gives the page's frames a per-session address for the page.
+      setShown({ name: "frame", nonce: answer.nonce, src: frameUrl(answer.nonce) });
+      join(answer.nonce);
+    });
+    return () => {
+      live = false;
+      try {
+        port?.disconnect();
+      } catch {
+        // Already gone.
+      }
+    };
+  }, [attempt, send, connect, frameUrl]);
+
+  // Covered for a moment longer than an innocent overlap: the line shows; uncovered, it goes at once.
+  useEffect(() => {
+    if (coveredSince === null) return setCovered(false);
+    const timer = setTimeout(() => setCovered(true), Math.max(0, COVERED_MS - (Date.now() - coveredSince)));
+    return () => clearTimeout(timer);
+  }, [coveredSince]);
+
+  const again = () => {
+    setShown({ name: "asking" });
+    setAttempt((value) => value + 1);
+  };
+  const close =
+    onClose === undefined ? null : (
+      <button type="button" className="btn ghost small" onClick={onClose}>
+        Not now
+      </button>
+    );
+
+  if (shown.name === "interrupted" || shown.name === "problem") {
+    const title = shown.name === "interrupted" ? "Sign-in interrupted" : "Critiqs can't show its sign-in";
+    return (
+      <section className="xt-card" aria-label={title}>
+        <h1>{title}</h1>
+        <p className="xt-line">{shown.name === "interrupted" ? "Something on this page changed Critiqs's sign-in, so Critiqs closed it." : shown.message}</p>
+        <div className="ds-actions">
+          {close}
+          <button type="button" className="btn primary" onClick={again}>
+            Try again
+          </button>
+        </div>
+      </section>
+    );
+  }
+  if (shown.name === "asking") return null;
+
+  const shownHeight = Math.min(height, Math.max(0, window.innerHeight - ROOM));
+  return (
+    <>
+      {covered && (
+        // Above the frame, never over it: anything painted over the frame keeps Chrome saying it is covered.
+        <p className="xt-covered" role="status" style={{ bottom: `${72 + shownHeight + 8}px` }}>
+          Something on this page is covering Critiqs's sign-in.
+        </p>
+      )}
+      <iframe
+        key={shown.nonce}
+        ref={frame}
+        className="xt-frame"
+        title="Sign in to Critiqs"
+        src={shown.src}
+        style={{ height: `${shownHeight}px` }}
+        onLoad={(event) => {
+          if (event.currentTarget !== frame.current) return;
+          loads.current += 1;
+          // The frame showed a second document: whatever loaded it, the card comes down.
+          if (loads.current > 1) {
+            setShown({ name: "interrupted" });
+            return;
+          }
+          if (first.current) {
+            first.current = false;
+            frame.current?.focus();
+          }
+        }}
+      />
+    </>
+  );
+}

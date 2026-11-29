@@ -1,4 +1,5 @@
 import type { ManageableProjects, PanelSignInErrorCode, ProjectInfo } from "@critiqs/core";
+import type { CardNonce } from "./card-protocol.ts";
 
 /**
  * Messages between Critiqs drawn on a page (a content script) and the
@@ -7,13 +8,16 @@ import type { ManageableProjects, PanelSignInErrorCode, ProjectInfo } from "@cri
  * from Chrome's own record of the tab, never from a message. No answer
  * carries a refresh token or a sign-in attempt key; only `critiqs:token`
  * carries an access token, and only to a tab Critiqs is open in.
+ *
+ * Signing in isn't among them: the content script draws Critiqs's sign-in
+ * page in a frame (`critiqs:card`), and only that page may ask for sign-in
+ * (`card-protocol.ts`), so the reviewed page never sees what is typed there.
  */
 export type OverlayRequest =
   | { type: "critiqs:session" }
   | { type: "critiqs:token"; force: boolean }
-  | { type: "critiqs:sign-in/email"; email: string; again?: SignInHandle }
-  | { type: "critiqs:sign-in/code"; handle: SignInHandle; code: string }
-  | { type: "critiqs:sign-in/name"; handle: SignInHandle; name: string }
+  /** The sign-in frame's one-time address in this tab: a new nonce each time, replacing the tab's last. */
+  | { type: "critiqs:card" }
   | { type: "critiqs:sign-out" }
   | { type: "critiqs:set-name"; name: string }
   | { type: "critiqs:project" }
@@ -55,9 +59,7 @@ export type OverlayFailure = { failed: string };
 export interface OverlayAnswers {
   "critiqs:session": SessionView;
   "critiqs:token": { token: string | null };
-  "critiqs:sign-in/email": { handle: SignInHandle; email: string; developmentCode?: string } | SignInFailure;
-  "critiqs:sign-in/code": { status: "signed-in" } | { status: "needs-name" } | SignInFailure;
-  "critiqs:sign-in/name": { status: "signed-in" } | SignInFailure;
+  "critiqs:card": { url: string; nonce: CardNonce };
   "critiqs:sign-out": { signedOut: true };
   "critiqs:set-name": { applied: boolean };
   "critiqs:project": ProjectView;
@@ -88,7 +90,7 @@ export const TOGGLE = { type: "critiqs:toggle" } as const satisfies WorkerMessag
 export const PRESENT = { type: "critiqs:present" } as const satisfies WorkerMessage;
 
 /** Longest strings the worker accepts; anything longer is not a request it answers. */
-const LIMITS = { email: 320, code: 32, name: 200, id: 64, handle: 64 } as const;
+const LIMITS = { name: 200, id: 64 } as const;
 
 const text = (value: unknown, limit: number): value is string => typeof value === "string" && value.length > 0 && value.length <= limit;
 
@@ -111,19 +113,12 @@ export function parseOverlayRequest(value: unknown): OverlayRequest | null {
     case "critiqs:auto":
     case "critiqs:auto/off":
     case "critiqs:open":
+    case "critiqs:card":
       return { type: message.type };
     case "critiqs:token":
       return { type: message.type, force: message.force === true };
     case "critiqs:hidden":
       return typeof message.hidden === "boolean" ? { type: message.type, hidden: message.hidden } : null;
-    case "critiqs:sign-in/email":
-      if (!text(message.email, LIMITS.email)) return null;
-      if (message.again === undefined) return { type: message.type, email: message.email };
-      return text(message.again, LIMITS.handle) ? { type: message.type, email: message.email, again: message.again as SignInHandle } : null;
-    case "critiqs:sign-in/code":
-      return text(message.handle, LIMITS.handle) && text(message.code, LIMITS.code) ? { type: message.type, handle: message.handle as SignInHandle, code: message.code } : null;
-    case "critiqs:sign-in/name":
-      return text(message.handle, LIMITS.handle) && text(message.name, LIMITS.name) ? { type: message.type, handle: message.handle as SignInHandle, name: message.name } : null;
     case "critiqs:set-name":
       return text(message.name, LIMITS.name) ? { type: message.type, name: message.name } : null;
     case "critiqs:project/choose":

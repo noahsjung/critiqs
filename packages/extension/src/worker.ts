@@ -2,6 +2,7 @@ import { panelSignIn } from "@critiqs/core";
 import { type Deployment, resolveDeployment } from "../../react/src/deployment.ts";
 import { backendProblem } from "./backend.ts";
 import type { ChromeApi, MessageSender, StorageChange, Tab } from "./chrome.ts";
+import { parseCardRequest } from "./card-protocol.ts";
 import { BACKEND_URL, isBuiltIn } from "./config.ts";
 import { PRESENT, parseOverlayRequest, SESSION_CHANGED, TOGGLE } from "./overlay-protocol.ts";
 import { type Connection, hiddenKey, openKey, overlayRouter, tabOrigin } from "./overlay-router.ts";
@@ -20,7 +21,10 @@ import { enableSite, OVERLAY_SCRIPT, restoreSites, SITES_CHANGED } from "./site-
  * storage, which holds the refresh token, is closed to content scripts at
  * every start, before anything else, and the worker answers their requests
  * (`overlay-protocol.ts`) without ever handing them a refresh token or a
- * sign-in attempt key.
+ * sign-in attempt key. Signing in happens in Critiqs's sign-in page, framed
+ * in Critiqs's card on the reviewed page (`card-protocol.ts`): the worker
+ * pairs that frame with the card over two ports and answers its sign-in
+ * requests only from the frame document it pinned.
  */
 export function startWorker(chrome: ChromeApi, backendUrl: string = BACKEND_URL, options: { now?: () => number } = {}) {
   // First of all: content scripts lose access to extension storage. Chrome keeps this setting on
@@ -138,8 +142,13 @@ export function startWorker(chrome: ChromeApi, backendUrl: string = BACKEND_URL,
     );
   });
 
+  // The sign-in card's and its frame's ports; the router's keeper checks each before accepting it.
+  chrome.runtime.onConnect?.addListener((port) => {
+    if (!router.cards.connect(port)) port.disconnect();
+  });
+
   chrome.runtime.onMessage.addListener((message: unknown, sender: MessageSender, respond: (answer: unknown) => void) => {
-    const request = parseOverlayRequest(message);
+    const request = parseOverlayRequest(message) ?? parseCardRequest(message);
     if (request !== null) {
       locked.then(() => (storageClosed ? router.handle(request, sender) : { refused: "Critiqs couldn't keep its sign-in from pages in this browser." })).then(respond, () => respond({ failed: "Critiqs couldn't answer. Try again." }));
       return true;

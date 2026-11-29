@@ -7,8 +7,10 @@ import { NavRow } from "../../../react/src/ui/ds.tsx";
 import { BackIcon } from "../../../react/src/ui/icons.tsx";
 import { Toolbar } from "../../../react/src/ui/Toolbar.tsx";
 import { inSeveralOrganizations, siteName, waitingFor } from "../lookup.ts";
+import type { CardNonce } from "../card-protocol.ts";
+import type { Port } from "../chrome.ts";
 import type { ProjectView } from "../overlay-protocol.ts";
-import { SignInCard } from "./SignInCard.tsx";
+import { SignInFrame, type SignInFrameHandle } from "./SignInFrame.tsx";
 import { problemOf, type Send, type WorkerSession } from "./WorkerSession.ts";
 
 /** Something that changes now and then, such as whether Critiqs is hidden. */
@@ -46,14 +48,21 @@ export interface GateProps {
   asks: Store<number>;
   /** The extension's page that asks Chrome for this site, framed in a card. */
   allowUrl: string;
+  /** Opens a port to the worker, for the sign-in card's frame. */
+  connect: (name: string) => Port;
+  /** The extension's sign-in page for a nonce, framed in the sign-in card. */
+  signInUrl: (nonce: CardNonce) => string;
+  /** Ticks each time the overlay put its element back after the page removed it. */
+  reattached: Store<number>;
 }
 
 /**
- * Critiqs on the page: the sign-in card while nobody is signed in, then the
+ * Critiqs on the page: the sign-in card while nobody is signed in (a frame of
+ * the extension's own sign-in page, which the page can't read), then the
  * page's project (found by the worker from Chrome's address for the tab),
  * then Critiqs's own interface, as installed, for that project.
  */
-export function Gate({ send, session, host, shadow, backend, supplyCapture, hidden: hiddenStore, onHiddenChange, changes, asks, allowUrl }: GateProps) {
+export function Gate({ send, session, host, shadow, backend, supplyCapture, hidden: hiddenStore, onHiddenChange, changes, asks, allowUrl, connect, signInUrl, reattached }: GateProps) {
   const { reviewer, ready, problem } = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const hidden = useSyncExternalStore(hiddenStore.subscribe, hiddenStore.get);
   const heard = useSyncExternalStore(changes.subscribe, changes.get);
@@ -68,7 +77,7 @@ export function Gate({ send, session, host, shadow, backend, supplyCapture, hidd
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const requests = useRef(0);
-  const email = useRef<HTMLInputElement | null>(null);
+  const card = useRef<SignInFrameHandle | null>(null);
   const root = useMemo(() => ({ shadow, trustedEventsOnly: true }), [shadow]);
 
   // Critiqs's own interface hides itself; until it shows, these cards hide the same way.
@@ -120,7 +129,7 @@ export function Gate({ send, session, host, shadow, backend, supplyCapture, hidd
   if (!ready) return null;
 
   if (reviewer === null) {
-    const focusEmail = () => email.current?.focus();
+    const focusEmail = () => card.current?.focus();
     return (
       <CritiqsRootContext.Provider value={root}>
         <div className="layer">
@@ -131,7 +140,7 @@ export function Gate({ send, session, host, shadow, backend, supplyCapture, hidd
               </div>
             </Card>
           ) : (
-            <SignInCard send={send} emailRef={email} onSignedIn={() => void session.refresh()} />
+            <SignInFrame send={send} connect={connect} frameUrl={signInUrl} reattached={reattached} handle={card} onSignedIn={() => void session.refresh()} />
           )}
           <Toolbar
             mode="browse"
@@ -292,7 +301,7 @@ export function Gate({ send, session, host, shadow, backend, supplyCapture, hidd
           {(asked || allowing) && !hidden && (
             <Layer>
               {asked ? (
-                <SignInCard send={send} onSignedIn={() => (answerAsk(), void session.refresh())} onClose={answerAsk} />
+                <SignInFrame send={send} connect={connect} frameUrl={signInUrl} reattached={reattached} onSignedIn={() => (answerAsk(), void session.refresh())} onClose={answerAsk} />
               ) : (
                 <Card title="Show comments here automatically" line={<>Allow Critiqs on <span className="xt-site">{site}</span> in Chrome, and it shows on this site's pages without a click.</>}>
                   <iframe className="xt-allow" title="Allow Critiqs on this site" src={allowUrl} />

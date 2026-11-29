@@ -19,9 +19,26 @@ export interface Tab {
 
 export interface MessageSender {
   tab?: Tab;
-  /** Set for messages from a page's frames; absent from extension pages. */
+  /** Set for messages from a tab's frames: 0 for its top page, more for a frame inside it, such as Critiqs's sign-in frame. */
   frameId?: number;
   id?: string;
+  /** The sending document's address, as Chrome knows it. */
+  url?: string;
+  /** The sending document's origin, as Chrome knows it. */
+  origin?: string;
+  /** Chrome's ID for the sending document: a new one for every document a frame loads. */
+  documentId?: string;
+  documentLifecycle?: string;
+}
+
+/** A long-lived connection between two parts of the extension; Chrome drops it when either side's document goes. */
+export interface Port {
+  name: string;
+  sender?: MessageSender;
+  postMessage(message: unknown): void;
+  disconnect(): void;
+  onMessage: ChromeEvent<(message: unknown, port: Port) => void>;
+  onDisconnect: ChromeEvent<(port: Port) => void>;
 }
 
 export interface StorageArea {
@@ -52,6 +69,9 @@ export interface ChromeApi {
     id: string;
     getURL(path: string): string;
     sendMessage(message: unknown): Promise<unknown>;
+    /** Opens a port to the worker; Chrome starts the worker for it when it is stopped. */
+    connect?(info: { name: string }): Port;
+    onConnect?: ChromeEvent<(port: Port) => void>;
     onMessage: ChromeEvent<(message: unknown, sender: MessageSender, respond: (answer: unknown) => void) => boolean | void>;
     /** The browser started with this profile: listening makes Chrome start the worker then. */
     onStartup?: ChromeEvent<() => void>;

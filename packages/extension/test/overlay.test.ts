@@ -14,9 +14,19 @@ const ID = "pfdpnmmiemejphfghkalofichdcoandg";
 const HOST = "div[data-critiqs-host]";
 type Listener = (message: unknown, sender: MessageSender, respond: (answer: unknown) => void) => boolean | void;
 
+/** The content script's end of a port to the worker; `emit` delivers a message from the worker. */
+interface FakeCardPort {
+  name: string;
+  disconnected: boolean;
+  emit(message: unknown): void;
+  drop(): void;
+}
+
 interface FakeRuntime {
   chrome: OverlayChrome;
   sent: unknown[];
+  /** Ports the content script opened, newest last. */
+  ports: FakeCardPort[];
   listeners: Set<Listener>;
   /** A message to the page as the worker sends it, and the page's answer. */
   fromWorker(message: unknown, sender?: MessageSender): unknown;
@@ -27,6 +37,8 @@ interface FakeRuntime {
 function fakeRuntime(answers: Record<string, unknown> = {}): FakeRuntime {
   const sent: unknown[] = [];
   const listeners = new Set<Listener>();
+  const ports: FakeCardPort[] = [];
+  let cards = 0;
   const runtime = {
     id: ID as string | undefined,
     getURL: (path: string) => `chrome-extension://${ID}/${path}`,
@@ -35,7 +47,29 @@ function fakeRuntime(answers: Record<string, unknown> = {}): FakeRuntime {
       const type = (message as { type: string }).type;
       if (type in answers) return answers[type];
       if (type === "critiqs:session") return { reviewer: null };
+      if (type === "critiqs:card") {
+        const nonce = `nonce-${++cards}-${"n".repeat(20)}`;
+        return { url: `chrome-extension://${ID}/signin.html#${nonce}`, nonce };
+      }
       return undefined;
+    },
+    connect({ name }: { name: string }) {
+      const heard = new Set<(message: unknown) => void>();
+      const dropped = new Set<() => void>();
+      const port: FakeCardPort = {
+        name,
+        disconnected: false,
+        emit: (message) => heard.forEach((listener) => listener(message)),
+        drop: () => dropped.forEach((listener) => listener()),
+      };
+      ports.push(port);
+      return {
+        name,
+        postMessage: () => undefined,
+        disconnect: () => void (port.disconnected = true),
+        onMessage: { addListener: (listener: (message: unknown) => void) => void heard.add(listener), removeListener: () => undefined },
+        onDisconnect: { addListener: (listener: () => void) => void dropped.add(listener), removeListener: () => undefined },
+      };
     },
     onMessage: { addListener: (listener: Listener) => void listeners.add(listener), removeListener: (listener: Listener) => void listeners.delete(listener) },
   };
@@ -49,6 +83,7 @@ function fakeRuntime(answers: Record<string, unknown> = {}): FakeRuntime {
   return {
     chrome,
     sent,
+    ports,
     listeners,
     fromWorker(message, sender = { id: ID }) {
       let answer: unknown;
@@ -117,31 +152,75 @@ test("a site whose own Critiqs starts after the extension's gets the page back",
   expect(installedCritiqs(document, new Set())).toBe(true);
 });
 
-test("signed out: the toolbar and the sign-in card, in a closed root, and the content script never touches extension storage", async () => {
+const signInFrames = (root: ShadowRoot) => Array.from(root.querySelectorAll("iframe")).filter((frame) => /signin\.html/.test(frame.src));
+
+test("signed out: the toolbar and the sign-in card, drawn as a frame of the extension's sign-in page in a closed root; the content script never touches extension storage", async () => {
   const runtime = fakeRuntime();
   const root = await start(runtime);
   expect(root.mode).toBe("closed");
   expect((document.querySelector(HOST) as HTMLElement).shadowRoot).toBeNull();
-  expect(headings(root)).toEqual(["Sign in to Critiqs"]);
   expect(root.querySelector('[role="toolbar"]')).not.toBeNull();
-  expect(runtime.sent).toEqual([{ type: "critiqs:session" }]);
+  // The card's fields live in the frame, not in Critiqs's root on the page.
+  expect(root.querySelectorAll("input, textarea")).toHaveLength(0);
+  const frames = signInFrames(root);
+  expect(frames.map((frame) => [frame.src, frame.title])).toEqual([[`chrome-extension://${ID}/signin.html#nonce-1-${"n".repeat(20)}`, "Sign in to Critiqs"]]);
+  expect(frames[0]!.getAttribute("name")).toBeNull();
+  expect(runtime.sent).toEqual([{ type: "critiqs:session" }, { type: "critiqs:card" }]);
+  expect(runtime.ports.map((port) => port.name)).toEqual([`critiqs:card:nonce-1-${"n".repeat(20)}`]);
 });
 
-test("the email goes to the worker, which keeps the attempt; the card holds only its handle and shows the development code", async () => {
-  const runtime = fakeRuntime({ "critiqs:sign-in/email": { handle: "h".repeat(43), email: "dana@example.com", developmentCode: "123456" } });
+test("the frame's document going takes the card down at once and says the sign-in was interrupted; Try again draws a new frame", async () => {
+  const runtime = fakeRuntime();
   const root = await start(runtime);
-  const field = root.querySelector('input[name="email"]') as HTMLInputElement;
-  await act(async () => {
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
-    setter.call(field, "dana@example.com");
-    field.dispatchEvent(Object.defineProperty(new Event("input", { bubbles: true }), "isTrusted", { value: true }));
-  });
-  // The person's Send code: the test DOM fires the form's submit as made up, which Chrome doesn't, so it is sent as the person's.
-  await act(async () => void field.form!.dispatchEvent(Object.defineProperty(new Event("submit", { bubbles: true, cancelable: true }), "isTrusted", { value: true })));
+  await act(async () => runtime.ports[0]!.emit({ type: "frame-gone" }));
+  expect(signInFrames(root)).toHaveLength(0);
+  expect(headings(root)).toEqual(["Sign-in interrupted"]);
+  expect(runtime.ports[0]!.disconnected).toBe(true);
+  await click(button(root, "Try again")!);
   await frames();
-  expect(runtime.sent).toContainEqual({ type: "critiqs:sign-in/email", email: "dana@example.com" });
-  expect(headings(root)).toEqual(["Check your email"]);
-  expect(root.textContent).toContain("Development code: 123456");
+  expect(signInFrames(root).map((frame) => frame.src.replace(/.*#/, ""))).toEqual([`nonce-2-${"n".repeat(20)}`]);
+  expect(runtime.sent.filter((message) => (message as { type: string }).type === "critiqs:card")).toHaveLength(2);
+});
+
+test("a second load of the frame, whatever loaded it, takes the card down too", async () => {
+  const runtime = fakeRuntime();
+  const root = await start(runtime);
+  const frame = signInFrames(root)[0]!;
+  await act(async () => void frame.dispatchEvent(new Event("load")));
+  expect(signInFrames(root)).toHaveLength(1);
+  await act(async () => void frame.dispatchEvent(new Event("load")));
+  expect(signInFrames(root)).toHaveLength(0);
+  expect(headings(root)).toEqual(["Sign-in interrupted"]);
+});
+
+test("the frame's height sizes it; Chrome saying it is covered for a moment shows a line above it, gone once uncovered", async () => {
+  const runtime = fakeRuntime();
+  const root = await start(runtime);
+  const port = runtime.ports[0]!;
+  await act(async () => port.emit({ type: "height", px: 311 }));
+  expect(signInFrames(root)[0]!.style.height).toBe("311px");
+  await act(async () => port.emit({ type: "covered", covered: true }));
+  expect(root.textContent).not.toContain("covering Critiqs's sign-in");
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 450)));
+  expect(root.textContent).toContain("Something on this page is covering Critiqs's sign-in.");
+  await act(async () => port.emit({ type: "covered", covered: false }));
+  expect(root.textContent).not.toContain("covering Critiqs's sign-in");
+  // Anything else on the port is ignored.
+  await act(async () => port.emit({ type: "height", px: "tall" }));
+  expect(signInFrames(root)[0]!.style.height).toBe("311px");
+});
+
+test("the page removing Critiqs's element: put back once, with a new frame that picks up the sign-in, not an interruption", async () => {
+  const runtime = fakeRuntime();
+  const root = await start(runtime);
+  await act(async () => void document.querySelector(HOST)!.remove());
+  await frames();
+  // The old frame's document went with the element; the worker says so too, after the new card is asked for.
+  await act(async () => runtime.ports[0]!.emit({ type: "frame-gone" }));
+  await frames();
+  expect(document.querySelectorAll(HOST)).toHaveLength(1);
+  expect(headings(root)).toEqual([]);
+  expect(signInFrames(root).map((frame) => frame.src.replace(/.*#/, ""))).toEqual([`nonce-2-${"n".repeat(20)}`]);
 });
 
 test("a click the page makes up inside Critiqs's root does nothing; the person's own does", async () => {

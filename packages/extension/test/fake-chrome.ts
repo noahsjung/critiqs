@@ -1,4 +1,4 @@
-import type { ChromeApi, ChromeEvent, MessageSender, RegisteredContentScript, StorageArea, StorageChange, Tab } from "../src/chrome.ts";
+import type { ChromeApi, ChromeEvent, MessageSender, Port, RegisteredContentScript, StorageArea, StorageChange, Tab } from "../src/chrome.ts";
 
 // A small stand-in for Chrome's extension API: storage in memory, events the
 // test can fire, and every call recorded in order.
@@ -58,6 +58,7 @@ export interface FakeChrome extends ChromeApi {
   runtime: ChromeApi["runtime"] & {
     onMessage: ReturnType<typeof fakeEvent<(message: unknown, sender: MessageSender, respond: (answer: unknown) => void) => boolean | void>>;
     onStartup: ReturnType<typeof fakeEvent<() => void>>;
+    onConnect: ReturnType<typeof fakeEvent<(port: Port) => void>>;
   };
   storage: ChromeApi["storage"] & { local: ChromeApi["storage"]["local"] & { items: Map<string, unknown> }; session: StorageArea & { items: Map<string, unknown> } };
   /** What the fake does when asked; tests change these. */
@@ -110,6 +111,7 @@ export function fakeChrome(): FakeChrome {
       sendMessage: async (message) => (calls.push(`runtime.sendMessage ${JSON.stringify(message)}`), undefined),
       onMessage: fakeEvent(),
       onStartup: fakeEvent(),
+      onConnect: fakeEvent(),
     },
     tabs: {
       get: async (tabId) => behavior.tab(tabId),
@@ -184,3 +186,43 @@ export function fakeChrome(): FakeChrome {
 export const settle = async (rounds = 5) => {
   for (let round = 0; round < rounds; round++) await new Promise((resolve) => setTimeout(resolve, 0));
 };
+
+/** A port as Chrome hands it to the worker's onConnect: the worker's side of it, recording what the worker does. */
+export interface FakePort extends Port {
+  sender: MessageSender;
+  posted: unknown[];
+  disconnected: boolean;
+  onMessage: ReturnType<typeof fakeEvent<(message: unknown, port: Port) => void>>;
+  onDisconnect: ReturnType<typeof fakeEvent<(port: Port) => void>>;
+}
+
+export function fakePort(name: string, sender: MessageSender): FakePort {
+  const port: FakePort = {
+    name,
+    sender,
+    posted: [],
+    disconnected: false,
+    postMessage: (message) => void port.posted.push(JSON.parse(JSON.stringify(message))),
+    disconnect: () => void (port.disconnected = true),
+    onMessage: fakeEvent(),
+    onDisconnect: fakeEvent(),
+  };
+  return port;
+}
+
+/**
+ * Critiqs's sign-in frame in a tab, as the worker pins it: the tab's page asks for a card, and the frame's document
+ * connects its port. Answers the frame's sender, for its sign-in requests (a sender the worker refuses when the tab
+ * got no card).
+ */
+export async function signInFrame(chrome: FakeChrome, tab: Tab, documentId = `sign-in-frame-${tab.id}`): Promise<MessageSender> {
+  let answer: { nonce?: string } | null = null;
+  chrome.runtime.onMessage.fire({ type: "critiqs:card" }, { id: chrome.runtime.id, frameId: 0, tab, url: tab.url }, (value) => void (answer = value as { nonce?: string }));
+  for (let wait = 0; wait < 200 && answer === null; wait++) await Bun.sleep(2);
+  const nonce = (answer as { nonce?: string } | null)?.nonce ?? "no-card-for-this-tab";
+  const extension = `chrome-extension://${chrome.runtime.id}`;
+  const sender: MessageSender = { id: chrome.runtime.id, frameId: 1, tab, url: `${extension}/signin.html#${nonce}`, origin: extension, documentId, documentLifecycle: "active" };
+  chrome.runtime.onConnect.fire(fakePort(`critiqs:frame:${nonce}`, sender));
+  await settle(20);
+  return sender;
+}

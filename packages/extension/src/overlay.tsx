@@ -1,5 +1,5 @@
 import { createRoot, type Root } from "react-dom/client";
-import { attachHost } from "../../react/src/connect.tsx";
+import { attachHost } from "../../react/src/host-element.ts";
 import { HOST_TAG } from "../../react/src/constants.ts";
 import type { ChromeApi, MessageSender } from "./chrome.ts";
 import { BACKEND_URL, BUILT_IN } from "./config.ts";
@@ -23,7 +23,7 @@ import { isWorkerMessage } from "./overlay-protocol.ts";
  * extension reloads under it, it removes itself.
  */
 
-export type OverlayChrome = { runtime: Pick<ChromeApi["runtime"], "id" | "sendMessage" | "onMessage" | "getURL"> };
+export type OverlayChrome = { runtime: Pick<ChromeApi["runtime"], "id" | "sendMessage" | "onMessage" | "getURL" | "connect"> };
 
 export interface RunningOverlay {
   /** Hides Critiqs, or shows it again as it was: the icon clicked again. */
@@ -107,6 +107,7 @@ export function startOverlay(chrome: OverlayChrome, document: Document, { onEnd 
   const hidden = store(false);
   const changes = store(0);
   const asks = store(0);
+  const reattachments = store(0);
 
   const onWorker = (message: unknown, sender: MessageSender, respond: (answer: unknown) => void) => {
     // Only the worker's own messages: from this extension, and from no tab.
@@ -251,6 +252,9 @@ export function startOverlay(chrome: OverlayChrome, document: Document, { onEnd 
         changes={changes}
         asks={asks}
         allowUrl={chrome.runtime.getURL("allow.html")}
+        connect={(name) => chrome.runtime.connect!({ name })}
+        signInUrl={(nonce) => `${chrome.runtime.getURL("signin.html")}#${nonce}`}
+        reattached={reattachments}
       />,
     );
   };
@@ -292,6 +296,8 @@ export function startOverlay(chrome: OverlayChrome, document: Document, { onEnd 
     reattached = true;
     home = document.body ?? document.documentElement;
     home.appendChild(host);
+    // A frame inside Critiqs's root, such as the sign-in card's, lost its document with the element.
+    reattachments.set(reattachments.get() + 1);
   });
   observer.observe(document.documentElement, { childList: true, subtree: true });
   // On Critiqs's own schedule, not from events a page can stop: the extension reloaded, or the page was away (in
