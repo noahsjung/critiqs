@@ -405,16 +405,12 @@ export function typingIn(events: Heard[]): Heard[] {
   return events.filter((event) => (event.key !== null && !["Tab", "Shift", "Control"].includes(event.key)) || event.type === "input" || event.type === "beforeinput" || event.type === "textInput" || (event.pasted !== null && event.pasted !== "") || event.type.startsWith("composition"));
 }
 
-/** Puts `text` on the clipboard from a page of the run's own (never the reviewed page), then brings `back` to the front. */
-export async function toClipboard(browser: Browser, clipUrl: string, text: string, back: Page): Promise<void> {
-  const page = await browser.context.newPage();
-  try {
-    await browser.context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(clipUrl).origin });
-    await page.goto(clipUrl);
-    await page.bringToFront();
-    await page.evaluate((value: string) => navigator.clipboard.writeText(value), text);
-  } finally {
-    await page.close();
-    await back.bringToFront();
-  }
+/**
+ * Puts `text` on the clipboard from an extension document the run reads anyway (the frame or the window, after the
+ * person's click put focus there), never from the reviewed page.
+ */
+export async function toClipboard(browser: Browser, target: any, text: string): Promise<void> {
+  await browser.context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: `chrome-extension://${EXTENSION_ID}` }).catch(() => undefined);
+  const wrote = await target.evaluate((value: string) => navigator.clipboard.writeText(value).then(() => true, (error: Error) => String(error)), text);
+  if (wrote !== true) throw new Error(`The run couldn't put text on the clipboard from the extension's document: ${wrote}`);
 }

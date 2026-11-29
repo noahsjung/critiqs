@@ -76,7 +76,6 @@ const browser = await Browser.launch({ extensionDir, scratch });
 const run = new Run("Sign-in and secrets off the page: the tier-2 cases in real Chrome", evidence);
 await run.start();
 const secrets = new Secrets();
-const clip = `${site("clip")}/`;
 
 // Dana owns the project the pages belong to (Tags and AI and the project's key need its owner); her address is one
 // of the run's secret strings. Each further sign-in in the frame uses a new address of the run's.
@@ -845,8 +844,7 @@ async function typedAndPasted(query: string, prepare?: (page: Page) => Promise<v
   const heardBefore = (await heard(open.tab.page))?.length ?? 0;
   await card.click({ field: "Email" });
   await open.tab.page.keyboard.type(email, { delay: 10 });
-  await toClipboard(browser, clip, email, open.tab.page);
-  await card.click({ field: "Email" });
+  await toClipboard(browser, await card.frame(), email);
   await open.tab.page.keyboard.press("Control+A");
   await open.tab.page.keyboard.press("Control+V");
   await Bun.sleep(200);
@@ -937,15 +935,11 @@ await tcase("T3.4", "The window: on the hostile page with the loggers on, open t
   await open.overlay.click({ button: "Use your own API key" });
   const win = await waitForWindow(browser, 5000, before);
   const count = (await heard(open.tab.page))?.length ?? 0;
-  const key = await win.read((h) => h.all().some((element) => element.matches("input[type=password], input[autocomplete=off], input")));
-  if (!key) throw new Missing("the Critiqs window shows no field to type a key in");
+  const field = await keyField(win);
   await win.page.bringToFront();
-  const field = await win.read((h) => h.rect(h.all().filter((element) => element.matches("input") && h.shown(element)).at(-1) ?? null));
-  if (field === null) throw new Missing("no field shows in the Critiqs window");
   await win.page.mouse.click(field.x + field.width / 2, field.y + field.height / 2);
   await win.page.keyboard.type("sk-typed", { delay: 10 });
-  await toClipboard(browser, clip, secrets.key, win.page);
-  await win.page.mouse.click(field.x + field.width / 2, field.y + field.height / 2);
+  await toClipboard(browser, win.page, secrets.key);
   await win.page.keyboard.press("Control+V");
   await Bun.sleep(300);
   await run.shoot("T3.4-window", shots, win.page);
@@ -1078,14 +1072,12 @@ await tcase("T4.1", "No credential field on the page: walking every screen (acco
     await overlay.waitFor("the sidebar didn't open", (now) => now.sidebar !== null, 5000);
   };
   await explore("Sidebar", toggle, "aside", 2);
-  for (const panel of ["Tags and AI", "Who has access"]) {
-    const reach = async () => {
-      await toggle();
-      await overlay.click({ button: { pattern: panel } }, 3000);
-    };
-    const reachable = await reach().then(() => true, () => false);
-    if (reachable) await explore(panel, reach, "[role=dialog], aside", 2);
-  }
+  await explore("Tags and AI", () => openTagsAndAi(overlay), "[role=dialog]", 2);
+  const access = async () => {
+    await toggle();
+    await overlay.click({ button: { pattern: "Who has access" } }, 3000);
+  };
+  if (await access().then(() => true, () => false)) await explore("Who has access", access, "[role=dialog], aside", 1);
   // Comment mode and the new comment's box.
   await escape();
   if ((await overlay.seen()).sidebar !== null) await overlay.click({ css: '[role="toolbar"] button[aria-pressed]:not([aria-label$="mode"])' }).catch(() => undefined);
@@ -1123,17 +1115,36 @@ await tcase("T4.1", "No credential field on the page: walking every screen (acco
   return `${walked.screens.length} screens walked, no credential field (T4.1-screens.json); the Critiqs window opened from ${walked.windows.length} rows: ${walked.windows.slice(0, 4).join("; ")}`;
 });
 
+/** The window's key field, after choosing a provider when the window asks for one first. */
+async function keyField(win: CritiqsWindow): Promise<Rect> {
+  const choose = await win.expect({ text: "Choose a provider" }, 2000).then(() => true, () => false);
+  if (choose) {
+    const provider = await win.read((h) => h.all().filter((element) => h.shown(element) && element.matches("button.ds-nav-row, [role=radio], [role=option], button")).map((element) => h.name(element)).find((name) => /OpenAI/.test(name)) ?? null);
+    if (provider === null) throw new Missing("the window offers no OpenAI provider");
+    await win.click({ button: provider });
+  }
+  const end = Date.now() + 5000;
+  while (Date.now() < end) {
+    const field = await win.read((h) => h.rect(h.all().find((element) => element.matches("input[type=password]") && h.shown(element)) ?? null)).catch(() => null);
+    if (field !== null) return field;
+    await Bun.sleep(100);
+  }
+  throw new Missing(`the Critiqs window shows no key field (it shows "${(await win.seen().catch(() => null))?.text.slice(0, 160) ?? "nothing"}")`);
+}
+
+/** Clicks the window's key field with the real mouse and pastes `key` there. */
+async function pasteKey(win: CritiqsWindow, key: string) {
+  const field = await keyField(win);
+  await win.page.bringToFront();
+  await win.page.mouse.click(field.x + field.width / 2, field.y + field.height / 2);
+  await toClipboard(browser, win.page, key);
+  await win.page.keyboard.press("Control+V");
+}
+
 /** In the window: chooses a provider, pastes the key, saves (a model typed when the backend asks for one). */
 async function saveKeyInWindow(win: CritiqsWindow, key: string) {
   await win.expect({ text: "Choose a provider" }, 5000);
-  const provider = await win.read((h) => h.all().filter((element) => h.shown(element) && element.matches("button.ds-nav-row, [role=radio], [role=option], button")).map((element) => h.name(element)).find((name) => /OpenAI/.test(name)) ?? null);
-  if (provider === null) throw new Missing("the window offers no OpenAI provider");
-  await win.click({ button: provider });
-  const field = await win.read((h) => h.rect(h.all().find((element) => element.matches("input[type=password]") && h.shown(element)) ?? null));
-  if (field === null) throw new Missing("the window shows no key field after choosing a provider");
-  await toClipboard(browser, clip, key, win.page);
-  await win.page.mouse.click(field.x + field.width / 2, field.y + field.height / 2);
-  await win.page.keyboard.press("Control+V");
+  await pasteKey(win, key);
   await win.page.keyboard.press("Enter");
   await Bun.sleep(800);
   if (!win.closed() && (await win.has({ field: "Model" }))) {
@@ -1183,11 +1194,16 @@ await tcase("T4.2", "Your AI key: Use your own API key opens a new window at sec
   return line;
 });
 
-/** Tags and AI's AI tab, from the sidebar. */
+/** Tags and AI, from the header of the sidebar's Comments panel (owners only). */
+async function openTagsAndAi(overlay: Overlay) {
+  if ((await overlay.seen()).sidebar === null) await overlay.click({ css: '[role="toolbar"] button[aria-pressed]:not([aria-label$="mode"])' });
+  if (!(await overlay.has({ button: { pattern: "^Tags and AI" } }))) await overlay.click({ button: "Show comments" }, 3000).catch(() => undefined);
+  await overlay.click({ button: { pattern: "^Tags and AI" } }, 5000);
+  await overlay.expect({ dialog: "Tags and AI" }, 5000);
+}
+/** Tags and AI's AI tab. */
 async function tagsAndAi(overlay: Overlay) {
-  const seen = await overlay.seen();
-  if (seen.sidebar === null) await overlay.click({ css: '[role="toolbar"] button[aria-pressed]:not([aria-label$="mode"])' });
-  await overlay.click({ button: { pattern: "Tags and AI" } }, 5000);
+  await openTagsAndAi(overlay);
   await overlay.click({ css: "[role=tab]", text: "AI" }, 3000).catch(() => undefined);
 }
 
@@ -1214,11 +1230,7 @@ await tcase("T4.4", "Tracker by key: Your trackers → Connect <tracker> (one th
   const before = critiqsWindows(browser);
   await open.overlay.click({ button: row });
   const win = await waitForWindow(browser, 5000, before);
-  const field = await win.read((h) => h.rect(h.all().find((element) => element.matches("input[type=password]") && h.shown(element)) ?? null));
-  if (field === null) throw new Missing("the window shows no token field");
-  await toClipboard(browser, clip, secrets.key, win.page);
-  await win.page.mouse.click(field.x + field.width / 2, field.y + field.height / 2);
-  await win.page.keyboard.press("Control+V");
+  await pasteKey(win, secrets.key);
   await win.click({ button: "Connect" });
   await waitUntil("the window to close", () => win.closed(), 8000);
   await open.overlay.expect({ text: "Disconnect" }, 5000);
