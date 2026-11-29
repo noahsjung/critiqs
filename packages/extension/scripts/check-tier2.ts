@@ -1292,10 +1292,11 @@ await tcase("T4.5", "One window: with the window open, the same row again focuse
   const screen = after[0] === undefined ? "" : (await new CritiqsWindow(after[0]).seen()).text;
   await run.shoot("T4.5-switched", shots, after[0] ?? open.tab.page);
   if (after.length !== 1) throw new Error(`Another key row: ${after.length} Critiqs windows.`);
-  await yourAi(open.overlay).catch(() => undefined);
-  const stillWaiting = await open.overlay.has({ text: "Finish in the Critiqs window" });
+  // Only the dialog that asked last still waits: at most one "Finish in the Critiqs window" line on the page.
+  const waiting = await open.overlay.read((h) => h.all(h.root()).filter((element) => h.shown(element) && /Finish in the Critiqs window/.test(h.text(element)) && !Array.from(element.children).some((child) => /Finish in the Critiqs window/.test(h.text(child)))).length);
   for (const page of critiqsWindows(browser)) await page.close();
-  return `Same row: still one window (Chrome's count ${count} → ${countAfter}, focused ${focused}); another key row: one window showing "${screen.slice(0, 60)}"; Your AI's waiting line ${stillWaiting ? "still there" : "gone"}`;
+  if (waiting > 1) throw new Error(`After another key row took the window, ${waiting} dialogs still say "Finish in the Critiqs window."`);
+  return `Same row: still one window (Chrome's count ${count} → ${countAfter}, focused ${focused}); another key row: one window showing "${screen.slice(0, 60)}"; ${waiting} waiting line on the page`;
 });
 
 await run.person("T4.6", "The window itself: about 480×640 over the tab, fully on screen on a 1280×720 display and with a narrow browser window; its title bar or address shows the Critiqs extension, not the site; where it opens with the tab in fullscreen on macOS", "Headless Chrome ignores window sizes and draws no title bar or address (MANUAL_TEST.md).");
