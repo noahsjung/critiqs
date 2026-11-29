@@ -370,15 +370,15 @@ await tcase("T1.5", "Asked again: signed in, the session expires in the worker (
     // while the worker that held it still runs. (A worker Chrome stopped and started again finds the session over,
     // and every tab shows the signed-out card instead.)
     await waitUntil(
-      "the page's own token to fall due and its pins to go",
+      "the page's own token to fall due",
       async () => {
         await other.inWorker(() => true).catch(() => undefined);
-        return Date.now() > fallsDue + 20_000 || (Date.now() > fallsDue - 30_000 && (await open.overlay.seen()).pins.length === 0);
+        return Date.now() > fallsDue + 40_000;
       },
       liveMinutes * 60_000,
       5000,
     ).catch(() => undefined);
-    await Bun.sleep(3000);
+    await run.shoot("T1.5-token-fell-due", shots, open.tab.page);
     // An action that needs the sign-in: Comment mode, with its key.
     await open.tab.page.keyboard.press("c");
     const card = cardOf(open);
