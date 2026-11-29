@@ -6,10 +6,13 @@
  * - A press never unlocks anything, so a plain click leaves nothing for a page
  *   to read, even in its own listeners for that press.
  * - When Critiqs sees the person drag across a message (a trusted press on
- *   its text, then the pointer moving with the button down), or double-click,
- *   triple-click or Shift+click in it, Critiqs unlocks that one message's text
- *   and makes the selection itself, from where the press began to where the
- *   pointer is, or the word, or the whole message.
+ *   its text, then the pointer moving with the button down), double- or
+ *   triple-click it, or click in it and then Shift+click in it, Critiqs
+ *   unlocks that one message's text and makes the selection itself: from
+ *   where the press began to where the pointer is, the word, the whole
+ *   message, or from the click to the Shift+click. A Shift+click also extends
+ *   a selection the person holds. A plain click only tells Critiqs where it
+ *   landed.
  * - That stays only while Critiqs, on its own timer, keeps finding the
  *   person's selection: not collapsed, starting where Critiqs started it, in
  *   that message, Critiqs still holding focus in the page, the tab shown. On
@@ -65,6 +68,8 @@ export function lockSelection(shadow: ShadowRoot, document: Document): Selection
   let anchor: Point | null = null;
   /** The person's press on a message's text, seen by Critiqs. */
   let press: { body: Element; x: number; y: number; dragging: boolean; from?: Point; seen: number } | null = null;
+  /** Where the person's last plain click in a message's text landed: a Shift+click in it selects from there. */
+  let clicked: { body: Element; x: number; y: number } | null = null;
   let frame = 0;
   let timer: ReturnType<typeof setInterval> | null = null;
 
@@ -181,7 +186,10 @@ export function lockSelection(shadow: ShadowRoot, document: Document): Selection
   const onClick = (event: MouseEvent) => {
     if (!event.isTrusted || event.button !== 0) return;
     const message = bodyOf(event.composedPath()[0]);
-    if (message === null) return;
+    if (message === null) {
+      clicked = null;
+      return;
+    }
     if (event.detail >= 3) {
       unlock(message);
       select(startOf(message), endOf(message));
@@ -191,6 +199,13 @@ export function lockSelection(shadow: ShadowRoot, document: Document): Selection
       select(start, end);
     } else if (event.shiftKey && message === body && anchor !== null) {
       select(anchor, pointIn(message, event.clientX, event.clientY));
+    } else if (event.shiftKey && clicked?.body === message) {
+      // A click, then a Shift+click, in one message: Critiqs selects from the first to the second itself.
+      unlock(message);
+      select(pointIn(message, clicked.x, clicked.y), pointIn(message, event.clientX, event.clientY));
+    } else if (!event.shiftKey) {
+      // A plain click unlocks nothing; Critiqs only remembers where it landed.
+      clicked = { body: message, x: event.clientX, y: event.clientY };
     }
   };
   // The selection Critiqs makes under the pointer would otherwise be dragged as text on the next move.
@@ -201,7 +216,9 @@ export function lockSelection(shadow: ShadowRoot, document: Document): Selection
     if (event.isTrusted && event.key === "Escape" && body !== null) lock();
   };
   const onDownOutside = (event: PointerEvent) => {
-    if (event.isTrusted && body !== null && !event.composedPath().includes(shadow.host)) lock();
+    if (!event.isTrusted || event.composedPath().includes(shadow.host)) return;
+    clicked = null;
+    if (body !== null) lock();
   };
 
   shadow.addEventListener("mousedown", onDown as EventListener, true);
