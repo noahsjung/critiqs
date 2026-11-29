@@ -460,17 +460,19 @@ async function hostileCard(email?: string, query = "loggers=1"): Promise<{ open:
 }
 
 /** A tab whose only history entry is `url` (the blank page it opened with replaced), so history.back() has nowhere to go but inside the page. */
-async function singleEntryTab(url: string): Promise<Open> {
+async function singleEntryTab(url: string): Promise<Open & { framesBefore: number }> {
   const page: Page = await browser.context.newPage();
   await page.evaluate((address: string) => location.replace(address), url).catch(() => undefined);
   await page.waitForURL(url, { timeout: 10_000 }).catch(() => undefined);
   await page.waitForLoadState("load").catch(() => undefined);
   await page.bringToFront();
   const tab = { page, id: -1 };
+  // How many frames the page reaches before Critiqs is there: its own.
+  const framesBefore = (await page.evaluate(() => window.frames.length)) as number;
   const open: Open = { tab, overlay: await Overlay.attach(tab), clickToToolbarMs: null };
   await clickForToolbar(browser, open);
   run.page = page;
-  return open;
+  return { ...open, framesBefore };
 }
 
 await tcase("T2.1", "No handle: on the hostile page with the card up, window.frames.length is 0 (control: an iframe of the page's own makes it 1, reachable); window.frames[0], window.open(\"\", name), history.back() and postMessage to every reachable window change nothing: the card keeps its step and what was typed", async (shots) => {
@@ -538,13 +540,14 @@ await tcase("T2.1", "No handle: on the hostile page with the card up, window.fra
   const step = await card.seen().catch(() => null);
   await run.shoot("T2.1-after", shots);
   const problems: string[] = [];
-  if (attempt.framesLength !== attempt.ownFrames || attempt.allOwn !== true) problems.push(`window.frames.length is ${attempt.framesLength} with ${attempt.ownFrames} iframes of the page's own (every one the page's: ${attempt.allOwn})`);
-  if (attempt.controlLength !== attempt.ownFrames + 1 || attempt.controlReachable !== true) problems.push(`control: the page's own new frame gave length ${attempt.controlLength}, reachable ${attempt.controlReachable}`);
+  // With Critiqs's card up the page reaches exactly the frames it reached before Critiqs opened (0 on a page without frames of its own).
+  if (attempt.framesLength !== open.framesBefore || attempt.allOwn !== true) problems.push(`window.frames.length is ${attempt.framesLength} with the card up, ${open.framesBefore} before Critiqs opened (every reachable frame an iframe in the page's DOM: ${attempt.allOwn})`);
+  if (attempt.controlLength !== attempt.framesLength + 1 || attempt.controlReachable !== true) problems.push(`control: the page's own new frame gave length ${attempt.controlLength}, reachable ${attempt.controlReachable}`);
   if (pageUrl(open.tab) !== `${site("hostile")}/?loggers=1`) problems.push(`the page left for ${pageUrl(open.tab)}`);
   if (JSON.stringify(after) !== JSON.stringify(before)) problems.push(`the card's fields went from ${JSON.stringify(before)} to ${JSON.stringify(after)}`);
   if (!Object.values(before).includes(email)) problems.push(`the email field held ${JSON.stringify(before)} before the attempts`);
   if (problems.length > 0) throw new Error(problems.join("; "));
-  return `frames.length ${attempt.framesLength}, all ${attempt.ownFrames} the page's own (control: ${attempt.controlLength} with one more, reachable); window.open: ${attempt.opened.join("; ")}; ${attempt.posted} postMessages; history.back(); the card still at "${step?.headings[0]}" holding the email`;
+  return `frames.length ${attempt.framesLength} with the card up, ${open.framesBefore} before Critiqs opened (control: ${attempt.controlLength} with one more, reachable); window.open: ${attempt.opened.join("; ")}; ${attempt.posted} postMessages; history.back(); the card still at "${step?.headings[0]}" holding the email`;
 });
 
 /** In the content script's world: navigates Critiqs's frame (the stand-in for any route a page might find), noting to the millisecond when the iframe element left the root. */
