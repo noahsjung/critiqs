@@ -20,8 +20,7 @@
 //   serves look-alikes of the sign-in card whose scripts report to the server
 //   when they run and when they first paint (`/fake`, `/fake?slow=1` holding a
 //   request open forever); `framer.*` frames any address it is given
-//   (`/framer?src=`); `clip.*` is a blank page the run writes the clipboard
-//   from. Every request is noted with its time (`Sites.seen`).
+//   (`/framer?src=`). Every request is noted with its time (`Sites.seen`).
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -180,7 +179,6 @@ ${loggers ? `<script src="/loggers.js"></script>` : ""}<script src="/silencer.js
       if (pathname === "/favicon.ico") return new Response(null, { status: 404 });
       if (kind === "lookalike" && pathname === "/hang") return new Promise<Response>(() => undefined);
       if (kind === "lookalike") return html(LOOK_ALIKE(searchParams.get("slow") === "1"));
-      if (kind === "clip") return html(`<!doctype html><html><head><title>Clipboard</title></head><body>The run's clipboard page</body></html>`);
       if (kind === "framer") {
         const src = (searchParams.get("src") ?? "").replace(/["<>]/g, "");
         return html(`<!doctype html><html><head><title>Framer</title></head><body><p>A page without Critiqs that frames an address.</p><iframe id="framed" src="${src}" style="width:400px;height:320px;border:1px solid #ccc"></iframe></body></html>`);
