@@ -51,6 +51,9 @@ const COVERED_MS = 400;
 const FOCUS_CHECK_MS = 40;
 /** How long the element behind the frame keeps the frame's earlier height after it changes. */
 const BACK_MS = 500;
+/** A port dropped this soon after joining counts as refused; this many in a row and the card says the sign-in was interrupted. */
+const QUICK_DROP_MS = 2000;
+const MAX_QUICK_DROPS = 3;
 /** How soon the card joins the worker again after its port dropped (the worker stopped). */
 const REJOIN_MS = 300;
 
@@ -113,8 +116,11 @@ export function SignInFrame({ send, connect, frameUrl, reattached, shadow, onClo
       setCoveredSince(null);
       setShown({ name: "interrupted" });
     };
+    // Drops soon after joining, in a row: the worker refuses this card (it gave the tab a new one), so the card stops.
+    let quickDrops = 0;
     const join = (nonce: CardNonce) => {
       if (!live) return;
+      const joinedAt = Date.now();
       let joined: Port;
       try {
         joined = connect(cardPortName(nonce));
@@ -127,6 +133,7 @@ export function SignInFrame({ send, connect, frameUrl, reattached, shadow, onClo
         if (!live || port !== joined) return;
         const note = parseCardNote(message);
         if (note === null) return;
+        quickDrops = 0;
         switch (note.type) {
           case "height":
             return setHeight(note.px);
@@ -145,7 +152,10 @@ export function SignInFrame({ send, connect, frameUrl, reattached, shadow, onClo
       });
       // The worker stopped: join it again; it waits a moment for the frame to join too, or says the frame is gone.
       joined.onDisconnect.addListener(() => {
-        if (live && port === joined) setTimeout(() => join(nonce), REJOIN_MS);
+        if (!live || port !== joined) return;
+        quickDrops = Date.now() - joinedAt < QUICK_DROP_MS ? quickDrops + 1 : 0;
+        if (quickDrops >= MAX_QUICK_DROPS) return interrupt();
+        setTimeout(() => join(nonce), REJOIN_MS);
       });
     };
     loads.current = 0;

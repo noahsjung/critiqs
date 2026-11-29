@@ -182,6 +182,19 @@ test("the frame's document going takes the card down at once and says the sign-i
   expect(runtime.sent.filter((message) => (message as { type: string }).type === "critiqs:card")).toHaveLength(2);
 });
 
+test("a card the worker keeps refusing stops joining after three quick drops and says the sign-in was interrupted", async () => {
+  const runtime = fakeRuntime();
+  const root = await start(runtime);
+  for (let drop = 0; drop < 3; drop++) {
+    await act(async () => runtime.ports.at(-1)!.drop());
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 350)));
+  }
+  expect(runtime.ports).toHaveLength(3);
+  expect(signInFrames(root)).toHaveLength(0);
+  expect(headings(root)).toEqual(["Sign-in interrupted"]);
+  expect(button(root, "Try again")).not.toBeUndefined();
+});
+
 test("a second load of the frame, whatever loaded it, takes the card down too", async () => {
   const runtime = fakeRuntime();
   const root = await start(runtime);
