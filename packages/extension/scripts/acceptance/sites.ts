@@ -9,6 +9,10 @@
 //   Content-Security-Policy and Trusted Types enforced.
 // - The hostile page (`hostile.*`): the strict page plus hostile.js and
 //   hostile.css, which patch the page's globals and hunt for the session.
+// - Every test page also loads the silencer first (silencer.js): capture
+//   listeners on the window and the document, registered before anything
+//   else, that stop whichever event types a check switches on, as a page that
+//   hears every event before Critiqs and swallows it would. Off until switched.
 // - `installed.*`: a page with Critiqs installed.
 // - `http://localhost:<port>`: a page on this computer's own name.
 import { tmpdir } from "node:os";
@@ -38,6 +42,43 @@ window.__go = (path) => {
   history.pushState({}, "", path);
   document.querySelector("#screen").replaceChildren(document.createRange().createContextualFragment(screens[path] ?? screens["/"]));
 };
+`;
+
+/**
+ * The silencer: at load, before any other script, capture listeners on the window and the document for every event
+ * type Critiqs could rely on, which call stopImmediatePropagation for the types switched on (kept in sessionStorage,
+ * so they hold after a reload, Back and Forward in the tab). `__silence.quietly(fn)` runs the page's own action with
+ * every type stopped, and selectionchange for 300 ms after, so Critiqs hears none of what it caused.
+ */
+export const SILENCED_TYPES = ["pointerdown", "pointerup", "pointermove", "pointercancel", "mousedown", "mouseup", "mousemove", "click", "dblclick", "auxclick", "contextmenu", "keydown", "keyup", "keypress", "beforeinput", "input", "textInput", "compositionstart", "compositionupdate", "compositionend", "selectionchange", "selectstart", "focus", "blur", "focusin", "focusout", "paste", "copy", "cut", "dragstart", "dragover", "drop", "wheel", "scroll", "resize", "touchstart", "touchend", "pageshow", "pagehide", "visibilitychange", "freeze", "resume", "popstate", "hashchange"];
+const SILENCER_SCRIPT = `(() => {
+  const TYPES = ${JSON.stringify(SILENCED_TYPES)};
+  let always = new Set();
+  try { always = new Set(JSON.parse(sessionStorage.getItem("__silence") || "[]")); } catch {}
+  let quiet = 0;
+  let quietUntil = 0;
+  const stopped = {};
+  const stop = (event) => {
+    const type = event.type;
+    // It hears pageshow first, so it notes a restore from the back-forward cache for the checks, as page.js would.
+    if (type === "pageshow" && event.persisted) window.__restored = true;
+    if (quiet > 0 || always.has(type) || always.has("*") || (type === "selectionchange" && performance.now() < quietUntil)) {
+      event.stopImmediatePropagation();
+      stopped[type] = (stopped[type] || 0) + 1;
+    }
+  };
+  for (const type of TYPES) {
+    window.addEventListener(type, stop, true);
+    document.addEventListener(type, stop, true);
+  }
+  window.__silence = {
+    types: TYPES,
+    set(types) { always = new Set(types); try { sessionStorage.setItem("__silence", JSON.stringify(types)); } catch {} },
+    get: () => [...always],
+    stopped: () => ({ ...stopped }),
+    quietly(fn) { quiet++; try { return fn(); } finally { quiet--; quietUntil = performance.now() + 300; } },
+  };
+})();
 `;
 
 const PAGE_CSS = `body { font: 16px system-ui; margin: 0; padding: 32px; background: #fff; }
@@ -70,7 +111,7 @@ export async function startSites({ scratch, backend, elementScript }: { scratch:
   let installedProject = "";
   let port = 0;
   const page = (title: string, head: string, sameOriginFrame: boolean) => `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>
-<link rel="stylesheet" href="/page.css">${head}<script src="/page.js"></script></head><body>
+<script src="/silencer.js"></script><link rel="stylesheet" href="/page.css">${head}<script src="/page.js"></script></head><body>
 <h1>${title}</h1>
 <section id="screen"><p>Members can invite others and change the team's name.</p>
 <button data-critiqs-id="team.save">Save changes</button></section>
@@ -87,6 +128,7 @@ export async function startSites({ scratch, backend, elementScript }: { scratch:
       if (pathname === "/ws" && bun.upgrade(request)) return undefined;
       if (pathname === "/echo") return Response.json({ origin: request.headers.get("origin") }, { headers: { "access-control-allow-origin": "*" } });
       if (pathname === "/element.js") return new Response(elementScript, { headers: { "content-type": "text/javascript" } });
+      if (pathname === "/silencer.js") return new Response(SILENCER_SCRIPT, { headers: { "content-type": "text/javascript" } });
       if (pathname === "/page.js") return new Response(PAGE_SCRIPT, { headers: { "content-type": "text/javascript" } });
       if (pathname === "/page.css") return new Response(PAGE_CSS, { headers: { "content-type": "text/css" } });
       if (pathname === "/hostile.js") return new Response(hostile, { headers: { "content-type": "text/javascript" } });
