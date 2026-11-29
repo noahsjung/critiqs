@@ -1030,6 +1030,18 @@ async function yourAi(overlay: Overlay) {
   await overlay.expect({ dialog: "Your AI" }, 5000);
 }
 
+/**
+ * Your AI without a saved key: waits for the dialog to show its rows, and removes a key an earlier case saved (its
+ * Remove key row, then the confirmation's Remove key), so the dialog offers Use your own API key again.
+ */
+async function withoutSavedKey(overlay: Overlay) {
+  await overlay.expect({ button: { pattern: "^(Use your own API key|Remove key|Use Critiqs AI instead)$" } }, 10_000);
+  if (await overlay.has({ button: "Use your own API key" })) return;
+  await overlay.click({ button: { pattern: "^(Remove key|Use Critiqs AI instead)$" } });
+  await overlay.click({ button: "Remove key" });
+  await overlay.expect({ button: "Use your own API key" }, 10_000);
+}
+
 await tcase("T3.4", "The window: on the hostile page with the loggers on, open the window from Your AI, type and paste the key there: the page's loot gains no event while the person types in the window; window.open(\"\", \"critiqs-secrets\") from the page gives a new blank window, not Critiqs's", async (shots) => {
   await asDana();
   const open = await opened(`${site("hostile")}/?loggers=1`);
@@ -1380,11 +1392,7 @@ await tcase("T4.5", "One window: with the window open, the same row again focuse
   const open = await opened();
   await yourAi(open.overlay);
   // A key an earlier case saved is removed first, so the row reads "Use your own API key" again.
-  if (await open.overlay.has({ button: "Remove key" })) {
-    await open.overlay.click({ button: "Remove key" });
-    await open.overlay.click({ button: "Remove key" });
-    await Bun.sleep(800);
-  }
+  await withoutSavedKey(open.overlay);
   const before = critiqsWindows(browser);
   await open.overlay.click({ button: "Use your own API key" });
   const win = await waitForWindow(browser, 5000, before);
@@ -1440,11 +1448,7 @@ await tcase("T5.2", "Strict page: T4.2 passes (the window is outside the page)",
   // A key already saved by T4.2 is removed first through the API, so the row reads "Use your own API key" again.
   const open = await opened(`${site("strict")}/`);
   await yourAi(open.overlay);
-  if (!(await open.overlay.has({ button: "Use your own API key" }))) {
-    await open.overlay.click({ button: "Remove key" }, 2000).catch(() => undefined);
-    await open.overlay.click({ button: "Remove key" }, 2000).catch(() => undefined);
-    await Bun.sleep(800);
-  }
+  await withoutSavedKey(open.overlay);
   await open.tab.page.keyboard.press("Escape");
   const line = await keyFlow(open, () => yourAi(open.overlay), "Use your own API key", /Your AI saved/);
   await run.shoot("T5.2-saved", shots);
@@ -1538,11 +1542,7 @@ await tcase("T6.3", "Opener gone: open the window from tab A, close tab A, save 
   await yourAi(a.overlay);
   const before = critiqsWindows(browser);
   // A key an earlier case saved is removed first, so the row reads "Use your own API key" again.
-  if (await a.overlay.has({ button: "Remove key" })) {
-    await a.overlay.click({ button: "Remove key" });
-    await a.overlay.click({ button: "Remove key" });
-    await Bun.sleep(800);
-  }
+  await withoutSavedKey(a.overlay);
   await a.overlay.click({ button: "Use your own API key" });
   const win = await waitForWindow(browser, 5000, before);
   await a.tab.page.close();
@@ -1559,11 +1559,7 @@ await tcase("T6.4", "Reload under the window: open the window, reload the tab: t
   await asDana();
   const open = await opened();
   await yourAi(open.overlay);
-  if (await open.overlay.has({ button: "Remove key" })) {
-    await open.overlay.click({ button: "Remove key" });
-    await open.overlay.click({ button: "Remove key" });
-    await Bun.sleep(800);
-  }
+  await withoutSavedKey(open.overlay);
   const before = critiqsWindows(browser);
   await open.overlay.click({ button: "Use your own API key" });
   const win = await waitForWindow(browser, 5000, before);
@@ -1601,12 +1597,7 @@ await tcase("T7.1", "Closed half-way: open the window, type part of a key, close
   await asDana();
   const open = await opened();
   await yourAi(open.overlay);
-  const had = await open.overlay.has({ text: `····${secrets.key.slice(-4)}` });
-  if (had) {
-    await open.overlay.click({ button: "Remove key" });
-    await open.overlay.click({ button: "Remove key" });
-    await Bun.sleep(800);
-  }
+  await withoutSavedKey(open.overlay);
   const before = critiqsWindows(browser);
   await open.overlay.click({ button: "Use your own API key" });
   const win = await waitForWindow(browser, 5000, before);
@@ -1647,6 +1638,8 @@ await tcase("T7.2", "Refused: with chrome.windows.create throwing in the worker,
   });
   try {
     await yourAi(open.overlay);
+    // Without a saved key, so the row reads "Use your own API key" (an earlier case may have saved one).
+    await withoutSavedKey(open.overlay);
     const seen = await open.overlay.seen();
     const before = critiqsWindows(browser).length;
     await open.overlay.click({ button: "Use your own API key" });
