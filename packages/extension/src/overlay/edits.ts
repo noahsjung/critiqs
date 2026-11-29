@@ -65,7 +65,8 @@ export function guardEdits(shadow: ShadowRoot): EditGuard {
     if (history.at(-1) !== now.text) history.push(now.text);
     if (history.length > 100) history.shift();
     ledger.set(field, { ...now, caret: caretIn(field), history });
-    tracked.add(field);
+    // Only Critiqs's own fields are compared on its schedule.
+    if (shadow.contains(field)) tracked.add(field);
   };
   const own = (field: Element) => {
     if (restoring || !editable(field)) return;
@@ -81,7 +82,7 @@ export function guardEdits(shadow: ShadowRoot): EditGuard {
   };
   /** Puts a field back if it differs from what the person entered; says whether it did. */
   const check = (field: Field | null): boolean => {
-    if (field === null) return false;
+    if (field === null || !shadow.contains(field)) return false;
     tracked.add(field);
     const now = snapshot(field).text;
     const kept = entry(field);
@@ -191,11 +192,15 @@ export function guardEdits(shadow: ShadowRoot): EditGuard {
     const field = fieldOf(target) ?? target;
     // A trusted input event that isn't an edit (Chrome's autofill, a search field's clear): nothing announced what
     // it wrote, and a page's own listener, which hears it first, can write into the field before it arrives. It
-    // counts only where it brings no text from anyone: an emptied field, or one that holds the entered text
-    // already. Anything else is put back, unheard.
+    // counts only where it brings no text from anyone: an emptied field, one that holds the entered text already,
+    // or a number field moved by one step (an arrow or the spinner). Anything else is put back, unheard. Controls a
+    // page can't write into (CONTROL_KINDS) never get here.
     if (!(event instanceof InputEvent)) {
       const now = snapshot(field).text;
-      if (event.isTrusted && (now === "" || now === entry(field).text)) {
+      const kept = entry(field).text;
+      const stepped = field instanceof HTMLInputElement && controlKind(field) === "number" && steppedOnce(field, kept, now);
+      if (event.isTrusted && (now === "" || now === kept || stepped)) {
+        announced = null;
         record(field);
         return;
       }
@@ -395,7 +400,55 @@ function fieldOf(target: EventTarget | null): Field | null {
 }
 
 function isTextControl(target: EventTarget | null): target is HTMLInputElement | HTMLTextAreaElement {
-  return target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
+  return target instanceof HTMLTextAreaElement || (target instanceof HTMLInputElement && controlKind(target) !== "untouched");
+}
+
+/**
+ * Which kinds of control Critiqs draws a page can write into, measured in Chrome with each control focused in a
+ * closed shadow root (`document.execCommand` from the page: insertText, selectAll, delete, insertHTML,
+ * forwardDelete, cut). "text": the page can, and the guard keeps it to what the person entered. "number": the
+ * same, and a person's arrow or spinner step (a trusted input event that isn't an edit) moves it by one step.
+ * "untouched": the page can't, so the guard leaves it alone and never sets its value (a date's segments, a
+ * checkbox, a radio, a chosen file, a select). Kinds not listed count as text: unknown kinds fail closed.
+ * `test/control-kinds.test.ts` fails when Critiqs draws a kind this table doesn't name.
+ */
+export const CONTROL_KINDS = {
+  text: "text",
+  search: "text",
+  email: "text",
+  password: "text",
+  /** Never focused or edited (a form posted elsewhere); counted as text. */
+  hidden: "text",
+  number: "number",
+  date: "untouched",
+  checkbox: "untouched",
+  radio: "untouched",
+  file: "untouched",
+  textarea: "text",
+  select: "untouched",
+  contenteditable: "text",
+} as const satisfies Record<string, "text" | "number" | "untouched">;
+
+/** A control's kind in CONTROL_KINDS, from the element. */
+export function controlKind(element: Element): "text" | "number" | "untouched" {
+  if (element instanceof HTMLTextAreaElement) return CONTROL_KINDS.textarea;
+  if (element instanceof HTMLSelectElement) return CONTROL_KINDS.select;
+  if (element instanceof HTMLInputElement) return (CONTROL_KINDS as Record<string, "text" | "number" | "untouched">)[element.type] ?? "text";
+  return CONTROL_KINDS.contenteditable;
+}
+
+/** A number field moved by one step (an arrow or the spinner), within its limits, or from empty to a first value. */
+function steppedOnce(field: HTMLInputElement, before: string, after: string): boolean {
+  const value = Number(after);
+  if (after.trim() === "" || !Number.isFinite(value)) return false;
+  const step = field.step === "" || field.step === "any" || !(Number(field.step) > 0) ? 1 : Number(field.step);
+  const min = field.min === "" ? -Infinity : Number(field.min);
+  const max = field.max === "" ? Infinity : Number(field.max);
+  if (value < min || value > max) return false;
+  if (before.trim() === "") return [0, step, -step, min, max].some((first) => Math.abs(value - first) < 1e-9);
+  const from = Number(before);
+  if (!Number.isFinite(from)) return false;
+  return Math.abs(Math.abs(value - from) - step) < 1e-9 || ((value === min || value === max) && Math.abs(value - from) < step);
 }
 
 function snapshot(field: Field): Snapshot {

@@ -28,16 +28,19 @@ function setUp(field: "textarea" | "editable") {
 }
 
 const trusted = <T extends Event>(event: T): T => Object.defineProperty(event, "isTrusted", { value: true });
-const read = (element: HTMLElement) => (element instanceof HTMLTextAreaElement ? element.value : (element.textContent ?? ""));
+const read = (element: HTMLElement) => (element instanceof HTMLTextAreaElement || element instanceof HTMLInputElement ? element.value : (element.textContent ?? ""));
 /** The browser itself changing the field, as an edit or execCommand does: no value setter of Critiqs's world. */
 const edit = (element: HTMLElement, text: string) =>
   browserEdit(() => {
-    if (element instanceof HTMLTextAreaElement) element.setRangeText(text, 0, element.value.length, "end");
+    if (element instanceof HTMLInputElement && element.type === "number") element.value = text;
+    else if (element instanceof HTMLTextAreaElement || element instanceof HTMLInputElement) element.setRangeText(text, 0, element.value.length, "end");
     else element.textContent = text;
   });
 /** The caret at the end of the field's text. */
 const caretAtEnd = (element: HTMLElement) => {
-  if (element instanceof HTMLTextAreaElement) return element.setSelectionRange(element.value.length, element.value.length);
+  // A number field has no caret to place, in Chrome as here.
+  if (element instanceof HTMLInputElement && element.type === "number") return;
+  if (element instanceof HTMLTextAreaElement || element instanceof HTMLInputElement) return element.setSelectionRange(element.value.length, element.value.length);
   const text = element.firstChild ?? element;
   document.getSelection()?.collapse(text, text === element ? 0 : (text.textContent?.length ?? 0));
 };
@@ -290,4 +293,48 @@ test("an email field Critiqs draws is a text field with an email keyboard, so a 
   typed(email, "ivy ");
   typed(email, "kim");
   expect(email.value).toBe("ivy kim");
+});
+
+test("controls a page can't write into pass untouched: a file, a date, a checkbox and a select keep what the person chose, and the guard never sets their value", async () => {
+  const { shadow } = setUp("textarea");
+  const date = Object.assign(document.createElement("input"), { type: "date" });
+  const box = Object.assign(document.createElement("input"), { type: "checkbox" });
+  const choice = document.createElement("select");
+  choice.append(Object.assign(document.createElement("option"), { value: "a" }), Object.assign(document.createElement("option"), { value: "b" }));
+  shadow.append(date, box, choice);
+  const heard: string[] = [];
+  for (const control of [date, box, choice]) control.addEventListener("input", () => heard.push(control.localName));
+  browserEdit(() => {
+    date.value = "2026-12-25";
+    box.checked = true;
+    choice.value = "b";
+  });
+  for (const control of [date, box, choice]) control.dispatchEvent(trusted(new Event("input", { bubbles: true, composed: true })));
+  await wait(120);
+  expect([date.value, box.checked, choice.value]).toEqual(["2026-12-25", true, "b"]);
+  expect(heard).toEqual(["input", "input", "select"]);
+});
+
+test("a number field: typed digits as any field; a step of the arrows or spinner (a trusted input event that isn't an edit) is kept when it moves one step within the limits; anything else is put back", () => {
+  const { shadow } = setUp("textarea");
+  const number = Object.assign(document.createElement("input"), { type: "number" });
+  number.setAttribute("step", "5");
+  number.setAttribute("max", "20");
+  shadow.append(number);
+  typed(number, "1");
+  typed(number, "0");
+  expect(number.value).toBe("10");
+  const step = (to: string) => {
+    edit(number, to);
+    number.dispatchEvent(trusted(new Event("input", { bubbles: true, composed: true })));
+  };
+  step("15");
+  expect(number.value).toBe("15");
+  step("20");
+  expect(number.value).toBe("20");
+  // Past the limit, or not one step: put back.
+  step("25");
+  expect(number.value).toBe("20");
+  step("777");
+  expect(number.value).toBe("20");
 });
