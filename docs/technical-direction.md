@@ -731,9 +731,9 @@ opens, as an install does, for teams that installed nothing.
     wrote, and Critiqs's fields ask Chrome not to offer it. In the
     extension, email and number fields are text fields with an email or a
     decimal keyboard, under these rules (an email field has no caret to
-    check against and trims typed spaces; a number field shows what is typed
-    while its value stays empty until the number is whole), so a number's
-    arrows and spinner don't step it there. The address and the number are
+    check against and trims typed spaces; a number field's value can differ
+    from the text it shows while the number is incomplete: `1.` reads as
+    `1`), so a number's arrows and spinner don't step it there. The address and the number are
     still checked when they are sent.
   - If the page moves Critiqs's element to another parent or document,
     Critiqs empties its root and leaves; if the page only removes it,

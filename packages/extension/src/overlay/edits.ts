@@ -332,8 +332,8 @@ function hookValueSetters(listener: (field: Element) => void): () => void {
         });
       }
     }
-    // An email field has no caret Critiqs can read and Chrome trims the spaces of its value; a number field shows
-    // what is typed while its value stays empty until the number is whole (a minus sign, a decimal point, an e).
+    // An email field has no caret Critiqs can read and Chrome trims the spaces of its value; a number field's value
+    // can differ from the text it shows while the number is incomplete (`1.` reads as `1`).
     // Neither comes out as announced, so Critiqs's email and number fields are text fields that ask for an email or
     // decimal keyboard (the arrows and spinner don't step a number in the extension). React sets the type on every
     // render, through this setter. (The address and the number are checked when sent.)
