@@ -6,6 +6,20 @@
 /** Audience every Critiqs token carries; deployments reject tokens without it. */
 export const TOKEN_AUDIENCE = "critiqs";
 export const ACCESS_TOKEN_SECONDS = 15 * 60;
+/** The shortest access-token lifetime `CRITIQS_TEST_ACCESS_TOKEN_SECONDS` may ask for. */
+export const SHORTEST_TEST_ACCESS_TOKEN_SECONDS = 30;
+
+/**
+ * How long an access token lasts: 15 minutes, unless `CRITIQS_TEST_ACCESS_TOKEN_SECONDS`, a setting for test
+ * deployments only, asks for less (a whole number of seconds from 30 to 900). It can only shorten: anything else,
+ * longer, shorter than 30 seconds or not a number, leaves the 15 minutes.
+ */
+export function accessTokenSeconds(env: Record<string, string | undefined> = process.env): number {
+  const asked = (env.CRITIQS_TEST_ACCESS_TOKEN_SECONDS ?? "").trim();
+  if (!/^\d+$/.test(asked)) return ACCESS_TOKEN_SECONDS;
+  const seconds = Number(asked);
+  return seconds >= SHORTEST_TEST_ACCESS_TOKEN_SECONDS && seconds <= ACCESS_TOKEN_SECONDS ? seconds : ACCESS_TOKEN_SECONDS;
+}
 export const SESSION_DAYS = 30;
 /** A session ends this long after sign-in, however often it is used. */
 export const SESSION_MAX_DAYS = 90;
@@ -62,7 +76,7 @@ export async function issueAccessToken(
 ) {
   const { key, publicJwk } = await signingKey();
   const issuedAt = Math.floor(now / 1000);
-  const expiresAt = Math.min(issuedAt + ACCESS_TOKEN_SECONDS, Math.floor(notAfter / 1000));
+  const expiresAt = Math.min(issuedAt + accessTokenSeconds(), Math.floor(notAfter / 1000));
   const header = { alg: "ES256", typ: "JWT", kid: publicJwk.kid };
   const claims = {
     iss: issuer,
