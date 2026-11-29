@@ -1,137 +1,283 @@
 /**
  * Critiqs's text can't be selected, so a page's script can't select it to
- * read it (`window.find`, then extending the selection), except where the
- * person is making or holding a selection of their own:
+ * read it (`window.find`, then extending the selection). The one exception is
+ * a message's own text in a thread, while the person selects it:
  *
- * - A press with the person's own pointer on text (not on a button, link or
- *   field), a double or triple click, or a Shift+click makes the part of
- *   Critiqs pressed in (its thread window, sidebar, dialog or card)
- *   selectable, and only that part.
- * - On release, a plain click (no drag, a single click, no Shift) locks
- *   again at once. A selection made by dragging or by a double or triple click
- *   stays selectable and copyable until it collapses, focus moves elsewhere
- *   in the page, the person presses Escape, or presses outside Critiqs; then
- *   it locks again.
- * - Locking clears any selection inside Critiqs, such as one a page's script
- *   made while it was selectable.
+ * - A press never unlocks anything, so a plain click leaves nothing for a page
+ *   to read, even in its own listeners for that press.
+ * - When Critiqs sees the person drag across a message (a trusted press on
+ *   its text, then the pointer moving with the button down), or double-click,
+ *   triple-click or Shift+click in it, Critiqs unlocks that one message's text
+ *   and makes the selection itself, from where the press began to where the
+ *   pointer is, or the word, or the whole message.
+ * - That stays only while Critiqs, on its own timer, keeps finding the
+ *   person's selection: not collapsed, starting where Critiqs started it, in
+ *   that message, Critiqs still holding focus in the page, the tab shown. On
+ *   the first check that finds otherwise, the text locks again and any
+ *   selection in Critiqs is cleared. An event that didn't arrive (a page can
+ *   stop any) can only make it lock sooner or never unlock.
  *
- * Fields stay selectable for typing. The rules are a `<style>` element inside
- * Critiqs's root, which goes wherever the root goes (adopted style sheets
- * belong to one document), and they also keep Critiqs out of printing.
+ * Nothing else is ever selectable: not the sidebar, "Who has access",
+ * dialogs or the toolbar. Fields stay selectable for typing, and a note
+ * Critiqs marks for copying (`data-xt-copyable`) stays selectable. The rules
+ * are a `<style>` element inside Critiqs's root, which goes wherever the root
+ * goes (adopted style sheets belong to one document), and they also keep
+ * Critiqs out of printing.
  */
 export interface SelectionLock {
   /** Locks again and clears any selection inside Critiqs. */
   lock(): void;
-  /** Everything selectable, such as for the note Critiqs shows as it leaves. */
-  unlockAll(): void;
-  /** Removes its listeners. */
+  /** Removes its listeners and timers. */
   stop(): void;
 }
 
-/** Marks the one part of Critiqs the person is selecting in. */
+/** Marks the one message whose text the person is selecting. */
 const SELECTABLE = "data-xt-selectable";
+/** Marks a note Critiqs leaves selectable, such as the text the person hadn't sent when Critiqs left. */
+export const COPYABLE = "data-xt-copyable";
 
 const RULES = `* { -webkit-user-select: none !important; user-select: none !important; }
-input, textarea, [contenteditable], [contenteditable] *, [${SELECTABLE}], [${SELECTABLE}] * { -webkit-user-select: text !important; user-select: text !important; }
+input, textarea, [contenteditable], [contenteditable] *, [${SELECTABLE}], [${SELECTABLE}] *, [${COPYABLE}], [${COPYABLE}] * { -webkit-user-select: text !important; user-select: text !important; }
+[${SELECTABLE}], [${SELECTABLE}] * { -webkit-user-drag: none !important; }
 @media print { :host { display: none !important; } }`;
 
-/** Controls a press on which never starts a selection of text. */
-const INTERACTIVE = "button, a, [role=button], [role=menuitem], [role=menuitemcheckbox], [role=tab], [role=switch], [role=option], select, label, summary, .pin";
-/** The parts of Critiqs a selection stays in. */
-const PARTS = ".thread-window, aside, [role=dialog], .popover, .xt-card, .xt-toast, .menu, form, .toolbar";
+/** A message's own text: the only text a person can select. */
+const BODIES = ".thread-window .message .body";
+/** Controls inside a message, which a press never selects from. */
+const INTERACTIVE = "button, a, input, textarea, select, label, [role=button], [role=menuitem], [contenteditable]";
 
-/** How far the pointer moves before a press counts as a drag. */
+/** How far the pointer moves with the button down before a press is a drag. */
 const DRAG_PX = 4;
+/** A press Critiqs hears nothing more of for this long ends: it stops following it. */
+const PRESS_MS = 1500;
+/** How often Critiqs checks, besides each animation frame, while a message is unlocked or a press is under way. */
+const CHECK_MS = 100;
+
+type Point = [Node, number];
 
 export function lockSelection(shadow: ShadowRoot, document: Document): SelectionLock {
   const style = document.createElement("style");
   style.textContent = RULES;
   shadow.prepend(style);
-  let part: Element | null = null;
-  let press: { x: number; y: number; dragged: boolean; keep: boolean } | null = null;
+  /** The message unlocked for the person's selection. */
+  let body: Element | null = null;
+  /** Where Critiqs started the person's selection. */
+  let anchor: Point | null = null;
+  /** The person's press on a message's text, seen by Critiqs. */
+  let press: { body: Element; x: number; y: number; dragging: boolean; from?: Point; seen: number } | null = null;
+  let frame = 0;
+  let timer: ReturnType<typeof setInterval> | null = null;
 
-  const selection = () => (shadow as ShadowRoot & { getSelection?: () => Selection | null }).getSelection?.() ?? null;
+  const selection = (): Selection | null => (shadow as ShadowRoot & { getSelection?: () => Selection | null }).getSelection?.() ?? document.getSelection();
   const inside = (node: Node | null) => node !== null && shadow.contains(node);
+  const bodyOf = (target: EventTarget | null | undefined): Element | null => {
+    const element = target instanceof Element ? target : target instanceof Text ? target.parentElement : null;
+    if (element === null || element.closest(INTERACTIVE) !== null) return null;
+    return element.closest(BODIES);
+  };
+
   const lock = () => {
-    press = null;
-    if (part !== null) part.removeAttribute(SELECTABLE);
-    part = null;
-    style.textContent = RULES;
+    if (body !== null) body.removeAttribute(SELECTABLE);
+    body = null;
+    anchor = null;
     // A selection inside Critiqs goes, whoever made it.
     const now = selection();
     if (now !== null && now.rangeCount > 0 && (inside(now.anchorNode) || inside(now.focusNode))) document.getSelection()?.removeAllRanges();
+    if (press === null) idle();
   };
+  const unlock = (next: Element) => {
+    if (body !== next) {
+      body?.removeAttribute(SELECTABLE);
+      body = next;
+      body.setAttribute(SELECTABLE, "");
+    }
+    watch();
+  };
+
+  /** Selects from one point to another, and keeps where the selection starts as the browser holds it. */
+  const select = (from: Point, to: Point) => {
+    document.getSelection()?.setBaseAndExtent(from[0], from[1], to[0], to[1]);
+    const now = selection();
+    anchor = now === null || now.anchorNode === null ? null : [now.anchorNode, now.anchorOffset];
+  };
+
+  /** Where in the message a point is: the text position under it, or the message's start or end. */
+  const pointIn = (message: Element, x: number, y: number): Point => {
+    const found = caretAt(x, y, shadow, document);
+    if (found !== null && message.contains(found[0])) return found;
+    const rect = message.getBoundingClientRect();
+    return y < rect.top || (y <= rect.bottom && x < rect.left) ? startOf(message) : endOf(message);
+  };
+
+  // The checks on Critiqs's own schedule: each animation frame and every 100 ms, while there is anything to check.
+  const tick = () => {
+    // A press Critiqs no longer hears of (its mouseup or moves stopped by a page, or the person holding still) ends.
+    if (press !== null && performance.now() - press.seen > PRESS_MS) press = null;
+    if (body === null) {
+      if (press === null) idle();
+      return;
+    }
+    if (press?.dragging) return;
+    const now = selection();
+    const host = shadow.host as HTMLElement;
+    const held =
+      now !== null &&
+      now.rangeCount > 0 &&
+      !now.isCollapsed &&
+      anchor !== null &&
+      now.anchorNode === anchor[0] &&
+      now.anchorOffset === anchor[1] &&
+      body.contains(now.focusNode) &&
+      !document.hidden &&
+      host.isConnected &&
+      (!document.hasFocus() || document.activeElement === host);
+    if (!held) lock();
+  };
+  const onFrame = () => {
+    frame = 0;
+    tick();
+    if (timer !== null) frame = requestAnimationFrame(onFrame);
+  };
+  const watch = () => {
+    if (timer === null) timer = setInterval(tick, CHECK_MS);
+    if (frame === 0) frame = requestAnimationFrame(onFrame);
+  };
+  function idle() {
+    if (timer !== null) clearInterval(timer);
+    timer = null;
+    if (frame !== 0) cancelAnimationFrame(frame);
+    frame = 0;
+  }
 
   const onDown = (event: MouseEvent) => {
     if (!event.isTrusted || event.button !== 0) return;
     const target = event.composedPath()[0];
-    if (!(target instanceof Element) && !(target instanceof Text)) return;
-    const element = target instanceof Element ? target : target.parentElement;
-    if (element === null) return;
-    const selecting = event.detail >= 2 || event.shiftKey || element.closest(INTERACTIVE) === null;
-    if (!selecting) return lock();
-    // Never a wrapper around several parts: outside the known parts, only the element pressed.
-    const next = element.closest(PARTS) ?? element;
-    if (part !== next) {
-      part?.removeAttribute(SELECTABLE);
-      part = next;
-      part.setAttribute(SELECTABLE, "");
-    }
-    press = { x: event.clientX, y: event.clientY, dragged: false, keep: event.detail >= 2 || event.shiftKey };
+    const message = bodyOf(target);
+    // Shift with a press in the message being selected extends it; any other press starts over.
+    if (event.shiftKey && message !== null && message === body) return;
+    lock();
+    if (message === null || !(target instanceof Node)) return;
+    press = { body: message, x: event.clientX, y: event.clientY, dragging: false, seen: performance.now() };
+    watch();
   };
   const onMove = (event: MouseEvent) => {
-    if (press !== null && event.isTrusted && !press.dragged && Math.hypot(event.clientX - press.x, event.clientY - press.y) >= DRAG_PX) press.dragged = true;
+    if (press === null || !event.isTrusted) return;
+    if ((event.buttons & 1) === 0) {
+      press = null;
+      return;
+    }
+    press.seen = performance.now();
+    if (!press.dragging) {
+      if (Math.hypot(event.clientX - press.x, event.clientY - press.y) < DRAG_PX) return;
+      press.dragging = true;
+      unlock(press.body);
+      press.from = pointIn(press.body, press.x, press.y);
+    }
+    select(press.from!, pointIn(press.body, event.clientX, event.clientY));
   };
   const onUp = (event: MouseEvent) => {
-    if (!event.isTrusted || press === null) return;
-    const kept = press.dragged || press.keep;
-    press = null;
-    // A plain click leaves nothing selectable.
-    if (!kept) return lock();
-    const now = selection();
-    if (now === null || now.isCollapsed) lock();
+    if (event.isTrusted && event.button === 0) press = null;
+  };
+  const onClick = (event: MouseEvent) => {
+    if (!event.isTrusted || event.button !== 0) return;
+    const message = bodyOf(event.composedPath()[0]);
+    if (message === null) return;
+    if (event.detail >= 3) {
+      unlock(message);
+      select(startOf(message), endOf(message));
+    } else if (event.detail === 2) {
+      unlock(message);
+      const [start, end] = wordAt(pointIn(message, event.clientX, event.clientY));
+      select(start, end);
+    } else if (event.shiftKey && message === body && anchor !== null) {
+      select(anchor, pointIn(message, event.clientX, event.clientY));
+    }
+  };
+  // The selection Critiqs makes under the pointer would otherwise be dragged as text on the next move.
+  const onDragStart = (event: DragEvent) => {
+    if (press?.dragging || (body !== null && body.contains(event.composedPath()[0] as Node))) event.preventDefault();
   };
   const onKey = (event: KeyboardEvent) => {
-    if (event.isTrusted && event.key === "Escape" && part !== null) lock();
-  };
-  const onFocusOut = (event: FocusEvent) => {
-    if (part === null || inside(event.relatedTarget as Node | null)) return;
-    // Focus moved elsewhere in the page (not the window losing focus, such as to the context menu or another app).
-    setTimeout(() => {
-      if (part !== null && document.hasFocus() && document.activeElement !== shadow.host) lock();
-    }, 0);
-  };
-  const onSelectionChange = () => {
-    if (part === null || press !== null) return;
-    const now = selection();
-    if (now === null || now.isCollapsed || !(inside(now.anchorNode) && inside(now.focusNode))) lock();
+    if (event.isTrusted && event.key === "Escape" && body !== null) lock();
   };
   const onDownOutside = (event: PointerEvent) => {
-    const host = shadow.host;
-    if (event.isTrusted && part !== null && !event.composedPath().includes(host)) lock();
+    if (event.isTrusted && body !== null && !event.composedPath().includes(shadow.host)) lock();
   };
 
   shadow.addEventListener("mousedown", onDown as EventListener, true);
   shadow.addEventListener("mousemove", onMove as EventListener, true);
-  window.addEventListener("mouseup", onUp, true);
+  shadow.addEventListener("mouseup", onUp as EventListener, true);
+  shadow.addEventListener("click", onClick as EventListener, true);
   shadow.addEventListener("keydown", onKey as EventListener, true);
-  shadow.addEventListener("focusout", onFocusOut as EventListener, true);
-  document.addEventListener("selectionchange", onSelectionChange);
+  shadow.addEventListener("dragstart", onDragStart as EventListener, true);
   window.addEventListener("pointerdown", onDownOutside, true);
 
   return {
     lock,
-    unlockAll() {
-      style.textContent = RULES.replace(/^\* \{[^}]*\}\n/, "");
-    },
     stop() {
+      idle();
       shadow.removeEventListener("mousedown", onDown as EventListener, true);
       shadow.removeEventListener("mousemove", onMove as EventListener, true);
-      window.removeEventListener("mouseup", onUp, true);
+      shadow.removeEventListener("mouseup", onUp as EventListener, true);
+      shadow.removeEventListener("click", onClick as EventListener, true);
       shadow.removeEventListener("keydown", onKey as EventListener, true);
-      shadow.removeEventListener("focusout", onFocusOut as EventListener, true);
-      document.removeEventListener("selectionchange", onSelectionChange);
+      shadow.removeEventListener("dragstart", onDragStart as EventListener, true);
       window.removeEventListener("pointerdown", onDownOutside, true);
     },
   };
+}
+
+/** The text position under a point, inside Critiqs's root. */
+function caretAt(x: number, y: number, shadow: ShadowRoot, document: Document): Point | null {
+  const withRoots = document as Document & { caretPositionFromPoint?: (x: number, y: number, options?: { shadowRoots?: ShadowRoot[] }) => { offsetNode: Node; offset: number } | null };
+  try {
+    const found = withRoots.caretPositionFromPoint?.(x, y, { shadowRoots: [shadow] }) ?? null;
+    if (found !== null && shadow.contains(found.offsetNode)) return [found.offsetNode, found.offset];
+  } catch {
+    // Older Chrome: measured below.
+  }
+  // The nearest character, measured: each text node's characters under the point's line.
+  let best: { point: Point; distance: number } | null = null;
+  const walker = document.createTreeWalker(shadow, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    const length = node.textContent?.length ?? 0;
+    for (let offset = 0; offset <= length; offset++) {
+      range.setStart(node, Math.min(offset, length));
+      range.setEnd(node, Math.min(offset + 1, length));
+      const rect = range.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) continue;
+      const dy = y < rect.top ? rect.top - y : y > rect.bottom ? y - rect.bottom : 0;
+      const dx = Math.abs(x - (rect.left + rect.width / 2));
+      const distance = dy * 1000 + dx;
+      if (best === null || distance < best.distance) best = { point: [node, x > rect.left + rect.width / 2 ? Math.min(offset + 1, length) : offset], distance };
+    }
+  }
+  return best?.point ?? null;
+}
+
+function startOf(element: Element): Point {
+  const walker = element.ownerDocument.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  const first = walker.nextNode();
+  return first === null ? [element, 0] : [first, 0];
+}
+
+function endOf(element: Element): Point {
+  const walker = element.ownerDocument.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  let last: Node | null = null;
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) last = node;
+  return last === null ? [element, element.childNodes.length] : [last, last.textContent?.length ?? 0];
+}
+
+const words = typeof Intl !== "undefined" && "Segmenter" in Intl ? new Intl.Segmenter(undefined, { granularity: "word" }) : null;
+
+/** The word around a text position, as a double click selects it. */
+function wordAt([node, offset]: Point): [Point, Point] {
+  const text = node.nodeType === Node.TEXT_NODE ? (node.textContent ?? "") : "";
+  if (text === "" || words === null) return [[node, offset], [node, offset]];
+  for (const part of words.segment(text)) {
+    const end = part.index + part.segment.length;
+    if (offset >= part.index && offset <= end && (offset < end || end === text.length)) return [[node, part.index], [node, end]];
+  }
+  return [[node, offset], [node, offset]];
 }
