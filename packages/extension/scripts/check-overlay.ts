@@ -32,6 +32,7 @@ import { armReads, copiedByPage, defineCritiqsRoot, moveAndRead, readAgain, read
 import { box, type Find, Missing, Overlay, type Seen } from "./acceptance/overlay.ts";
 import { createProject, deployment, postThread, seedSession, signInDirectly, storedSession, threads } from "./acceptance/people.ts";
 import { SILENCED_TYPES, scratchRoot, startSites } from "./acceptance/sites.ts";
+import { SignInFrame } from "./acceptance/tier2.ts";
 
 const here = fileURLToPath(new URL("../", import.meta.url));
 const backend = process.env.CRITIQS_BACKEND ?? "";
@@ -427,18 +428,21 @@ async function keystrokeAttacks(): Promise<{ tried: number; failed: string[]; fi
   results.push(...(await tryAttacks(overlay, "display name", { field: "Display name" }, "x")));
   await tab.page.keyboard.press("Escape");
   await tab.page.close();
-  // The sign-in card's email and code, signed out in a browser of its own.
+  // The sign-in card's email and code, signed out in a browser of its own: in the card's own frame, which the page's
+  // attacks have to reach from the page.
   const signedOut = await Browser.launch({ extensionDir, scratch });
   try {
-    const card = await showCritiqs(signedOut, site("proto"));
-    await card.overlay.click({ field: "Email" });
-    await card.tab.page.keyboard.type("person");
-    results.push(...(await tryAttacks(card.overlay, "sign-in email", { field: "Email" }, "x")));
-    await card.overlay.fill({ field: "Email" }, `kim+${Date.now()}@example.com`);
-    await card.overlay.click({ button: "Send code" });
-    await card.overlay.click({ field: "Code" });
-    await card.tab.page.keyboard.type("12");
-    results.push(...(await tryAttacks(card.overlay, "sign-in code", { field: "Code" }, "3")));
+    const open = await showCritiqs(signedOut, site("proto"));
+    const card = new SignInFrame(open.tab, open.overlay);
+    const inFrame = (spec: Find | "comment") => card.read((h, wanted) => (h.find(wanted) as HTMLInputElement | null)?.value ?? null, spec as Find);
+    await card.click({ field: "Email" });
+    await open.tab.page.keyboard.type("person");
+    results.push(...(await tryAttacks(open.overlay, "sign-in email", { field: "Email" }, "x", inFrame)));
+    await card.fill({ field: "Email" }, `kim+${Date.now()}@example.com`);
+    await card.click({ button: "Send code" });
+    await card.click({ field: "Code" });
+    await open.tab.page.keyboard.type("12");
+    results.push(...(await tryAttacks(open.overlay, "sign-in code", { field: "Code" }, "3", inFrame)));
   } finally {
     await signedOut.close();
   }
@@ -573,6 +577,9 @@ interface WriteTarget {
   /** The page's text for one attempt, holding `token`. */
   mark(token: string): string;
   send?: { button: Find; key: string; sent(token: string): Promise<string> };
+  /** Where the field isn't in Critiqs's root (the sign-in card's, in its own frame): how to read it, and press a button there. */
+  read?(): Promise<string | null>;
+  press?(button: Find): Promise<unknown>;
 }
 
 let attemptNumber = 0;
@@ -586,10 +593,10 @@ async function writeAttempts(open: Open, target: WriteTarget, { acts = ["replace
   const { overlay, tab } = open;
   const page = tab.page;
   const attempts: WriteAttempt[] = [];
-  const text = async () => (await fieldText(overlay, target.spec)) ?? "";
+  const text = async () => (await (target.read?.() ?? fieldText(overlay, target.spec))) ?? "";
   const token = () => `t${stamp % 100000}n${++attemptNumber}`;
   const sendBy = async (how: "mouse" | "key") => {
-    if (how === "mouse") await overlay.click(target.send!.button, 3000);
+    if (how === "mouse") await (target.press?.(target.send!.button) ?? overlay.click(target.send!.button, 3000));
     else await page.keyboard.press(target.send!.key);
     await Bun.sleep(1200);
   };
@@ -832,32 +839,35 @@ function writeTargets(open: Open): WriteTarget[] {
   ];
 }
 
-/** The sign-in card's email and code, in a signed-out browser of its own. */
+/** The sign-in card's email and code, in a signed-out browser of its own: in the card's own frame, which the page has to reach from the page. */
 async function signInWriteAttempts(types: string[] = []): Promise<WriteAttempt[]> {
   const signedOut = await Browser.launch({ extensionDir, scratch });
   try {
-    const card = await silencedPage(types, `${site("proto")}/`, signedOut);
-    const { overlay, tab } = card;
+    const open = await silencedPage(types, `${site("proto")}/`, signedOut);
+    const { tab } = open;
+    const card = new SignInFrame(open.tab, open.overlay);
     const back = async () => {
-      if (await overlay.has({ button: "Use another email" })) await overlay.click({ button: "Use another email" });
+      if ((await card.locate({ button: "Use another email" }).catch(() => null)) !== null) await card.click({ button: "Use another email" });
     };
     const email: WriteTarget = {
       field: "sign-in email",
       spec: { field: "Email" },
       async ready() {
         await back();
-        await overlay.click({ field: "Email" }, 5000);
+        await card.click({ field: "Email" }, 5000);
         await tab.page.keyboard.press("Control+A");
         await tab.page.keyboard.press("Backspace");
       },
       person: (id) => `kim.${id}@example.com`,
       mark: (id) => `page.${id}@example.com`,
+      read: () => card.read((h) => (h.find({ field: "Email" }) as HTMLInputElement | null)?.value ?? null).catch(() => null),
+      press: (button) => card.click(button, 3000),
       send: {
         button: { button: "Send code" },
         key: "Enter",
         sent: async (id) => {
           for (let wait = 0; wait < 20; wait++) {
-            const line = (await overlay.seen()).text.match(/the code we sent to (\S+@\S+?)\.?(?:Code|$|\s)/)?.[1];
+            const line = (await card.seen().catch(() => null))?.text.match(/the code we sent to (\S+@\S+?)\.?(?:Code|$|\s)/)?.[1];
             if (line !== undefined) return line.includes(id) ? line : `${line} (not this attempt's)`;
             await Bun.sleep(250);
           }
@@ -865,7 +875,7 @@ async function signInWriteAttempts(types: string[] = []): Promise<WriteAttempt[]
         },
       },
     };
-    return await writeAttempts(card, email);
+    return await writeAttempts(open, email);
   } finally {
     await signedOut.close();
   }
