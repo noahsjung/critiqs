@@ -45,11 +45,11 @@ export interface CardAnswers {
  * The frame to the worker, over its port: its card's height, whether Chrome says something covers it, Escape (or
  * Not now), that the person signed in, and that it is still there.
  */
-export type FrameNote = { type: "height"; px: number } | { type: "covered"; covered: boolean } | { type: "close" } | { type: "signed-in" } | { type: "alive" };
+export type FrameNote = { type: "height"; px: number } | { type: "covered"; covered: boolean } | { type: "close" } | { type: "signed-in" } | { type: "focused"; focused: boolean } | { type: "alive" };
 /** The worker to the frame, over its port: it was accepted, and may draw the card; `closable` for the card asked for after the sign-in ended, which offers Not now. */
 export type WorkerToFrame = { type: "accepted"; closable: boolean };
 /** The worker to the card, over the card's port: the frame's notes passed on, and that the frame's document went. */
-export type CardNote = { type: "height"; px: number } | { type: "covered"; covered: boolean } | { type: "close" } | { type: "signed-in" } | { type: "frame-gone" };
+export type CardNote = { type: "height"; px: number } | { type: "covered"; covered: boolean } | { type: "close" } | { type: "signed-in" } | { type: "focused"; focused: boolean } | { type: "frame-gone" };
 
 /** Longest strings the worker accepts; anything longer is not a request it answers. */
 const LIMITS = { email: 320, code: 32, name: 200, handle: 64 } as const;
@@ -85,6 +85,8 @@ export function parseFrameNote(value: unknown): FrameNote | null {
       return typeof message.px === "number" && Number.isFinite(message.px) && message.px > 0 ? { type: "height", px: Math.min(Math.round(message.px * 10) / 10, 4000) } : null;
     case "covered":
       return typeof message.covered === "boolean" ? { type: "covered", covered: message.covered } : null;
+    case "focused":
+      return typeof message.focused === "boolean" ? { type: "focused", focused: message.focused } : null;
     case "close":
     case "signed-in":
     case "alive":

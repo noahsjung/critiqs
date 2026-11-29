@@ -47,6 +47,10 @@ const FIRST_HEIGHT = 206;
 const ROOM = 104;
 /** How long Chrome must say the frame is covered before the card says so: real pages overlap cards for a moment innocently. */
 const COVERED_MS = 400;
+/** How soon after the frame takes focus the card checks that the frame's document has it too. */
+const FOCUS_CHECK_MS = 40;
+/** How long the element behind the frame keeps the frame's earlier height after it changes. */
+const BACK_MS = 500;
 /** How soon the card joins the worker again after its port dropped (the worker stopped). */
 const REJOIN_MS = 300;
 
@@ -56,10 +60,22 @@ export function SignInFrame({ send, connect, frameUrl, reattached, shadow, onClo
   const [attempt, setAttempt] = useState(0);
   const [shown, setShown] = useState<Shown>({ name: "asking" });
   const [height, setHeight] = useState(FIRST_HEIGHT);
+  // The frame's height before its last change, kept a moment while the frame resizes.
+  const [backHeight, setBackHeight] = useState(FIRST_HEIGHT);
+  const lastHeight = useRef(FIRST_HEIGHT);
+  useEffect(() => {
+    const before = lastHeight.current;
+    lastHeight.current = height;
+    setBackHeight(Math.max(before, height));
+    const timer = setTimeout(() => setBackHeight(height), BACK_MS);
+    return () => clearTimeout(timer);
+  }, [height]);
   const [coveredSince, setCoveredSince] = useState<number | null>(null);
   const [covered, setCovered] = useState(false);
   const frame = useRef<HTMLIFrameElement | null>(null);
   const loads = useRef(0);
+  // Whether the frame's own document says it has focus.
+  const frameFocused = useRef(false);
   const first = useRef(true);
   // Where focus was when the card appeared: the frame takes the caret once it has loaded only if nothing else took
   // focus meanwhile (the frame loads a moment later, and the person may be typing somewhere else by then).
@@ -120,6 +136,9 @@ export function SignInFrame({ send, connect, frameUrl, reattached, shadow, onClo
             return latest.current.onClose?.();
           case "signed-in":
             return latest.current.onSignedIn();
+          case "focused":
+            frameFocused.current = note.focused;
+            return;
           case "frame-gone":
             return interrupt();
         }
@@ -186,6 +205,21 @@ export function SignInFrame({ send, connect, frameUrl, reattached, shadow, onClo
   const shownHeight = Math.min(height, Math.max(0, window.innerHeight - ROOM));
   return (
     <>
+      {/*
+        Behind the frame, at the larger of its last two heights while it resizes: a press that the browser doesn't hand
+        to the frame in that moment (such as the second click of a double-click as the next step arrives) lands here,
+        and gives the frame focus back instead of the page.
+      */}
+      <div
+        className="xt-frame-back"
+        aria-hidden="true"
+        style={{ height: `${Math.max(shownHeight, backHeight)}px` }}
+        onPointerDown={(event) => {
+          event.preventDefault();
+          frame.current?.focus();
+        }}
+        onMouseDown={(event) => event.preventDefault()}
+      />
       {covered && (
         // Above the frame, never over it: anything painted over the frame keeps Chrome saying it is covered.
         <p className="xt-covered" role="status" style={{ bottom: `${72 + shownHeight + 8}px` }}>
@@ -199,6 +233,18 @@ export function SignInFrame({ send, connect, frameUrl, reattached, shadow, onClo
         title="Sign in to Critiqs"
         src={shown.src}
         style={{ height: `${shownHeight}px` }}
+        onFocus={() => {
+          // Focus given to the frame while it resizes can stay on the iframe element without reaching its document,
+          // and the keys then go to the page: the frame's window is focused again if it doesn't say it has focus.
+          const refocus = (tries: number) =>
+            setTimeout(() => {
+              const element = frame.current;
+              if (element === null || frameFocused.current || shadow.activeElement !== element) return;
+              element.contentWindow?.focus();
+              if (tries > 1) refocus(tries - 1);
+            }, FOCUS_CHECK_MS);
+          refocus(3);
+        }}
         onLoad={(event) => {
           if (event.currentTarget !== frame.current) return;
           loads.current += 1;

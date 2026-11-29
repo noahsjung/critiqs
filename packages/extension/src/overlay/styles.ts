@@ -30,6 +30,8 @@ export const OVERLAY_STYLES = `
 .xt-frame { position: fixed; left: 50%; bottom: 72px; transform: translateX(-50%); z-index: 1; box-sizing: border-box; display: block;
   width: min(360px, calc(100vw - 32px)); margin: 0; padding: 0; border: 0; border-radius: var(--radius-l); box-shadow: var(--shadow);
   background: transparent; color-scheme: normal; pointer-events: auto; }
+.xt-frame-back { position: fixed; left: 50%; bottom: 72px; transform: translateX(-50%); z-index: 0; box-sizing: border-box; display: block;
+  width: min(360px, calc(100vw - 32px)); background: transparent; pointer-events: auto; }
 .xt-covered { position: fixed; left: 50%; transform: translateX(-50%); z-index: 1; box-sizing: border-box; width: min(360px, calc(100vw - 32px));
   margin: 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-m); background: var(--warning-bg); color: var(--warning-text);
   font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; pointer-events: auto; }

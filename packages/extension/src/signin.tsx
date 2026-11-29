@@ -190,7 +190,10 @@ window.addEventListener(
   true,
 );
 // Focus coming into the frame (Tab from the page, or Critiqs's own Sign in) lands in the step's field once Chrome has placed it.
+// The frame's own focus, for the card: the browser can leave Critiqs's iframe focused while this document has no focus.
+window.addEventListener("blur", () => note({ type: "focused", focused: false }));
 window.addEventListener("focus", () => {
+  note({ type: "focused", focused: true });
   setTimeout(() => {
     const active = shadow.activeElement;
     if (!(active instanceof HTMLInputElement)) field?.focus();

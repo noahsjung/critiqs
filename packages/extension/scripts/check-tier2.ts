@@ -959,6 +959,10 @@ await tcase("T3.5", "A double-click on Send code, then typing the code: on the h
     if (digits.length > 0) {
       reached++;
       lines.push(`try ${attempt + 1} (${gap} ms): the page heard ${digits.length} events with digits`);
+      const inRoot = await open.overlay.read((h) => { const a = h.root()?.activeElement ?? null; return a === null ? "none" : `${a.localName}.${a.className}`; }).catch(() => "?");
+      const frameFocus = await card.seen().then((seen) => `${seen.hasFocus} ${seen.active}`, () => "?");
+      lines.push(`  focused in Critiqs's root: ${inRoot}; frame: ${frameFocus}`);
+      await Bun.write(join(evidence, `T3.5-try${attempt + 1}.json`), JSON.stringify(events.slice(0, 40), null, 1));
     }
     await card.expect({ heading: "Check your email" }, 10_000).catch(() => undefined);
   }
