@@ -219,6 +219,11 @@ if (chrome?.runtime?.id !== undefined) {
     // Automated runs that can't answer Chrome's prompts, or wait for a sign-in to expire, use test builds: they can
     // turn a granted site on directly, and move the worker's clock past the session's end, as time passing does.
     const clock = { ahead: 0 };
+    // Kept in session storage too, so a worker Chrome stopped and started again keeps the moved clock.
+    const CLOCK_KEY = "test:clock-ahead";
+    void chrome.storage.session.get(CLOCK_KEY).then((items) => {
+      if (typeof items[CLOCK_KEY] === "number") clock.ahead = items[CLOCK_KEY];
+    });
     const worker = startWorker(chrome, BACKEND_URL, { now: () => Date.now() + clock.ahead });
     const sessionKey = (key: string) => key.startsWith("session:");
     // A new sign-in brings the clock back to now.
@@ -226,15 +231,19 @@ if (chrome?.runtime?.id !== undefined) {
       if (area !== "local") return;
       for (const [key, change] of Object.entries(changes)) {
         const ends = (value: unknown) => (value as { sessionEndsAt?: unknown } | undefined)?.sessionEndsAt;
-        if (sessionKey(key) && change.newValue !== undefined && ends(change.newValue) !== ends(change.oldValue)) clock.ahead = 0;
+        if (sessionKey(key) && change.newValue !== undefined && ends(change.newValue) !== ends(change.oldValue)) {
+          clock.ahead = 0;
+          void chrome.storage.session.remove(CLOCK_KEY);
+        }
       }
     });
     const session = {
-      /** The stored session reaches its end: the worker's clock moves just past it. Nothing in storage changes. */
+      /** The stored session reaches its end: the worker's clock moves just past it. Nothing in local storage changes. */
       async expire() {
         const stored = Object.entries(await chrome.storage.local.get(null)).find(([key]) => sessionKey(key))?.[1] as { sessionEndsAt?: number } | undefined;
         if (typeof stored?.sessionEndsAt !== "number") throw new Error("Nobody is signed in.");
         clock.ahead = stored.sessionEndsAt - Date.now() + 1;
+        await chrome.storage.session.set({ [CLOCK_KEY]: clock.ahead });
       },
     };
     Object.assign(globalThis, { critiqsTest: { ...worker, enableSite: (origin: string) => enableSite(chrome, origin), session } });
