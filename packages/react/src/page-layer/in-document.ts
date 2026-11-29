@@ -17,7 +17,7 @@ export function inDocumentPage(host: HTMLElement, shadow: ShadowRoot, pageHost: 
   const container = document.createElement("div");
   shadow.append(container);
   const layer = createPageLayer({ transport: pageSide, channel: CHANNEL, host, shadow, container, pageHost, trustedEventsOnly });
-  const link = new PageLink(panelEndpoint(panelSide, { channel: CHANNEL }), { initial: layer.state(), element: layer.element });
+  const link = new PageLink(panelEndpoint(panelSide, { channel: CHANNEL }), { initial: layer.state(), element: layer.element, occurrence: layer.occurrence });
   return {
     layer,
     link,

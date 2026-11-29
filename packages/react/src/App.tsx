@@ -38,6 +38,7 @@ import { CloseIcon, SelectIcon, TagsIcon } from "./ui/icons.tsx";
 import { EMPTY_MENTION_TEXT, mentionsInText } from "./ui/MentionInput.tsx";
 import { NameDialog } from "./ui/NameDialog.tsx";
 import { NotificationsDialog } from "./ui/NotificationsDialog.tsx";
+import { draftOwner, type KeptDrafts } from "./kept-drafts.ts";
 import { Composer, emptyComment, type NewComment } from "./ui/Picker.tsx";
 import { DocsPanel } from "./ui/DocsPanel.tsx";
 import { ProjectPanel } from "./ui/ProjectPanel.tsx";
@@ -77,6 +78,13 @@ type Panel = "comments" | "setup" | "docs";
 interface Picked {
   occurrence: Occurrence;
   target: Target;
+}
+
+/** A comment kept while the panel was drawn anew (`keptDrafts`): the element it is on, which gets a new handle. */
+interface KeptComment {
+  target: Target;
+  element: Element | null;
+  comment: NewComment;
 }
 
 /**
@@ -167,6 +175,8 @@ interface AppProps {
   onHiddenChange?: (hidden: boolean) => void;
   /** Where screens that take a key or token are drawn instead of in their dialogs, such as the browser extension's window. */
   secretScreens?: SecretScreens;
+  /** Keeps a comment being written when the sign-in ends, for the same reviewer, where the panel is drawn anew after signing in again (the browser extension). */
+  keptDrafts?: KeptDrafts;
 }
 
 /**
@@ -229,13 +239,14 @@ function PanelApp({
   accountItems,
   hidden: hiddenFromSurface,
   onHiddenChange,
+  keptDrafts,
 }: Omit<AppProps, "page"> & { page: PageLink }) {
   const root = useMemo(() => ({ shadow, trustedEventsOnly }), [shadow, trustedEventsOnly]);
   const reviewRef = useRef(review);
   reviewRef.current = review;
   const transport = useTransport();
   const { reviewer } = useSyncExternalStore(session.subscribe, session.getSnapshot);
-  const { isAuthenticated, rejected } = transport.useAuth();
+  const { isLoading: authLoading, isAuthenticated, rejected } = transport.useAuth();
   const { toasts, show: notify, dismiss } = useToasts();
 
   const [rememberedProject, setBrowserProject] = useStoredState<string | null>(`critiqs:project:${deployment.backendUrl}`, null);
@@ -447,6 +458,28 @@ function PanelApp({
   const revealController = useRef<AbortController | null>(null);
   useEffect(() => () => revealController.current?.abort(), []);
 
+  // A comment being written when the sign-in ends goes to the surface's keeper
+  // (`keptDrafts`, the browser extension's, which draws the panel anew after
+  // signing in again), for the same reviewer in the same project, with the
+  // element it is on. Signing out from Critiqs's own menu keeps nothing.
+  const draftState = useRef({ keptDrafts, projectId, picked, comment, element: null as Element | null, signingOut: false });
+  draftState.current = {
+    ...draftState.current,
+    keptDrafts,
+    projectId,
+    picked,
+    comment,
+    element: picked === null || page.element === null ? null : (page.element(picked.occurrence.ref) ?? draftState.current.element),
+  };
+  const keepDraft = (reviewerId: string | null) => {
+    const { keptDrafts: keeper, projectId: project, picked: target, comment: draft, element, signingOut } = draftState.current;
+    if (keeper === undefined || reviewerId === null || signingOut || target === null || draft === null || draft.body.text.trim() === "") return;
+    const kept: KeptComment = { target: target.target, element, comment: draft };
+    keeper.keep(draftOwner(reviewerId, project), kept);
+  };
+  // The panel drawn anew when the sign-in ended keeps the comment from before.
+  useEffect(() => () => keepDraft(shownReviewer.current), []);
+
   // Auth changes can come from another tab or another component's Session.
   // Remove reviewer-only state whenever the reviewer changes, not only on a toolbar click.
   const shownReviewer = useRef(accessKey);
@@ -458,6 +491,8 @@ function PanelApp({
       shownReviewer.current = accessKey;
       return;
     }
+    keepDraft(shownReviewer.current);
+    draftState.current.signingOut = false;
     shownReviewer.current = accessKey;
     revealController.current?.abort();
     setSelected(null);
@@ -548,6 +583,7 @@ function PanelApp({
   }, [reportsConnections, projectId, deployment.siteUrl]);
 
   const signOut = useCallback(() => {
+    draftState.current.signingOut = true;
     revealController.current?.abort();
     setSelected(null);
     setMode("browse");
@@ -893,8 +929,8 @@ function PanelApp({
   // runs before Comment mode's listener stops keys from reaching the
   // prototype; it reads current state from a ref.
   const dismissScopeHelp = useRef<(() => void) | null>(null);
-  const keys = useRef({ mode, reattaching, picked, needsSetup, cancelComment, closeThread, hidden, unavailable: required && projectMissing, inMockup, mockupsOffered, chooseMode });
-  keys.current = { mode, reattaching, picked, needsSetup, cancelComment, closeThread, hidden, unavailable: required && projectMissing, inMockup, mockupsOffered, chooseMode };
+  const keys = useRef({ mode, reattaching, picked, needsSetup, cancelComment, closeThread, hidden, unavailable: required && projectMissing, inMockup, mockupsOffered, chooseMode, signedIn, authLoading, signIn });
+  keys.current = { mode, reattaching, picked, needsSetup, cancelComment, closeThread, hidden, unavailable: required && projectMissing, inMockup, mockupsOffered, chooseMode, signedIn, authLoading, signIn };
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (keys.current.unavailable || madeUp(event, trustedEventsOnly)) return;
@@ -953,6 +989,9 @@ function PanelApp({
         // field, which takes focus before the key's text would arrive.
         event.preventDefault();
         setMode((mode) => (mode === "comment" ? "browse" : "comment"));
+        // Signed out, entering Comment mode asks to sign in, as the toolbar's Comment button does; not while the
+        // backend is still checking a sign-in, and not in a review link's page, whose reviewer signs in to post.
+        if (current.mode !== "comment" && !current.signedIn && !current.authLoading && reviewRef.current === undefined) current.signIn();
       } else if (key === "m" && current.mockupsOffered) {
         event.preventDefault();
         current.chooseMode(current.mode === "mockup" ? "browse" : "mockup");
@@ -975,6 +1014,20 @@ function PanelApp({
     }
     cancelComment();
   }, [mode, cancelComment, notify]);
+
+  // The same reviewer signed in again: a comment kept from before the sign-in ended comes back, beside its element, for C.
+  // After the effect above, which drops an empty new comment as the panel starts in Browse mode.
+  useEffect(() => {
+    const { keptDrafts: keeper, projectId: project } = draftState.current;
+    if (accessKey === null || keeper === undefined) return;
+    const kept = keeper.take(draftOwner(accessKey, project)) as KeptComment | null;
+    if (kept === null) return;
+    const occurrence = kept.element !== null && kept.element.isConnected ? (page.occurrence?.(kept.element) ?? null) : null;
+    if (occurrence === null) return notify("The element your comment was on has left the page, so the comment wasn't kept.");
+    setPicked({ occurrence, target: kept.target });
+    setComment(kept.comment);
+    notify("Comment draft kept. Press C to go back to it.");
+  }, [accessKey, page, notify]);
 
   // Hiding keeps everything mounted, so drafts, the open thread, and dialogs
   // return as they were. Focus leaves Critiqs while hidden and comes back after.

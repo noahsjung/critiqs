@@ -1,5 +1,6 @@
 import {
   type ElementRef,
+  type Occurrence,
   PAGE_PROTOCOL,
   type PageDisplay,
   type PageEvent,
@@ -37,6 +38,7 @@ export class PageLink {
     {
       initial = null,
       element = null,
+      occurrence = null,
     }: {
       /** The page's state where it is known without asking, as in the same document. */
       initial?: PageState | null;
@@ -46,16 +48,20 @@ export class PageLink {
        * page, beside the elements it is about.
        */
       element?: ((ref: ElementRef) => Element | null) | null;
+      /** Gives an element of the page its handle, in the same document only. */
+      occurrence?: ((element: Element) => Occurrence) | null;
     } = {},
   ) {
     this.#state = initial;
     this.element = element;
+    this.occurrence = occurrence;
     this.#stops.push(endpoint.on("state", (state) => this.#receive(state)));
     // A new page layer, such as after the frame or tab loaded another page: start again with it.
     this.#stops.push(endpoint.on("ready", () => void this.connect().catch(() => undefined)));
   }
 
   readonly element: ((ref: ElementRef) => Element | null) | null;
+  readonly occurrence: ((element: Element) => Occurrence) | null;
 
   /** Whether the panel is drawn over the page itself, sharing its window. */
   get overPage(): boolean {

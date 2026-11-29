@@ -2,6 +2,7 @@ import type { ManageableProjects, ProjectInfo } from "@critiqs/core";
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { AccountItem, SupplyCapture } from "../../../react/src/App.tsx";
 import { Connect } from "../../../react/src/connect.tsx";
+import { keptDrafts } from "../../../react/src/kept-drafts.ts";
 import { CritiqsRootContext } from "../../../react/src/root.ts";
 import { NavRow } from "../../../react/src/ui/ds.tsx";
 import { BackIcon } from "../../../react/src/ui/icons.tsx";
@@ -94,6 +95,9 @@ export function Gate({ send, session, host, shadow, backend, supplyCapture, hidd
     return outcome;
   };
   const root = useMemo(() => ({ shadow, trustedEventsOnly: true }), [shadow]);
+  // A comment being written when the sign-in ends: the interface gives way to the sign-in card, and when the same
+  // reviewer signs in again it is drawn anew with that comment. Nobody else gets it.
+  const drafts = useMemo(() => keptDrafts(), []);
 
   // Critiqs's own interface hides itself; until it shows, these cards hide the same way.
   useLayoutEffect(() => {
@@ -186,7 +190,7 @@ export function Gate({ send, session, host, shadow, backend, supplyCapture, hidd
   const who = (
     <p className="xt-who">
       Signed in as {reviewer.name} ({reviewer.email}).{" "}
-      <button type="button" className="btn ghost small" onClick={() => void session.signOut()}>Sign out</button>
+      <button type="button" className="btn ghost small" onClick={() => (drafts.drop(), void session.signOut())}>Sign out</button>
     </p>
   );
 
@@ -313,6 +317,7 @@ export function Gate({ send, session, host, shadow, backend, supplyCapture, hidd
             hidden={hidden}
             onHiddenChange={onHiddenChange}
             secretScreens={secretScreens}
+            keptDrafts={drafts}
           />
           {(asked || allowing) && !hidden && (
             <Layer>

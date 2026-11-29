@@ -9,6 +9,7 @@ import { attachHost } from "./host-element.ts";
 import type { CritiqsProps } from "./host.ts";
 import { CookieSession } from "./http/session.ts";
 import { httpTransport } from "./http/transport.tsx";
+import type { KeptDrafts } from "./kept-drafts.ts";
 import type { PageLink } from "./page-layer/link.ts";
 import type { SecretScreens } from "./secrets.ts";
 import { Session, type TokenSession } from "./session.ts";
@@ -60,6 +61,12 @@ export interface PanelPage {
    * out of the reviewed page's reach. Convex backends only.
    */
   secretScreens?: SecretScreens;
+  /**
+   * Keeps a comment being written when the sign-in ends, for the same
+   * reviewer, where the interface is drawn anew after signing in again, as the
+   * browser extension draws it. Installed, there is none.
+   */
+  keptDrafts?: KeptDrafts;
 }
 
 /** Critiqs's element, and the shadow root it renders in, which a closed root hides from `host.shadowRoot`. */

@@ -127,6 +127,42 @@ test("a session past its end is signed out, however recently it was renewed", as
   expect(await value.fetchAccessToken({ forceRefreshToken: false })).toBeNull();
 });
 
+test("a session that reaches its end while shown ends as one the service ended: cleared from storage, so every part of the extension hears it, and the reviewer is gone", async () => {
+  let now = NOW;
+  const { session: value, chrome, calls } = await session(stored({ sessionEndsAt: NOW + 60_000 }), {}, () => now);
+  const heard: (string | null)[] = [];
+  value.subscribe(() => heard.push(value.getSnapshot().reviewer?.id ?? null));
+  expect(value.reviewer?.id).toBe("dana");
+  now = NOW + 60_001;
+  // Whatever asks first, a token or who is signed in, finds it over.
+  expect(await value.fetchAccessToken({ forceRefreshToken: false })).toBeNull();
+  await settle();
+  expect(chrome.storage.local.items.has(KEY)).toBe(false);
+  expect(value.getSnapshot().reviewer).toBeNull();
+  expect(heard.at(-1)).toBeNull();
+  // Nothing to renew or end on the service: the session is over there too.
+  expect(calls).toEqual([]);
+});
+
+test("asked who is signed in after the session's end, the reviewer is null at once and the session is cleared", async () => {
+  let now = NOW;
+  const { session: value, chrome } = await session(stored({ sessionEndsAt: NOW + 60_000 }), {}, () => now);
+  now = NOW + 60_001;
+  expect(value.reviewer).toBeNull();
+  await settle();
+  expect(chrome.storage.local.items.has(KEY)).toBe(false);
+});
+
+test("a new sign-in that replaced an ended session is kept", async () => {
+  let now = NOW;
+  const { session: value, chrome } = await session(stored({ sessionEndsAt: NOW + 60_000 }), {}, () => now);
+  now = NOW + 60_001;
+  chrome.storage.local.items.set(KEY, stored({ refreshToken: "r-new", sessionEndsAt: NOW + 30 * 86_400_000 }));
+  expect(await value.fetchAccessToken({ forceRefreshToken: false })).toBe(token("Dana", "a1"));
+  await settle();
+  expect((chrome.storage.local.items.get(KEY) as StoredSession).refreshToken).toBe("r-new");
+});
+
 test("signing in or out in another side panel shows here too", async () => {
   const { session: value, chrome } = await session(null);
   const seen: (string | null)[] = [];
