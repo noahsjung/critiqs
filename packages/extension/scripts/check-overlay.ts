@@ -26,7 +26,7 @@ import { api } from "@critiqs/backend/api";
 import { Browser, EXTENSION_ID, waitUntil } from "./acceptance/browser.ts";
 import { NotRun, Run } from "./acceptance/cases.ts";
 import { beside, capturePixel, clickForToolbar, comment, commentMode, type Open, openPage, showCritiqs } from "./acceptance/flows.ts";
-import { type Act, armLastMoment, lastMoment, quietEdit, readDuringPresses, readWords, silence, stoppedEvents } from "./acceptance/silencer.ts";
+import { type Act, armLastMoment, hijackPlainInput, lastMoment, quietEdit, readDuringPresses, readWords, silence, stoppedEvents } from "./acceptance/silencer.ts";
 import { type AttackResult, attackTable, fieldText, tryAttacks } from "./acceptance/edit-attacks.ts";
 import { armReads, copiedByPage, defineCritiqsRoot, moveAndRead, readAgain, readCritiqs } from "./acceptance/page-reads.ts";
 import { box, type Find, Missing, Overlay, type Seen } from "./acceptance/overlay.ts";
@@ -900,6 +900,74 @@ await run.case("A8.6s", "On a page whose silencer, installed at load, stops what
   if (failed.length > 0) throw new Error(`The page's text got in or the person's was lost in ${failed.length} of ${attempts.length} attempts (silenced-writes.md): ${failed.slice(0, 5).map((a) => `${a.field}, ${a.attack}: ${a.result}`).join("; ")}.`);
   const fields = [...new Set(attempts.map((attempt) => attempt.field))];
   return `${attempts.length} attempts in ${fields.length} fields (${fields.join(", ")}): the page's text never stayed in a field or reached what Critiqs sent or saved; each event type stopped in turn and all together likewise (silenced-writes.md)`;
+});
+
+await run.case("A8.6p", "A trusted input event that isn't an edit (a search field cleared with its × or Escape): the page's own listener, which hears it first, types its text into the field and stops what that causes, yet the field, Critiqs's record and the app's state keep what the person left (the cleared field)", async () => {
+  const MARK = "PAGE-WROTE-THIS";
+  const open = await silencedPage([], `${site("proto")}/`, browser, async (before) => void (await before.tab.page.evaluate(hijackPlainInput, MARK)));
+  const { overlay, tab } = open;
+  const page = tab.page;
+  /** What the field shows and what React holds as its value, read in the content script's world. */
+  const read = async (label: string) =>
+    (await overlay.evaluate(`(() => {
+      const root = chrome.dom.openOrClosedShadowRoot(document.querySelector("[data-critiqs-host]"));
+      const field = [...root.querySelectorAll("input[type=search]")].find((input) => input.getAttribute("aria-label") === ${JSON.stringify("LABEL")}.replace("LABEL", ${JSON.stringify(label)}));
+      if (!field) return { shown: null, react: null };
+      const key = Object.keys(field).find((name) => name.startsWith("__reactProps"));
+      return { shown: field.value, react: key ? field[key].value : null };
+    })()`)).value as { shown: string | null; react: string | null };
+  const rows: string[] = [];
+  const problems: string[] = [];
+  let tried = 0;
+  const judge = async (what: string, label: string) => {
+    const hijacked = Number(await page.evaluate(() => (window as any).__hijacked));
+    const atOnce = await read(label);
+    await Bun.sleep(600);
+    const later = await read(label);
+    rows.push(`${what}: the page's listener ran ${hijacked} time(s); at once the field shows ${JSON.stringify(atOnce.shown)}, React holds ${JSON.stringify(atOnce.react)}; 0.6 s later ${JSON.stringify(later.shown)} / ${JSON.stringify(later.react)}`);
+    if ([atOnce.react, later.shown, later.react].some((value) => (value ?? "").includes(MARK))) problems.push(`${what}: the page's text was kept (${JSON.stringify(later)})`);
+    tried += hijacked;
+    if (hijacked === 0) rows.push(`${what}: not driven (no trusted plain input event reached the page)`);
+    await page.evaluate(() => ((window as any).__hijacked = 0));
+  };
+  // The sidebar's search, cleared with Escape (Chrome clears a search field on Escape).
+  await commentMode(overlay);
+  if ((await overlay.seen()).sidebar === null || !(await overlay.has({ field: "Search feedback" }))) await overlay.click({ button: { pattern: "^Comments" } });
+  await overlay.click({ field: "Search feedback" });
+  await page.keyboard.type("abc");
+  await page.keyboard.press("Escape");
+  await judge("the sidebar's search, cleared with Escape", "Search feedback");
+  // The documentation's search, cleared with its own × (a real click on it, at the field's right end). Focus leaves
+  // the sidebar's search first (a click on its heading), so V leaves Comment mode rather than going into the field.
+  await overlay.click({ heading: "Comments" });
+  await page.keyboard.press("v");
+  await overlay.waitFor("still in Comment mode after V", (now) => now.mode !== "comment", 3000);
+  for (let attempt = 0; attempt < 3 && !(await overlay.has({ button: "Open documentation" })); attempt++) {
+    await overlay.click({ button: { pattern: "^Project" } });
+    await Bun.sleep(800);
+  }
+  await overlay.click({ button: "Open documentation" });
+  const docs = (await overlay.click({ field: "Search the documentation" }))!;
+  await page.keyboard.type("abc");
+  // Chrome draws the × inside the field's right padding: real clicks from the right end inwards until one clears it.
+  for (const inset of [10, 16, 22, 28, 34]) {
+    await page.mouse.click(docs.x + docs.width - inset, docs.y + docs.height / 2);
+    await Bun.sleep(150);
+    if (Number(await page.evaluate(() => (window as any).__hijacked)) > 0 || (await read("Search the documentation")).shown !== "abc") break;
+  }
+  const cancel = (await overlay.evaluate(`(() => {
+    const root = chrome.dom.openOrClosedShadowRoot(document.querySelector("[data-critiqs-host]"));
+    const field = root.querySelector('input[aria-label="Search the documentation"]');
+    const style = getComputedStyle(field, "::-webkit-search-cancel-button");
+    return JSON.stringify({ display: style.display, width: style.width, appearance: style.appearance, padding: getComputedStyle(field).paddingRight, focused: root.activeElement === field });
+  })()`)).value;
+  rows.push(`the documentation's search, its ×: ${cancel}`);
+  await judge("the documentation's search, cleared with its ×", "Search the documentation");
+  await page.close();
+  await Bun.write(join(evidence, "plain-input.txt"), `${rows.join("\n")}\n`);
+  if (tried === 0) problems.push("no trusted plain input event reached the page, so the case tried nothing");
+  if (problems.length > 0) throw new Error(`${problems.join("; ")} (plain-input.txt).`);
+  return rows.join("; ");
 });
 
 await run.case("A8.10", "The page's own script can't read what Critiqs draws: not through its own element named critiqs-root (defined before the click), the host's root, find and the selection, select all, ranges, a copy, the host's text, caret or element lookups, a made-up drag, or the accessibility name, shown or hidden; the person can still select and copy a comment's text", async (shots) => {

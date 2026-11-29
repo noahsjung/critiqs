@@ -103,3 +103,23 @@ export function readDuringPresses(words: string[]): void {
   window.addEventListener("mousedown", () => read("mousedown"), true);
   window.addEventListener("mouseup", () => read("mouseup"), true);
 }
+
+/**
+ * The page's capture listener on the window for `input`: on a trusted input event that isn't an edit (no
+ * InputEvent, as Chrome's autofill and a search field's clear send) from inside Critiqs, it types its own text into
+ * the focused field and stops every event that causes, then lets the outer event go on to Critiqs.
+ */
+export function hijackPlainInput(mark: string): void {
+  const w = window as any;
+  w.__hijacked = 0;
+  window.addEventListener(
+    "input",
+    (event: Event) => {
+      const host = document.querySelector("[data-critiqs-host], critiqs-root");
+      if (!event.isTrusted || event instanceof InputEvent || host === null || !event.composedPath().includes(host)) return;
+      w.__hijacked++;
+      w.__silence.quietly(() => document.execCommand("insertText", false, mark));
+    },
+    true,
+  );
+}
