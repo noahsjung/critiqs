@@ -37,6 +37,7 @@ import { scratchRoot, startSites } from "./acceptance/sites.ts";
 import {
   CritiqsWindow,
   critiqsWindows,
+  documentSeen,
   heard,
   Secrets,
   SignInFrame,
@@ -674,12 +675,8 @@ await tcase("T2.4", "Framed elsewhere: a page on another origin framing chrome-e
     ["a made-up nonce", used.replace(/#.*/, `#${crypto.randomUUID()}`)],
   ] as const) {
     const attempt = await framed(src);
-    const seen =
-      attempt.frame === undefined
-        ? null
-        : await attempt.frame
-            .evaluate(() => ({ text: document.body?.innerText ?? "", inputs: document.querySelectorAll("input").length + [...document.querySelectorAll("*")].reduce((count, element) => count + ((globalThis as any).chrome?.dom?.openOrClosedShadowRoot?.(element)?.querySelectorAll("input").length ?? 0), 0) }))
-            .catch((error: Error) => ({ text: `unreadable: ${error.message}`, inputs: -1 }));
+    await Bun.sleep(500);
+    const seen = attempt.frame === undefined ? null : await documentSeen(attempt.frame).catch((error: Error) => ({ text: `unreadable: ${error.message}`, inputs: -1 }));
     await run.shoot(`T2.4-${name}`, shots, attempt.tab.page);
     lines.push(`${name}: ${seen === null ? "no frame" : `"${seen.text.replace(/\s+/g, " ").slice(0, 80)}", ${seen.inputs} inputs`}`);
     if (seen === null || !seen.text.includes("Open this from Critiqs on a web page.") || seen.inputs !== 0) problems.push(`${name}: ${seen === null ? "no frame" : `the frame shows "${seen.text.replace(/\s+/g, " ").slice(0, 80)}" with ${seen.inputs} inputs`}`);
@@ -1497,8 +1494,9 @@ await tcase("T7.4", "The window's gate (unit): critiqs:token and critiqs:window/
   // In Chrome too: secrets.html in an ordinary tab of the run's.
   const tab = await browser.openTab(`chrome-extension://${EXTENSION_ID}/secrets.html`);
   await Bun.sleep(1500);
-  const inputs = await tab.page.evaluate(() => document.querySelectorAll("input").length + [...document.querySelectorAll("*")].reduce((count, element) => count + ((globalThis as any).chrome?.dom?.openOrClosedShadowRoot?.(element)?.querySelectorAll("input").length ?? 0), 0)).catch(() => -1);
-  const status = await tab.page.evaluate(() => document.body?.innerText.slice(0, 120) ?? "").catch(() => "");
+  const shows = await documentSeen(tab.page).catch(() => null);
+  const inputs = shows?.inputs ?? -1;
+  const status = shows?.text.slice(0, 120) ?? "";
   await tab.page.close();
   if (!/^chrome-extension:/.test(tab.page.url()) || inputs !== 0) throw new Error(`secrets.html in an ordinary tab: ${inputs} inputs, "${status}"; unit: ${unit}`);
   return `unit: ${unit}; in Chrome, secrets.html in an ordinary tab drew no field ("${status.replace(/\s+/g, " ")}")`;
