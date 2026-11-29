@@ -685,31 +685,46 @@ opens, as an install does, for teams that installed nothing.
 - **Made-up events.** Inside Critiqs's root, only the person's own events
   reach its controls. With `trustedEventsOnly` the package also ignores
   made-up keys and made-up pointer events on the window (Comment mode's
-  picking, closing a menu or the thread window, the Mockup copy). The page's
-  `document.execCommand` can still edit the field that has focus, with
-  trusted `input` events but never a `beforeinput` first, so the content
-  script puts any such edit back before Critiqs hears of it.
+  picking, closing a menu or the thread window, the Mockup copy). A page can
+  still stop any real event before Critiqs hears it, and edit the field that
+  has focus (`document.execCommand`); what Critiqs does about that is under
+  What the page can reach.
 - **What the page can reach.** Critiqs draws inside the reviewed page's own
   document. Treat the page as able to read what Critiqs shows on it
-  (comments, and the names and email addresses shown there) and to see what
-  the person types into Critiqs there; the privacy page says so. The closed
-  root on a plain `div`, the selection lock, taking the interface down when
-  its element leaves its place, keeping it out of printing, and the other
-  blocks on simple ways to read it are hardening, not a guarantee. The
-  selection lock keeps Critiqs's text unselectable except in the one part
-  (thread window, sidebar, dialog, card or toolbar) where the person is
-  making or holding a selection of their own; a plain click locks it again
-  at once, and so do the selection collapsing, focus moving elsewhere in the
-  page, Escape and a press outside. While the person holds a selection, the
-  page can read that part. The lock is a `<style>` inside the root, which
-  goes wherever the root goes. If the page moves Critiqs's element to another
-  parent or document, Critiqs empties its root and leaves; if the page only
-  removes it, Critiqs puts it back once. The page can't reach the extension
-  (no `externally_connectable`, no window message listener, one
-  web-accessible page behind an address Chrome changes each session), read
-  the session, call Critiqs as the reviewer, or reach projects that don't
-  list its site. The person's own edit events stay inside Critiqs's root, so
-  no page script runs between their announcement and their edit.
+  (comments, names, email addresses), most easily anything the person clicks
+  or selects, and to see what the person types or pastes into Critiqs there,
+  the sign-in email and code and any pasted key included; the privacy page
+  says so. The page's listeners on the window run before Critiqs's and can
+  stop any event in the document, so none of the following depends on
+  Critiqs hearing an event: it fails closed when one doesn't arrive. All of
+  it is hardening against the simple ways to read or write, not a guarantee:
+  - The closed root on a plain `div`, which no page can define.
+  - Text is unselectable (a `<style>` inside the root, which goes wherever
+    the root goes), except a message's own text in a thread: Critiqs unlocks
+    that one message and makes the selection itself only after it sees the
+    person drag across it, double- or triple-click it, or Shift+click in it,
+    and locks it again as soon as its own timer no longer finds that
+    selection. A press alone unlocks nothing. While the person holds a
+    selection, the page can read that message.
+  - Each field is compared with what the person entered, kept in the content
+    script's own world and moved on only by an edit the person's trusted
+    `beforeinput` announced that came out as announced, by autofill, or by
+    Critiqs's own writes (React setting a value; the mention field telling
+    the package's `wroteField`). A difference is put back every 50 ms, from
+    an observer on the root, and at every trusted event that reaches the root
+    before Critiqs's own handlers, `change` and `submit` included, which never
+    leave the root. An edit Critiqs can't check is put back.
+  - If the page moves Critiqs's element to another parent or document,
+    Critiqs empties its root and leaves; if the page only removes it,
+    Critiqs puts it back once. When Critiqs's own timer finds the page was
+    stopped (as in the back-forward cache) or hidden, it asks the worker,
+    and leaves if the tab no longer counts as one Critiqs is open in.
+  - Critiqs isn't printed.
+
+  The page can't reach the extension (no `externally_connectable`, no window
+  message listener, one web-accessible page behind an address Chrome changes
+  each session), read the session, call Critiqs as the reviewer, or reach
+  projects that don't list its site.
 - **The icon.** A click adds Critiqs (`activeTab`); another hides or shows it.
   Chrome keeps the click's grant while the tab stays on the site, so Critiqs
   comes back by itself after a reload, unless it was hidden. A page restored
