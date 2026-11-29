@@ -17,7 +17,9 @@
 // Needs CRITIQS_BACKEND as checklist.ts does. T4, T5.2, T6.3, T6.4 and T7.1
 // need own keys storable on that backend (CRITIQS_AI_ENCRYPTION_KEY set; the
 // run says "not run" when `/critiqs/config` says they aren't). Opt-in:
-// CRITIQS_REAL_SITES=1 runs T5.3 on github.com and accounts.google.com.
+// CRITIQS_REAL_SITES=1 runs T5.3 on github.com and accounts.google.com;
+// CRITIQS_LIVE_MINUTES=17 runs T1.5, which waits up to 15 minutes for the
+// page's own token to fall due.
 // CRITIQS_BASE_EXTENSION_DIR, a build of the commit before tier 2, gives T1.1
 // the base build's card to compare with (otherwise the box measured on that
 // build, below). Other settings as checklist.ts. Exits with 1 when a case
@@ -71,6 +73,8 @@ const manifest = await Bun.file(join(extensionDir, "manifest.json")).json();
 const where = await deployment(backend);
 const config = (await (await fetch(`${where.site}/critiqs/config`)).json().catch(() => ({}))) as { ai?: { keysStorable?: boolean } };
 const keysStorable = config.ai?.keysStorable === true;
+/** Opt-in: the long case that waits for the page's own token to fall due (T1.5). */
+const liveMinutes = Number(process.env.CRITIQS_LIVE_MINUTES ?? 0);
 const sites = await startSites({ scratch, backend, elementScript: "" });
 const site = sites.site;
 const browser = await Browser.launch({ extensionDir, scratch });
@@ -341,23 +345,30 @@ async function testExtension(): Promise<string> {
   return testBuild;
 }
 
-await tcase("T1.5", "Asked again: signed in, the session ends in the worker (session.signOut through the test build's hook), then an action needs a token: the asked card shows as a frame with Not now; Escape in the frame closes it as Not now does; signing in there returns to the same screen", async (shots) => {
+await tcase("T1.5", "Asked again: signed in, the session expires in the worker (session.expire through the test build's hook: the worker's clock passes the session's end, as an expired sign-in ends) while the page stays open, and the page's own token falls due (up to 15 minutes; CRITIQS_LIVE_MINUTES=17 runs it); then an action needs the sign-in: the asked card shows as a frame with Not now; Escape in the frame closes it as Not now does; signing in there returns to the same screen", async (shots) => {
+  if (liveMinutes < 17) throw new NotRun("set CRITIQS_LIVE_MINUTES=17: the asked card shows once the page's own token falls due, up to 15 minutes after the session expired");
   const dir = await testExtension();
   const other = await freshBrowser(dir);
   try {
-    // Erin's session, not Dana's: this case ends it.
+    // Erin's session, not Dana's: this case ends it. Its first token falls due 15 minutes from now.
+    const signedInAt = Date.now();
     await seedSession(other, where, (await signInDirectly(where, ERIN.email, ERIN.name)).signedIn);
     await Bun.sleep(1500);
     const open = await opened(`${site("proto")}/`, other);
     const before = await open.overlay.seen();
     const hook = await other.inWorker(async () => {
       const test = (globalThis as any).critiqsTest;
-      if (typeof test?.session?.signOut !== "function") return `the test build's worker exposes ${test === undefined ? "no critiqsTest" : `critiqsTest with ${Object.keys(test).join(", ")}, no session.signOut`}`;
-      await test.session.signOut();
+      if (typeof test?.session?.expire !== "function") return `the test build's worker exposes ${test === undefined ? "no critiqsTest" : `critiqsTest with ${Object.keys(test).join(", ")}, no session.expire`}`;
+      await test.session.expire();
       return null;
     });
     if (hook !== null) throw new Missing(hook);
-    // An action that needs a token: Comment mode, with its key.
+    // An expired session reaches an open page when its interface next asks the worker for a token: when the page's
+    // own 15-minute token falls due. Until then the page keeps working with the token it holds; then its comments go.
+    const fallsDue = signedInAt + 15 * 60_000;
+    await waitUntil("the page's own token to fall due and its pins to go", async () => Date.now() > fallsDue + 20_000 || (Date.now() > fallsDue - 30_000 && (await open.overlay.seen()).pins.length === 0), liveMinutes * 60_000, 5000).catch(() => undefined);
+    await Bun.sleep(3000);
+    // An action that needs the sign-in: Comment mode, with its key.
     await open.tab.page.keyboard.press("c");
     const card = cardOf(open);
     await card.frame(10_000);
@@ -374,11 +385,12 @@ await tcase("T1.5", "Asked again: signed in, the session ends in the worker (ses
     secrets.codes.push(signed.code);
     await waitUntil("the asked card to go", async () => !(await card.present()), 10_000).catch(() => undefined);
     if (await card.present()) throw new Error("The asked card stayed after signing in.");
+    await Bun.sleep(3000);
     const after = await open.overlay.seen();
     await run.shoot("T1.5-after", shots, open.tab.page);
     const shape = (seen: Seen) => ({ toolbar: seen.toolbar !== null, sidebar: seen.sidebar !== null, dialogs: seen.dialogs.length, thread: seen.threadWindow !== null });
     if (JSON.stringify(shape(after)) !== JSON.stringify(shape(before))) throw new Error(`After signing in the screen changed from ${JSON.stringify(shape(before))} to ${JSON.stringify(shape(after))}.`);
-    return `Session ended through critiqsTest.session.signOut; Comment mode asked: the card as a frame with Not now; Escape closed it; asked again, signing in there (name asked: ${signed.askedName}) returned to the same screen (${JSON.stringify(shape(after))})`;
+    return `Session expired through critiqsTest.session.expire; ${Math.round((Date.now() - signedInAt) / 60_000)} min later the page's token had fallen due; Comment mode asked: the card as a frame with Not now; Escape closed it; asked again, signing in there (name asked: ${signed.askedName}) returned to the same screen (${JSON.stringify(shape(after))}; pins before ${before.pins.length}, after ${after.pins.length})`;
   } finally {
     run.page = null;
     await other.close();
