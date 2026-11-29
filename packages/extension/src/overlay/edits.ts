@@ -9,9 +9,12 @@ import { listenForFieldWrites } from "../../../react/src/root.ts";
  * content script's own world, each field's entered text: moved on only by an
  * edit the person's own trusted `beforeinput` announced and that came out as
  * announced (checked against the entered text, never against the field), by
- * Chrome's autofill, or by Critiqs's own writes (React setting a field's
- * value, the mention field drawing its text). Any other difference between a
- * field and its entered text is put back:
+ * the person's drop of exactly the dropped text, by a trusted input event that
+ * empties the field (a search field's clear), or by Critiqs's own writes
+ * (React setting a field's value, the mention field drawing its text). Chrome's
+ * autofill doesn't count: nothing announced what it wrote, so it is put back,
+ * and Critiqs's fields ask Chrome not to offer it. Any other difference
+ * between a field and its entered text is put back:
  *
  * - on Critiqs's own schedule, every 50 ms and from an observer on its root,
  *   so the person sees their own text and an event that never arrived changes
@@ -186,9 +189,18 @@ export function guardEdits(shadow: ShadowRoot): EditGuard {
     const target = event.target;
     if (!editable(target)) return;
     const field = fieldOf(target) ?? target;
-    // Chrome's autofill: a trusted input event that isn't an edit. No page can make one.
+    // A trusted input event that isn't an edit (Chrome's autofill, a search field's clear): nothing announced what
+    // it wrote, and a page's own listener, which hears it first, can write into the field before it arrives. It
+    // counts only where it brings no text from anyone: an emptied field, or one that holds the entered text
+    // already. Anything else is put back, unheard.
     if (!(event instanceof InputEvent)) {
-      if (event.isTrusted) record(field);
+      const now = snapshot(field).text;
+      if (event.isTrusted && (now === "" || now === entry(field).text)) {
+        record(field);
+        return;
+      }
+      event.stopImmediatePropagation();
+      putBack(field);
       return;
     }
     const expected = announced;
@@ -238,15 +250,23 @@ export function guardEdits(shadow: ShadowRoot): EditGuard {
 
   // A content-editable field changed by anything at all is compared at once (an edit the person announced is
   // compared when its input arrives, or on the next check if a page stopped it).
+  // Chrome's autofill would only be put back, so it isn't offered in Critiqs's fields.
+  const noAutofill = (node: Node) => {
+    if (!(node instanceof Element)) return;
+    for (const element of [node, ...node.querySelectorAll("input, textarea")]) if (isTextControl(element)) element.setAttribute("autocomplete", "off");
+  };
+  for (const child of shadow.children) noAutofill(child);
   const observer = new MutationObserver((records) => {
     const fields = new Set<Field>();
     for (const item of records) {
+      for (const node of item.addedNodes) noAutofill(node);
+      if (item.type === "attributes" && isTextControl(item.target) && (item.target as Element).getAttribute("autocomplete") !== "off") noAutofill(item.target);
       const field = fieldOf(item.target);
       if (field !== null && !isTextControl(field)) fields.add(field);
     }
     for (const field of fields) if (!restoring && !(announced !== null && announced.target === field) && dropped?.field !== field) check(field);
   });
-  observer.observe(shadow, { subtree: true, childList: true, characterData: true });
+  observer.observe(shadow, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["autocomplete"] });
   const timer = setInterval(checkAll, CHECK_MS);
 
   return {

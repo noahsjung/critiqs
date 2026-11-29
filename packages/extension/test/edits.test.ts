@@ -147,11 +147,31 @@ test("a person's delete after a cancelled beforeinput (a field that handled the 
   expect(read(element)).toBe("line");
 });
 
-test("Chrome's autofill (a plain input event, not an edit) is kept", () => {
-  const { element } = setUp("textarea");
+test("a trusted input event that isn't an edit (autofill, a page's text slipped in before it) is put back and never heard; one that empties the field (a search field's clear) is kept", () => {
+  const { element, heard } = setUp("textarea");
+  typed(element, "abc");
+  const plain: string[] = [];
+  element.addEventListener("input", (event) => !(event instanceof InputEvent) && plain.push(read(element)));
+  // Autofill, or the page's own listener writing into the field before the event reaches Critiqs.
   edit(element, "dana@example.com");
   element.dispatchEvent(trusted(new Event("input", { bubbles: true, composed: true })));
-  expect(read(element)).toBe("dana@example.com");
+  expect(read(element)).toBe("abc");
+  expect(plain).toEqual([]);
+  // A search field cleared with its × or Escape.
+  edit(element, "");
+  element.dispatchEvent(trusted(new Event("input", { bubbles: true, composed: true })));
+  expect(read(element)).toBe("");
+  expect(plain).toEqual([""]);
+  expect(heard).toEqual(["insertText"]);
+});
+
+test("Critiqs's text fields ask Chrome not to offer autofill", async () => {
+  const { shadow } = setUp("textarea");
+  const later = document.createElement("input");
+  later.setAttribute("autocomplete", "email");
+  shadow.append(later);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect([...shadow.querySelectorAll("input, textarea")].map((field) => field.getAttribute("autocomplete"))).toEqual(["off", "off"]);
 });
 
 test("the person's edit events never leave Critiqs's root, so no page listener runs between their beforeinput and their input", () => {
