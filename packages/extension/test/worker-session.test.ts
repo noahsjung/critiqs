@@ -109,7 +109,7 @@ test("case 2: critiqs:session answers the reviewer and no token; signed out it a
   signIn(chrome, { nextRefreshToken: pending });
   await clickIcon(chrome, tabOf(7));
   const answer = await ask(chrome, { type: "critiqs:session" }, fromTab(chrome, tabOf(7)));
-  expect(answer).toEqual({ reviewer: { id: "dana", name: "Dana", email: "dana@example.com" } });
+  expect(answer).toEqual({ reviewer: { id: "dana", name: "Dana", email: "dana@example.com" }, endsAt: expect.any(Number) });
   const json = JSON.stringify(answer);
   const stored = storedSession();
   for (const secret of [stored.accessToken, stored.refreshToken, pending]) expect(json).not.toContain(secret);
@@ -218,7 +218,7 @@ test("case 4: email answers a handle and the development code, never the attempt
   const signedIn = await ask(chrome, { type: "critiqs:sign-in/code", handle: sent.handle, code: DEVELOPMENT_CODE }, frame);
   expect(signedIn).toEqual({ status: "signed-in" });
   expect(backend.requests.find((request) => request.url.endsWith("/auth/panel/code"))?.body.attempt).toBe("attempt-key-1-secret");
-  expect(await ask(chrome, { type: "critiqs:session" }, fromTab(chrome, tabOf(7)))).toEqual({ reviewer: { id: "dana", name: "Dana", email: "dana@example.com" } });
+  expect(await ask(chrome, { type: "critiqs:session" }, fromTab(chrome, tabOf(7)))).toEqual({ reviewer: { id: "dana", name: "Dana", email: "dana@example.com" }, endsAt: expect.any(Number) });
   expect((chrome.storage.local.items.get(sessionKey(SIGN_IN)) as { reviewer: { id: string } }).reviewer.id).toBe("dana");
   // Used: the same handle again is refused.
   expect(typeof (await ask(chrome, { type: "critiqs:sign-in/code", handle: sent.handle, code: DEVELOPMENT_CODE }, frame)).refused).toBe("string");
@@ -430,7 +430,7 @@ test("every request from a frame, another extension, or a tab Critiqs isn't open
   // Sign-in is the sign-in frame's alone: even the tab's own page is refused.
   expect(Object.keys(await ask(chrome, { type: "critiqs:sign-in/email", email: "dana@example.com" }, fromTab(chrome, tabOf(7))))).toEqual(["refused"]);
   // Nothing changed: still signed in, no screenshot taken.
-  expect(await ask(chrome, { type: "critiqs:session" }, fromTab(chrome, tabOf(7)))).toEqual({ reviewer: { id: "dana", name: "Dana", email: "dana@example.com" } });
+  expect(await ask(chrome, { type: "critiqs:session" }, fromTab(chrome, tabOf(7)))).toEqual({ reviewer: { id: "dana", name: "Dana", email: "dana@example.com" }, endsAt: expect.any(Number) });
   expect(chrome.calls.filter((call) => call.startsWith("tabs.captureVisibleTab"))).toEqual([]);
 });
 
@@ -494,4 +494,31 @@ test("the sign-in frame is told whether its card offers Not now: only the card a
     await settle(20);
     expect(port.posted).toEqual([{ type: "accepted", closable }]);
   }
+});
+
+// ---------------------------------------------------------------------------
+// A sign-in that ends while a page stays open (tier-2 addendum, T9)
+
+test("T9: the session answer gives the session's end on this computer's clock; a renewal the service fails is unreachable, while past the end there is no token at all", async () => {
+  let ahead = 0;
+  const { chrome } = setUp([tabOf(7)], { now: () => Date.now() + ahead });
+  const endsAt = Date.now() + 86_400_000;
+  signIn(chrome, { expiresAt: Date.now() + 10_000, sessionEndsAt: endsAt });
+  await clickIcon(chrome, tabOf(7));
+  const tab = fromTab(chrome, tabOf(7));
+  // The worker's clock runs a second ahead: the end it gives is still on the computer's clock.
+  ahead = 1000;
+  const view = await ask(chrome, { type: "critiqs:session" }, tab);
+  expect(view.reviewer.id).toBe("dana");
+  expect(Math.abs(view.endsAt - (endsAt - 1000))).toBeLessThan(50);
+  // The service fails the renewal: no token, but the sign-in stands.
+  const inner = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) =>
+    String(input instanceof Request ? input.url : input).endsWith("/auth/refresh") ? new Response("Unavailable", { status: 503 }) : inner(input, init)) as typeof fetch;
+  expect(await ask(chrome, { type: "critiqs:token", force: false }, tab)).toEqual({ token: null, unreachable: true });
+  expect((await ask(chrome, { type: "critiqs:session" }, tab)).reviewer?.id).toBe("dana");
+  // Past the session's end: signed out, and no token, not "unreachable".
+  ahead = 2 * 86_400_000;
+  expect(await ask(chrome, { type: "critiqs:token", force: false }, tab)).toEqual({ token: null });
+  expect(await ask(chrome, { type: "critiqs:session" }, tab)).toEqual({ reviewer: null });
 });

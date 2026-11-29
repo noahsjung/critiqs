@@ -96,6 +96,11 @@ export class ExtensionSession implements TokenSession {
     return () => void this.#listeners.delete(listener);
   };
 
+  /** When the session shown ends, however often it is renewed, on this part's clock; null when signed out. */
+  get endsAt(): number | null {
+    return this.#endsAt;
+  }
+
   /** The signed-in reviewer, once `ready`; null from the session's end, which also ends it as a revoked one ends. */
   get reviewer(): Reviewer | null {
     if (this.#endsAt !== null && this.#endsAt <= this.now()) {

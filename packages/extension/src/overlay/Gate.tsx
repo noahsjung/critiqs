@@ -14,7 +14,7 @@ import type { CardNonce } from "../card-protocol.ts";
 import type { Port } from "../chrome.ts";
 import type { ProjectView } from "../overlay-protocol.ts";
 import { SignInFrame, type SignInFrameHandle } from "./SignInFrame.tsx";
-import { problemOf, type Send, type WorkerSession } from "./WorkerSession.ts";
+import { problemOf, type Send, UNREACHABLE, type WorkerSession } from "./WorkerSession.ts";
 
 /** Something that changes now and then, such as whether Critiqs is hidden. */
 export interface Store<T> {
@@ -107,6 +107,14 @@ export function Gate({ send, session, host, shadow, backend, supplyCapture, hidd
   }, [hidden, host, place.name, reviewer]);
 
   const reviewerId = reviewer?.id ?? null;
+  // Critiqs couldn't reach its service, and now can: its interface connects again, since its connection gave up on
+  // the token it couldn't get. The comment being written comes back with it.
+  const troubled = reviewer !== null && problem !== null;
+  const wasTroubled = useRef(troubled);
+  useEffect(() => {
+    if (wasTroubled.current && !troubled && reviewer !== null) setSignIns((count) => count + 1);
+    wasTroubled.current = troubled;
+  }, [troubled, reviewer]);
   useEffect(() => {
     if (reviewerId === null) return;
     let live = true;
@@ -319,6 +327,11 @@ export function Gate({ send, session, host, shadow, backend, supplyCapture, hidd
             secretScreens={secretScreens}
             keptDrafts={drafts}
           />
+          {troubled && !asked && !hidden && (
+            <Layer>
+              {problem === UNREACHABLE ? <Card title="Critiqs can't reach its service" line="Trying again." /> : <Card title="Critiqs can't connect" line={problem} />}
+            </Layer>
+          )}
           {(asked || allowing) && !hidden && (
             <Layer>
               {asked ? (

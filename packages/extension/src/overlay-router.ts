@@ -283,10 +283,17 @@ export function overlayRouter(
       case "critiqs:session": {
         const { session } = await connect();
         const reviewer = session.reviewer;
-        return { reviewer: reviewer === null ? null : { id: reviewer.id, name: reviewer.name, email: reviewer.email } };
+        // The end on this computer's clock (the worker's own may be moved in a test build), for the page's own timer.
+        if (reviewer === null) return { reviewer: null };
+        const endsAt = session.endsAt === null ? null : session.endsAt - (now() - Date.now());
+        return { reviewer: { id: reviewer.id, name: reviewer.name, email: reviewer.email }, endsAt };
       }
-      case "critiqs:token":
-        return { token: await (await connect()).session.fetchAccessToken({ forceRefreshToken: request.force }) };
+      case "critiqs:token": {
+        const { session } = await connect();
+        const token = await session.fetchAccessToken({ forceRefreshToken: request.force });
+        // No token while the session still stands: the renewal failed for now (offline, or the service), not the sign-in.
+        return token === null && session.reviewer !== null ? { token, unreachable: true } : { token };
+      }
       case "critiqs:card":
         return await cards.issue(tabId, request.closable);
       case "critiqs:sign-out":

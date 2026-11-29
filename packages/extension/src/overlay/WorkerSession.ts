@@ -30,9 +30,19 @@ export interface WorkerSnapshot {
   reviewer: Reviewer | null;
   /** The worker has answered once, so `reviewer` says whether someone is signed in. */
   ready: boolean;
-  /** Why the worker couldn't say who is signed in, such as a backend it can't reach. */
+  /**
+   * Why the worker couldn't say who is signed in, such as a backend it can't reach; with a reviewer, why Critiqs
+   * has no token for them just now (`UNREACHABLE`), which it keeps trying to get.
+   */
   problem: string | null;
 }
+
+/** Said while the sign-in still stands but the worker can't renew it, as when offline. */
+export const UNREACHABLE = "Critiqs can't reach its service. Trying again.";
+/** How often the page tries again for a token while Critiqs can't reach its service. */
+export const RETRY_MS = 5000;
+/** At most this often, the page asks the worker again once the session's end has passed. */
+const END_ASK_MS = 5000;
 
 /**
  * The reviewer's sign-in as Critiqs drawn on the page sees it: kept by the
@@ -44,6 +54,10 @@ export class WorkerSession implements TokenSession {
   #snapshot: WorkerSnapshot = { reviewer: null, ready: false, problem: null };
   #listeners = new Set<() => void>();
   #asked = 0;
+  /** When the shown session ends, on this computer's clock, as the worker said. */
+  #endsAt: number | null = null;
+  #nextEndAsk = 0;
+  #nextRetry = 0;
 
   constructor(
     private readonly send: Send,
@@ -60,7 +74,27 @@ export class WorkerSession implements TokenSession {
     const problem = problemOf(answer);
     if (problem !== null || answer === null || !("reviewer" in answer)) return this.#set({ reviewer: this.#snapshot.reviewer, ready: true, problem: problem ?? "Critiqs couldn't answer. Try again." });
     const found = answer.reviewer;
-    this.#set({ reviewer: found === null ? null : { id: found.id, name: found.name, email: found.email, pictureUrl: null }, ready: true, problem: null });
+    this.#endsAt = found === null ? null : (answer.endsAt ?? null);
+    const reviewer = found === null ? null : { id: found.id, name: found.name, email: found.email, pictureUrl: null };
+    // Still the same reviewer, still without a token: the worker said so; keep saying Critiqs is trying again.
+    const sameReviewer = reviewer !== null && reviewer.id === this.#snapshot.reviewer?.id;
+    this.#set({ reviewer, ready: true, problem: sameReviewer && this.#snapshot.problem === UNREACHABLE ? UNREACHABLE : null });
+  }
+
+  /**
+   * The page's own timer (every half second): once the session's end has passed on this computer's clock, the page
+   * asks the worker who is signed in, whatever its own token's timing; while Critiqs can't reach its service, it
+   * tries again for a token every few seconds. Nothing is asked otherwise, so Chrome can stop the worker.
+   */
+  tick(now: number): void {
+    if (this.#endsAt !== null && now >= this.#endsAt && now >= this.#nextEndAsk) {
+      this.#nextEndAsk = now + END_ASK_MS;
+      void this.refresh();
+    }
+    if (this.#snapshot.problem === UNREACHABLE && this.#snapshot.reviewer !== null && now >= this.#nextRetry) {
+      this.#nextRetry = now + RETRY_MS;
+      void this.fetchAccessToken({ forceRefreshToken: false });
+    }
   }
 
   #set(next: WorkerSnapshot) {
@@ -83,8 +117,8 @@ export class WorkerSession implements TokenSession {
    */
   signIn = async () => {
     if (this.#snapshot.reviewer !== null) {
-      const answer = await this.send({ type: "critiqs:token", force: false });
-      if (answer !== null && "token" in answer && typeof answer.token === "string") return;
+      // The sign-in still stands while the worker can't reach the service: signing in again wouldn't help.
+      if ((await this.fetchAccessToken({ forceRefreshToken: false })) !== null || this.#snapshot.problem === UNREACHABLE) return;
     }
     this.askSignIn();
   };
@@ -105,8 +139,19 @@ export class WorkerSession implements TokenSession {
   fetchAccessToken = async ({ forceRefreshToken }: { forceRefreshToken: boolean }) => {
     const answer = await this.send({ type: "critiqs:token", force: forceRefreshToken });
     const token = answer !== null && "token" in answer ? answer.token : null;
-    // No token for someone the page still shows as signed in: the sign-in ended, so ask who is signed in now.
-    if (token === null && this.#snapshot.reviewer !== null) void this.refresh();
-    return token;
+    const shown = this.#snapshot;
+    if (token !== null) {
+      // A token again after Critiqs couldn't reach its service: the interface connects again.
+      if (shown.problem === UNREACHABLE) this.#set({ ...shown, problem: null });
+      return token;
+    }
+    if (shown.reviewer === null) return null;
+    // The worker didn't answer, or the sign-in stands but it couldn't renew it: say so and keep trying, rather than
+    // drop the pins under a signed-in avatar. Otherwise the sign-in ended: ask who is signed in now.
+    if (answer === null || ("unreachable" in answer && answer.unreachable === true)) {
+      if (shown.problem !== UNREACHABLE) this.#nextRetry = Date.now() + RETRY_MS;
+      this.#set({ ...shown, problem: UNREACHABLE });
+    } else void this.refresh();
+    return null;
   };
 }

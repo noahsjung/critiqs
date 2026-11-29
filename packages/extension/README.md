@@ -52,10 +52,13 @@ extension instead.
   access tokens by message and keeps the live connection to Critiqs itself, so
   new comments arrive while Chrome stops the worker. The worker closes
   extension storage to content scripts at every start, before anything else.
-  When the sign-in ends, because Critiqs ended it or because it reached its
-  end, the next request for a token clears it, and every open tab shows the
-  sign-in card. A comment being written then comes back, with C, when the
-  same reviewer signs in again in that tab, and never for anyone else.
+  Each tab learns when the session ends and asks the worker then, so when
+  the sign-in ends, because Critiqs ended it or because it reached its end,
+  every open tab shows the sign-in card within a few seconds. A comment being
+  written then comes back, with C, when the same reviewer signs in again in
+  that tab, and never for anyone else; it is kept only while the page stays
+  loaded. While the worker can't renew the sign-in (offline, or the service
+  failing), the page says "Critiqs can't reach its service. Trying again."
 - **Screenshots** use `chrome.tabs.captureVisibleTab`, which Chrome allows
   after the click on the icon on that page, so frames, canvases and video show
   as on screen. Critiqs's own toolbar and windows aren't in them.

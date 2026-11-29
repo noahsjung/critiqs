@@ -348,6 +348,8 @@ export function startOverlay(chrome: OverlayChrome, document: Document, { onEnd 
     ticks++;
     lastTickAt = Date.now();
     if (extensionGone()) return leave("updated");
+    // The sign-in's end passed, or Critiqs is trying again to reach its service.
+    session.tick(Date.now());
     const now = performance.now();
     const restoredNow = restores();
     if (document.visibilityState === "hidden") away = true;

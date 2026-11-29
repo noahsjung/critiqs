@@ -28,7 +28,7 @@ import { enableSite, OVERLAY_SCRIPT, restoreSites, SITES_CHANGED } from "./site-
  * pairs that frame with the card over two ports and answers its sign-in
  * requests only from the frame document it pinned.
  */
-export function startWorker(chrome: ChromeApi, backendUrl: string = BACKEND_URL, options: { now?: () => number; trace?: Trace } = {}) {
+export function startWorker(chrome: ChromeApi, backendUrl: string = BACKEND_URL, options: { now?: () => number; trace?: Trace; ready?: Promise<unknown> } = {}) {
   // First of all: content scripts lose access to extension storage. Chrome keeps this setting on
   // disk, across restarts of the browser too; every start asks again all the same, so nothing
   // depends on a setting made by an earlier version or lost with the profile's files.
@@ -119,6 +119,8 @@ export function startWorker(chrome: ChromeApi, backendUrl: string = BACKEND_URL,
   const signedIn = (): Promise<Connection> =>
     (connection ??= (async () => {
       await locked;
+      // A test build's moved clock, read back after a restart, before anything reads the session by it.
+      await options.ready;
       const resolved: Deployment = await resolveDeployment(backendUrl);
       // A backend the extension can't use gets no calls from here either.
       const problem = backendProblem(resolved);
@@ -245,12 +247,12 @@ if (chrome?.runtime?.id !== undefined) {
       }).catch(() => undefined);
     };
     trace({ type: "worker-start" });
-    void chrome.storage.session.get(CLOCK_KEY).then((items) => {
+    const restored = chrome.storage.session.get(CLOCK_KEY).then((items) => {
       if (typeof items[CLOCK_KEY] === "number") clock.ahead = items[CLOCK_KEY];
       clock.restored = true;
       trace({ type: "clock-restored", ahead: clock.ahead });
-    });
-    const worker = startWorker(chrome, BACKEND_URL, { now: () => Date.now() + clock.ahead, trace });
+    }, () => undefined);
+    const worker = startWorker(chrome, BACKEND_URL, { now: () => Date.now() + clock.ahead, trace, ready: restored });
     const sessionKey = (key: string) => key.startsWith("session:");
     // A new sign-in brings the clock back to now.
     chrome.storage.onChanged.addListener((changes, area) => {
@@ -264,13 +266,19 @@ if (chrome?.runtime?.id !== undefined) {
       }
     });
     const session = {
-      /** The stored session reaches its end: the worker's clock moves just past it. Nothing in local storage changes. */
-      async expire() {
+      /**
+       * The stored session reaches its end: the worker's clock moves just past it, or to `inMs` before it. Nothing in
+       * local storage changes. Tabs are told the clock moved, which they can't see: they ask the worker for the
+       * session's end again, as they learn it when Critiqs opens, and their own timers take it from there.
+       */
+      async expire({ inMs = 0 }: { inMs?: number } = {}) {
         const stored = Object.entries(await chrome.storage.local.get(null)).find(([key]) => sessionKey(key))?.[1] as { sessionEndsAt?: number } | undefined;
         if (typeof stored?.sessionEndsAt !== "number") throw new Error("Nobody is signed in.");
-        clock.ahead = stored.sessionEndsAt - Date.now() + 1;
+        clock.ahead = stored.sessionEndsAt - Date.now() + 1 - inMs;
         await chrome.storage.session.set({ [CLOCK_KEY]: clock.ahead });
-        trace({ type: "expired", ahead: clock.ahead, sessionEndsAt: stored.sessionEndsAt });
+        trace({ type: "expired", ahead: clock.ahead, sessionEndsAt: stored.sessionEndsAt, inMs });
+        const tabs = await chrome.tabs.query({});
+        for (const tab of tabs) if (tab.id !== undefined) void chrome.tabs.sendMessage(tab.id, SESSION_CHANGED, { frameId: 0 }).catch(() => undefined);
       },
       /** The worker's clock: how far it was moved, whether a restarted worker has read that back yet, and its time now. */
       clock: () => ({ ahead: clock.ahead, restored: clock.restored, workerNow: Date.now() + clock.ahead, now: Date.now() }),

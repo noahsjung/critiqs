@@ -39,8 +39,12 @@ export type OverlayRequest =
    */
   | { type: "critiqs:window/open"; screen: WindowScreen | null };
 
-/** The worker's answer about the reviewer: no tokens. */
-export type SessionView = { reviewer: { id: string; name: string; email: string } | null };
+/**
+ * The worker's answer about the reviewer: no tokens. `endsAt` is when the
+ * session ends however often it is renewed, on this computer's clock, so the
+ * page asks again then, whatever its own token's timing.
+ */
+export type SessionView = { reviewer: { id: string; name: string; email: string } | null; endsAt?: number | null };
 
 /** An opaque key the worker maps to the sign-in attempt it holds; the attempt key itself never leaves the worker. */
 export type SignInHandle = string & { readonly __brand: "SignInHandle" };
@@ -64,7 +68,8 @@ export type OverlayFailure = { failed: string };
 /** What the worker answers to each request, besides a refusal or a failure. */
 export interface OverlayAnswers {
   "critiqs:session": SessionView;
-  "critiqs:token": { token: string | null };
+  /** No token: the sign-in ended, or with `unreachable` it still stands but the worker couldn't renew it just now (offline, or the service failed). */
+  "critiqs:token": { token: string | null; unreachable?: boolean };
   "critiqs:card": { url: string; nonce: CardNonce };
   "critiqs:sign-out": { signedOut: true };
   "critiqs:set-name": { applied: boolean };

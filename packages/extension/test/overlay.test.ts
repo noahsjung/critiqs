@@ -294,6 +294,18 @@ test("the worker saying the sign-in changed makes Critiqs ask who is signed in",
   expect(runtime.sent.filter((message) => (message as { type: string }).type === "critiqs:session").length).toBe(before + 1);
 });
 
+test("Critiqs's own timer asks the worker who is signed in once the session's end passes, and not before, so Chrome can stop the worker", async () => {
+  const dana = { id: "dana", name: "Dana", email: "dana@example.com" };
+  const runtime = fakeRuntime({ "critiqs:session": { reviewer: dana, endsAt: Date.now() + 1500 } });
+  await start(runtime);
+  const asked = () => runtime.sent.filter((message) => (message as { type: string }).type === "critiqs:session").length;
+  const before = asked();
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 900)));
+  expect(asked()).toBe(before);
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 1300)));
+  expect(asked()).toBe(before + 1);
+});
+
 test("Critiqs on the page listens to no window messages, which any page can send", async () => {
   const added: string[] = [];
   const add = window.addEventListener;
