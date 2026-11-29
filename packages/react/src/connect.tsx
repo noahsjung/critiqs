@@ -2,72 +2,25 @@ import type { ConvexReactClient } from "convex/react";
 import { useEffect, useMemo, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { type AccountItem, App, type MockupPlace, type ReviewSurface, type SupplyCapture } from "./App.tsx";
-import { HOST_TAG, PLAIN_HOST_ATTRIBUTE } from "./constants.ts";
 import { convexClient } from "./convex/client.ts";
 import { convexTransport } from "./convex/transport.tsx";
 import { checkProject, type Deployment, HOSTED_BACKEND_URL, type PanelSurface, resolveDeployment } from "./deployment.ts";
+import { attachHost } from "./host-element.ts";
 import type { CritiqsProps } from "./host.ts";
 import { CookieSession } from "./http/session.ts";
 import { httpTransport } from "./http/transport.tsx";
 import type { PageLink } from "./page-layer/link.ts";
 import { Session, type TokenSession } from "./session.ts";
-import { STYLES } from "./styles.ts";
 import { TransportContext } from "./transport.ts";
 
 // Critiqs's own element on a page, and the panel's connection to its backend.
 
-/**
- * Critiqs's styles as a constructed stylesheet, which a page's Content
- * Security Policy doesn't block the way it blocks a <style> element without
- * the page's nonce; a <style> element where constructed stylesheets aren't
- * supported.
- */
-function adoptStyles(shadow: ShadowRoot) {
-  // Where they aren't supported, setting adoptedStyleSheets throws nothing and styles nothing.
-  if ("adoptedStyleSheets" in ShadowRoot.prototype && "replaceSync" in CSSStyleSheet.prototype) {
-    const sheet = new CSSStyleSheet();
-    sheet.replaceSync(STYLES);
-    shadow.adoptedStyleSheets = [sheet];
-    return;
-  }
-  const style = document.createElement("style");
-  style.textContent = STYLES;
-  shadow.prepend(style);
-}
+export { attachHost } from "./host-element.ts";
 
 /** A shadow root on the page's body, isolating Critiqs's styles from the app's in both directions. */
 export function mountShadowRoot(): { root: Root; host: HTMLElement; shadow: ShadowRoot } {
   const { host, shadow, container } = attachHost(document.body);
   return { root: createRoot(container), host, shadow };
-}
-
-/**
- * Critiqs's element in `parent`, with a shadow root holding Critiqs's styles
- * and an empty container to render into. The root is open unless `mode` says
- * closed, as the browser extension draws it, so the page's code can't open it;
- * either way it is returned, for everything that draws into it.
- */
-export function attachHost(parent: Element, { mode = "open", plain = false }: { mode?: ShadowRootMode; plain?: boolean } = {}): { host: HTMLElement; shadow: ShadowRoot; container: HTMLElement } {
-  // `plain`: a `div`, marked, rather than Critiqs's own element, which a page could define itself and so reach the root.
-  const host = document.createElement(plain ? "div" : HOST_TAG);
-  if (plain) host.setAttribute(PLAIN_HOST_ATTRIBUTE, "");
-  // Inline and important, so page rules such as `* { font-family: … }` cannot
-  // style the host element and be inherited into Critiqs.
-  host.style.setProperty("all", "initial", "important");
-  // Turbo 8's morph refresh removes elements the server's new page lacks; it
-  // leaves permanent ones. (Without an id, the mark does nothing on visits.)
-  host.setAttribute("data-turbo-permanent", "");
-  // A closed root is attached before the element joins the page, so no page script sees the element without it.
-  const early = mode === "closed" ? host.attachShadow({ mode }) : null;
-  parent.appendChild(host);
-  const shadow = early ?? host.attachShadow({ mode });
-  const container = document.createElement("div");
-  shadow.append(container);
-  adoptStyles(shadow);
-  // Keys typed into Critiqs's fields must not trigger the prototype's own shortcuts.
-  const contain = (event: Event) => event.stopPropagation();
-  for (const type of ["keydown", "keyup", "keypress"]) shadow.addEventListener(type, contain);
-  return { host, shadow, container };
 }
 
 /** Where the panel's page layer runs, when not in this document, and where captures come from. */
