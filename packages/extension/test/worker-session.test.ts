@@ -481,3 +481,17 @@ test("pages with no origin of their own, such as file:// pages, are told apart b
   tabs.set(7, tabOf(7, "file:///home/dana/b.html"));
   expect(typeof (await ask(chrome, { type: "critiqs:token", force: false }, fromTab(chrome, tabOf(7, "file:///home/dana/b.html")))).refused).toBe("string");
 });
+
+test("the sign-in frame is told whether its card offers Not now: only the card asked for after the sign-in ended", async () => {
+  const { chrome } = setUp();
+  await clickIcon(chrome, tabOf(7));
+  const { fakePort } = await import("./fake-chrome.ts");
+  for (const closable of [false, true]) {
+    const card = await ask(chrome, { type: "critiqs:card", closable }, fromTab(chrome, tabOf(7)));
+    const extension = `chrome-extension://${chrome.runtime.id}`;
+    const port = fakePort(`critiqs:frame:${card.nonce}`, { id: chrome.runtime.id, frameId: 1, tab: tabOf(7), url: `${extension}/signin.html#${card.nonce}`, origin: extension, documentId: `doc-${closable}` });
+    chrome.runtime.onConnect.fire(port);
+    await settle(20);
+    expect(port.posted).toEqual([{ type: "accepted", closable }]);
+  }
+});

@@ -54,6 +54,8 @@ const root = createRoot(container);
 
 let port: Port | null = null;
 let accepted = false;
+/** Whether the card offers Not now: the card asked for after the sign-in ended. */
+let closable = false;
 let field: HTMLInputElement | null = null;
 
 const note = (message: FrameNote) => {
@@ -79,10 +81,12 @@ function join() {
   const joined = chrome.runtime.connect!({ name: framePortName(nonce) });
   port = joined;
   joined.onMessage.addListener((message) => {
-    if ((message as { type?: unknown } | null)?.type !== "accepted") return;
+    const said = message as { type?: unknown; closable?: unknown } | null;
+    if (said?.type !== "accepted") return;
     acceptedHere = true;
     if (accepted) return sendHeight();
     accepted = true;
+    closable = said.closable === true;
     void start();
   });
   joined.onDisconnect.addListener(() => {
@@ -111,7 +115,7 @@ async function start() {
         initial={initial}
         fieldRef={(element) => void (field = element)}
         onSignedIn={() => note({ type: "signed-in" })}
-        onClose={() => note({ type: "close" })}
+        onClose={closable ? () => note({ type: "close" }) : undefined}
       />
     </div>,
   );
@@ -124,7 +128,7 @@ async function start() {
 let lastHeight = 0;
 function sendHeight() {
   const card = shadow.querySelector<HTMLElement>(".xt-card");
-  const px = card === null ? 0 : Math.ceil(card.getBoundingClientRect().height);
+  const px = card === null ? 0 : card.getBoundingClientRect().height;
   if (px > 0) {
     lastHeight = px;
     note({ type: "height", px });

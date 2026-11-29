@@ -46,8 +46,8 @@ export interface CardAnswers {
  * Not now), that the person signed in, and that it is still there.
  */
 export type FrameNote = { type: "height"; px: number } | { type: "covered"; covered: boolean } | { type: "close" } | { type: "signed-in" } | { type: "alive" };
-/** The worker to the frame, over its port: it was accepted, and may draw the card. */
-export type WorkerToFrame = { type: "accepted" };
+/** The worker to the frame, over its port: it was accepted, and may draw the card; `closable` for the card asked for after the sign-in ended, which offers Not now. */
+export type WorkerToFrame = { type: "accepted"; closable: boolean };
 /** The worker to the card, over the card's port: the frame's notes passed on, and that the frame's document went. */
 export type CardNote = { type: "height"; px: number } | { type: "covered"; covered: boolean } | { type: "close" } | { type: "signed-in" } | { type: "frame-gone" };
 
@@ -82,7 +82,7 @@ export function parseFrameNote(value: unknown): FrameNote | null {
   const message = value as Record<string, unknown>;
   switch (message.type) {
     case "height":
-      return typeof message.px === "number" && Number.isFinite(message.px) && message.px > 0 ? { type: "height", px: Math.min(Math.round(message.px), 4000) } : null;
+      return typeof message.px === "number" && Number.isFinite(message.px) && message.px > 0 ? { type: "height", px: Math.min(Math.round(message.px * 10) / 10, 4000) } : null;
     case "covered":
       return typeof message.covered === "boolean" ? { type: "covered", covered: message.covered } : null;
     case "close":

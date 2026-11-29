@@ -124,7 +124,7 @@ export function SignInFrame({ send, connect, frameUrl, reattached, onClose, onSi
       });
     };
     loads.current = 0;
-    void send({ type: "critiqs:card" }).then((answer) => {
+    void send({ type: "critiqs:card", closable: latest.current.onClose !== undefined }).then((answer) => {
       if (!live) return;
       const problem = problemOf(answer);
       if (problem !== null || answer === null || !("nonce" in answer)) return setShown({ name: "problem", message: problem ?? "Critiqs couldn't show its sign-in. Try again." });

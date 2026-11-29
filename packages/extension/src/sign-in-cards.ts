@@ -19,6 +19,8 @@ type Api = Pick<ChromeApi, "runtime" | "storage">;
 /** The tab's card: its nonce, and once the frame has made contact, the frame's document. `spent` once that document went. */
 interface HeldCard {
   nonce: CardNonce;
+  /** The card asked for after the sign-in ended, which offers Not now. */
+  closable?: true;
   frameDoc?: string;
   issuedAt: number;
   spent?: true;
@@ -132,7 +134,7 @@ export function signInCards(chrome: Api, options: { now?: () => number } = {}) {
     port.onDisconnect.addListener(() => {
       if (pair.frame === port) void gone(found.tabId, nonce);
     });
-    post(port, { type: "accepted" });
+    post(port, { type: "accepted", closable: found.card.closable === true });
   };
 
   const acceptCard = async (port: Port, sender: MessageSender, nonce: string) => {
@@ -162,7 +164,7 @@ export function signInCards(chrome: Api, options: { now?: () => number } = {}) {
     frameOf,
 
     /** A new card for the tab: a fresh nonce, replacing the tab's last card, whose ports are dropped. */
-    async issue(tabId: number): Promise<{ url: string; nonce: CardNonce }> {
+    async issue(tabId: number, closable = false): Promise<{ url: string; nonce: CardNonce }> {
       const old = await read(tabId);
       if (old !== null) {
         const pair = pairs.get(old.nonce);
@@ -174,7 +176,7 @@ export function signInCards(chrome: Api, options: { now?: () => number } = {}) {
         }
       }
       const nonce = newNonce();
-      await chrome.storage.session.set({ [cardKey(tabId)]: { nonce, issuedAt: now() } satisfies HeldCard });
+      await chrome.storage.session.set({ [cardKey(tabId)]: { nonce, issuedAt: now(), ...(closable ? { closable: true as const } : {}) } satisfies HeldCard });
       return { url: `${chrome.runtime.getURL(SIGN_IN_PAGE.slice(1))}#${nonce}`, nonce };
     },
 

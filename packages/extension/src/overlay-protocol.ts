@@ -16,8 +16,8 @@ import type { CardNonce } from "./card-protocol.ts";
 export type OverlayRequest =
   | { type: "critiqs:session" }
   | { type: "critiqs:token"; force: boolean }
-  /** The sign-in frame's one-time address in this tab: a new nonce each time, replacing the tab's last. */
-  | { type: "critiqs:card" }
+  /** The sign-in frame's one-time address in this tab: a new nonce each time, replacing the tab's last. `closable`: the card asked for after the sign-in ended, with Not now. */
+  | { type: "critiqs:card"; closable: boolean }
   | { type: "critiqs:sign-out" }
   | { type: "critiqs:set-name"; name: string }
   | { type: "critiqs:project" }
@@ -113,8 +113,9 @@ export function parseOverlayRequest(value: unknown): OverlayRequest | null {
     case "critiqs:auto":
     case "critiqs:auto/off":
     case "critiqs:open":
-    case "critiqs:card":
       return { type: message.type };
+    case "critiqs:card":
+      return { type: message.type, closable: message.closable === true };
     case "critiqs:token":
       return { type: message.type, force: message.force === true };
     case "critiqs:hidden":

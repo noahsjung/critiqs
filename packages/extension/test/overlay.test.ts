@@ -165,7 +165,7 @@ test("signed out: the toolbar and the sign-in card, drawn as a frame of the exte
   const frames = signInFrames(root);
   expect(frames.map((frame) => [frame.src, frame.title])).toEqual([[`chrome-extension://${ID}/signin.html#nonce-1-${"n".repeat(20)}`, "Sign in to Critiqs"]]);
   expect(frames[0]!.getAttribute("name")).toBeNull();
-  expect(runtime.sent).toEqual([{ type: "critiqs:session" }, { type: "critiqs:card" }]);
+  expect(runtime.sent).toEqual([{ type: "critiqs:session" }, { type: "critiqs:card", closable: false }]);
   expect(runtime.ports.map((port) => port.name)).toEqual([`critiqs:card:nonce-1-${"n".repeat(20)}`]);
 });
 

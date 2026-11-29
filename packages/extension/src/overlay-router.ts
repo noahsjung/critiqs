@@ -256,7 +256,7 @@ export function overlayRouter(
       case "critiqs:token":
         return { token: await (await connect()).session.fetchAccessToken({ forceRefreshToken: request.force }) };
       case "critiqs:card":
-        return await cards.issue(tabId);
+        return await cards.issue(tabId, request.closable);
       case "critiqs:sign-out":
         await (await connect()).session.signOut();
         return { signedOut: true };
