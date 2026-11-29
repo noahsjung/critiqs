@@ -208,6 +208,10 @@ export class SignInFrame {
     }, spec).catch(() => null);
     if (inner === null) return null;
     const outer = await this.box();
+    // Settled means still: the frame's box holds for 60 ms (a click within about 10 ms of a resize doesn't reach it).
+    await Bun.sleep(60);
+    const again = await this.box().catch(() => null);
+    if (again === null || Math.abs(again.y - outer.y) > 0.5 || Math.abs(again.height - outer.height) > 0.5) return null;
     return { x: outer.x + inner.x, y: outer.y + inner.y, width: inner.width, height: inner.height };
   }
 
