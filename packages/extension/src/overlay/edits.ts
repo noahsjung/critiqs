@@ -253,7 +253,11 @@ export function guardEdits(shadow: ShadowRoot): EditGuard {
   // Chrome's autofill would only be put back, so it isn't offered in Critiqs's fields.
   const noAutofill = (node: Node) => {
     if (!(node instanceof Element)) return;
-    for (const element of [node, ...node.querySelectorAll("input, textarea")]) if (isTextControl(element)) element.setAttribute("autocomplete", "off");
+    for (const element of [node, ...node.querySelectorAll("input, textarea")]) {
+      if (!isTextControl(element)) continue;
+      element.setAttribute("autocomplete", "off");
+      if (element instanceof HTMLInputElement && element.getAttribute("type")?.toLowerCase() === "email") element.type = "email";
+    }
   };
   for (const child of shadow.children) noAutofill(child);
   const observer = new MutationObserver((records) => {
@@ -324,6 +328,25 @@ function hookValueSetters(listener: (field: Element) => void): () => void {
           },
         });
       }
+    }
+    // An email field has no caret Critiqs can read, and Chrome trims the spaces of its value, so a person's space
+    // wouldn't come out as announced: Critiqs's email fields are text fields that ask for an email keyboard. React
+    // sets the type on every render, through this setter. (Critiqs's forms check the address, and so does the
+    // server.)
+    const typeDescriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "type");
+    if (typeDescriptor?.set !== undefined) {
+      const setType = typeDescriptor.set;
+      Object.defineProperty(HTMLInputElement.prototype, "type", {
+        ...typeDescriptor,
+        set(this: HTMLInputElement, value: string) {
+          if (String(value).toLowerCase() === "email") {
+            setType.call(this, "text");
+            if (!this.hasAttribute("inputmode")) this.setAttribute("inputmode", "email");
+            return;
+          }
+          setType.call(this, value);
+        },
+      });
     }
   }
   return () => {

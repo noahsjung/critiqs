@@ -279,3 +279,15 @@ test("a drop the person makes on a content-editable field is kept when it puts i
   scripted(element, "EVIL", { inputType: "insertFromDrop" });
   expect(read(element)).toBe("droppedown ");
 });
+
+test("an email field Critiqs draws is a text field with an email keyboard, so a space the person types comes out as announced", () => {
+  const { shadow } = setUp("textarea");
+  const email = document.createElement("input");
+  email.type = "email";
+  shadow.append(email);
+  expect(email.type).toBe("text");
+  expect(email.getAttribute("inputmode")).toBe("email");
+  typed(email, "ivy ");
+  typed(email, "kim");
+  expect(email.value).toBe("ivy kim");
+});
