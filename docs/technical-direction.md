@@ -755,8 +755,9 @@ opens, as an install does, for teams that installed nothing.
   - Critiqs isn't printed.
 
   The page can't reach the extension (no `externally_connectable`, no window
-  message listener, one web-accessible page behind an address Chrome changes
-  each session), read the session, call Critiqs as the reviewer, or reach
+  message listener, and two web-accessible pages, `allow.html` and
+  `signin.html`, behind addresses Chrome changes each session), read the
+  session, call Critiqs as the reviewer, or reach
   projects that don't list its site.
 - **The icon.** A click adds Critiqs (`activeTab`); another hides or shows it.
   Chrome keeps the click's grant while the tab stays on the site, so Critiqs
