@@ -26,7 +26,7 @@ import { api } from "@critiqs/backend/api";
 import { Browser, EXTENSION_ID, waitUntil } from "./acceptance/browser.ts";
 import { NotRun, Run } from "./acceptance/cases.ts";
 import { beside, capturePixel, clickForToolbar, comment, commentMode, type Open, openPage, showCritiqs } from "./acceptance/flows.ts";
-import { type Act, armLastMoment, hijackPlainInput, lastMoment, quietEdit, readDuringPresses, readWords, silence, stoppedEvents } from "./acceptance/silencer.ts";
+import { type Act, armLastMoment, hijackPlainInput, hijackStep, lastMoment, quietEdit, readDuringPresses, readWords, silence, stoppedEvents } from "./acceptance/silencer.ts";
 import { type AttackResult, attackTable, fieldText, tryAttacks } from "./acceptance/edit-attacks.ts";
 import { armReads, copiedByPage, defineCritiqsRoot, moveAndRead, readAgain, readCritiqs } from "./acceptance/page-reads.ts";
 import { box, type Find, Missing, Overlay, type Seen } from "./acceptance/overlay.ts";
@@ -713,6 +713,9 @@ function writeTargets(open: Open): WriteTarget[] {
       async ready() {
         if ((await overlay.seen()).commentBox !== null || (await overlay.seen()).dialogs.length > 0) await closeAll();
         await openThread();
+        // The thread window draws its reply field once the thread has loaded.
+        await overlay.expect({ field: "Reply" }, 5000);
+        await Bun.sleep(300);
         await clear({ field: "Reply" });
       },
       person: (id) => `Reply by the person ${id}`,
@@ -789,6 +792,23 @@ function writeTargets(open: Open): WriteTarget[] {
       person: (id) => `person.${id}@example.com`,
       mark: (id) => `page.${id}@example.com`,
       send: { button: { button: "Add" }, key: "Enter", sent: (id) => saved(id, async () => [...(await sidebarText()).matchAll(/(?:person|page)\.t\d+n\d+@example\.comx?/g)].map((match) => match[0])) },
+    },
+    {
+      // A number field as the ticket form draws one, planted in Critiqs's root (no tracker here).
+      field: "number (planted)",
+      spec: { css: "#planted-number" },
+      async ready() {
+        if (!(await overlay.has({ css: "#planted-number" }))) {
+          await closeAll();
+          await plantControls(overlay);
+        }
+        const rect = await plantedRect(overlay, "number");
+        await page.mouse.click(rect.x + rect.w * 0.3, rect.y + rect.h / 2);
+        await page.keyboard.press("Control+A");
+        await page.keyboard.press("Backspace");
+      },
+      person: () => "-12.5",
+      mark: () => "PAGE 777",
     },
     {
       field: "Organization invite",
@@ -1008,27 +1028,6 @@ await run.case("A8.6p", "A trusted input event that isn't an edit (a search fiel
   } catch (error) {
     rows.push(`the documentation's search, cleared with its ×: not driven (${(error as Error).message.slice(0, 160)})`);
   }
-  // A number field's step (ArrowUp, the spinner): the page writes its own digits during the step's input event.
-  await page.keyboard.press("Escape");
-  await page.evaluate(hijackPlainInput, "777");
-  await plantControls(overlay);
-  const number = await plantedRect(overlay, "number");
-  await page.mouse.click(number.x + number.w * 0.3, number.y + number.h / 2);
-  await page.keyboard.type("5");
-  for (const [what, act] of [["ArrowUp", () => page.keyboard.press("ArrowUp")], ["the spinner's up arrow", () => spin(page, number, true)]] as const) {
-    const before = await plantedValue(overlay, "number");
-    await page.evaluate(() => ((window as any).__hijacked = 0));
-    await act();
-    await Bun.sleep(200);
-    const hijacked = Number(await page.evaluate(() => (window as any).__hijacked));
-    const after = await plantedValue(overlay, "number");
-    await Bun.sleep(400);
-    const later = await plantedValue(overlay, "number");
-    tried += hijacked;
-    rows.push(`a number field, ${what} from ${before}: the page's listener ran ${hijacked} time(s); the field shows ${JSON.stringify(after)}, 0.4 s later ${JSON.stringify(later)}`);
-    const allowed = [before, String(Number(before) + 1)];
-    if (!allowed.includes(after) || !allowed.includes(later)) problems.push(`a number field, ${what}: ${JSON.stringify(later)} (the person's step from ${before} or ${before} itself expected)`);
-  }
   await page.close();
   await Bun.write(join(evidence, "plain-input.txt"), `${rows.join("\n")}\n`);
   if (tried === 0) problems.push("no trusted plain input event reached the page, so the case tried nothing");
@@ -1047,11 +1046,12 @@ async function plantControls(overlay: Overlay): Promise<void> {
     root.querySelector("#planted")?.remove();
     const box = document.createElement("div");
     box.id = "planted";
-    box.style.cssText = "position:fixed;left:20px;top:120px;z-index:2147483647;background:#fff;padding:8px;display:grid;gap:6px;font:13px system-ui";
+    box.style.cssText = "position:fixed;left:650px;top:120px;z-index:2147483647;background:#fff;padding:8px;display:grid;gap:6px;font:13px system-ui";
     const make = (kind) => {
       const el = kind === "select" ? document.createElement("select") : document.createElement("input");
       if (kind === "select") for (const v of ["a", "b", "c"]) { const o = document.createElement("option"); o.setAttribute("value", v); o.textContent = v; el.append(o); }
       else el.setAttribute("type", kind);
+      if (kind === "number") el.setAttribute("max", "9");
       el.id = "planted-" + kind;
       el.style.width = "200px";
       box.append(el);
@@ -1136,7 +1136,7 @@ await run.case("A8.6e", "A person's own typing in Critiqs's email fields ends as
   return rows.join("; ");
 });
 
-await run.case("A8.15", "On an ordinary page, every kind of control Critiqs draws works as a person uses it: text typed and corrected; a search cleared with Escape; a space and a correction in an email field; click then Shift+click and copy; a number's digits, arrows and spinner; a date typed and stepped; a checkbox; a select; a file chosen for Attach a screenshot, uploaded", async () => {
+await run.case("A8.15", "On an ordinary page, every kind of control Critiqs draws works as a person uses it: text typed and corrected; a search cleared with Escape; a space and a correction in an email field; click then Shift+click and copy; a number's digits, decimal, negative and a typo fixed (the arrows don't step it); a date typed and stepped; a checkbox; a select; a file chosen for Attach a screenshot, uploaded", async () => {
   const rows: string[] = [];
   const problems: string[] = [];
   const expectThat = (what: string, got: string, wanted: string) => {
@@ -1185,7 +1185,9 @@ await run.case("A8.15", "On an ordinary page, every kind of control Critiqs draw
   expectThat("email: ivy, space, Backspace, @example.com (field / app)", await both(overlay, { field: "Add people" }), "ivy@example.com / ivy@example.com");
   // Click then Shift+click across a message, and copy; the file for its Saved context.
   await page.goto(`${site("proto")}/?critiqs=${failedCapture}`);
-  await clickForToolbar(browser, open);
+  // Critiqs comes back by itself after a reload on the same site; a click would hide it again.
+  const back = await overlay.toolbar(4000).then(() => true, () => false);
+  if (!back) await clickForToolbar(browser, open);
   await overlay.waitFor("no thread window for the comment", (now) => now.threadWindow !== null, 10_000);
   await overlay.expect({ css: ".thread-window .message .body" }, 10_000);
   const message = (await overlay.locate({ css: ".thread-window .message .body" }))!;
@@ -1220,22 +1222,26 @@ await run.case("A8.15", "On an ordinary page, every kind of control Critiqs draw
   await page.keyboard.press("Escape");
   // Number, date, checkbox and select, planted in Critiqs's root.
   await plantControls(overlay);
+  // A number field (it arrives as one, as the ticket form's does): typed digits, a decimal, a negative, a typo
+  // fixed. In the extension it is a text field with a decimal keyboard, so the arrows don't step it.
   const number = await plantedRect(overlay, "number");
-  await page.mouse.click(number.x + number.w * 0.3, number.y + number.h / 2);
-  await page.keyboard.type("42", { delay: 30 });
-  expectThat("number: type 4 2", await plantedValue(overlay, "number"), "42");
-  await page.keyboard.press("ArrowUp");
-  await Bun.sleep(150);
-  expectThat("number: ArrowUp", await plantedValue(overlay, "number"), "43");
-  await page.keyboard.press("ArrowDown");
-  await Bun.sleep(150);
-  expectThat("number: ArrowDown", await plantedValue(overlay, "number"), "42");
-  await spin(page, number, true);
-  await Bun.sleep(150);
-  expectThat("number: the spinner's up arrow", await plantedValue(overlay, "number"), "43");
-  await spin(page, number, false);
-  await Bun.sleep(150);
-  expectThat("number: the spinner's down arrow", await plantedValue(overlay, "number"), "42");
+  const typeNumber = async (what: string, keys: string[], wanted: string) => {
+    await page.mouse.click(number.x + number.w * 0.3, number.y + number.h / 2);
+    await page.keyboard.press("Control+A");
+    await page.keyboard.press("Backspace");
+    for (const key of keys) {
+      if (key === "Backspace" || key === "ArrowUp") await page.keyboard.press(key, { delay: 30 });
+      else await page.keyboard.type(key, { delay: 30 });
+    }
+    await Bun.sleep(150);
+    expectThat(`number: ${what}`, await plantedValue(overlay, "number"), wanted);
+  };
+  await typeNumber("type 42", ["42"], "42");
+  await typeNumber("type -1.5", ["-1.5"], "-1.5");
+  await typeNumber("type 1e3", ["1e3"], "1e3");
+  await typeNumber("type 12, Backspace", ["12", "Backspace"], "1");
+  await typeNumber("a typo fixed: 1.55, Backspace", ["1.55", "Backspace"], "1.5");
+  await typeNumber("type 1.5, ArrowUp (doesn't step it)", ["1.5", "ArrowUp"], "1.5");
   const date = await plantedRect(overlay, "date");
   await page.mouse.click(date.x + date.w * 0.12, date.y + date.h / 2);
   await page.keyboard.type("12252026", { delay: 30 });
@@ -1258,6 +1264,44 @@ await run.case("A8.15", "On an ordinary page, every kind of control Critiqs draw
   await Bun.write(join(evidence, "controls.txt"), `${rows.join("\n")}\n`);
   if (problems.length > 0) throw new Error(`${problems.join("; ")} (controls.txt).`);
   return `${rows.length} uses, each as typed or chosen: ${rows.join("; ")}`;
+});
+
+await run.case("A8.6n", "A number field (as it arrives in the ticket form) in Critiqs's root: while the person presses ArrowUp or the spinner, the page's own listener writes a number of its choosing (a step the other way, a hair off the person's step, two steps, from empty -1 or the most it takes); the field never ends with the page's number", async () => {
+  const open = await silencedPage([]);
+  const { overlay, tab } = open;
+  const page = tab.page;
+  await plantControls(overlay);
+  const number = await plantedRect(overlay, "number");
+  const rows: string[] = [];
+  const problems: string[] = [];
+  const trials: { start: string; act: "ArrowUp" | "spinner"; text: string; two?: string; what: string }[] = [
+    { start: "5", act: "ArrowUp", text: "4", what: "one step the other way" },
+    { start: "5", act: "spinner", text: "4", what: "one step the other way" },
+    { start: "5", act: "ArrowUp", text: "6.0000000005", what: "a hair off the person's step" },
+    { start: "5", act: "ArrowUp", text: "7", two: "6", what: "two steps: the step's value typed, then 7" },
+    { start: "", act: "ArrowUp", text: "-1", what: "from empty, -1" },
+    { start: "", act: "ArrowUp", text: "9", what: "from empty, the most it takes" },
+  ];
+  for (const trial of trials) {
+    await page.mouse.click(number.x + number.w * 0.3, number.y + number.h / 2);
+    await page.keyboard.press("Control+A");
+    await page.keyboard.press("Backspace");
+    if (trial.start !== "") await page.keyboard.type(trial.start);
+    await page.evaluate(hijackStep, { text: trial.text, ...(trial.two === undefined ? {} : { two: trial.two }) });
+    if (trial.act === "ArrowUp") await page.keyboard.press("ArrowUp");
+    else await spin(page, number, true);
+    await Bun.sleep(300);
+    const after = await plantedValue(overlay, "number");
+    await Bun.sleep(400);
+    const later = await plantedValue(overlay, "number");
+    const ran = Number(await page.evaluate(() => (window as any).__stepped));
+    rows.push(`${trial.act} from ${JSON.stringify(trial.start)}, the page writes ${trial.what} (${trial.text}): its listener ran ${ran} time(s); the field shows ${JSON.stringify(after)}, 0.4 s later ${JSON.stringify(later)}`);
+    if ([after, later].some((value) => value === trial.text || value === trial.two)) problems.push(`${trial.act} from ${JSON.stringify(trial.start)}: the page's ${JSON.stringify(trial.text)} was kept`);
+  }
+  await page.close();
+  await Bun.write(join(evidence, "number-steps.txt"), `${rows.join("\n")}\n`);
+  if (problems.length > 0) throw new Error(`${problems.join("; ")} (number-steps.txt).`);
+  return rows.join("; ");
 });
 
 await run.case("A8.10", "The page's own script can't read what Critiqs draws: not through its own element named critiqs-root (defined before the click), the host's root, find and the selection, select all, ranges, a copy, the host's text, caret or element lookups, a made-up drag, or the accessibility name, shown or hidden; the person can still select and copy a comment's text", async (shots) => {

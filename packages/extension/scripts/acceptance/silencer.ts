@@ -123,3 +123,29 @@ export function hijackPlainInput(mark: string): void {
     true,
   );
 }
+
+/**
+ * The page's capture listener on the window for the trusted input event a number field's arrow or spinner step
+ * sends (an input event that isn't an edit) from inside Critiqs: it writes its own number into the focused field.
+ * `two`: first it types the step's own value unstopped (so it passes as an edit), then its number with every event
+ * stopped. Otherwise only its number, with every event stopped. Runs once.
+ */
+export function hijackStep({ text, two }: { text: string; two?: string }): void {
+  const w = window as any;
+  w.__stepped = 0;
+  const listener = (event: Event) => {
+    const host = document.querySelector("[data-critiqs-host], critiqs-root");
+    if (!event.isTrusted || event instanceof InputEvent || host === null || !event.composedPath().includes(host)) return;
+    window.removeEventListener("input", listener, true);
+    w.__stepped++;
+    if (two !== undefined) {
+      document.execCommand("selectAll");
+      document.execCommand("insertText", false, two);
+    }
+    w.__silence.quietly(() => {
+      document.execCommand("selectAll");
+      document.execCommand("insertText", false, text);
+    });
+  };
+  window.addEventListener("input", listener, true);
+}
