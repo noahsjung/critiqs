@@ -1,9 +1,7 @@
 // Acceptance T8.2: the documents say where sign-in and keys are entered once
 // tier 2 is built: sign-in in `signin.html`, framed in Critiqs's card, and API
-// keys and tracker tokens only in the extension's own window. Named so the
-// default `bun test` doesn't pick it up until then: `bun test
-// ./test/tier2-documents.acceptance.ts` runs it, and `bun run check:tier2`
-// reports it as T8.2. The builder renames it to `.test.ts` once it passes.
+// keys and tracker tokens only in the extension's own window. Part of the
+// default `bun test`; `bun run check:tier2` reports it as T8.2.
 import { expect, test } from "bun:test";
 
 const read = (path: string) => Bun.file(new URL(path, import.meta.url)).text();

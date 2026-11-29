@@ -1329,7 +1329,7 @@ async function tagsAndAi(overlay: Overlay) {
 }
 
 await tcase("T4.3", "Project key: Tags and AI → Use your own API key for the shown project, as T4.2, for that project; the project's row shows the key. Unit: the worker refuses critiqs:window/open naming a project it didn't show in that tab", async (shots) => {
-  const unit = await unitCase("T4.3", "test/tier2-window.acceptance.ts");
+  const unit = await unitCase("T4.3", "test/tier2-window.test.ts");
   needKeys();
   await asDana();
   const open = await opened();
@@ -1639,7 +1639,7 @@ await tcase("T7.2", "Refused: with chrome.windows.create throwing in the worker,
 });
 
 await tcase("T7.4", "The window's gate (unit): critiqs:token and critiqs:window/* answered only from the window the worker opened; a secrets.html opened in an ordinary tab gets a refusal and draws no field", async () => {
-  const unit = await unitCase("T7.4", "test/tier2-window.acceptance.ts");
+  const unit = await unitCase("T7.4", "test/tier2-window.test.ts");
   // In Chrome too: secrets.html in an ordinary tab of the run's.
   const tab = await browser.openTab(`chrome-extension://${EXTENSION_ID}/secrets.html`);
   await Bun.sleep(1500);
@@ -1684,7 +1684,7 @@ await tcase("T8.1", "Manifest and bundles: permissions exactly activeTab, script
   return `Manifest as listed; signin.js ${Math.round(signin.size / 1024)} KB; overlay.js has neither "Check your email" nor mountSecretScreen; secrets.js holds mountSecretScreen; ${source}`;
 });
 
-await tcase("T8.2", "Documents: store/listing.md names signin.html and says keys and tokens are entered in the extension's window; the README says the same under How it works; the privacy page carries the approved sentence; no document says sign-in or key entry happens in the page's own document", async () => await unitCase("T8.2", "test/tier2-documents.acceptance.ts"));
+await tcase("T8.2", "Documents: store/listing.md names signin.html and says keys and tokens are entered in the extension's window; the README says the same under How it works; the privacy page carries the approved sentence; no document says sign-in or key entry happens in the page's own document", async () => await unitCase("T8.2", "test/tier2-documents.test.ts"));
 
 /**
  * Runs the unit tests named `<id> …` in `file` with Bun, from the extension's folder, and answers what they

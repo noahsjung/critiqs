@@ -1,8 +1,6 @@
 // Acceptance T8.1 (the manifest and the bundles), on the real build as `bun
-// run build` makes it. Named so the default `bun test` doesn't pick it up
-// until tier 2 is built: `bun test ./test/tier2-build.acceptance.ts` runs it
-// (`bun run check:tier2` checks the same on the build it runs). The builder
-// renames it to `.test.ts` once it passes.
+// run build` makes it. Part of the default `bun test`; `bun run check:tier2`
+// checks the same on the build it runs.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";

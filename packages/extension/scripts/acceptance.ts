@@ -7,10 +7,8 @@
 //   CRITIQS_BACKEND=http://127.0.0.1:3210 bun run check:acceptance
 //
 // Tier 2's cases (T1 to T8, check-tier2.ts: sign-in in its own frame, keys in
-// the Critiqs window) run when asked for, with CRITIQS_CASES naming any T case
-// (`CRITIQS_CASES=T` runs them all, and only them) or CRITIQS_TIER2=1 beside
-// the A cases, until tier 2 is built: then TIER2_BY_DEFAULT below turns true
-// and the plain command runs them too.
+// the Critiqs window) run too. CRITIQS_CASES naming any T case runs only the
+// T cases named (`CRITIQS_CASES=T` runs them all).
 //
 // Settings are the two scripts' (see checklist.ts and check-overlay.ts).
 import { mkdir } from "node:fs/promises";
@@ -22,8 +20,8 @@ const here = fileURLToPath(new URL("../", import.meta.url));
 const evidence = process.env.CRITIQS_EVIDENCE_DIR ?? join(scratchRoot(), `critiqs-acceptance-${Date.now()}`);
 await mkdir(evidence, { recursive: true });
 
-/** Whether the plain command runs tier 2's cases too: false until sign-in and the Critiqs window are built. */
-const TIER2_BY_DEFAULT = false;
+/** Whether the plain command runs tier 2's cases too: sign-in and the Critiqs window are built. */
+const TIER2_BY_DEFAULT = true;
 const picked = (process.env.CRITIQS_CASES ?? "").split(",").map((part) => part.trim()).filter(Boolean);
 const tierA = picked.length === 0 || picked.some((part) => !part.startsWith("T"));
 const tier2 = picked.some((part) => part.startsWith("T")) || (picked.length === 0 && (TIER2_BY_DEFAULT || process.env.CRITIQS_TIER2 === "1"));
