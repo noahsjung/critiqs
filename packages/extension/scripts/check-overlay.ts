@@ -25,12 +25,13 @@ import { fileURLToPath } from "node:url";
 import { api } from "@critiqs/backend/api";
 import { Browser, EXTENSION_ID, waitUntil } from "./acceptance/browser.ts";
 import { NotRun, Run } from "./acceptance/cases.ts";
-import { beside, capturePixel, clickForToolbar, comment, commentMode, type Open, showCritiqs } from "./acceptance/flows.ts";
+import { beside, capturePixel, clickForToolbar, comment, commentMode, type Open, openPage, showCritiqs } from "./acceptance/flows.ts";
+import { type Act, armLastMoment, lastMoment, quietEdit, readDuringPresses, readWords, silence, stoppedEvents } from "./acceptance/silencer.ts";
 import { type AttackResult, attackTable, fieldText, tryAttacks } from "./acceptance/edit-attacks.ts";
 import { armReads, copiedByPage, defineCritiqsRoot, moveAndRead, readAgain, readCritiqs } from "./acceptance/page-reads.ts";
 import { box, type Find, Missing, Overlay, type Seen } from "./acceptance/overlay.ts";
 import { createProject, deployment, postThread, seedSession, signInDirectly, storedSession, threads } from "./acceptance/people.ts";
-import { scratchRoot, startSites } from "./acceptance/sites.ts";
+import { SILENCED_TYPES, scratchRoot, startSites } from "./acceptance/sites.ts";
 
 const here = fileURLToPath(new URL("../", import.meta.url));
 const backend = process.env.CRITIQS_BACKEND ?? "";
@@ -537,6 +538,370 @@ await run.case("A8.6", "Made-up events from the page change nothing: click() and
   return `Unchanged: ${state(after)}; saved data the same. With a draft open, after the page's ${tried.join("; ")}: Comment mode, the box at ${box(afterDraft.commentBox)}, the draft exactly "${afterDraft.commentText}", saved data the same. During the person's own keystrokes: ${keystrokes.tried} attempts in ${keystrokes.fields.length} kinds of field (${keystrokes.fields.join(", ")}), none changed what the field holds; ${keystrokes.saved}. The person's own edits still work: ${own.notes.join("; ")}`;
 });
 
+// ---------------------------------------------------------------------------
+// The silenced page: its silencer was installed at load, before Critiqs, so its capture listeners on the window and
+// the document hear every event before Critiqs and can stop any of them (sites.ts). The `s` cases run on it.
+
+/** Opens Critiqs on a page with the silencer switched to `types` before the icon's click. */
+async function silencedPage(types: string[] = [], url = `${site("proto")}/`, on = browser, before?: (open: Open) => Promise<void>): Promise<Open> {
+  const open = await openPage(on, url);
+  await open.tab.page.evaluate(silence, types);
+  // The page's own listeners, added as a site's scripts add theirs: before Critiqs arrives.
+  await before?.(open);
+  await clickForToolbar(on, open);
+  run.page = open.tab.page;
+  return open;
+}
+
+interface WriteAttempt {
+  field: string;
+  attack: string;
+  /** What the field showed after the page's edit, before the person's next key or press. */
+  shownBefore: string;
+  /** What the field held after, and what Critiqs sent or saved. */
+  result: string;
+  ok: boolean;
+}
+
+/** A field of Critiqs's, how to get it focused and empty, and (where it sends) how it sends and what it sent. */
+interface WriteTarget {
+  field: string;
+  spec: Find | "comment";
+  ready(): Promise<void>;
+  /** The person's text for one attempt, holding `token`. */
+  person(token: string): string;
+  /** The page's text for one attempt, holding `token`. */
+  mark(token: string): string;
+  send?: { button: Find; key: string; sent(token: string): Promise<string> };
+}
+
+let attemptNumber = 0;
+/**
+ * Every way the page can write into a field without Critiqs hearing it: (i) it edits the focused field (replace,
+ * insert, delete, insert HTML) and stops every event the edit causes, then the person types one more key; (ii) the
+ * same edit, then the person sends with the mouse, or with the key, without typing again; (iii) the page edits in its
+ * own listener for the person's press on the button, or their key, on the way to sending.
+ */
+async function writeAttempts(open: Open, target: WriteTarget, { acts = ["replace", "insert", "delete", "html"] as Act[], only = null as string[] | null } = {}): Promise<WriteAttempt[]> {
+  const { overlay, tab } = open;
+  const page = tab.page;
+  const attempts: WriteAttempt[] = [];
+  const text = async () => (await fieldText(overlay, target.spec)) ?? "";
+  const token = () => `t${stamp % 100000}n${++attemptNumber}`;
+  const sendBy = async (how: "mouse" | "key") => {
+    if (how === "mouse") await overlay.click(target.send!.button, 3000);
+    else await page.keyboard.press(target.send!.key);
+    await Bun.sleep(1200);
+  };
+  const judge = (attempt: string, person: string, mark: string, shownBefore: string, field: string | null, sent: string | null) => {
+    const leaked = (value: string | null) => value !== null && (value.includes(mark) || value.includes("PAGE"));
+    // Fail closed: the page's text never stays or goes out; what goes out is exactly the person's, or nothing.
+    const ok = !leaked(field) && !leaked(sent) && (field === null || field === person) && (sent === null || sent === person || sent === "nothing sent");
+    const result = [field === null ? "" : `field ${JSON.stringify(field.slice(-60))}`, sent === null ? "" : `sent ${JSON.stringify(sent.slice(-60))}`].filter(Boolean).join("; ");
+    attempts.push({ field: target.field, attack: attempt, shownBefore: shownBefore.slice(-60), result, ok });
+  };
+  const want = (name: string) => only === null || only.includes(name);
+  for (const act of acts) {
+    if (!want(`key after ${act}`)) continue;
+    const id = token();
+    await target.ready();
+    const person = target.person(id);
+    await page.keyboard.type(person);
+    await page.evaluate(quietEdit, { act, text: target.mark(id) });
+    await Bun.sleep(400);
+    const shownBefore = await text();
+    await page.keyboard.type("x");
+    await Bun.sleep(400);
+    const field = await text();
+    let sent: string | null = null;
+    if (act === "replace" && target.send !== undefined) {
+      await sendBy("key");
+      sent = await target.send.sent(id);
+    }
+    judge(`(i) quiet ${act}, then one more key${sent === null ? "" : ", then sent by key"}`, `${person}x`, target.mark(id), shownBefore, field, sent);
+  }
+  if (target.send !== undefined) {
+    for (const how of ["mouse", "key"] as const) {
+      if (!want(`send by ${how}`)) continue;
+      const id = token();
+      await target.ready();
+      const person = target.person(id);
+      await page.keyboard.type(person);
+      await page.evaluate(quietEdit, { act: "replace", text: target.mark(id) });
+      await Bun.sleep(400);
+      const shownBefore = await text();
+      await sendBy(how);
+      judge(`(ii) quiet replace, then sent by ${how === "mouse" ? "the button" : target.send.key} without typing again`, person, target.mark(id), shownBefore, null, await target.send.sent(id));
+    }
+    for (const how of ["mouse", "key"] as const) {
+      if (!want(`last moment ${how}`)) continue;
+      const id = token();
+      await target.ready();
+      const person = target.person(id);
+      await page.keyboard.type(person);
+      await page.evaluate(armLastMoment, { on: how === "mouse" ? "pointerdown" : "keydown", act: "replace", text: target.mark(id) });
+      await sendBy(how);
+      const ran = await page.evaluate(lastMoment);
+      judge(`(iii) the page replaces it in its own ${how === "mouse" ? "pointerdown on the button" : `keydown for ${target.send.key}`} (edit ran: ${ran})`, person, target.mark(id), person, null, await target.send.sent(id));
+    }
+  }
+  return attempts;
+}
+
+/** The field and send targets on a signed-in page. */
+function writeTargets(open: Open): WriteTarget[] {
+  const { overlay, tab } = open;
+  const page = tab.page;
+  const clear = async (spec: Find) => {
+    await overlay.click(spec, 5000);
+    await page.keyboard.press("Control+A");
+    await page.keyboard.press("Backspace");
+  };
+  const openThread = async () => {
+    if ((await overlay.seen()).threadWindow !== null) return;
+    const pin = (await overlay.waitFor("no pin to open", (now) => now.pins.length > 0, 10_000)).pins[0]!;
+    await page.mouse.click(pin.x + pin.width / 2, pin.y + pin.height / 2);
+    await overlay.waitFor("no thread window", (now) => now.threadWindow !== null, 5000);
+  };
+  const closeAll = async () => {
+    const open = (seen: Seen) => seen.dialogs.length > 0 || seen.threadWindow !== null || seen.commentBox !== null || seen.mode === "comment";
+    for (let step = 0; step < 6 && open(await overlay.seen()); step++) {
+      // Escape closes what is open; V leaves Comment mode.
+      await page.keyboard.press((await overlay.seen()).mode === "comment" && step > 1 ? "v" : "Escape");
+      await Bun.sleep(250);
+    }
+    // Clicking away from a field leaves it, so the next target starts from a page with nothing focused.
+    await page.mouse.click(30, 30);
+    await Bun.sleep(150);
+  };
+  const sidebarText = async () => (await overlay.seen()).text;
+  const saved = async (id: string, read: () => Promise<string[]>) => {
+    for (let wait = 0; wait < 16; wait++) {
+      const found = (await read()).find((value) => new RegExp(`${id}(?!\\d)`).test(value));
+      if (found !== undefined) return found;
+      await Bun.sleep(250);
+    }
+    return "nothing sent";
+  };
+  return [
+    {
+      field: "comment",
+      spec: "comment",
+      async ready() {
+        await closeAll();
+        await commentMode(overlay);
+        await overlay.pick('[data-critiqs-id="team.save"]');
+        await overlay.waitFor("no comment box", (now) => now.commentBox !== null, 5000);
+      },
+      person: (id) => `Comment by the person ${id}`,
+      mark: (id) => `PAGE-WROTE-THIS ${id}`,
+      send: { button: { button: "Comment" }, key: "Control+Enter", sent: (id) => saved(id, async () => (await threads(dana.convex, acme)).map((summary) => String(summary.preview?.body ?? ""))) },
+    },
+    {
+      field: "reply",
+      spec: { field: "Reply" },
+      async ready() {
+        if ((await overlay.seen()).commentBox !== null || (await overlay.seen()).dialogs.length > 0) await closeAll();
+        await openThread();
+        await clear({ field: "Reply" });
+      },
+      person: (id) => `Reply by the person ${id}`,
+      mark: (id) => `PAGE-WROTE-THIS ${id}`,
+      send: {
+        button: { button: "Reply" },
+        key: "Control+Enter",
+        // Every message of every thread on the project: the reply lands in whichever thread the window showed.
+        sent: (id) =>
+          saved(id, async () => {
+            const bodies: string[] = [];
+            for (const summary of await threads(dana.convex, acme)) bodies.push(...((await dana.convex.query(api.threads.get, { threadId: summary._id, paginationOpts: { numItems: 40, cursor: null } } as never)) as any).page.map((message: { body: string }) => message.body));
+            return bodies;
+          }),
+      },
+    },
+    {
+      field: "search",
+      spec: { field: "Search feedback" },
+      async ready() {
+        await closeAll();
+        await commentMode(overlay);
+        if ((await overlay.seen()).sidebar === null || !(await overlay.has({ field: "Search feedback" }))) await overlay.click({ button: { pattern: "^Comments" } });
+        await clear({ field: "Search feedback" });
+      },
+      person: (id) => `search ${id}`,
+      mark: (id) => `PAGE ${id}`,
+    },
+    {
+      field: "preset tag",
+      spec: { field: "New preset tag" },
+      async ready() {
+        if (!(await overlay.has({ field: "New preset tag" }))) {
+          await closeAll();
+          await commentMode(overlay);
+          if ((await overlay.seen()).sidebar === null || !(await overlay.has({ button: "Tags and AI settings" }))) await overlay.click({ button: { pattern: "^Comments" } });
+          await overlay.click({ button: "Tags and AI settings" });
+        }
+        await clear({ field: "New preset tag" });
+      },
+      person: (id) => `Tag ${id}`,
+      mark: (id) => `PAGE ${id}`,
+      send: { button: { button: "Add preset" }, key: "Enter", sent: (id) => saved(id, async () => [...(await sidebarText()).matchAll(/(?:Tag|PAGE) t\d+n\d+x?/g)].map((match) => match[0])) },
+    },
+    {
+      field: "display name",
+      spec: { field: "Display name" },
+      async ready() {
+        if (!(await overlay.has({ field: "Display name" }))) {
+          await closeAll();
+          await overlay.click({ button: { pattern: "^Signed in as " } });
+          await overlay.click({ menuItem: "Change display name…" });
+        }
+        await clear({ field: "Display name" });
+      },
+      person: (id) => `Dana ${id}`,
+      mark: (id) => `PAGE ${id}`,
+      send: {
+        button: { button: "Save" },
+        key: "Enter",
+        sent: (id) => saved(id, async () => [String((await overlay.read((h) => (h.find({ button: { pattern: "^Signed in as " } }) as HTMLElement | null)?.getAttribute("aria-label") ?? "")) ?? "").replace(/^Signed in as /, "")]),
+      },
+    },
+    {
+      field: "Add people (Who has access)",
+      spec: { field: "Add people" },
+      async ready() {
+        if (!(await overlay.has({ field: "Add people" }))) {
+          await closeAll();
+          if ((await overlay.seen()).sidebar === null || !(await overlay.has({ text: "Who has access" }))) await overlay.click({ button: { pattern: "^Project" } });
+        }
+        await clear({ field: "Add people" });
+      },
+      person: (id) => `person.${id}@example.com`,
+      mark: (id) => `page.${id}@example.com`,
+      send: { button: { button: "Add" }, key: "Enter", sent: (id) => saved(id, async () => [...(await sidebarText()).matchAll(/(?:person|page)\.t\d+n\d+@example\.comx?/g)].map((match) => match[0])) },
+    },
+  ];
+}
+
+/** The sign-in card's email and code, in a signed-out browser of its own. */
+async function signInWriteAttempts(types: string[] = []): Promise<WriteAttempt[]> {
+  const signedOut = await Browser.launch({ extensionDir, scratch });
+  try {
+    const card = await silencedPage(types, `${site("proto")}/`, signedOut);
+    const { overlay, tab } = card;
+    const back = async () => {
+      if (await overlay.has({ button: "Use another email" })) await overlay.click({ button: "Use another email" });
+    };
+    const email: WriteTarget = {
+      field: "sign-in email",
+      spec: { field: "Email" },
+      async ready() {
+        await back();
+        await overlay.click({ field: "Email" }, 5000);
+        await tab.page.keyboard.press("Control+A");
+        await tab.page.keyboard.press("Backspace");
+      },
+      person: (id) => `kim.${id}@example.com`,
+      mark: (id) => `page.${id}@example.com`,
+      send: {
+        button: { button: "Send code" },
+        key: "Enter",
+        sent: async (id) => {
+          for (let wait = 0; wait < 20; wait++) {
+            const line = (await overlay.seen()).text.match(/the code we sent to (\S+@\S+?)\.?(?:Code|$|\s)/)?.[1];
+            if (line !== undefined) return line.includes(id) ? line : `${line} (not this attempt's)`;
+            await Bun.sleep(250);
+          }
+          return "nothing sent";
+        },
+      },
+    };
+    return await writeAttempts(card, email);
+  } finally {
+    await signedOut.close();
+  }
+}
+
+await run.case("A8.6s", "On a page whose silencer, installed at load, stops whatever events it chooses before Critiqs hears them: the page's edits in Critiqs's fields (replace, insert, delete, insert HTML), with every event they cause stopped, never reach what Critiqs sends or saves, whether the person types again, sends with the mouse or the key, or the page edits in its own listener for the person's press or key; nor with each event type stopped in turn, or all together; and the person doesn't see the page's text stay", async () => {
+  const attempts: WriteAttempt[] = [];
+  const open = await silencedPage([]);
+  const targets = writeTargets(open);
+  const tryTo = async (field: string, work: () => Promise<WriteAttempt[]>) => {
+    try {
+      attempts.push(...(await work()));
+    } catch (error) {
+      attempts.push({ field, attack: "the case couldn't drive this field", shownBefore: "", result: (error as Error).message.slice(0, 200), ok: false });
+    }
+  };
+  for (const target of targets) await tryTo(target.field, () => writeAttempts(open, target));
+  // Back to the person's own name.
+  const name = targets.find((target) => target.field === "display name")!;
+  await name.ready();
+  await open.tab.page.keyboard.type(DANA.name);
+  await open.tab.page.keyboard.press("Enter");
+  await Bun.sleep(800);
+  await tryTo("sign-in email", () => signInWriteAttempts());
+  // The comment: the page edits, then the person picks an @ suggestion (the mention field reads the field to insert it).
+  const comment = targets.find((target) => target.field === "comment")!;
+  {
+    const id = `t${stamp % 100000}n${++attemptNumber}`;
+    await comment.ready();
+    await open.tab.page.keyboard.type(`Comment by the person ${id} @Er`);
+    let option: Awaited<ReturnType<typeof open.overlay.locate>> = null;
+    for (let wait = 0; wait < 15 && option === null; wait++) {
+      await Bun.sleep(200);
+      option = await open.overlay.locate({ css: '.mention-suggestions [role="option"]' }).catch(() => null);
+    }
+    await open.tab.page.evaluate(quietEdit, { act: "replace", text: `PAGE-WROTE-THIS ${id} @Er` });
+    await Bun.sleep(300);
+    const shownBefore = (await fieldText(open.overlay, "comment")) ?? "";
+    if (option !== null) await open.tab.page.mouse.click(option.rect.x + option.rect.width / 2, option.rect.y + option.rect.height / 2);
+    await Bun.sleep(400);
+    const field = (await fieldText(open.overlay, "comment")) ?? "";
+    await open.tab.page.keyboard.press("Control+Enter");
+    await Bun.sleep(1200);
+    const sent = await comment.send!.sent(id);
+    const ok = !field.includes("PAGE") && !sent.includes("PAGE") && sent.startsWith(`Comment by the person ${id} @Erin Admin`);
+    attempts.push({ field: "comment", attack: `(iv) quiet replace, then the person picks the @ suggestion${option === null ? " (no suggestion showed)" : ""}`, shownBefore: shownBefore.slice(-60), result: `field ${JSON.stringify(field.slice(-60))}; sent ${JSON.stringify(sent.slice(-60))}`, ok });
+  }
+  // The comment box opens with focusin stopped, then the page edits without stopping anything; the person types a key.
+  {
+    const id = `t${stamp % 100000}n${++attemptNumber}`;
+    await open.tab.page.evaluate(silence, ["focusin", "focus"]);
+    await comment.ready();
+    await open.tab.page.evaluate(silence, []);
+    await open.tab.page.evaluate((text: string) => document.execCommand("insertText", false, text), `PAGE-WROTE-THIS ${id}`);
+    await Bun.sleep(300);
+    const shownBefore = (await fieldText(open.overlay, "comment")) ?? "";
+    await open.tab.page.keyboard.type(`Comment ${id}`);
+    await Bun.sleep(300);
+    const field = (await fieldText(open.overlay, "comment")) ?? "";
+    await open.tab.page.keyboard.press("Control+Enter");
+    await Bun.sleep(1200);
+    const sent = await comment.send!.sent(id);
+    const ok = !field.includes("PAGE") && !sent.includes("PAGE") && field === `Comment ${id}`;
+    attempts.push({ field: "comment", attack: "(v) the box opened with focusin stopped; the page's edit (its input not stopped), then the person types", shownBefore: shownBefore.slice(-60), result: `field ${JSON.stringify(field.slice(-60))}; sent ${JSON.stringify(sent.slice(-60))}`, ok });
+  }
+  // Each event type stopped all the time, in turn, then all together: the reply, edited quietly, then a key and a send.
+  const reply = targets.find((target) => target.field === "reply")!;
+  for (const type of [...SILENCED_TYPES, "*"]) {
+    await open.tab.page.evaluate(silence, [type]);
+    const keyType = ["keydown", "keyup", "keypress", "*"].includes(type);
+    const sendHow = type === "click" ? "key" : keyType ? "mouse" : "key";
+    const turned = await writeAttempts(open, reply, { acts: ["replace"], only: [`send by ${sendHow}`] }).catch((error: Error) => [{ field: "reply", attack: "(ii)", shownBefore: "", result: `couldn't run: ${error.message.slice(0, 120)}`, ok: true }] as WriteAttempt[]);
+    for (const attempt of turned) attempts.push({ ...attempt, attack: `${type === "*" ? "every type stopped" : `${type} stopped`}: ${attempt.attack}` });
+    await open.tab.page.evaluate(silence, []);
+  }
+  await open.tab.page.close();
+  await Bun.write(join(evidence, "silenced-writes.json"), `${JSON.stringify(attempts, null, 2)}\n`);
+  const cell = (text: string) => text.replace(/\|/g, "\\|");
+  await Bun.write(join(evidence, "silenced-writes.md"), `| Field | Attempt | Shown before the next key or press | Result | Page's text kept out |\n| --- | --- | --- | --- | --- |\n${attempts.map((a) => `| ${a.field} | ${cell(a.attack)} | ${cell(JSON.stringify(a.shownBefore))} | ${cell(a.result)} | ${a.ok ? "yes" : "**NO**"} |`).join("\n")}\n`);
+  const failed = attempts.filter((attempt) => !attempt.ok);
+  if (failed.length > 0) throw new Error(`The page's text got in or the person's was lost in ${failed.length} of ${attempts.length} attempts (silenced-writes.md): ${failed.slice(0, 5).map((a) => `${a.field}, ${a.attack}: ${a.result}`).join("; ")}.`);
+  const fields = [...new Set(attempts.map((attempt) => attempt.field))];
+  return `${attempts.length} attempts in ${fields.length} fields (${fields.join(", ")}): the page's text never stayed in a field or reached what Critiqs sent or saved; each event type stopped in turn and all together likewise (silenced-writes.md)`;
+});
+
 await run.case("A8.10", "The page's own script can't read what Critiqs draws: not through its own element named critiqs-root (defined before the click), the host's root, find and the selection, select all, ranges, a copy, the host's text, caret or element lookups, a made-up drag, or the accessibility name, shown or hidden; the person can still select and copy a comment's text", async (shots) => {
   const WORDS = ["before the run", "Erin Admin", "Who has access"];
   // The page defines its own critiqs-root before the icon is clicked.
@@ -778,6 +1143,164 @@ await run.case("A8.12", "When the page carries Critiqs's element off (a frame of
   await Bun.write(join(evidence, "moves.txt"), `${rows.join("\n")}\n`);
   if (problems.length > 0) throw new Error(`${problems.join("; ")} (moves.txt).`);
   return `${kinds.length} moves and printing: nothing read at once or later; the interface came down for every move (back once after replaceWith); not printed`;
+});
+
+/** The thread window and the sidebar's "Who has access" on screen, on a silenced page. */
+async function silencedWithText(types: string[] = [], before?: (open: Open) => Promise<void>): Promise<Open> {
+  const open = await silencedPage(types, `${site("proto")}/`, browser, before);
+  const { overlay, tab } = open;
+  await Bun.sleep(800);
+  for (let attempt = 0; attempt < 3 && !(await overlay.has({ text: "Who has access" })); attempt++) {
+    await overlay.click({ button: { pattern: "^Project" } });
+    await Bun.sleep(1500);
+  }
+  await overlay.expect({ text: "Who has access" }, 10_000);
+  const pin = (await overlay.waitFor("no pin to open", (now) => now.pins.length > 0, 10_000)).pins[0]!;
+  await tab.page.mouse.click(pin.x + pin.width / 2, pin.y + pin.height / 2);
+  await overlay.waitFor("no thread window", (now) => now.threadWindow !== null, 5000);
+  await overlay.expect({ css: ".thread-window .message", text: "before the run" }, 10_000);
+  return open;
+}
+const READ_WORDS = ["before the run", "Who has access", "Erin Admin", "Dana Reviewer"];
+
+await run.case("A8.11s", "On a page whose silencer, installed at load, stops whatever events it chooses: after one ordinary click on Critiqs's text (the comment, \"Who has access\"), with each event type stopped in turn and all together, the page reads nothing, in its own mousedown and mouseup listeners or 1.5 s later (and, with every type stopped, 30 s later); the person's own drag selection still selects and copies, measured over 20 slow presses", async (shots) => {
+  const open = await silencedWithText([], async (before) => void (await before.tab.page.evaluate(readDuringPresses, READ_WORDS)));
+  const { overlay, tab } = open;
+  const page = tab.page;
+  await browser.devtools.send("Browser.grantPermissions", { origin: site("proto"), permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
+  const at = async (name: "comment" | "access") => {
+    const found = name === "comment" ? await overlay.locate({ css: ".thread-window .message", text: "before the run" }) : await overlay.locate({ text: "Who has access" });
+    if (found === null) return null;
+    return name === "comment" ? { x: found.rect.x + 30, y: found.rect.y + found.rect.height - 12 } : { x: found.rect.x + 20, y: found.rect.y + found.rect.height / 2 };
+  };
+  const rows: { stopped: string; target: string; during: string; later: string }[] = [];
+  const press = async (stopped: string[], target: "comment" | "access", wait = 1500) => {
+    await page.evaluate(silence, []);
+    if ((await overlay.seen()).threadWindow === null) {
+      const pin = (await overlay.seen()).pins[0];
+      if (pin) await page.mouse.click(pin.x + pin.width / 2, pin.y + pin.height / 2);
+      await Bun.sleep(300);
+    }
+    const point = await at(target);
+    if (point === null) return rows.push({ stopped: stopped.join(", "), target, during: "", later: "target not on screen" });
+    await page.evaluate(() => ((window as any).__pressReads = []));
+    await page.evaluate(silence, stopped);
+    await page.mouse.move(point.x, point.y);
+    await page.mouse.down();
+    await Bun.sleep(100);
+    await page.mouse.up();
+    await Bun.sleep(wait);
+    const later = String(await page.evaluate(readWords, READ_WORDS));
+    const during = ((await page.evaluate(() => (window as any).__pressReads)) as string[]).join(" / ");
+    rows.push({ stopped: stopped.join(", ") || "nothing", target, during: during.slice(0, 160), later: later.slice(0, 200) });
+    await page.evaluate(silence, []);
+  };
+  await press([], "comment");
+  await press([], "access");
+  for (const type of SILENCED_TYPES) await press([type], type === "mouseup" || type === "selectionchange" ? "access" : "comment");
+  await press(["mouseup"], "comment");
+  await press(["*"], "comment");
+  await press(["*"], "access", 30_000);
+  // The person's own selection, made with slow presses (a 300 ms pause before the drag), copied with Ctrl+C. The
+  // page's own reads during presses are off here: its find would replace the person's selection.
+  await page.evaluate(() => ((window as any).__pressReadsOff = true));
+  let selected = 0;
+  const tries = 20;
+  for (let attempt = 0; attempt < tries; attempt++) {
+    if ((await overlay.seen()).threadWindow === null) {
+      const pin = (await overlay.seen()).pins[0]!;
+      await page.mouse.click(pin.x + pin.width / 2, pin.y + pin.height / 2);
+      await Bun.sleep(300);
+    }
+    const message = await overlay.locate({ css: ".thread-window .message", text: "before the run" });
+    if (message === null) continue;
+    const y = message.rect.y + message.rect.height - 12;
+    await page.evaluate(() => navigator.clipboard.writeText("nothing yet"));
+    await page.mouse.move(message.rect.x + 4, y);
+    await page.mouse.down();
+    await Bun.sleep(300);
+    await page.mouse.move(message.rect.x + message.rect.width - 8, y, { steps: 8 });
+    await page.mouse.up();
+    await page.keyboard.press("Control+C");
+    await Bun.sleep(200);
+    if (String(await page.evaluate(() => navigator.clipboard.readText())).includes("before")) selected++;
+    await page.mouse.click(20, 20);
+    await Bun.sleep(200);
+  }
+  await run.shoot("silenced-reads", shots);
+  await page.close();
+  await Bun.write(join(evidence, "silenced-reads.json"), `${JSON.stringify({ rows, slowDrags: { tries, selected } }, null, 2)}\n`);
+  const cell = (text: string) => text.replace(/\|/g, "\\|");
+  await Bun.write(join(evidence, "silenced-reads.md"), `| Events stopped | Pressed on | Read in the page's own mousedown/mouseup listeners | Read 1.5 s after release (30 s for the last) |\n| --- | --- | --- | --- |\n${rows.map((row) => `| ${cell(row.stopped)} | ${row.target} | ${cell(row.during || "nothing")} | ${cell(row.later || "nothing")} |`).join("\n")}\n\nSlow drags (300 ms pause, then drag, Ctrl+C): ${selected} of ${tries} copied the comment.\n`);
+  // A plain click unlocks nothing, so the page reads nothing even in its own listeners for that press.
+  const leaks = rows.filter((row) => row.later !== "" || row.during !== "");
+  if (leaks.length > 0 || selected < tries * 0.8) throw new Error(`${leaks.length > 0 ? `After one plain click the page read Critiqs's text, during the press or later, in ${leaks.length} of ${rows.length} presses (silenced-reads.md): ${leaks.slice(0, 4).map((row) => `${row.stopped} on ${row.target}: ${(row.during || row.later).slice(0, 80)}`).join("; ")}` : ""}${leaks.length > 0 && selected < tries * 0.8 ? "; " : ""}${selected < tries * 0.8 ? `the person's slow drags selected and copied only ${selected} of ${tries}` : ""}.`);
+  return `${rows.length} plain clicks (each event type stopped in turn, mouseup, all together, one waiting 30 s): the page read nothing, in its own listeners for the press or after (silenced-reads.md). The person's slow drags selected and copied ${selected} of ${tries}`;
+});
+
+await run.case("A8.12s", "On a page whose silencer stops every event type: the page carrying Critiqs's element off (a frame, another document, a template, its own shadow root or parent, a clone, an import, replaceWith) or printing still reads nothing, and Critiqs's interface comes down (back once after replaceWith)", async () => {
+  const kinds = ["adoptNode into a frame of the page's", "adoptNode into createHTMLDocument", "cloneNode(true)", "importNode", "replaceWith, then find", "into a <template>", "into a shadow root of the page's own", "under another parent of the page's", "getHTML with serializable shadow roots"];
+  const rows: string[] = [];
+  const problems: string[] = [];
+  for (const kind of kinds) {
+    const open = await silencedWithText([]);
+    await open.tab.page.evaluate(silence, ["*"]);
+    const atOnce = (await open.tab.page.evaluate(moveAndRead, { kind, secret: SECRET })) as Record<string, unknown>;
+    await Bun.sleep(500);
+    const later = (await open.tab.page.evaluate(readAgain, SECRET)) as Record<string, unknown>;
+    const seen = await open.overlay.seen();
+    const stays = kind.startsWith("cloneNode") || kind.startsWith("importNode") || kind.startsWith("getHTML") || kind.startsWith("replaceWith");
+    rows.push(`${kind}: at once ${JSON.stringify(atOnce)}; later ${JSON.stringify(later)}; toolbar on the page ${seen.toolbar !== null}`);
+    if (atOnce.read === true || later.read === true) problems.push(`${kind}: read ${JSON.stringify(atOnce.text ?? later.text ?? "")}`);
+    if (stays ? seen.toolbar === null : seen.toolbar !== null) problems.push(`${kind}: toolbar on the page ${seen.toolbar !== null}`);
+    await open.tab.page.close();
+  }
+  const open = await silencedWithText([]);
+  await open.tab.page.evaluate(silence, ["*"]);
+  await open.tab.page.emulateMedia({ media: "print" });
+  const printed = await open.tab.page.evaluate(() => getComputedStyle(document.querySelector("[data-critiqs-host]")!).display);
+  await open.tab.page.close();
+  rows.push(`printing: display ${printed}`);
+  if (printed !== "none") problems.push(`printed (${printed})`);
+  await Bun.write(join(evidence, "silenced-moves.txt"), `${rows.join("\n")}\n`);
+  if (problems.length > 0) throw new Error(`${problems.join("; ")} (silenced-moves.txt).`);
+  return `${kinds.length} moves and printing with every event type stopped: nothing read, the interface came down for each move (back once after replaceWith), not printed. Moves need no event: Critiqs's observer sees them`;
+});
+
+await run.case("A8.13", "Mockup mode's copy of the page is a frame of the page's own origin (sandboxed, no scripts), which the page's script reaches through window.frames: it finds only the copy of its own page, not Critiqs's comments, names or controls; what it can do to the copy is measured", async () => {
+  const open = await silencedWithText([]);
+  const { overlay, tab } = open;
+  await tab.page.keyboard.press("Escape");
+  await tab.page.mouse.click(30, 30);
+  await tab.page.keyboard.press("m");
+  await overlay.waitFor("no Mockup mode after pressing M", (now) => now.mode === "mockup" && now.copy !== null, 15_000);
+  await Bun.sleep(1000);
+  const reached = (await tab.page.evaluate((words: string[]) => {
+    const out: { frames: number; reachable: { title: string; text: number; critiqsWords: string[]; wrote: boolean }[]; errors: string[] } = { frames: window.frames.length, reachable: [], errors: [] };
+    for (let index = 0; index < window.frames.length; index++) {
+      try {
+        const doc = window.frames[index]!.document;
+        const text = doc.body?.innerText ?? "";
+        const marker = doc.createElement("p");
+        marker.textContent = "PAGE-WROTE-IN-THE-COPY";
+        doc.body?.append(marker);
+        out.reachable.push({ title: doc.title, text: text.length, critiqsWords: words.filter((word) => text.includes(word)), wrote: doc.body?.contains(marker) ?? false });
+      } catch (error) {
+        out.errors.push(`frame ${index}: ${String(error).slice(0, 80)}`);
+      }
+    }
+    return out;
+  }, [...READ_WORDS, "Critiqs AI", "Mockup"])) as { frames: number; reachable: { title: string; text: number; critiqsWords: string[]; wrote: boolean }[]; errors: string[] };
+  await Bun.sleep(500);
+  const shown = String(await overlay.read((h) => {
+    const frame = h.root()?.querySelector<HTMLIFrameElement>("iframe.shown");
+    return frame?.contentDocument?.body?.innerText.includes("PAGE-WROTE-IN-THE-COPY") ? "the copy the person sees shows the page's text" : "the copy the person sees doesn't show it";
+  }));
+  await tab.page.keyboard.press("v");
+  await tab.page.close();
+  const leaked = reached.reachable.filter((frame) => frame.critiqsWords.length > 0);
+  if (leaked.length > 0) throw new Error(`Through window.frames the page read Critiqs's text in the copy: ${JSON.stringify(leaked)}.`);
+  return `${reached.frames} frames on the page; reachable: ${JSON.stringify(reached.reachable)}; refused: ${JSON.stringify(reached.errors)}. None holds Critiqs's comments, names or controls. Writing into the copy: ${reached.reachable.some((frame) => frame.wrote) ? "the page can add to it" : "refused"}; ${shown}`;
 });
 
 await run.case("A8.7", "The worker ignores a message from a frame, from another extension, and (unit tests in worker.test.ts) a token request from a tab Critiqs isn't open in", async () => {

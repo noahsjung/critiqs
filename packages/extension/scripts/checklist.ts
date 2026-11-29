@@ -30,6 +30,7 @@ import { NotRun, Run } from "./acceptance/cases.ts";
 import { beside, capturePixel, clickForToolbar, comment, commentMode, framePoint, type Open, openPage, pageView, savedThread, showCritiqs } from "./acceptance/flows.ts";
 import { box, describe, gap, Missing, type Overlay, type Seen } from "./acceptance/overlay.ts";
 import { asStoredReviewer, createProject, deployment, postThread, seedSession, signInDirectly, storedSession, thread, threadPage, threads } from "./acceptance/people.ts";
+import { silence } from "./acceptance/silencer.ts";
 import { scratchRoot, startSites, TEAL } from "./acceptance/sites.ts";
 
 const here = fileURLToPath(new URL("../", import.meta.url));
@@ -1025,6 +1026,85 @@ await run.case("A7.11", "On a site the person allowed (Show comments here automa
   }
 });
 
+/** The groups of event types a page could stop around Back and Forward, in turn, and all of them together. */
+const NAVIGATION_SILENCES = [["pageshow"], ["pagehide"], ["visibilitychange"], ["freeze", "resume"], ["focus", "blur", "focusin", "focusout"], ["*"]];
+
+await run.case("A7.4s", "On a page whose silencer, installed at load, stops pageshow and the other events around Back and Forward (each group in turn, then every type): after Back or Forward restores it from the back-forward cache, Critiqs leaves by itself within 3 s; then a click shows it again and a comment's capture is captured", async () => {
+  await ensureSignedIn();
+  await joinOrganization();
+  const steps: string[] = [];
+  const scenarios: [string[], "Back" | "Forward"][] = [...NAVIGATION_SILENCES.map((types) => [types, "Back"] as [string[], "Back"]), [["*"], "Forward"]];
+  for (const [types, direction] of scenarios) {
+    // Back: Critiqs's page, another site, then Back. Forward: another site, Critiqs's page, Back, then Forward.
+    const open = await openPage(browser, direction === "Back" ? `${site("proto")}/` : site("two"));
+    run.page = open.tab.page;
+    if (direction === "Forward") await open.tab.page.goto(`${site("proto")}/`);
+    await open.tab.page.evaluate(silence, types);
+    await clickForToolbar(browser, open);
+    if (direction === "Back") {
+      await open.tab.page.goto(site("two"));
+      await Bun.sleep(1500);
+      await open.tab.page.goBack({ waitUntil: "commit" });
+    } else {
+      await open.tab.page.goBack({ waitUntil: "commit" });
+      await Bun.sleep(1500);
+      await open.tab.page.goForward({ waitUntil: "commit" });
+    }
+    await Bun.sleep(500);
+    const restored = await open.tab.page.evaluate(() => (window as any).__restored === true);
+    if (!restored) throw new Error(`After ${direction} with ${types.join(", ")} stopped, Chrome loaded the page afresh, not from its back-forward cache, so the case can't tell.`);
+    const leftBy = Date.now() + 3000;
+    let roots = (await pageView(open.tab)).roots;
+    while (roots > 0 && Date.now() < leftBy) {
+      await Bun.sleep(200);
+      roots = (await pageView(open.tab)).roots;
+    }
+    if (roots > 0) throw new Error(`With ${types.join(", ")} stopped, Critiqs was still on the page 3 s after ${direction} restored it from the back-forward cache (${roots} Critiqs host elements).`);
+    // The person comments with the silencer switched off: a click shows Critiqs, and the capture is taken.
+    await open.tab.page.evaluate(silence, []);
+    await clickForToolbar(browser, open);
+    const capture = await commentCaptured(open, `After ${direction} with ${types.join(", ")} stopped`);
+    if (capture !== "captured") throw new Error(`After ${direction} with ${types.join(", ")} stopped and a click, the comment's capture is ${capture}.`);
+    steps.push(`${direction}, ${types.join(", ")} stopped: left by itself; after a click a capture ${capture}`);
+    await open.tab.page.close();
+  }
+  return steps.join("; ");
+});
+
+await run.case("A7.11s", "On a site the person allowed, with the silencer stopping every event type: Back from another site keeps Critiqs, and a comment's capture is captured", async () => {
+  const testBuild = join(scratch, "extension-test");
+  if (!(await Bun.file(join(testBuild, "manifest.json")).exists())) {
+    const built = Bun.spawn(["bun", "scripts/build.ts"], { cwd: here, env: { ...process.env, CRITIQS_TEST: "1", CRITIQS_TEST_HOSTS: "https://*.critiqs.test/*", CRITIQS_EXTENSION_OUT: testBuild }, stderr: "inherit" });
+    if ((await built.exited) !== 0) throw new Error("The test build didn't build.");
+  }
+  const allowed = await Browser.launch({ extensionDir: testBuild, scratch });
+  try {
+    await ensureSignedIn();
+    const held = (await storedSession(browser, where))!;
+    await seedSession(allowed, where, held);
+    await Bun.sleep(1500);
+    const on = await allowed.inWorker((origin: string) => (globalThis as any).critiqsTest.enableSite(origin), site("proto"));
+    if (on !== true) throw new Error(`The worker couldn't turn ${site("proto")} on.`);
+    const open = await openPage(allowed, `${site("proto")}/`);
+    run.page = open.tab.page;
+    await open.tab.page.evaluate(silence, ["*"]);
+    await open.overlay.toolbar(10_000);
+    await open.tab.page.goto(site("elsewhere"));
+    await open.tab.page.goBack({ waitUntil: "commit" });
+    await Bun.sleep(500);
+    const restored = await open.tab.page.evaluate(() => (window as any).__restored === true);
+    await Bun.sleep(3000);
+    const seen = await open.overlay.toolbar(5000);
+    await open.tab.page.evaluate(silence, []);
+    const capture = await commentCaptured(open, "On the allowed site after Back, silenced");
+    await open.tab.page.close();
+    if (capture !== "captured") throw new Error(`After Back on the allowed site the comment's capture is ${capture}.`);
+    return `Restored from the back-forward cache: ${restored}; with every event type stopped Critiqs stayed (toolbar at ${box(seen.toolbar)}) 3.5 s later; a comment's capture ${capture}`;
+  } finally {
+    await allowed.close();
+  }
+});
+
 await run.case("A7.7", "Two tabs, one project: a comment made in tab 1 appears as a pin in tab 2 within 5 s, with no click in tab 2", async () => {
   const one = await reviewing();
   const two = await reviewing(site("two"));
@@ -1101,6 +1181,24 @@ await run.case("A7.10", "The extension reloads while Critiqs is open: within 5 s
   await clickForToolbar(browser, open);
   await open.tab.page.close();
   return `Gone ${goneMs} ms after the reload; ${errors.length} console errors, none repeated; the icon started the new one`;
+});
+
+await run.case("A7.10s", "On a page whose silencer stops every event type: the extension reloads while Critiqs is open, and within 5 s the old Critiqs removes itself; clicking the icon starts the new one", async () => {
+  await ensureSignedIn();
+  const open = await openPage(browser, `${site("proto")}/`);
+  run.page = open.tab.page;
+  await open.tab.page.evaluate(silence, ["*"]);
+  await clickForToolbar(browser, open);
+  const reloadedAt = Date.now();
+  await browser.reloadExtension();
+  await waitUntil("the old Critiqs to leave the page within 5 s", async () => (await pageView(open.tab)).roots === 0, 5000).catch(async () => {
+    throw new Error(`With every event type stopped, the old Critiqs is still on the page 5 s after the extension reloaded (${(await pageView(open.tab)).roots} Critiqs host elements).`);
+  });
+  const goneMs = Date.now() - reloadedAt;
+  await Bun.sleep(1000);
+  await clickForToolbar(browser, open);
+  await open.tab.page.close();
+  return `With every event type stopped: gone ${goneMs} ms after the reload; the icon started the new one`;
 });
 
 // ---------------------------------------------------------------------------
