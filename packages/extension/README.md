@@ -21,11 +21,11 @@ extension instead.
   grants the page to the extension for that click (`activeTab`) and keeps the
   grant while the tab stays on the site. Clicking again hides Critiqs; once
   more shows it as it was.
-- **On the page**, signed out, Critiqs shows its toolbar and a sign-in card
-  (email, code, and a name on a first sign-in, with no popup). The card is the
-  extension's own sign-in page, `signin.html`, framed exactly where the card
-  sits, so the page can't hear or read what you type there, or reach the
-  frame. Only that frame may ask the worker to sign in, and the worker accepts
+- **Signed out**, Critiqs shows its toolbar on the page and, above it, the
+  sign-in card: the extension's own sign-in page, `signin.html`, framed
+  exactly where the card sits, which asks for an email, the code sent to it,
+  and a name on a first sign-in, with no popup. The page can't hear or read
+  what you type there, or reach the frame. Only that frame may ask the worker to sign in, and the worker accepts
   it only from the frame document it issued a one-time address for in that
   tab. If something makes the frame show another page, the card comes down at
   once and says **Sign-in interrupted**; if something on the page covers the
