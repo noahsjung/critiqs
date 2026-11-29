@@ -25,9 +25,10 @@ extension instead.
   sign-in card: the extension's own sign-in page, `signin.html`, framed
   exactly where the card sits, which asks for an email, the code sent to it,
   and a name on a first sign-in, with no popup. The page can't hear or read
-  what you type there, or reach the frame. Only that frame may ask the worker to sign in, and the worker accepts
-  it only from the frame document it issued a one-time address for in that
-  tab. If something makes the frame show another page, the card comes down at
+  what you type there, or reach the frame. Only that frame, or the Critiqs window when it shows the sign-in, may
+  ask the worker to sign in; the worker accepts the frame only from the frame
+  document it issued a one-time address for in that tab, and the window only
+  in the window it opened. If something makes the frame show another page, the card comes down at
   once and says **Sign-in interrupted**; if something on the page covers the
   card, it says so above it and offers **Sign in in a window**. Then it finds
   the page's project by its origin among the projects the reviewer can reach:

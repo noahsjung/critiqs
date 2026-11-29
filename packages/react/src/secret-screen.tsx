@@ -7,10 +7,10 @@ import { type Deployment, resolveDeployment } from "./deployment.ts";
 import { CritiqsRootContext } from "./root.ts";
 import type { SecretScreen } from "./secrets.ts";
 import type { TokenSession } from "./session.ts";
-import { TransportContext } from "./transport.ts";
+import { type CritiqsTransport, TransportContext } from "./transport.ts";
 import { TagsAiDialog } from "./ui/TagsAiDialog.tsx";
 import { YourAiDialog } from "./ui/YourAiDialog.tsx";
-import { YourTrackersDialog } from "./ui/YourTrackersDialog.tsx";
+import { oauthOnly, YourTrackersDialog } from "./ui/YourTrackersDialog.tsx";
 
 export interface SecretScreenOptions {
   screen: SecretScreen;
@@ -80,6 +80,8 @@ function SecretScreenPage({ screen, backend, session, onDone, shadow = null, foo
       case "tracker-token": {
         const offered = deployment.tickets ?? null;
         if (offered === null || transport.tickets === undefined || !offered.trackers.some((tracker) => tracker.id === screen.tracker)) return say("This Critiqs backend doesn't connect that tracker.");
+        // A tracker that connects only through its own sign-in has no token page.
+        if (oauthOnly(screen.tracker)) return say("This tracker connects only through its own sign-in. Close this window, and connect it from Your trackers.");
         return <YourTrackersDialog only={{ token: screen.tracker }} onDone={onDone} onClose={close} notify={notify} offered={offered} />;
       }
     }
@@ -89,6 +91,7 @@ function SecretScreenPage({ screen, backend, session, onDone, shadow = null, foo
       <TransportContext.Provider value={transport}>
         {transport.wrap(
           <div className="layer secret-screen">
+            {screen.kind === "project-ai-key" && <ProjectTitle transport={transport} projectId={screen.projectId} />}
             {drawn}
             {footer !== undefined && <p className="secret-screen-footer">{footer}</p>}
           </div>,
@@ -96,4 +99,14 @@ function SecretScreenPage({ screen, backend, session, onDone, shadow = null, foo
       </TransportContext.Provider>
     </CritiqsRootContext.Provider>
   );
+}
+
+/** The window's title names the project whose key it takes, once the project is known. */
+function ProjectTitle({ transport, projectId }: { transport: CritiqsTransport; projectId: string }) {
+  const project = transport.useProject(projectId);
+  const name = project.status === "ready" ? project.data.name : null;
+  useEffect(() => {
+    if (name !== null) document.title = `Critiqs · The AI key for ${name}`;
+  }, [name]);
+  return null;
 }

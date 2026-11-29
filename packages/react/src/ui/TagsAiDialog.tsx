@@ -647,6 +647,7 @@ function AiTab({
         error={error}
         clearError={() => setError(null)}
         loadModels={modelLists ? (request) => transport.listAiModels(projectId, request) : undefined}
+        forProject={only === "key" && project.status === "ready" ? project.data.name : undefined}
         onExit={() => go("main")}
         onSave={(connection) => void commit({ ...draft, connection }).then((ok) => ok && (only === "key" ? onDone?.("saved") : setPage("main")))}
       />

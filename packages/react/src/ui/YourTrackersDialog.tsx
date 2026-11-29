@@ -17,7 +17,7 @@ const TOKEN_PAGES: Partial<Record<TrackerId, string>> = {
 const hasSites = (tracker: TrackerId) => tracker === "jira";
 
 /** Trackers that connect through OAuth sign-in only, never a pasted API token. */
-const oauthOnly = (tracker: TrackerId) => tracker === "jira";
+export const oauthOnly = (tracker: TrackerId) => tracker === "jira";
 
 /** What each tracker calls the personal token people paste, and how to make one; an API key where a tracker isn't listed. */
 const TOKEN_KINDS: Partial<Record<TrackerId, { field: string; instead: string; help: string; settings: string }>> = {

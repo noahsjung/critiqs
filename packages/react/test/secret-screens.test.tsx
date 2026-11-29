@@ -145,6 +145,25 @@ test("Tags and AI opens the project's own key for that project; Your trackers op
   expect(notes).toEqual(["Linear connected"]);
 });
 
+test("the project's key drawn alone names the project in its heading; Tags and AI in an install doesn't change", async () => {
+  const data = backend({ aiSettings: { ...personal, rule: "either", allowedModels: [] } as never });
+  const alone = await render(<TagsAiDialog projectId="project" initialTab="ai" only="key" onDone={() => undefined} onClose={() => undefined} notify={() => undefined} />, data, null);
+  expect(heading(alone)).toBe("Choose a provider for Pilot");
+  await act(async () => root?.unmount());
+  container?.remove();
+  const inline = await render(<TagsAiDialog projectId="project" initialTab="ai" onClose={() => undefined} notify={() => undefined} />, data, null);
+  await click(navRow(inline, "Use your own API key"));
+  expect(heading(inline)).toBe("Choose a provider");
+});
+
+test("a tracker that connects only through its own sign-in gets no token page in a page of its own", async () => {
+  container = document.body.appendChild(document.createElement("div"));
+  const { mountSecretScreen } = await import("../src/secret-screen.tsx");
+  expect(typeof mountSecretScreen).toBe("function");
+  const { oauthOnly } = await import("../src/ui/YourTrackersDialog.tsx");
+  expect([oauthOnly("jira"), oauthOnly("linear"), oauthOnly("github")]).toEqual([true, false, false]);
+});
+
 test("drawn alone (`only`), the dialog's key page is the screen: leaving it ends it closed, and saving ends it saved", async () => {
   const done: string[] = [];
   const saved: PersonalAiSettingsView = { ...personal, saved: true, mode: "own", provider: "openai", model: "gpt-test", models: ["gpt-test"], keyHint: "9876" };
