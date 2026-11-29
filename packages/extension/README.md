@@ -22,7 +22,14 @@ extension instead.
   grant while the tab stays on the site. Clicking again hides Critiqs; once
   more shows it as it was.
 - **On the page**, signed out, Critiqs shows its toolbar and a sign-in card
-  (email, code, and a name on a first sign-in, with no popup). Then it finds
+  (email, code, and a name on a first sign-in, with no popup). The card is the
+  extension's own sign-in page, `signin.html`, framed exactly where the card
+  sits, so the page can't hear or read what you type there, or reach the
+  frame. Only that frame may ask the worker to sign in, and the worker accepts
+  it only from the frame document it issued a one-time address for in that
+  tab. If something makes the frame show another page, the card comes down at
+  once and says **Sign-in interrupted**; if something on the page covers the
+  card, it says so above it. Then it finds
   the page's project by its origin among the projects the reviewer can reach:
   the project, a choice between several, or **Start reviewing this site** and
   **Add to a project**. Then it shows Critiqs's own interface for that project,
@@ -46,8 +53,8 @@ extension instead.
 - **Show comments here automatically**, in the account menu behind your
   picture on the toolbar, opens a small card with **Allow Critiqs on this
   site**: an extension page framed in it, since Chrome asks for a site only
-  from one (`allow.html`, the extension's only web-accessible page, at an
-  address Chrome changes each session). Chrome asks for that one site; then
+  from one (`allow.html`, which, like `signin.html`, is web-accessible only at
+  an address Chrome changes each session). Chrome asks for that one site; then
   Critiqs shows on its pages with no click. Choosing the item again turns it
   off, with no prompt. The site's script is registered for one browser session
   at a time, and the worker registers it again at its first start in the next,
@@ -67,8 +74,10 @@ extension instead.
 - **What the page can see:** Critiqs draws inside the page you review. That
   page can read what Critiqs shows on it (comments, names, email addresses),
   most easily anything you click or select, and can see what you type or
-  paste into Critiqs there, including the email and code you sign in with and
-  any key you paste. Critiqs keeps its interface in a closed root, ignores
+  paste into Critiqs there, including any API key or tracker token you paste
+  into Your AI, Tags and AI or Your trackers. Not the sign-in: you sign in in
+  `signin.html`, an extension page framed in Critiqs's card, which the page
+  can't read or hear. Critiqs keeps its interface in a closed root, ignores
   clicks and keys the page makes up, keeps its text unselectable when you are
   not selecting it, and keeps its fields to what you entered, as
   hardening against the simple ways, not a guarantee. The page can't read your
@@ -79,8 +88,10 @@ extension instead.
 | File | Runs in |
 | --- | --- |
 | `src/worker.ts`, `src/overlay-router.ts` | The background service worker: the icon, the sign-in, the project lookup, screenshots |
-| `src/overlay.tsx`, `src/overlay/` | The page, as a content script: Critiqs's interface, the sign-in card and the project steps |
+| `src/overlay.tsx`, `src/overlay/` | The page, as a content script: Critiqs's interface, the frame the sign-in card is drawn in, and the project steps |
 | `src/overlay-protocol.ts` | The messages between the two |
+| `src/signin.tsx`, `src/signin/`, `static/signin.html` | The sign-in page, framed in Critiqs's card on the page |
+| `src/card-protocol.ts`, `src/sign-in-cards.ts` | The sign-in frame's messages and ports, and the worker's keeper of each tab's frame |
 | `src/allow.ts`, `static/allow.html` | The frame in Critiqs's card that asks Chrome for a site |
 | `src/notice.ts`, `static/notice.html` | The icon's popup on pages Chrome protects |
 

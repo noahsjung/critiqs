@@ -34,12 +34,13 @@ Page address: ________________
 
 ## Sign-in and the Critiqs window (tier 2)
 
-Once sign-in is drawn in its own frame and keys are entered in the Critiqs
-window (`CRITIQS_CASES=T bun run check:acceptance` runs the rest), two more
-cases need a person: Chrome's saved addresses and a password manager live in
-your own Chrome profile, and headless Chrome draws no window frame. Use your
-everyday Chrome profile, with the build loaded as above. For T1.6, sign out
-first (menu behind your picture → **Sign out**). About ten minutes.
+Sign-in is drawn in its own frame (`CRITIQS_CASES=T bun run check:acceptance`
+runs the rest of its cases). One case needs a person: Chrome's saved addresses
+and a password manager live in your own Chrome profile. T4.6, the Critiqs
+window where keys are entered, comes with the change that adds that window;
+skip it on a build without it. Use your everyday Chrome profile, with the
+build loaded as above. For T1.6, sign out first (menu behind your picture →
+**Sign out**). About five minutes.
 
 | Case | Do | Expect | Result |
 | --- | --- | --- | --- |
