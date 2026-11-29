@@ -5,7 +5,7 @@ import type { ChromeApi, MessageSender } from "./chrome.ts";
 import { BACKEND_URL, BUILT_IN } from "./config.ts";
 import { Gate, type Store } from "./overlay/Gate.tsx";
 import { type EditGuard, guardEdits } from "./overlay/edits.ts";
-import { lockSelection, type SelectionLock } from "./overlay/selection-lock.ts";
+import { COPYABLE, lockSelection, type SelectionLock } from "./overlay/selection-lock.ts";
 import { OVERLAY_STYLES } from "./overlay/styles.ts";
 import { workerSend, WorkerSession } from "./overlay/WorkerSession.ts";
 import { isWorkerMessage } from "./overlay-protocol.ts";
@@ -176,9 +176,10 @@ export function startOverlay(chrome: OverlayChrome, document: Document, { onEnd 
         why === "updated"
           ? "Critiqs was updated. Click its icon to open it again."
           : `Critiqs closed: Chrome ended its access to this page when you left it. Click the Critiqs icon to open it again. Not sent: “${unsent.join(" / ")}”`;
+      // The person can copy what they hadn't sent.
+      note.setAttribute(COPYABLE, "");
       shadowRoot.append(note);
       host?.style.removeProperty("display");
-      selectionLock?.unlockAll();
     }
     setTimeout(end, why === "updated" ? LEAVING_MS : UNSENT_MS);
   };
