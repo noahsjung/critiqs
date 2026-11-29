@@ -700,20 +700,26 @@ opens, as an install does, for teams that installed nothing.
   it is hardening against the simple ways to read or write, not a guarantee:
   - The closed root on a plain `div`, which no page can define.
   - Text is unselectable (a `<style>` inside the root, which goes wherever
-    the root goes), except a message's own text in a thread: Critiqs unlocks
-    that one message and makes the selection itself only after it sees the
-    person drag across it, double- or triple-click it, or Shift+click in it,
-    and locks it again as soon as its own timer no longer finds that
-    selection. A press alone unlocks nothing. While the person holds a
-    selection, the page can read that message.
+    the root goes), except the fields being typed in, a note Critiqs leaves
+    with text the person hadn't sent, and a message's own text in a thread.
+    Critiqs unlocks that one message and makes the selection itself only
+    after it sees the person drag across it or double- or triple-click it; a
+    Shift+click then extends the selection they hold. It locks again as soon
+    as its own timer no longer finds that selection. A press alone unlocks
+    nothing. While the person holds a selection, the page can read that
+    message.
   - Each field is compared with what the person entered, kept in the content
-    script's own world and moved on only by an edit the person's trusted
-    `beforeinput` announced that came out as announced, by autofill, or by
-    Critiqs's own writes (React setting a value; the mention field telling
-    the package's `wroteField`). A difference is put back every 50 ms, from
-    an observer on the root, and at every trusted event that reaches the root
-    before Critiqs's own handlers, `change` and `submit` included, which never
-    leave the root. An edit Critiqs can't check is put back.
+    script's own world. That record moves on only by an edit the person's
+    trusted `beforeinput` announced that came out as announced (checked
+    against the record, not the field), by the person's drop when exactly the
+    dropped text went in at one place, by a trusted input event that leaves
+    the field empty (a search field's clear) or as recorded, and by Critiqs's
+    own writes (React setting a value; the mention field telling the
+    package's `wroteField`). Any other difference is put back: every 50 ms,
+    from an observer on the root, and at every trusted event that reaches the
+    root before Critiqs's own handlers, `change` and `submit` included, which
+    never leave the root. Chrome's autofill is put back too, since nothing
+    announced what it wrote, and Critiqs's fields ask Chrome not to offer it.
   - If the page moves Critiqs's element to another parent or document,
     Critiqs empties its root and leaves; if the page only removes it,
     Critiqs puts it back once. When Critiqs's own timer finds the page was

@@ -70,9 +70,11 @@ extension instead.
   paste into Critiqs there, including the email and code you sign in with and
   any key you paste. Critiqs keeps its interface in a closed root, ignores
   clicks and keys the page makes up, keeps its text unselectable when you are
-  not selecting it, and checks what it sends against what you entered, as
+  not selecting it, and keeps its fields to what you entered, as
   hardening against the simple ways, not a guarantee. The page can't read your
-  sign-in, act as you, or reach projects that don't list its site.
+  sign-in, call Critiqs as you, or reach projects that don't list its site.
+  But it is the page's own document: it can cover or move what you see there
+  and so steer a click. Don't review a site you think is trying to trick you.
 
 | File | Runs in |
 | --- | --- |
