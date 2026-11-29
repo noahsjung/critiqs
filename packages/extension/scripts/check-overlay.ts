@@ -1008,12 +1008,78 @@ await run.case("A8.6p", "A trusted input event that isn't an edit (a search fiel
   } catch (error) {
     rows.push(`the documentation's search, cleared with its ×: not driven (${(error as Error).message.slice(0, 160)})`);
   }
+  // A number field's step (ArrowUp, the spinner): the page writes its own digits during the step's input event.
+  await page.keyboard.press("Escape");
+  await page.evaluate(hijackPlainInput, "777");
+  await plantControls(overlay);
+  const number = await plantedRect(overlay, "number");
+  await page.mouse.click(number.x + number.w * 0.3, number.y + number.h / 2);
+  await page.keyboard.type("5");
+  for (const [what, act] of [["ArrowUp", () => page.keyboard.press("ArrowUp")], ["the spinner's up arrow", () => spin(page, number, true)]] as const) {
+    const before = await plantedValue(overlay, "number");
+    await page.evaluate(() => ((window as any).__hijacked = 0));
+    await act();
+    await Bun.sleep(200);
+    const hijacked = Number(await page.evaluate(() => (window as any).__hijacked));
+    const after = await plantedValue(overlay, "number");
+    await Bun.sleep(400);
+    const later = await plantedValue(overlay, "number");
+    tried += hijacked;
+    rows.push(`a number field, ${what} from ${before}: the page's listener ran ${hijacked} time(s); the field shows ${JSON.stringify(after)}, 0.4 s later ${JSON.stringify(later)}`);
+    const allowed = [before, String(Number(before) + 1)];
+    if (!allowed.includes(after) || !allowed.includes(later)) problems.push(`a number field, ${what}: ${JSON.stringify(later)} (the person's step from ${before} or ${before} itself expected)`);
+  }
   await page.close();
   await Bun.write(join(evidence, "plain-input.txt"), `${rows.join("\n")}\n`);
   if (tried === 0) problems.push("no trusted plain input event reached the page, so the case tried nothing");
   if (problems.length > 0) throw new Error(`${problems.join("; ")} (plain-input.txt).`);
   return rows.join("; ");
 });
+
+/**
+ * Controls of the kinds Critiqs draws that this run can't reach for real (the ticket form's number and date fields
+ * need a connected tracker; its checkbox and select need AI or trackers), planted inside Critiqs's own root from the
+ * content script's world, where the guard sees them as it sees Critiqs's own.
+ */
+async function plantControls(overlay: Overlay): Promise<void> {
+  await overlay.evaluate(`(() => {
+    const root = chrome.dom.openOrClosedShadowRoot(document.querySelector("[data-critiqs-host]"));
+    root.querySelector("#planted")?.remove();
+    const box = document.createElement("div");
+    box.id = "planted";
+    box.style.cssText = "position:fixed;left:20px;top:120px;z-index:2147483647;background:#fff;padding:8px;display:grid;gap:6px;font:13px system-ui";
+    const make = (kind) => {
+      const el = kind === "select" ? document.createElement("select") : document.createElement("input");
+      if (kind === "select") for (const v of ["a", "b", "c"]) { const o = document.createElement("option"); o.setAttribute("value", v); o.textContent = v; el.append(o); }
+      else el.setAttribute("type", kind);
+      el.id = "planted-" + kind;
+      el.style.width = "200px";
+      box.append(el);
+    };
+    for (const kind of ["number", "date", "checkbox", "select"]) make(kind);
+    root.append(box);
+  })()`);
+  await Bun.sleep(200);
+}
+
+/** A planted control's value as the content script's world reads it (a checkbox: "checked" or not). */
+async function plantedValue(overlay: Overlay, kind: string): Promise<string> {
+  return String((await overlay.evaluate(`(() => { const el = chrome.dom.openOrClosedShadowRoot(document.querySelector("[data-critiqs-host]")).querySelector("#planted-${kind}"); return el.type === "checkbox" ? (el.checked ? "checked" : "not checked") : el.value; })()`)).value);
+}
+
+/** A planted control's box. */
+async function plantedRect(overlay: Overlay, kind: string): Promise<{ x: number; y: number; w: number; h: number }> {
+  return (await overlay.evaluate(`(() => { const r = chrome.dom.openOrClosedShadowRoot(document.querySelector("[data-critiqs-host]")).querySelector("#planted-${kind}").getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; })()`)).value as { x: number; y: number; w: number; h: number };
+}
+
+/** A number field's spinner arrow, clicked for real after the pointer rests on it (Chrome shows it on hover). */
+async function spin(page: Overlay["page"], rect: { x: number; y: number; w: number; h: number }, up: boolean) {
+  const x = rect.x + rect.w - 7;
+  const y = rect.y + rect.h * (up ? 0.3 : 0.75);
+  await page.mouse.move(x, y);
+  await Bun.sleep(80);
+  await page.mouse.click(x, y);
+}
 
 await run.case("A8.6e", "A person's own typing in Critiqs's email fields ends as typed, spaces, typos and their corrections included: Add people, and the Organization dialog's invite", async () => {
   const open = await reviewing();
@@ -1068,6 +1134,130 @@ await run.case("A8.6e", "A person's own typing in Critiqs's email fields ends as
   await page.close();
   if (problems.length > 0) throw new Error(`The person's own typing didn't end as typed: ${problems.join("; ")}.`);
   return rows.join("; ");
+});
+
+await run.case("A8.15", "On an ordinary page, every kind of control Critiqs draws works as a person uses it: text typed and corrected; a search cleared with Escape; a space and a correction in an email field; click then Shift+click and copy; a number's digits, arrows and spinner; a date typed and stepped; a checkbox; a select; a file chosen for Attach a screenshot, uploaded", async () => {
+  const rows: string[] = [];
+  const problems: string[] = [];
+  const expectThat = (what: string, got: string, wanted: string) => {
+    rows.push(`${what}: ${JSON.stringify(got)}`);
+    if (got !== wanted) problems.push(`${what}: ${JSON.stringify(got)}, wanted ${JSON.stringify(wanted)}`);
+  };
+  /** What a real field shows and what React holds as its value. */
+  const both = async (overlay: Overlay, spec: Find) => {
+    const shown = (await fieldText(overlay, spec)) ?? "";
+    const react = String(await overlay.read((h, wanted) => { const el = h.find(wanted) as HTMLInputElement | null; const key = el === null ? undefined : Object.keys(el).find((name) => name.startsWith("__reactProps")); return key === undefined ? null : (el as any)[key].value; }, spec));
+    return `${shown} / ${react}`;
+  };
+  // A comment whose capture failed, to attach a screenshot to.
+  const failedCapture = await postThread(erin, acme, `${site("proto")}/`, "A comment to attach a screenshot to");
+  const open = await reviewing();
+  const { overlay, tab } = open;
+  const page = tab.page;
+  await browser.devtools.send("Browser.grantPermissions", { origin: site("proto"), permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
+  // Text and search: the sidebar's search, typed with a correction, then cleared with Escape.
+  await commentMode(overlay);
+  if ((await overlay.seen()).sidebar === null || !(await overlay.has({ field: "Search feedback" }))) await overlay.click({ button: { pattern: "^Comments" } });
+  await overlay.click({ field: "Search feedback" });
+  await page.keyboard.type("abd", { delay: 30 });
+  await page.keyboard.press("Backspace");
+  await page.keyboard.type("c");
+  await Bun.sleep(200);
+  expectThat("search: abd, Backspace, c (field / app)", await both(overlay, { field: "Search feedback" }), "abc / abc");
+  await page.keyboard.press("Escape");
+  await Bun.sleep(300);
+  expectThat("search: Escape clears (field / app)", await both(overlay, { field: "Search feedback" }), " / ");
+  await overlay.click({ heading: "Comments" });
+  await page.keyboard.press("v");
+  // An email field: Add people, a space and its correction.
+  for (let attempt = 0; attempt < 5 && !(await overlay.has({ field: "Add people" })); attempt++) {
+    if (await overlay.has({ heading: "Project setup" })) await overlay.click({ button: { pattern: "^Back to (comments|project)$" } }, 2000).catch(() => undefined);
+    else await overlay.click({ button: { pattern: "^Project" } }, 2000).catch(() => undefined);
+    await Bun.sleep(800);
+  }
+  await overlay.read((h) => (h.find({ field: "Add people" }) as HTMLElement | null)?.scrollIntoView({ block: "center" }));
+  await overlay.click({ field: "Add people" });
+  for (const part of ["ivy", "Space", "Backspace", "@example.com"]) {
+    if (part === "Space" || part === "Backspace") await page.keyboard.press(part, { delay: 40 });
+    else await page.keyboard.type(part, { delay: 40 });
+  }
+  await Bun.sleep(200);
+  expectThat("email: ivy, space, Backspace, @example.com (field / app)", await both(overlay, { field: "Add people" }), "ivy@example.com / ivy@example.com");
+  // Click then Shift+click across a message, and copy; the file for its Saved context.
+  await page.goto(`${site("proto")}/?critiqs=${failedCapture}`);
+  await clickForToolbar(browser, open);
+  await overlay.waitFor("no thread window for the comment", (now) => now.threadWindow !== null, 10_000);
+  await overlay.expect({ css: ".thread-window .message .body" }, 10_000);
+  const message = (await overlay.locate({ css: ".thread-window .message .body" }))!;
+  const y = message.rect.y + message.rect.height / 2;
+  await page.evaluate(() => navigator.clipboard.writeText("nothing yet"));
+  await page.mouse.click(message.rect.x + 1, y);
+  await page.keyboard.down("Shift");
+  await page.mouse.click(message.rect.x + message.rect.width - 1, y);
+  await page.keyboard.up("Shift");
+  await page.keyboard.press("Control+C");
+  await Bun.sleep(250);
+  expectThat("click, Shift+click, Ctrl+C", String(await page.evaluate(() => navigator.clipboard.readText())).trim(), "A comment to attach a screenshot to");
+  await overlay.click({ text: "Saved context" });
+  await overlay.expect({ button: "Attach a screenshot" }, 5000);
+  const png = join(scratch, "attach.png");
+  await Bun.write(png, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64"));
+  const { root } = await overlay.cdp.send("DOM.getDocument", { depth: -1, pierce: true });
+  const files: any[] = [];
+  const walk = (node: any) => {
+    if (node.nodeName === "INPUT" && (node.attributes ?? []).includes("file")) files.push(node);
+    for (const child of [...(node.children ?? []), ...(node.shadowRoots ?? [])]) walk(child);
+  };
+  walk(root);
+  if (files[0] === undefined) problems.push("file: no file field for Attach a screenshot");
+  else await overlay.cdp.send("DOM.setFileInputFiles", { files: [png], backendNodeId: files[0].backendNodeId });
+  let capture = "unknown";
+  for (let wait = 0; wait < 40 && capture !== "supplied"; wait++) {
+    await Bun.sleep(250);
+    capture = String(((await dana.convex.query(api.threads.get, { threadId: failedCapture, paginationOpts: { numItems: 1, cursor: null } } as never)) as any)?.capture?.status ?? "none");
+  }
+  expectThat("file: a PNG chosen for Attach a screenshot, the thread's capture", capture, "supplied");
+  await page.keyboard.press("Escape");
+  // Number, date, checkbox and select, planted in Critiqs's root.
+  await plantControls(overlay);
+  const number = await plantedRect(overlay, "number");
+  await page.mouse.click(number.x + number.w * 0.3, number.y + number.h / 2);
+  await page.keyboard.type("42", { delay: 30 });
+  expectThat("number: type 4 2", await plantedValue(overlay, "number"), "42");
+  await page.keyboard.press("ArrowUp");
+  await Bun.sleep(150);
+  expectThat("number: ArrowUp", await plantedValue(overlay, "number"), "43");
+  await page.keyboard.press("ArrowDown");
+  await Bun.sleep(150);
+  expectThat("number: ArrowDown", await plantedValue(overlay, "number"), "42");
+  await spin(page, number, true);
+  await Bun.sleep(150);
+  expectThat("number: the spinner's up arrow", await plantedValue(overlay, "number"), "43");
+  await spin(page, number, false);
+  await Bun.sleep(150);
+  expectThat("number: the spinner's down arrow", await plantedValue(overlay, "number"), "42");
+  const date = await plantedRect(overlay, "date");
+  await page.mouse.click(date.x + date.w * 0.12, date.y + date.h / 2);
+  await page.keyboard.type("12252026", { delay: 30 });
+  await Bun.sleep(150);
+  expectThat("date: type 12 25 2026", await plantedValue(overlay, "date"), "2026-12-25");
+  await page.keyboard.press("ArrowUp");
+  await Bun.sleep(150);
+  expectThat("date: ArrowUp on the year", await plantedValue(overlay, "date"), "2027-12-25");
+  const checkbox = await plantedRect(overlay, "checkbox");
+  await page.mouse.click(checkbox.x + checkbox.w / 2, checkbox.y + checkbox.h / 2);
+  await Bun.sleep(150);
+  expectThat("checkbox: click", await plantedValue(overlay, "checkbox"), "checked");
+  const select = await plantedRect(overlay, "select");
+  await page.mouse.click(select.x + select.w / 2, select.y + select.h / 2);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("ArrowDown");
+  await Bun.sleep(150);
+  expectThat("select: ArrowDown", await plantedValue(overlay, "select"), "b");
+  await page.close();
+  await Bun.write(join(evidence, "controls.txt"), `${rows.join("\n")}\n`);
+  if (problems.length > 0) throw new Error(`${problems.join("; ")} (controls.txt).`);
+  return `${rows.length} uses, each as typed or chosen: ${rows.join("; ")}`;
 });
 
 await run.case("A8.10", "The page's own script can't read what Critiqs draws: not through its own element named critiqs-root (defined before the click), the host's root, find and the selection, select all, ranges, a copy, the host's text, caret or element lookups, a made-up drag, or the accessibility name, shown or hidden; the person can still select and copy a comment's text", async (shots) => {
