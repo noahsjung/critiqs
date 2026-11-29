@@ -52,8 +52,12 @@ const done = (outcome: "saved" | "closed") => void ask({ type: "critiqs:window/d
 
 /** The reviewer's sign-in as this window holds it: the worker's, which hands it 15-minute access tokens. */
 class WindowSession implements TokenSession {
-  constructor(private readonly reviewer: Reviewer | null) {}
-  getSnapshot = () => ({ reviewer: this.reviewer });
+  /** One snapshot for the window's life: the reviewer doesn't change while it shows. */
+  readonly #snapshot: { reviewer: Reviewer | null };
+  constructor(reviewer: Reviewer | null) {
+    this.#snapshot = { reviewer };
+  }
+  getSnapshot = () => this.#snapshot;
   subscribe = () => () => undefined;
   signIn = async () => undefined;
   signOut = async () => undefined;
