@@ -4,7 +4,7 @@ import { HOST_TAG } from "../../react/src/constants.ts";
 import type { ChromeApi, MessageSender } from "./chrome.ts";
 import { BACKEND_URL, BUILT_IN } from "./config.ts";
 import { Gate, type Store } from "./overlay/Gate.tsx";
-import { guardEdits } from "./overlay/edits.ts";
+import { type EditGuard, guardEdits } from "./overlay/edits.ts";
 import { lockSelection, type SelectionLock } from "./overlay/selection-lock.ts";
 import { OVERLAY_STYLES } from "./overlay/styles.ts";
 import { workerSend, WorkerSession } from "./overlay/WorkerSession.ts";
@@ -142,6 +142,7 @@ export function startOverlay(chrome: OverlayChrome, document: Document, { onEnd 
     if (alive !== null) clearInterval(alive);
     window.removeEventListener("pageshow", onPageShow);
     selectionLock?.stop();
+    editGuard?.stop();
     onEnd?.();
     try {
       chrome.runtime.onMessage.removeListener(onWorker);
@@ -188,6 +189,7 @@ export function startOverlay(chrome: OverlayChrome, document: Document, { onEnd 
   };
 
   let selectionLock: SelectionLock | null = null;
+  let editGuard: EditGuard | null = null;
 
   /**
    * Critiqs's element was taken out of where it was put: into a frame, another document, a template or another
@@ -226,7 +228,7 @@ export function startOverlay(chrome: OverlayChrome, document: Document, { onEnd 
         true,
       );
     }
-    guardEdits(attached.shadow);
+    editGuard = guardEdits(attached.shadow);
     const supplyCapture = async () => {
       const answer = await send({ type: "critiqs:capture" });
       const image = answer !== null && "image" in answer ? answer.image : null;

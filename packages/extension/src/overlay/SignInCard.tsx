@@ -1,4 +1,4 @@
-import { type FormEvent, type Ref, useRef, useState } from "react";
+import { type FormEvent, type Ref, useState } from "react";
 import type { SignInFailure, SignInHandle } from "../overlay-protocol.ts";
 import { problemOf, type Send } from "./WorkerSession.ts";
 
@@ -20,9 +20,11 @@ export function SignInCard({ send, onSignedIn, emailRef, onClose }: { send: Send
   const [step, setStep] = useState<Step>({ name: "email" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const email = useRef<HTMLInputElement | null>(null);
-  const code = useRef<HTMLInputElement>(null);
-  const name = useRef<HTMLInputElement>(null);
+  // What the person entered, held by React, which only the guard on edits lets change: never read back from the
+  // fields, which a page's script could have changed.
+  const [emailText, setEmailText] = useState("");
+  const [codeText, setCodeText] = useState("");
+  const [nameText, setNameText] = useState("");
 
   /** Runs one step; a failure says why, and one that needs a new attempt goes back to the email. */
   const run = async (work: () => Promise<unknown>) => {
@@ -51,7 +53,10 @@ export function SignInCard({ send, onSignedIn, emailRef, onClose }: { send: Send
   };
   const sendCode = async (address: string, again?: SignInHandle) => {
     const answer = await send({ type: "critiqs:sign-in/email", email: address, ...(again === undefined ? {} : { again }) });
-    if (answer !== null && "handle" in answer) setStep({ name: "code", handle: answer.handle, email: answer.email, ...(answer.developmentCode === undefined ? {} : { developmentCode: answer.developmentCode }) });
+    if (answer !== null && "handle" in answer) {
+      setCodeText("");
+      setStep({ name: "code", handle: answer.handle, email: answer.email, ...(answer.developmentCode === undefined ? {} : { developmentCode: answer.developmentCode }) });
+    }
     return answer;
   };
   const finished = (answer: unknown, handle: SignInHandle) => {
@@ -72,15 +77,13 @@ export function SignInCard({ send, onSignedIn, emailRef, onClose }: { send: Send
       <section className="xt-card" aria-label="Sign in to Critiqs">
         <h1>Sign in to Critiqs</h1>
         <p className="xt-line">We'll email you a code.</p>
-        <form onSubmit={submit(() => sendCode(email.current?.value.trim() ?? ""))}>
+        <form onSubmit={submit(() => sendCode(emailText.trim()))}>
           <label>
             Email
             <input
-              ref={(element) => {
-                email.current = element;
-                if (typeof emailRef === "function") emailRef(element);
-                else if (emailRef != null) (emailRef as { current: HTMLInputElement | null }).current = element;
-              }}
+              ref={emailRef}
+              value={emailText}
+              onChange={(event) => setEmailText(event.target.value)}
               className="field"
               // Text with an email keyboard, not type="email", which has no caret position to check edits against.
               type="text"
@@ -108,10 +111,10 @@ export function SignInCard({ send, onSignedIn, emailRef, onClose }: { send: Send
       <section className="xt-card" aria-label="Check your email">
         <h1>Check your email</h1>
         <p className="xt-line">Enter the code we sent to {step.email}.</p>
-        <form onSubmit={submit(async () => finished(await send({ type: "critiqs:sign-in/code", handle: step.handle, code: code.current?.value.trim() ?? "" }), step.handle))}>
+        <form onSubmit={submit(async () => finished(await send({ type: "critiqs:sign-in/code", handle: step.handle, code: codeText.trim() }), step.handle))}>
           <label>
             Code
-            <input ref={code} key={step.handle + (step.developmentCode ?? "")} className="field" name="code" inputMode="numeric" autoComplete="one-time-code" required autoFocus />
+            <input value={codeText} onChange={(event) => setCodeText(event.target.value)} key={step.handle + (step.developmentCode ?? "")} className="field" name="code" inputMode="numeric" autoComplete="one-time-code" required autoFocus />
           </label>
           {step.developmentCode !== undefined && <p className="note">Development code: {step.developmentCode}</p>}
           {error !== null && <p className="error" role="alert">{error}</p>}
@@ -131,10 +134,10 @@ export function SignInCard({ send, onSignedIn, emailRef, onClose }: { send: Send
     <section className="xt-card" aria-label="Choose your name">
       <h1>Choose your name</h1>
       <p className="xt-line">People see it beside your comments.</p>
-      <form onSubmit={submit(async () => finished(await send({ type: "critiqs:sign-in/name", handle: step.handle, name: name.current?.value.trim() ?? "" }), step.handle))}>
+      <form onSubmit={submit(async () => finished(await send({ type: "critiqs:sign-in/name", handle: step.handle, name: nameText.trim() }), step.handle))}>
         <label>
           Name
-          <input ref={name} className="field" name="name" autoComplete="name" maxLength={60} required autoFocus />
+          <input value={nameText} onChange={(event) => setNameText(event.target.value)} className="field" name="name" autoComplete="name" maxLength={60} required autoFocus />
         </label>
         {error !== null && <p className="error" role="alert">{error}</p>}
         <div className="ds-actions">
