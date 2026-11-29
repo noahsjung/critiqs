@@ -1392,6 +1392,10 @@ async function remoteComment(overlay: Overlay, body: string): Promise<number> {
 }
 
 await run.case("A11.1", "With Critiqs open, DevTools stops the worker; a second reviewer's new comment appears as a pin within 5 s, and the worker is still stopped afterwards", async () => {
+  // A fresh session, so the overlay's token falls due 15 minutes from now, inside the 17-minute run. After a long
+  // run the session's token may be older, and the overlay would renew it during A11.2, before A11.3 watches.
+  await seedSession(browser, where, (await signInDirectly(where, DANA.email, DANA.name)).signedIn);
+  await Bun.sleep(1500);
   live = await reviewing();
   liveStarted = Date.now();
   tokenExpires = (await storedSession(browser, where))?.expiresAt ?? 0;
