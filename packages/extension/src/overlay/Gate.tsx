@@ -72,6 +72,9 @@ export function Gate({ send, session, host, shadow, backend, supplyCapture, hidd
   const [answeredAt, setAnsweredAt] = useState(askedAt);
   const asked = askedAt > answeredAt;
   const answerAsk = () => setAnsweredAt(askedAt);
+  // Each sign-in through the asked card: Critiqs's interface connects again, since its connection gave up on the
+  // sign-in that ended and doesn't ask again by itself.
+  const [signIns, setSignIns] = useState(0);
   const [allowing, setAllowing] = useState(false);
   const [automatic, setAutomatic] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
@@ -286,7 +289,7 @@ export function Gate({ send, session, host, shadow, backend, supplyCapture, hidd
       return (
         <>
           <Connect
-            key={place.project._id}
+            key={`${place.project._id}:${signIns}`}
             props={{ projectId: place.project._id, backend }}
             host={host}
             shadow={shadow}
@@ -301,7 +304,7 @@ export function Gate({ send, session, host, shadow, backend, supplyCapture, hidd
           {(asked || allowing) && !hidden && (
             <Layer>
               {asked ? (
-                <SignInFrame send={send} connect={connect} frameUrl={signInUrl} reattached={reattached} onSignedIn={() => (answerAsk(), void session.refresh())} onClose={answerAsk} />
+                <SignInFrame send={send} connect={connect} frameUrl={signInUrl} reattached={reattached} onSignedIn={() => (answerAsk(), setSignIns((count) => count + 1), void session.refresh())} onClose={answerAsk} />
               ) : (
                 <Card title="Show comments here automatically" line={<>Allow Critiqs on <span className="xt-site">{site}</span> in Chrome, and it shows on this site's pages without a click.</>}>
                   <iframe className="xt-allow" title="Allow Critiqs on this site" src={allowUrl} />
