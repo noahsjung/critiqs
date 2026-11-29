@@ -714,23 +714,27 @@ opens, as an install does, for teams that installed nothing.
     email, password and number fields, text areas and the mention field) are
     compared with what the person entered, kept in the content script's own
     world. Date fields, checkboxes, radio buttons, file fields and selects
-    pass untouched: a page can't write into them, and Critiqs never sets
+    pass untouched: a page can't write into them, and the guard never sets
     their value. The record moves on only by an edit the person's trusted
     `beforeinput` announced that came out as announced (checked against the
     record, not the field), by the person's drop when exactly the dropped
     text went in at one place (and, for a drag within the field, the stretch
     it took out), by a trusted input event that leaves the field empty (a
-    search field's clear) or as recorded, or that moves a number field by
-    one step within its limits (its arrows or spinner), and by Critiqs's own
-    writes (React setting a value; the mention field telling the package's
-    `wroteField`). Any other difference is put back: every 50 ms,
-    from an observer on the root, and at every trusted event that reaches the
-    root before Critiqs's own handlers, `change` and `submit` included, which
-    never leave the root. Chrome's autofill is put back too, since nothing
-    announced what it wrote, and Critiqs's fields ask Chrome not to offer it.
-    Its email fields are text fields with an email keyboard (an email field
-    has no caret to check against and trims typed spaces); the address is
-    still checked when it is sent.
+    search field's clear) or as recorded, and by Critiqs's own writes (React
+    setting a value; the mention field telling the package's `wroteField`).
+    So a page can turn the person's own clear, or another change that isn't
+    typing, into an empty field, but never into text of its choosing. Any
+    other difference is put back: every 50 ms, from an observer on the root,
+    and at every trusted event that reaches the root before Critiqs's own
+    handlers, `change` and `submit` included, which never leave the root.
+    Chrome's autofill is put back too, since nothing announced what it
+    wrote, and Critiqs's fields ask Chrome not to offer it. In the
+    extension, email and number fields are text fields with an email or a
+    decimal keyboard, under these rules (an email field has no caret to
+    check against and trims typed spaces; a number field shows what is typed
+    while its value stays empty until the number is whole), so a number's
+    arrows and spinner don't step it there. The address and the number are
+    still checked when they are sent.
   - If the page moves Critiqs's element to another parent or document,
     Critiqs empties its root and leaves; if the page only removes it,
     Critiqs puts it back once. When Critiqs's own timer finds the page was
