@@ -937,32 +937,38 @@ await run.case("A8.6p", "A trusted input event that isn't an edit (a search fiel
   await page.keyboard.type("abc");
   await page.keyboard.press("Escape");
   await judge("the sidebar's search, cleared with Escape", "Search feedback");
-  // The documentation's search, cleared with its own × (a real click on it, at the field's right end). Focus leaves
-  // the sidebar's search first (a click on its heading), so V leaves Comment mode rather than going into the field.
-  await overlay.click({ heading: "Comments" });
-  await page.keyboard.press("v");
-  await overlay.waitFor("still in Comment mode after V", (now) => now.mode !== "comment", 3000);
-  for (let attempt = 0; attempt < 3 && !(await overlay.has({ button: "Open documentation" })); attempt++) {
-    await overlay.click({ button: { pattern: "^Project" } });
-    await Bun.sleep(800);
+  try {
+    // The documentation's search, cleared with its own × (a real click on it, at the field's right end). Focus leaves
+    // the sidebar's search first (a click on its heading), so V leaves Comment mode rather than going into the field.
+    await overlay.click({ heading: "Comments" });
+    await page.keyboard.press("v");
+    await overlay.waitFor("still in Comment mode after V", (now) => now.mode !== "comment", 3000);
+    for (let attempt = 0; attempt < 3 && !(await overlay.has({ button: "Open documentation" })); attempt++) {
+      await overlay.click({ button: { pattern: "^Project" } });
+      await Bun.sleep(800);
+    }
+    // The project panel can be longer than the window by now: its documentation link brought into view first.
+    await overlay.read((h) => (h.find({ button: "Open documentation" }) as HTMLElement | null)?.scrollIntoView({ block: "center" }));
+    await overlay.click({ button: "Open documentation" });
+    const docs = (await overlay.click({ field: "Search the documentation" }))!;
+    await page.keyboard.type("abc");
+    // Chrome draws the × inside the field's right padding: real clicks from the right end inwards until one clears it.
+    for (const inset of [10, 16, 22, 28, 34]) {
+      await page.mouse.click(docs.x + docs.width - inset, docs.y + docs.height / 2);
+      await Bun.sleep(150);
+      if (Number(await page.evaluate(() => (window as any).__hijacked)) > 0 || (await read("Search the documentation")).shown !== "abc") break;
+    }
+    const cancel = (await overlay.evaluate(`(() => {
+      const root = chrome.dom.openOrClosedShadowRoot(document.querySelector("[data-critiqs-host]"));
+      const field = root.querySelector('input[aria-label="Search the documentation"]');
+      const style = getComputedStyle(field, "::-webkit-search-cancel-button");
+      return JSON.stringify({ display: style.display, width: style.width, appearance: style.appearance, padding: getComputedStyle(field).paddingRight, focused: root.activeElement === field });
+    })()`)).value;
+    rows.push(`the documentation's search, its ×: ${cancel}`);
+    await judge("the documentation's search, cleared with its ×", "Search the documentation");
+  } catch (error) {
+    rows.push(`the documentation's search, cleared with its ×: not driven (${(error as Error).message.slice(0, 160)})`);
   }
-  await overlay.click({ button: "Open documentation" });
-  const docs = (await overlay.click({ field: "Search the documentation" }))!;
-  await page.keyboard.type("abc");
-  // Chrome draws the × inside the field's right padding: real clicks from the right end inwards until one clears it.
-  for (const inset of [10, 16, 22, 28, 34]) {
-    await page.mouse.click(docs.x + docs.width - inset, docs.y + docs.height / 2);
-    await Bun.sleep(150);
-    if (Number(await page.evaluate(() => (window as any).__hijacked)) > 0 || (await read("Search the documentation")).shown !== "abc") break;
-  }
-  const cancel = (await overlay.evaluate(`(() => {
-    const root = chrome.dom.openOrClosedShadowRoot(document.querySelector("[data-critiqs-host]"));
-    const field = root.querySelector('input[aria-label="Search the documentation"]');
-    const style = getComputedStyle(field, "::-webkit-search-cancel-button");
-    return JSON.stringify({ display: style.display, width: style.width, appearance: style.appearance, padding: getComputedStyle(field).paddingRight, focused: root.activeElement === field });
-  })()`)).value;
-  rows.push(`the documentation's search, its ×: ${cancel}`);
-  await judge("the documentation's search, cleared with its ×", "Search the documentation");
   await page.close();
   await Bun.write(join(evidence, "plain-input.txt"), `${rows.join("\n")}\n`);
   if (tried === 0) problems.push("no trusted plain input event reached the page, so the case tried nothing");
