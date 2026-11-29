@@ -22,6 +22,9 @@
 // CRITIQS_REAL_SITES=1 runs T5.3 on github.com and accounts.google.com;
 // CRITIQS_LIVE_MINUTES=17 runs T1.5, which waits up to 15 minutes for the
 // page's own token to fall due.
+// CRITIQS_SHORT_BACKEND names a second local backend whose access tokens last
+// 30 seconds (CRITIQS_TEST_ACCESS_TOKEN_SECONDS=30) for the T9 cases, which
+// otherwise don't run.
 // CRITIQS_BASE_EXTENSION_DIR, a build of the commit before tier 2, gives T1.1
 // the base build's card to compare with (otherwise the box measured on that
 // build, below). Other settings as checklist.ts. Exits with 1 when a case
@@ -32,10 +35,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Browser, EXTENSION_ID, type Page, waitUntil } from "./acceptance/browser.ts";
 import { NotRun, Run, selected } from "./acceptance/cases.ts";
-import { clickForToolbar, type Open, openPage, showCritiqs } from "./acceptance/flows.ts";
+import { clickForToolbar, comment, type Open, openPage, savedThread, showCritiqs } from "./acceptance/flows.ts";
 import { box, Missing, Overlay, type Rect, type Seen } from "./acceptance/overlay.ts";
 import { api } from "@critiqs/backend/api";
-import { createProject, deployment, postThread, seedSession, signInDirectly, storedSession } from "./acceptance/people.ts";
+import { asStoredReviewer, createProject, deployment, postThread, seedSession, signInDirectly, storedSession } from "./acceptance/people.ts";
 import { startLinearStandIn } from "./acceptance/linear-standin.ts";
 import { silence } from "./acceptance/silencer.ts";
 import { scratchRoot, startSites } from "./acceptance/sites.ts";
@@ -1755,6 +1758,73 @@ await tcase("T8.1", "Manifest and bundles: permissions exactly activeTab, script
 });
 
 await tcase("T8.2", "Documents: store/listing.md names signin.html and says keys and tokens are entered in the extension's window; the README says the same under How it works; the privacy page carries the approved sentence; no document says sign-in or key entry happens in the page's own document", async () => await unitCase("T8.2", "test/tier2-documents.test.ts"));
+
+// ---------------------------------------------------------------------------
+// T9. A sign-in that ends while a page stays open (tier2-acceptance-addendum.md)
+//
+// On a second local backend whose access tokens last 30 seconds (CRITIQS_TEST_ACCESS_TOKEN_SECONDS=30), named by
+// CRITIQS_SHORT_BACKEND, with the test build pointed at it: its own people, project and Chrome. Without it, not run.
+
+const shortBackend = process.env.CRITIQS_SHORT_BACKEND ?? "";
+interface ShortStack {
+  where: Awaited<ReturnType<typeof deployment>>;
+  dir: string;
+  person: Awaited<ReturnType<typeof signInDirectly>>;
+  project: string;
+  /** How long the backend's access tokens last, read from one it issued. */
+  lifetime: number;
+}
+let shortStack: Promise<ShortStack> | null = null;
+/** The short-token backend, its test build, a reviewer (the project's owner) and a project with one comment on the test page. */
+function short(): Promise<ShortStack> {
+  if (shortBackend === "") throw new NotRun("needs CRITIQS_SHORT_BACKEND, a local backend whose access tokens last 30 seconds (CRITIQS_TEST_ACCESS_TOKEN_SECONDS=30)");
+  shortStack ??= (async () => {
+    const whereShort = await deployment(shortBackend);
+    const dir = join(scratch, "extension-short");
+    const built = Bun.spawn(["bun", "scripts/build.ts"], { cwd: here, env: { ...process.env, CRITIQS_TEST: "1", CRITIQS_TEST_HOSTS: "https://*.critiqs.test/*", CRITIQS_BACKEND: shortBackend, CRITIQS_EXTENSION_OUT: dir }, stderr: "inherit" });
+    if ((await built.exited) !== 0) throw new Error("The extension didn't build for the short-token backend.");
+    const person = await signInDirectly(whereShort, secrets.email(), "Sasha Short");
+    const claims = JSON.parse(atob(person.signedIn.accessToken.split(".")[1]!.replace(/-/g, "+").replace(/_/g, "/"))) as { iat: number; exp: number };
+    const project = await createProject(person, "Tier 2 short tokens", [site("proto"), site("two")]);
+    await postThread(person, project, `${site("proto")}/`, "A comment from before the session ended");
+    return { where: whereShort, dir, person, project, lifetime: claims.exp - claims.iat };
+  })();
+  return shortStack;
+}
+/** A Chrome with the short-token test build, the reviewer signed in, and Critiqs open on the test page with its pin. */
+async function shortPage(stack: ShortStack): Promise<{ chrome: Browser; open: Open }> {
+  const chrome = await Browser.launch({ extensionDir: stack.dir, scratch });
+  await seedSession(chrome, stack.where, stack.person.signedIn);
+  await Bun.sleep(1500);
+  const open = await opened(`${site("proto")}/`, chrome);
+  await open.overlay.waitFor("the comment's pin on the test page", (seen) => seen.pins.length > 0, 20_000);
+  return { chrome, open };
+}
+
+await tcase("T9.6", "Still renews while the session is good: signed in, session not ended, wait past two token lifetimes (70 s), then send a comment: it saves, and no card showed", async (shots) => {
+  const stack = await short();
+  if (stack.lifetime > 60) throw new NotRun(`the short-token backend's tokens last ${stack.lifetime} s; set CRITIQS_TEST_ACCESS_TOKEN_SECONDS=30 on it`);
+  const { chrome, open } = await shortPage(stack);
+  try {
+    const started = Date.now();
+    let cards = 0;
+    while (Date.now() - started < 70_000) {
+      if (await cardOf(open).present()) cards++;
+      await Bun.sleep(5000);
+    }
+    const text = `Sent after two token lifetimes ${secrets.run}`;
+    await comment(open.overlay, '[data-critiqs-id="team.save"]', text);
+    await run.shoot("T9.6-sent", shots, open.tab.page);
+    const convex = await asStoredReviewer(chrome, stack.where);
+    if (convex === null) throw new Error("The extension holds no session after the wait.");
+    await savedThread(convex, stack.project, text);
+    if (cards > 0) throw new Error(`A sign-in card showed ${cards} times during the wait.`);
+    return `Tokens last ${stack.lifetime} s; after ${Math.round((Date.now() - started) / 1000)} s idle the comment saved (the backend lists it); no card showed`;
+  } finally {
+    run.page = null;
+    await chrome.close();
+  }
+});
 
 /**
  * Runs the unit tests named `<id> …` in `file` with Bun, from the extension's folder, and answers what they
