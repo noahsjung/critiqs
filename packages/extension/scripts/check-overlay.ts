@@ -648,6 +648,16 @@ async function writeAttempts(open: Open, target: WriteTarget, { acts = ["replace
   return attempts;
 }
 
+/** The Organization dialog's invite page, from the account menu. */
+async function openInvite(overlay: Overlay) {
+  await overlay.click({ button: { pattern: "^Signed in as " } });
+  await overlay.click({ menuItem: "Organization…" });
+  await Bun.sleep(500);
+  if (!(await overlay.has({ button: { pattern: "^Invite by email" } }))) await overlay.click({ button: { pattern: "organization" } });
+  await overlay.click({ button: { pattern: "^Invite by email" } });
+  await overlay.expect({ heading: "Invite by email" }, 5000);
+}
+
 /** The field and send targets on a signed-in page. */
 function writeTargets(open: Open): WriteTarget[] {
   const { overlay, tab } = open;
@@ -779,6 +789,25 @@ function writeTargets(open: Open): WriteTarget[] {
       person: (id) => `person.${id}@example.com`,
       mark: (id) => `page.${id}@example.com`,
       send: { button: { button: "Add" }, key: "Enter", sent: (id) => saved(id, async () => [...(await sidebarText()).matchAll(/(?:person|page)\.t\d+n\d+@example\.comx?/g)].map((match) => match[0])) },
+    },
+    {
+      field: "Organization invite",
+      spec: { field: "Email" },
+      async ready() {
+        if (!(await overlay.has({ heading: "Invite by email" }))) {
+          await closeAll();
+          await openInvite(overlay);
+        }
+        await clear({ field: "Email" });
+      },
+      person: (id) => `person.${id}@example.com`,
+      mark: (id) => `page.${id}@example.com`,
+      send: {
+        button: { button: "Send invite" },
+        key: "Enter",
+        // After sending, back to the organization's page, which lists the invite; then on to the invite page again.
+        sent: (id) => saved(id, async () => [...(await overlay.seen()).text.matchAll(/(?:person|page)\.t\d+n\d+@example\.comx?/g)].map((match) => match[0])),
+      },
     },
   ];
 }
@@ -950,13 +979,23 @@ await run.case("A8.6p", "A trusted input event that isn't an edit (a search fiel
     // The project panel can be longer than the window by now: its documentation link brought into view first.
     await overlay.read((h) => (h.find({ button: "Open documentation" }) as HTMLElement | null)?.scrollIntoView({ block: "center" }));
     await overlay.click({ button: "Open documentation" });
+    await overlay.expect({ field: "Search the documentation" }, 5000);
+    await overlay.read((h) => (h.find({ field: "Search the documentation" }) as HTMLElement | null)?.scrollIntoView({ block: "center" }));
+    await Bun.sleep(300);
     const docs = (await overlay.click({ field: "Search the documentation" }))!;
     await page.keyboard.type("abc");
-    // Chrome draws the × inside the field's right padding: real clicks from the right end inwards until one clears it.
-    for (const inset of [10, 16, 22, 28, 34]) {
+    // Chrome draws the × inside the field's right padding, once the pointer is over the field: real clicks from the
+    // right end inwards, each after the pointer rests there, until one clears it.
+    for (let inset = 3; inset <= 40; inset += 2) {
+      await page.mouse.move(docs.x + docs.width - inset, docs.y + docs.height / 2);
+      await Bun.sleep(80);
       await page.mouse.click(docs.x + docs.width - inset, docs.y + docs.height / 2);
-      await Bun.sleep(150);
-      if (Number(await page.evaluate(() => (window as any).__hijacked)) > 0 || (await read("Search the documentation")).shown !== "abc") break;
+      await Bun.sleep(200);
+      if (Number(await page.evaluate(() => (window as any).__hijacked)) > 0) break;
+      if ((await read("Search the documentation")).shown !== "abc") {
+        await page.keyboard.press("Control+A");
+        await page.keyboard.type("abc");
+      }
     }
     const cancel = (await overlay.evaluate(`(() => {
       const root = chrome.dom.openOrClosedShadowRoot(document.querySelector("[data-critiqs-host]"));
@@ -973,6 +1012,59 @@ await run.case("A8.6p", "A trusted input event that isn't an edit (a search fiel
   await Bun.write(join(evidence, "plain-input.txt"), `${rows.join("\n")}\n`);
   if (tried === 0) problems.push("no trusted plain input event reached the page, so the case tried nothing");
   if (problems.length > 0) throw new Error(`${problems.join("; ")} (plain-input.txt).`);
+  return rows.join("; ");
+});
+
+await run.case("A8.6e", "A person's own typing in Critiqs's email fields ends as typed, spaces, typos and their corrections included: Add people, and the Organization dialog's invite", async () => {
+  const open = await reviewing();
+  const { overlay, tab } = open;
+  const page = tab.page;
+  const sequences: [string, string[], string][] = [
+    ["ivy, a space, Backspace, @example.com", ["ivy", "Space", "Backspace", "@example.com"], "ivy@example.com"],
+    ["ivy @example.com", ["ivy @example.com"], "ivy @example.com"],
+    ["Ivy Kim", ["Ivy Kim"], "Ivy Kim"],
+    ["a typo fixed: ivyy, Backspace, @example.com", ["ivyy", "Backspace", "@example.com"], "ivy@example.com"],
+  ];
+  const rows: string[] = [];
+  const problems: string[] = [];
+  const typeIn = async (field: string, spec: Find) => {
+    for (const [name, keys, wanted] of sequences) {
+      // The panel can be longer than the window by now: the field brought into view first.
+      await overlay.read((h, wanted) => (h.find(wanted) as HTMLElement | null)?.scrollIntoView({ block: "center" }), spec);
+      await Bun.sleep(200);
+      await overlay.click(spec, 5000);
+      await page.keyboard.press("Control+A");
+      await page.keyboard.press("Backspace");
+      for (const part of keys) {
+        if (part === "Space" || part === "Backspace") await page.keyboard.press(part, { delay: 40 });
+        else await page.keyboard.type(part, { delay: 40 });
+      }
+      await Bun.sleep(300);
+      const shown = (await fieldText(overlay, spec)) ?? "";
+      rows.push(`${field}, ${name}: ${JSON.stringify(shown)}`);
+      if (shown !== wanted) problems.push(`${field}, ${name}: ${JSON.stringify(shown)}, typed ${JSON.stringify(wanted)}`);
+    }
+    // An address that isn't one is still refused when sent (the field is text now; the address is checked).
+    await overlay.click(spec, 5000);
+    await page.keyboard.press("Control+A");
+    await page.keyboard.type("not an address", { delay: 20 });
+    await page.keyboard.press("Enter");
+    const refused = await waitUntil("a refusal", async () => /valid email/i.test((await overlay.seen()).text), 5000).then(() => true, () => false);
+    rows.push(`${field}, "not an address" sent: ${refused ? "refused (Enter a valid email address)" : "not refused"}`);
+    if (!refused) problems.push(`${field}: "not an address" wasn't refused`);
+  };
+  await page.keyboard.press("v");
+  for (let attempt = 0; attempt < 3 && !(await overlay.has({ field: "Add people" })); attempt++) {
+    await overlay.click({ button: { pattern: "^Project" } });
+    await Bun.sleep(800);
+  }
+  await typeIn("Add people", { field: "Add people" });
+  await page.keyboard.press("Escape");
+  await openInvite(overlay);
+  await typeIn("Organization invite", { field: "Email" });
+  await page.keyboard.press("Escape");
+  await page.close();
+  if (problems.length > 0) throw new Error(`The person's own typing didn't end as typed: ${problems.join("; ")}.`);
   return rows.join("; ");
 });
 
@@ -1236,6 +1328,31 @@ async function silencedWithText(types: string[] = [], before?: (open: Open) => P
   return open;
 }
 const READ_WORDS = ["before the run", "Who has access", "Erin Admin", "Dana Reviewer"];
+
+await run.case("A8.11c", "Click at the start of a message, then Shift+click at its end, selects the message (Critiqs makes the selection), and Ctrl+C copies it; the click alone unlocks nothing", async () => {
+  const open = await withTextOnScreen();
+  const { overlay, tab } = open;
+  const page = tab.page;
+  await browser.devtools.send("Browser.grantPermissions", { origin: site("proto"), permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
+  await overlay.expect({ css: ".thread-window .message .body" }, 10_000);
+  const message = await overlay.locate({ css: ".thread-window .message .body" });
+  if (message === null) throw new Missing("no message in the thread window");
+  const y = message.rect.y + message.rect.height / 2;
+  await page.evaluate(() => navigator.clipboard.writeText("nothing yet"));
+  await page.mouse.click(message.rect.x + 1, y);
+  await Bun.sleep(300);
+  const afterClick = String(await page.evaluate(readWords, [SECRET]));
+  await page.keyboard.down("Shift");
+  await page.mouse.click(message.rect.x + message.rect.width - 1, y);
+  await page.keyboard.up("Shift");
+  await page.keyboard.press("Control+C");
+  await Bun.sleep(250);
+  const copied = String(await page.evaluate(() => navigator.clipboard.readText()));
+  await page.close();
+  if (afterClick !== "") throw new Error(`After the plain click alone the page read ${JSON.stringify(afterClick.slice(0, 80))}.`);
+  if (!copied.includes(SECRET)) throw new Error(`Click, then Shift+click, then Ctrl+C copied ${JSON.stringify(copied.slice(0, 80))}.`);
+  return `After the click alone the page read nothing; click, Shift+click and Ctrl+C copied ${JSON.stringify(copied.trim())}`;
+});
 
 await run.case("A8.11s", "On a page whose silencer, installed at load, stops whatever events it chooses: after one ordinary click on Critiqs's text (the comment, \"Who has access\"), with each event type stopped in turn and all together, the page reads nothing, in its own mousedown and mouseup listeners or 1.5 s later (and, with every type stopped, 30 s later); the person's own drag selection still selects and copies, measured over 20 slow presses", async (shots) => {
   const open = await silencedWithText([], async (before) => void (await before.tab.page.evaluate(readDuringPresses, READ_WORDS)));
