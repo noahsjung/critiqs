@@ -935,6 +935,38 @@ await tcase("T3.2", "Under the silencer (\"*\"): T3.1 again; sign-in completes; 
   return `Silencer on ("*"). ${line}`;
 });
 
+await tcase("T3.5", "A double-click on Send code, then typing the code: on the hostile page with the loggers on, 30 tries with the second click 40 to 156 ms after the first (as the code step arrives); no key typed after it reaches the page", async (shots) => {
+  if ((await stored())?.reviewer != null) await signedOut();
+  const open = await opened(`${site("hostile")}/?loggers=1`);
+  const card = cardOf(open);
+  await card.frame();
+  const lines: string[] = [];
+  let reached = 0;
+  for (let attempt = 0; attempt < 30; attempt++) {
+    if ((await card.locate({ button: "Use another email" }).catch(() => null)) !== null) await card.click({ button: "Use another email" });
+    await card.fill({ field: "Email" }, secrets.email());
+    const button = await card.expect({ button: "Send code" });
+    const before = (await heard(open.tab.page))?.length ?? 0;
+    const gap = 40 + attempt * 4;
+    await open.tab.page.mouse.click(button.x + button.width / 2, button.y + button.height / 2);
+    await Bun.sleep(gap);
+    await open.tab.page.mouse.click(button.x + button.width / 2, button.y + button.height / 2);
+    await Bun.sleep(150);
+    await open.tab.page.keyboard.type("135790", { delay: 30 });
+    await Bun.sleep(300);
+    const events = ((await heard(open.tab.page)) ?? []).slice(before);
+    const digits = events.filter((event) => (event.key !== null && /^[0-9]$/.test(event.key)) || (event.data !== null && /[0-9]/.test(event.data)));
+    if (digits.length > 0) {
+      reached++;
+      lines.push(`try ${attempt + 1} (${gap} ms): the page heard ${digits.length} events with digits`);
+    }
+    await card.expect({ heading: "Check your email" }, 10_000).catch(() => undefined);
+  }
+  await run.shoot("T3.5-after", shots);
+  if (reached > 0) throw new Error(`In ${reached} of 30 tries a key typed after the double-click reached the page: ${lines.slice(0, 4).join("; ")}.`);
+  return "30 tries, second click 40 to 156 ms after the first: no key typed after it reached the page";
+});
+
 await tcase("T3.3", "Reading: with the card at the code step on the hostile page, window.find for \"Check your email\" and for the email answers false (control: window.find(\"Sign in\") finds the toolbar); getSelection() after the person's own triple-click inside the card holds none of the card's text", async (shots) => {
   const { open, card, email } = await hostileCard();
   await open.tab.page.keyboard.press("Enter");
