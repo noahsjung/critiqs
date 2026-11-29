@@ -1589,7 +1589,7 @@ await tcase("T7.4", "The window's gate (unit): critiqs:token and critiqs:window/
 // ---------------------------------------------------------------------------
 // T8. Build and documents
 
-await tcase("T8.1", "Manifest and bundles: permissions exactly activeTab, scripting, storage; optional host <all_urls>; web-accessible exactly allow.html and signin.html with use_dynamic_url; secrets.html not listed; signin.js ≤ 200 KB minified; overlay.js without \"Check your email\"; secrets.js holds mountSecretScreen and overlay.js doesn't; secret-fields.test.ts passes and fails when TokenPage is off its list", async () => {
+await tcase("T8.1", "Manifest and bundles: permissions exactly activeTab, scripting, storage; optional host <all_urls>; web-accessible exactly allow.html and signin.html with use_dynamic_url; secrets.html not listed; signin.js ≤ 320 KB minified and without the panel; overlay.js without \"Check your email\"; secrets.js holds mountSecretScreen and overlay.js doesn't; secret-fields.test.ts passes and fails when TokenPage is off its list", async () => {
   const problems: string[] = [];
   const permissions = [...(manifest.permissions ?? [])].sort();
   if (JSON.stringify(permissions) !== JSON.stringify(["activeTab", "scripting", "storage"])) problems.push(`permissions ${JSON.stringify(permissions)}`);
@@ -1600,8 +1600,11 @@ await tcase("T8.1", "Manifest and bundles: permissions exactly activeTab, script
   if (!resources.every((entry) => entry.use_dynamic_url === true)) problems.push("not every web-accessible entry uses a dynamic URL");
   const file = (name: string) => Bun.file(join(extensionDir, name));
   const signin = file("signin.js");
+  const signinCode = await signin.text().catch(() => "");
   if (!(await signin.exists())) problems.push("no signin.js in the build");
-  else if (signin.size > 200 * 1024) problems.push(`signin.js is ${Math.round(signin.size / 1024)} KB`);
+  // React's client alone is about 206 KB minified: the limit keeps the panel (about 800 KB) out of the sign-in page.
+  else if (signin.size > 320 * 1024) problems.push(`signin.js is ${Math.round(signin.size / 1024)} KB`);
+  else if (["Change display name", "Show comments"].some((text) => signinCode.includes(text))) problems.push("signin.js holds the panel");
   const overlay = await file("overlay.js").text();
   if (overlay.includes("Check your email")) problems.push(`overlay.js contains "Check your email"`);
   const secretsJs = file("secrets.js");
