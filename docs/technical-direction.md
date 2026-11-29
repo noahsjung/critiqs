@@ -703,10 +703,12 @@ opens, as an install does, for teams that installed nothing.
     the root goes), except the fields being typed in, a note Critiqs leaves
     with text the person hadn't sent, and a message's own text in a thread.
     Critiqs unlocks that one message and makes the selection itself only
-    after it sees the person drag across it or double- or triple-click it; a
-    Shift+click then extends the selection they hold. It locks again as soon
-    as its own timer no longer finds that selection. A press alone unlocks
-    nothing. While the person holds a selection, the page can read that
+    after it sees the person drag across it, double- or triple-click it, or
+    click in it and then Shift+click in it (from the click to the
+    Shift+click); a Shift+click also extends a selection they hold. It locks
+    again as soon as its own timer no longer finds that selection. A press or
+    a plain click alone unlocks nothing; Critiqs only notes where the click
+    landed. While the person holds a selection, the page can read that
     message.
   - Each field is compared with what the person entered, kept in the content
     script's own world. That record moves on only by an edit the person's
@@ -720,6 +722,9 @@ opens, as an install does, for teams that installed nothing.
     root before Critiqs's own handlers, `change` and `submit` included, which
     never leave the root. Chrome's autofill is put back too, since nothing
     announced what it wrote, and Critiqs's fields ask Chrome not to offer it.
+    Its email fields are text fields with an email keyboard (an email field
+    has no caret to check against and trims typed spaces); the address is
+    still checked when it is sent.
   - If the page moves Critiqs's element to another parent or document,
     Critiqs empties its root and leaves; if the page only removes it,
     Critiqs puts it back once. When Critiqs's own timer finds the page was
