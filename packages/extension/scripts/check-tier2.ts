@@ -1728,14 +1728,14 @@ async function shortReviewer(stack: ShortStack, name: string): Promise<{ email: 
   return { email, name, person, project: projectId };
 }
 /** The session ends as time ends it: the test build's worker clock moves just past the session's end. */
-async function endSession(chrome: Browser): Promise<Ended> {
-  const ended: Ended = { at: Date.now(), starts: chrome.workerStarts.length };
-  const hook = await chrome.inWorker(async () => {
+async function endSession(chrome: Browser, inMs = 0): Promise<Ended> {
+  const ended: Ended = { at: Date.now() + inMs, starts: chrome.workerStarts.length };
+  const hook = await chrome.inWorker(async (ms: number) => {
     const test = (globalThis as any).critiqsTest;
     if (typeof test?.session?.expire !== "function") return `the test build's worker exposes ${test === undefined ? "no critiqsTest" : `critiqsTest with ${Object.keys(test).join(", ")}, no session.expire`}`;
-    await test.session.expire();
+    await test.session.expire({ inMs: ms });
     return null;
-  });
+  }, inMs);
   if (hook !== null) throw new Missing(hook);
   return ended;
 }
@@ -1838,6 +1838,18 @@ async function signInAgain(open: Open, email: string, name: string): Promise<boo
   secrets.codes.push(signed.code);
   return signed.askedName;
 }
+/** From now, the first match of `pattern` in Critiqs's text on the page within `limitMs`: its first group, or null. */
+function watchText(open: Open, pattern: RegExp, limitMs: number): Promise<string | null> {
+  return (async () => {
+    const end = Date.now() + limitMs;
+    while (Date.now() < end) {
+      const found = pattern.exec((await open.overlay.seen().catch(() => null))?.text ?? "");
+      if (found !== null) return found[1] ?? found[0];
+      await Bun.sleep(100);
+    }
+    return null;
+  })();
+}
 /** Types a comment on the page's Save button and leaves it unsent, as a draft. */
 async function draftOn(open: Open, text: string): Promise<void> {
   const typed = await comment(open.overlay, '[data-critiqs-id="team.save"]', text, { send: false });
@@ -1856,18 +1868,22 @@ async function listed(stack: ShortStack, email: string, name: string, projectId:
   return (await threads(convex, projectId)).some((summary) => firstText(summary) === text);
 }
 
-await tcase("T9.1", "Told, not dropped: page open, signed in, a pin showing, the person idle; the session ends (critiqsTest.session.expire): within 45 s, with no action, the tab shows the card; the pins never vanish for more than 5 s while the interface still shows the person signed in", async (shots) => {
+await tcase("T9.1", "Told, not dropped: page open, signed in, a pin showing, the person idle; the session reaches its end 5 s later (critiqsTest.session.expire with inMs, so the tab's own timer has to notice): within 45 s (and, by design, within 10 s of the end, never before it), with no action, the tab shows the card; the pins never vanish for more than 5 s while the interface still shows the person signed in", async (shots) => {
   const stack = await short();
   if (stack.lifetime > 60) throw new NotRun(`the short-token backend's tokens last ${stack.lifetime} s; set CRITIQS_TEST_ACCESS_TOKEN_SECONDS=30 on it`);
   const reviewer = await shortReviewer(stack, "Tess Told");
   const { chrome, open } = await shortPage(stack, reviewer.person.signedIn);
   try {
-    const ended = await endSession(chrome);
-    const watch = await untilCard(open, 45_000);
+    const lead = 5000;
+    const ended = await endSession(chrome, lead);
+    const watch = await untilCard(open, 45_000 + lead);
     await run.shoot("T9.1-after-end", shots, open.tab.page);
-    const problem = toldNotDropped(watch, 45_000, await scene(open));
+    const problem = toldNotDropped({ ...watch, cardMs: watch.cardMs === null ? null : watch.cardMs - lead, droppedAt: watch.droppedAt === null ? null : watch.droppedAt - lead }, 45_000, await scene(open));
     if (problem !== null) throw new Error(`${problem}. Why: ${await whyNoCard("T9.1", chrome, open, ended)}`);
-    return `The card showed ${(watch.cardMs! / 1000).toFixed(1)} s after the session ended, with no action; pins gone while shown signed in: ${(watch.droppedMs / 1000).toFixed(1)} s at most`;
+    const afterEnd = watch.cardMs! - lead;
+    if (afterEnd < -500) throw new Error(`The card showed ${(-afterEnd / 1000).toFixed(1)} s before the session's end, while the sign-in still stood.`);
+    if (afterEnd > 10_000) throw new Error(`The card showed ${(afterEnd / 1000).toFixed(1)} s after the session's end; the tab's own timer should bring it within a few seconds. Why: ${await whyNoCard("T9.1", chrome, open, ended)}`);
+    return `The card showed ${(afterEnd / 1000).toFixed(1)} s after the session's end (which came 5 s after the clock moved), with no action; pins gone while shown signed in: ${(watch.droppedMs / 1000).toFixed(1)} s at most`;
   } finally {
     run.page = null;
     await chrome.close();
@@ -1889,56 +1905,83 @@ const DEAD_CONTROLS: { id: string; what: string; act: (open: Open) => Promise<vo
   },
 ];
 
-await tcase("T9.2", "Never a dead control: in a fresh page for each, after the session ends and the page's own token falls due, (a) C, (b) M, (c) the toolbar's Comment button, (d) the side panel: each within 5 s works, or shows the card or a working Sign in; none leaves Comment mode on with clicks that do nothing, and no disabled Signing in… stays more than 5 s", async (shots) => {
+/** The moments after the session's end at which T9.2 acts, each in a fresh page, until the card was already up. */
+const DEAD_MOMENTS_MS = [0, 2000, 4000, 6000, 8000, 10_000, 15_000, 20_000];
+
+await tcase("T9.2", "Never a dead control: in a fresh page for each, at the session's end and every 2 s after until the card shows, (a) C, (b) M, (c) the toolbar's Comment button, (d) the side panel: each within 5 s works, or shows the card or a working Sign in; none leaves Comment mode on with clicks that do nothing, a signed-in look with no pins, or a disabled Signing in…, for more than 5 s", async (shots) => {
   const stack = await short();
   if (stack.lifetime > 60) throw new NotRun(`the short-token backend's tokens last ${stack.lifetime} s; set CRITIQS_TEST_ACCESS_TOKEN_SECONDS=30 on it`);
   const outcomes: string[] = [];
   const problems: string[] = [];
   for (const control of DEAD_CONTROLS) {
-    const reviewer = await shortReviewer(stack, `Dee Dead ${control.id}`);
-    const { chrome, open } = await shortPage(stack, reviewer.person.signedIn);
-    try {
-      const ended = await endSession(chrome);
-      // The page keeps the token it holds until it falls due; then it asks the worker again.
-      await Bun.sleep((stack.lifetime + 10) * 1000);
-      // The keyboard goes to the page, as after the person clicks somewhere on it.
-      await open.tab.page.mouse.click(8, 8);
-      await control.act(open).catch((error: Error) => problems.push(`(${control.id}) the person ${control.what}: ${error.message.slice(0, 160)}`));
-      const acted = Date.now();
-      let verdict: string | null = null;
-      let signingInSince: number | null = null;
-      while (verdict === null && Date.now() - acted < 5000) {
-        if (await cardOf(open).present()) verdict = `the card showed ${((Date.now() - acted) / 1000).toFixed(1)} s after`;
-        else if (await open.overlay.has({ button: "Sign in" })) verdict = "a Sign in control showed";
-        if (await open.overlay.has({ button: "Signing in…" })) signingInSince ??= Date.now();
-        else signingInSince = null;
-        if (verdict === null) await Bun.sleep(250);
+    const seenAt: string[] = [];
+    for (const moment of DEAD_MOMENTS_MS) {
+      const reviewer = await shortReviewer(stack, `Dee Dead ${control.id} ${moment / 1000}`);
+      const { chrome, open } = await shortPage(stack, reviewer.person.signedIn);
+      let cardAlready = false;
+      try {
+        // The end comes 3 s after the clock moves, so the first press lands exactly at the end, before the tab's own
+        // timer can have brought the card.
+        const ended = await endSession(chrome, 3000);
+        await Bun.sleep(Math.max(0, ended.at + moment - Date.now()));
+        cardAlready = await cardOf(open).present();
+        // The keyboard goes to the page, as after the person clicks somewhere on it.
+        await open.tab.page.mouse.click(8, 8);
+        const label = `(${control.id}) ${control.what} ${(moment / 1000).toFixed(0)} s after the end`;
+        const actError = await control.act(open).then(() => null, (error: Error) => error.message.slice(0, 160));
+        const acted = Date.now();
+        let verdict: string | null = null;
+        let signingInSince: number | null = null;
+        let droppedSince: number | null = null;
+        let droppedMs = 0;
+        while (Date.now() - acted < 5000) {
+          if (await cardOf(open).present()) {
+            verdict ??= `the card ${cardAlready ? "was up" : `showed ${((Date.now() - acted) / 1000).toFixed(1)} s after`}`;
+            break;
+          }
+          if (verdict === null && (await open.overlay.has({ button: "Sign in" }))) verdict = "a Sign in control showed";
+          if (await open.overlay.has({ button: "Signing in…" })) signingInSince ??= Date.now();
+          else signingInSince = null;
+          // A signed-in look with no pins (Mockup mode hides pins by itself).
+          const seen = await open.overlay.seen().catch(() => null);
+          if (seen !== null && seen.pins.length === 0 && seen.mode !== "mockup" && (await signedInShown(open))) {
+            droppedSince ??= Date.now();
+            droppedMs = Date.now() - droppedSince;
+          } else droppedSince = null;
+          await Bun.sleep(250);
+        }
+        if (moment === 0 || !cardAlready) await run.shoot(`T9.2${control.id}-${moment / 1000}s`, shots, open.tab.page);
+        if (verdict === "a Sign in control showed") {
+          // A Sign in control has to work: it shows the card.
+          await open.overlay.click({ button: "Sign in" }, 2000).catch(() => undefined);
+          const card = await waitUntil("the card after Sign in", () => cardOf(open).present(), 5000).then(() => true, () => false);
+          if (!card) verdict = null;
+        }
+        const problem: string[] = [];
+        if (actError !== null && verdict === null) problem.push(`the action failed: ${actError}`);
+        if (verdict === null) {
+          const seen = await open.overlay.seen();
+          if (seen.mode === "comment") {
+            // Works: Comment mode with a comment box for the element clicked, while signed in.
+            await open.overlay.pick('[data-critiqs-id="team.save"]').catch(() => undefined);
+            const box = await open.overlay.waitFor("a comment box", (now) => now.commentBox !== null, 3000).then(() => true, () => false);
+            if (box && (await signedInShown(open)) && seen.pins.length > 0) verdict = "Comment mode works";
+            else problem.push(`Comment mode is on, clicking the Save button opened ${box ? "a box" : "nothing"}, and no card showed`);
+          } else if (seen.mode === "mockup" && seen.mockupPanel !== null && (await signedInShown(open)) && droppedMs < 5000) verdict = "Mockup mode works";
+          else if (control.id === "d" && seen.sidebar !== null && seen.pins.length > 0 && signingInSince === null) verdict = "the side panel works";
+          if (verdict === null && problem.length === 0) problem.push(signingInSince !== null && Date.now() - signingInSince >= 5000 ? "the side panel shows a disabled Signing in… for more than 5 s and no card" : "within 5 s nothing worked and no card or Sign in showed");
+        }
+        if (droppedMs >= 5000) problem.push(`the toolbar showed the person signed in with no pins for ${(droppedMs / 1000).toFixed(1)} s`);
+        if (problem.length > 0) problems.push(`${label}: ${problem.join("; ")} (${await scene(open)}). Why: ${await whyNoCard(`T9.2${control.id}-${moment / 1000}s`, chrome, open, ended)}`);
+        else seenAt.push(`${(moment / 1000).toFixed(0)} s: ${verdict}`);
+      } finally {
+        run.page = null;
+        await chrome.close();
       }
-      await run.shoot(`T9.2${control.id}`, shots, open.tab.page);
-      if (verdict === "a Sign in control showed") {
-        // A Sign in control has to work: it shows the card.
-        await open.overlay.click({ button: "Sign in" }, 2000);
-        const card = await waitUntil("the card after Sign in", () => cardOf(open).present(), 5000).then(() => true, () => false);
-        if (!card) verdict = null;
-      }
-      if (verdict === null) {
-        const seen = await open.overlay.seen();
-        // Works: Comment mode with a comment box for the element clicked, while signed in.
-        if (seen.mode === "comment") {
-          await open.overlay.pick('[data-critiqs-id="team.save"]').catch(() => undefined);
-          const box = await open.overlay.waitFor("a comment box", (now) => now.commentBox !== null, 3000).then(() => true, () => false);
-          if (box && (await signedInShown(open))) verdict = "Comment mode works";
-          else problems.push(`(${control.id}) the person ${control.what}: Comment mode is on, clicking the Save button opened ${box ? "a box while no one is signed in" : "nothing"}, and no card showed (${await scene(open)})`);
-        } else if (signingInSince !== null && Date.now() - signingInSince >= 5000) {
-          problems.push(`(${control.id}) the person ${control.what}: the side panel shows a disabled Signing in… for more than 5 s and no card (${await scene(open)})`);
-        } else problems.push(`(${control.id}) the person ${control.what}: within 5 s nothing worked and no card or Sign in showed (${await scene(open)})`);
-      }
-      if (verdict !== null) outcomes.push(`(${control.id}) ${control.what}: ${verdict}`);
-      else problems.push(`(${control.id}) why: ${await whyNoCard(`T9.2${control.id}`, chrome, open, ended)}`);
-    } finally {
-      run.page = null;
-      await chrome.close();
+      // The card was already up when the person acted: later moments are the same.
+      if (cardAlready) break;
     }
+    outcomes.push(`(${control.id}) ${control.what}: ${seenAt.join(", ")}`);
   }
   if (problems.length > 0) throw new Error(problems.join("; "));
   return outcomes.join("; ");
@@ -1989,19 +2032,22 @@ await tcase("T9.4", "The draft survives: a comment typed on an element and not s
     const watch = await untilCard(open, 45_000);
     if (watch.cardMs === null) throw new Error(`45 s after the sign-in ended no sign-in card showed to sign in again in; now: ${await scene(open)}. Why: ${await whyNoCard("T9.4", chrome, open, ended)}`);
     if (await listed(stack, reviewer.email, reviewer.name, reviewer.project, text)) throw new Error("The backend received the unsent comment after the session ended.");
+    // The interface names the key that brings the draft back, in a message that lasts a few seconds: watched from the
+    // start of the sign-in, so nothing the sign-in waits for uses it up.
+    const naming = watchText(open, /Press (\S+) to go back to it/, 20_000);
     await signInAgain(open, reviewer.email, reviewer.name);
     await open.overlay.waitFor("the pins back", (seen) => seen.pins.length > 0, 5000).catch(() => undefined);
-    // The interface may name a key that brings the draft back.
     const shown = await open.overlay.seen();
-    const named = /Press C to go back to it/.test(shown.text) ? "C" : null;
-    if (shown.commentBox === null) await open.tab.page.keyboard.press("c");
+    const named = shown.commentBox === null ? await naming : null;
+    if (shown.commentBox === null && named === null) throw new Error(`After signing in again as the same reviewer, no comment box shows and the interface named no key to bring the draft back (${await scene(open)})`);
+    if (named !== null) await open.tab.page.keyboard.press(named.toLowerCase());
     const back = await open.overlay.waitFor("the comment box", (seen) => seen.commentBox !== null, 3000).catch(() => open.overlay.seen());
     await run.shoot("T9.4-draft", shots, open.tab.page);
-    if (back.commentText !== text) throw new Error(`After signing in again as the same reviewer${shown.commentBox === null ? " and pressing C" : ""}, ${back.commentBox === null ? "no comment box opened" : `the comment box holds "${back.commentText ?? ""}"`}, not the text typed before the session ended (${await scene(open)})`);
+    if (back.commentText !== text) throw new Error(`After signing in again as the same reviewer${named === null ? "" : ` and pressing ${named}, the key the interface named`}, ${back.commentBox === null ? "no comment box opened" : `the comment box holds "${back.commentText ?? ""}"`}, not the text typed before the session ended (${await scene(open)})`);
     if (await listed(stack, reviewer.email, reviewer.name, reviewer.project, text)) throw new Error("The backend received the comment before the person sent it.");
     await open.tab.page.keyboard.press("Control+Enter");
     await savedThread(await asNow(stack, reviewer.email, reviewer.name), reviewer.project, text);
-    return `The draft came back for the same reviewer${shown.commentBox === null ? ` after C${named === null ? "" : " (the interface said: Press C to go back to it)"}` : " at once"}, exactly as typed; sent, it saved; the backend had received nothing before the send`;
+    return `The draft came back for the same reviewer${named === null ? " at once" : ` after ${named}, the key the interface named ("Press ${named} to go back to it")`}, exactly as typed; sent, it saved; the backend had received nothing before the send`;
   } finally {
     run.page = null;
     await chrome.close();
