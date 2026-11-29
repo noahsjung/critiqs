@@ -195,12 +195,16 @@ export class SignInFrame {
 
   /**
    * Where `spec` is on the page, in page coordinates, if it shows in the frame: wholly inside the frame's visible
-   * area, as a person sees it (right after a step changes, the frame takes a moment to fit the card's new height).
+   * area once the frame has settled to its card's height, as a person sees it (right after a step changes, the frame
+   * takes a moment to fit the card's new height, and a click in that moment doesn't reach the frame).
    */
   async locate(spec: Find): Promise<Rect | null> {
     const inner = await this.read((h, wanted) => {
       const box = h.rect(h.find(wanted));
-      return box !== null && box.y >= 0 && box.y + box.height <= innerHeight + 0.5 ? box : null;
+      // The frame has settled to its card's height (a step that changes the card resizes the frame a moment later).
+      const card = h.all().find((element) => element.matches(".xt-card"))?.getBoundingClientRect().height ?? innerHeight;
+      const settled = Math.abs(card - innerHeight) <= 1.5 || card > innerHeight + 200;
+      return box !== null && settled && box.y >= 0 && box.y + box.height <= innerHeight + 0.5 ? box : null;
     }, spec).catch(() => null);
     if (inner === null) return null;
     const outer = await this.box();
