@@ -44,6 +44,7 @@ import {
   signInTargets,
   signInThroughFrame,
   toClipboard,
+  toClipboardFromRunPage,
   typingIn,
   waitForWindow,
   windowCount,
@@ -854,7 +855,8 @@ async function typedAndPasted(query: string, prepare?: (page: Page) => Promise<v
   const heardBefore = (await heard(open.tab.page))?.length ?? 0;
   await card.click({ field: "Email" });
   await open.tab.page.keyboard.type(email, { delay: 10 });
-  await toClipboard(browser, await card.frame(), email);
+  await toClipboardFromRunPage(browser, `${site("clip")}/`, email, open.tab.page);
+  await card.click({ field: "Email" });
   await open.tab.page.keyboard.press("Control+A");
   await open.tab.page.keyboard.press("Control+V");
   await Bun.sleep(200);
