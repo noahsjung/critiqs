@@ -193,9 +193,15 @@ export class SignInFrame {
     return box;
   }
 
-  /** Where `spec` is on the page, in page coordinates, if it shows in the frame. */
+  /**
+   * Where `spec` is on the page, in page coordinates, if it shows in the frame: wholly inside the frame's visible
+   * area, as a person sees it (right after a step changes, the frame takes a moment to fit the card's new height).
+   */
   async locate(spec: Find): Promise<Rect | null> {
-    const inner = await this.read((h, wanted) => h.rect(h.find(wanted)), spec).catch(() => null);
+    const inner = await this.read((h, wanted) => {
+      const box = h.rect(h.find(wanted));
+      return box !== null && box.y >= 0 && box.y + box.height <= innerHeight + 0.5 ? box : null;
+    }, spec).catch(() => null);
     if (inner === null) return null;
     const outer = await this.box();
     return { x: outer.x + inner.x, y: outer.y + inner.y, width: inner.width, height: inner.height };

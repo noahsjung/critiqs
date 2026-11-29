@@ -31,10 +31,15 @@ const ALIVE_MS = 20_000;
 /** How soon the frame joins the worker again after its port dropped (the worker stopped). */
 const REJOIN_MS = 300;
 
-/** The card filling the frame: the frame itself sits where the card sits, with its radius and shadow. */
+/**
+ * The card filling the frame: the frame itself sits where the card sits, with its radius and shadow. The card keeps
+ * to the frame's bottom, as the frame keeps to the page's: when a step makes the card shorter, nothing on screen moves
+ * while the frame catches up with its new height.
+ */
 const FRAME_PAGE_STYLES = `
-.xt-page { font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--text); text-align: left; height: 100%; overflow: auto; }
-.xt-card { position: static; left: auto; bottom: auto; transform: none; width: 100%; max-height: none; overflow: visible; box-shadow: none; }
+.xt-page { font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--text); text-align: left; height: 100%; overflow: auto;
+  display: flex; flex-direction: column; justify-content: safe flex-end; }
+.xt-card { position: static; left: auto; bottom: auto; transform: none; width: 100%; max-height: none; overflow: visible; box-shadow: none; flex: none; }
 .xt-refused { margin: 0; padding: var(--space-4); color: var(--muted); }
 `;
 
