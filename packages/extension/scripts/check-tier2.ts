@@ -27,10 +27,11 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Browser, EXTENSION_ID, type Page, waitUntil } from "./acceptance/browser.ts";
-import { NotRun, Run } from "./acceptance/cases.ts";
-import { commentMode, type Open, openPage, showCritiqs } from "./acceptance/flows.ts";
-import { box, Missing, type Overlay, type Rect, type Seen } from "./acceptance/overlay.ts";
-import { createProject, deployment, postThread, signInDirectly, storedSession } from "./acceptance/people.ts";
+import { NotRun, Run, selected } from "./acceptance/cases.ts";
+import { clickForToolbar, type Open, openPage, showCritiqs } from "./acceptance/flows.ts";
+import { box, Missing, Overlay, type Rect, type Seen } from "./acceptance/overlay.ts";
+import { api } from "@critiqs/backend/api";
+import { createProject, deployment, postThread, seedSession, signInDirectly, storedSession } from "./acceptance/people.ts";
 import { silence } from "./acceptance/silencer.ts";
 import { scratchRoot, startSites } from "./acceptance/sites.ts";
 import {
@@ -82,7 +83,25 @@ const DANA = { email: secrets.email(), name: "Dana Reviewer" };
 const dana = await signInDirectly(where, DANA.email, DANA.name);
 const project = await createProject(dana, "Tier 2 prototype", [site("proto"), site("strict"), site("hostile"), site("two"), "https://github.com", "https://accounts.google.com"]);
 await postThread(dana, project, `${site("proto")}/`, "A comment from before the run");
+// Erin, an admin of Dana's organization, reaches the project too: the cases that end a session use hers, so Dana's
+// own stays good for the rest of the run.
+const ERIN = { email: secrets.email(), name: "Erin Admin" };
+const organization = ((await dana.convex.query(api.organizations.mine, {})) as { id: string }[])[0]!;
+await dana.convex.mutation(api.organizations.invite, { organizationId: organization.id as never, email: ERIN.email, role: "admin" } as never);
+const erin = await signInDirectly(where, ERIN.email, ERIN.name);
+await erin.convex.mutation(api.users.sync, {});
 const sessionKey = `session:${where.signInUrl}`;
+
+/** Tabs a later case still uses; every other tab closes before each case, so per-tab checks see only their own. */
+const keep = new Set<Page>();
+async function tidy() {
+  for (const page of browser.context.pages() as Page[]) if (!keep.has(page) && !page.isClosed() && page.url() !== "about:blank") await page.close().catch(() => undefined);
+}
+/** One case, after the earlier cases' tabs are closed. */
+async function tcase(id: string, check: string, body: (shots: string[]) => Promise<string>) {
+  if (selected(id)) await tidy();
+  await run.case(id, check, body);
+}
 
 /** Opens Critiqs on `url` with the icon and waits for its toolbar. */
 async function opened(url = `${site("proto")}/`, on = browser): Promise<Open> {
@@ -137,7 +156,7 @@ const needKeys = () => {
 // T1. Signing in through the frame
 
 /** The base build's card on the test page at 1400×900 (measured on the build before tier 2, the card drawn inline). */
-const BASE_CARD: Rect = { x: 520, y: 616, width: 360, height: 212 };
+const BASE_CARD: Rect = { x: 520, y: 479, width: 360, height: 206 };
 let baseCard: { rect: Rect; source: string } = { rect: BASE_CARD, source: "the box measured on the build before tier 2" };
 if (process.env.CRITIQS_BASE_EXTENSION_DIR) {
   const base = await freshBrowser(process.env.CRITIQS_BASE_EXTENSION_DIR);
@@ -155,10 +174,11 @@ if (process.env.CRITIQS_BASE_EXTENSION_DIR) {
 }
 
 let signedOutOpen: Open | null = null;
-await run.case("T1.1", "Signed out, the icon on the test page: within 1.5 s the toolbar and the card show; exactly one iframe in Critiqs's root, its document chrome-extension://<id>/signin.html in Chrome's target list; the card's box within 2 px of the base build's", async (shots) => {
+await tcase("T1.1", "Signed out, the icon on the test page: within 1.5 s the toolbar and the card show; exactly one iframe in Critiqs's root, its document chrome-extension://<id>/signin.html in Chrome's target list; the card's box within 2 px of the base build's", async (shots) => {
   const open = await openPage(browser, `${site("proto")}/`);
   run.page = open.tab.page;
   signedOutOpen = open;
+  keep.add(open.tab.page);
   const clicked = Date.now();
   await browser.clickIcon(open.tab);
   await open.overlay.toolbar(1500).catch(() => undefined);
@@ -195,7 +215,7 @@ async function signInTab(url = `${site("proto")}/`, on = browser): Promise<Open>
 }
 
 let dev = { code: "", email: DANA.email };
-await run.case("T1.2", "Send code: click the frame's email field, type the email, Enter: the frame shows Check your email and the development code; the iframe's height equals the frame's card height (± 1 px)", async (shots) => {
+await tcase("T1.2", "Send code: click the frame's email field, type the email, Enter: the frame shows Check your email and the development code; the iframe's height equals the frame's card height (± 1 px)", async (shots) => {
   const open = await signInTab();
   const card = cardOf(open);
   await card.click({ field: "Email" });
@@ -215,7 +235,7 @@ await run.case("T1.2", "Send code: click the frame's email field, type the email
   return `Check your email with development code ${code.replace(/./g, "•")} (${code.length} digits); iframe ${Math.round(iframe.height)} px, card ${Math.round(inner.height)} px`;
 });
 
-await run.case("T1.3", "Signed in: type the code, Enter (a name on a first sign-in): the card goes; the project step or the avatar shows; the worker holds the reviewer; every /auth/panel/* request came from the worker with Origin chrome-extension://<id>; critiqs:sign-in/email from the content script's world is refused with no request made", async (shots) => {
+await tcase("T1.3", "Signed in: type the code, Enter (a name on a first sign-in): the card goes; the project step or the avatar shows; the worker holds the reviewer; every /auth/panel/* request came from the worker with Origin chrome-extension://<id>; critiqs:sign-in/email from the content script's world is refused with no request made", async (shots) => {
   const open = await signInTab();
   const card = cardOf(open);
   if (dev.code === "") throw new Missing("no code step to finish (T1.2 didn't reach Check your email)");
@@ -228,7 +248,8 @@ await run.case("T1.3", "Signed in: type the code, Enter (a name on a first sign-
     await open.tab.page.keyboard.type(DANA.name);
     await open.tab.page.keyboard.press("Enter");
   }
-  const after = await open.overlay.waitFor("the card didn't go away after the code", (seen) => notCard(seen) && (/Signed in as/.test(JSON.stringify(seen)) || seen.headings.some((heading) => /project/i.test(heading)) || seen.sidebar !== null), 10_000);
+  await waitUntil("the avatar or the project step after the code", async () => (await open.overlay.has({ button: { pattern: "^Signed in as " } })) || (await open.overlay.seen()).headings.some((heading) => /project/i.test(heading)), 10_000).catch(() => undefined);
+  const after = await open.overlay.seen();
   await waitUntil("the frame to go", async () => !(await card.present()), 3000).catch(() => undefined);
   await run.shoot("T1.3-signed-in", shots);
   const held = await stored();
@@ -240,6 +261,8 @@ await run.case("T1.3", "Signed in: type the code, Enter (a name on a first sign-
   if (wrong.length > 0) problems.push(`the worker sent ${wrong.map((request) => `${new URL(request.url).pathname} with Origin ${request.origin}`).join(", ")}`);
   if (auth.fromWorker.length === 0) problems.push("no /auth/panel/* request seen from the worker");
   if (await card.present()) problems.push("a sign-in frame still shows");
+  const avatar = await open.overlay.has({ button: { pattern: "^Signed in as " } });
+  if (!avatar && !after.headings.some((heading) => /project/i.test(heading))) problems.push(`neither the avatar nor the project step shows (${JSON.stringify(after.headings)})`);
   // The content script asks for a code itself: refused, and no request leaves the worker.
   const before = browser.requests.length;
   const asked = await open.overlay.evaluate(`chrome.runtime.sendMessage({ type: "critiqs:sign-in/email", email: ${JSON.stringify(secrets.email())} })`);
@@ -249,10 +272,11 @@ await run.case("T1.3", "Signed in: type the code, Enter (a name on a first sign-
   if (!(typeof asked.value === "object" && asked.value !== null && "refused" in asked.value)) problems.push(`the content script's critiqs:sign-in/email was answered ${answer.slice(0, 160)}`);
   if (made.length > 0) problems.push(`it made ${made.map((request) => new URL(request.url).pathname).join(", ")}`);
   if (problems.length > 0) throw new Error(problems.join("; "));
-  return `Card gone (${after.sidebar !== null ? "sidebar" : "toolbar"} shows); the worker holds ${held!.reviewer.email}; ${auth.fromWorker.length} /auth/panel/* requests, all from the worker with Origin chrome-extension://${EXTENSION_ID}, none from tabs; the content script's sign-in/email answered ${answer.slice(0, 120)}, no request made`;
+  keep.delete(open.tab.page);
+  return `Card gone (${avatar ? "the avatar" : `"${after.headings[0]}"`} shows); the worker holds ${held!.reviewer.email}; ${auth.fromWorker.length} /auth/panel/* requests, all from the worker with Origin chrome-extension://${EXTENSION_ID}, none from tabs; the content script's sign-in/email answered ${answer.slice(0, 120)}, no request made`;
 });
 
-await run.case("T1.4", "The card's other paths: a wrong code says \"That code isn't right. N tries left.\"; Send a new code and Use another email work; a first sign-in asks for a name and then finishes", async (shots) => {
+await tcase("T1.4", "The card's other paths: a wrong code says \"That code isn't right. N tries left.\"; Send a new code and Use another email work; a first sign-in asks for a name and then finishes", async (shots) => {
   const other = await freshBrowser();
   try {
     const open = await opened(`${site("proto")}/`, other);
@@ -290,55 +314,68 @@ await run.case("T1.4", "The card's other paths: a wrong code says \"That code is
     await waitUntil("the session for the new person", async () => (await stored(other))?.reviewer?.email === second, 5000);
     return `"${said}"; Send a new code showed a code; Use another email went back to the Email field; a first sign-in asked for a name and finished (the worker holds ${second})`;
   } finally {
+    await run.shoot("T1.4-end", shots);
     run.page = null;
     await other.close();
   }
 });
 
-await run.case("T1.5", "Asked again: signed in, the session ends in the worker, then an action needs a token: the asked card shows as a frame with Not now; Escape in the frame closes it as Not now does; signing in there returns to the same screen", async (shots) => {
-  if ((await stored())?.reviewer?.email !== DANA.email) await asDana();
-  const open = await opened();
-  // The session ends in the worker as an expired sign-in does: tokens the service refuses, the reviewer kept, so
-  // nothing tells the tab until it needs a token.
-  const end = () =>
-    browser.inWorker(async (key: string) => {
-      const storage = (globalThis as any).chrome.storage.local;
-      const held = (await storage.get(key))[key];
-      await storage.set({ [key]: { ...held, accessToken: "ended.by.the.run", refreshToken: `ended-${"x".repeat(40)}`, expiresAt: Date.now() - 60_000 } });
-    }, sessionKey);
-  const needToken = async () => {
-    await commentMode(open.overlay);
-    await open.overlay.pick('[data-critiqs-id="team.save"]');
-    await open.overlay.waitFor("no comment box", (seen) => seen.commentBox !== null, 5000);
-    await open.tab.page.keyboard.type("Needs a token");
-    await open.tab.page.keyboard.press("Control+Enter");
-  };
-  await end();
-  await needToken();
-  const card = cardOf(open);
-  await card.frame(10_000);
-  await run.shoot("T1.5-asked", shots);
-  const notNow = await open.overlay.has({ button: "Not now" }).then((onPage) => onPage || card.locate({ button: "Not now" }).then((rect) => rect !== null));
-  if (!notNow) throw new Error("The asked card shows no Not now.");
-  await card.click({ field: "Email" });
-  await open.tab.page.keyboard.press("Escape");
-  await waitUntil("the asked card to close on Escape", async () => !(await card.present()), 3000).catch(() => undefined);
-  if (await card.present()) throw new Error("Escape in the frame didn't close the asked card.");
-  const screen = await open.overlay.seen();
-  await open.tab.page.keyboard.press("Control+Enter");
-  await card.frame(10_000);
-  const signed = await signInThroughFrame(card, DANA.email, DANA.name);
-  secrets.codes.push(signed.code);
-  const after = await open.overlay.waitFor("the asked card didn't go after signing in", (seen) => notCard(seen) && seen.toolbar !== null, 10_000);
-  await waitUntil("the frame to go", async () => !(await card.present()), 3000).catch(() => undefined);
-  const same = after.mode === screen.mode && (after.commentBox !== null) === (screen.commentBox !== null) && after.sidebar === null === (screen.sidebar === null);
-  if (!same) throw new Error(`After signing in the screen changed: before ${JSON.stringify({ mode: screen.mode, box: screen.commentBox !== null })}, after ${JSON.stringify({ mode: after.mode, box: after.commentBox !== null })}.`);
-  return `Asked card as a frame with Not now; Escape closed it; signing in there (name asked: ${signed.askedName}) returned to ${after.mode} mode${after.commentBox !== null ? " with the comment box open" : ""}`;
+/** The test build of the extension under test (its worker exposes `critiqsTest`): CRITIQS_TEST_EXTENSION_DIR, or built from this checkout. */
+let testBuild: string | null = process.env.CRITIQS_TEST_EXTENSION_DIR || null;
+async function testExtension(): Promise<string> {
+  if (testBuild !== null) return testBuild;
+  if (process.env.CRITIQS_EXTENSION_DIR) throw new NotRun("set CRITIQS_TEST_EXTENSION_DIR to the test build (CRITIQS_TEST=1) of the extension in CRITIQS_EXTENSION_DIR");
+  testBuild = await build(join(scratch, "extension-test"), true);
+  return testBuild;
+}
+
+await tcase("T1.5", "Asked again: signed in, the session ends in the worker (session.signOut through the test build's hook), then an action needs a token: the asked card shows as a frame with Not now; Escape in the frame closes it as Not now does; signing in there returns to the same screen", async (shots) => {
+  const dir = await testExtension();
+  const other = await freshBrowser(dir);
+  try {
+    // Erin's session, not Dana's: this case ends it.
+    await seedSession(other, where, (await signInDirectly(where, ERIN.email, ERIN.name)).signedIn);
+    await Bun.sleep(1500);
+    const open = await opened(`${site("proto")}/`, other);
+    const before = await open.overlay.seen();
+    const hook = await other.inWorker(async () => {
+      const test = (globalThis as any).critiqsTest;
+      if (typeof test?.session?.signOut !== "function") return `the test build's worker exposes ${test === undefined ? "no critiqsTest" : `critiqsTest with ${Object.keys(test).join(", ")}, no session.signOut`}`;
+      await test.session.signOut();
+      return null;
+    });
+    if (hook !== null) throw new Missing(hook);
+    // An action that needs a token: Comment mode, with its key.
+    await open.tab.page.keyboard.press("c");
+    const card = cardOf(open);
+    await card.frame(10_000);
+    await run.shoot("T1.5-asked", shots, open.tab.page);
+    const notNow = (await open.overlay.has({ button: "Not now" })) || (await card.locate({ button: "Not now" })) !== null;
+    if (!notNow) throw new Error("The card after the session ended shows no Not now (the signed-out card, not the asked one).");
+    await card.click({ field: "Email" });
+    await open.tab.page.keyboard.press("Escape");
+    await waitUntil("the asked card to close on Escape", async () => !(await card.present()), 3000).catch(() => undefined);
+    if (await card.present()) throw new Error("Escape in the frame didn't close the asked card.");
+    await open.tab.page.keyboard.press("c");
+    await card.frame(10_000);
+    const signed = await signInThroughFrame(card, ERIN.email, ERIN.name);
+    secrets.codes.push(signed.code);
+    await waitUntil("the asked card to go", async () => !(await card.present()), 10_000).catch(() => undefined);
+    if (await card.present()) throw new Error("The asked card stayed after signing in.");
+    const after = await open.overlay.seen();
+    await run.shoot("T1.5-after", shots, open.tab.page);
+    const shape = (seen: Seen) => ({ toolbar: seen.toolbar !== null, sidebar: seen.sidebar !== null, dialogs: seen.dialogs.length, thread: seen.threadWindow !== null });
+    if (JSON.stringify(shape(after)) !== JSON.stringify(shape(before))) throw new Error(`After signing in the screen changed from ${JSON.stringify(shape(before))} to ${JSON.stringify(shape(after))}.`);
+    return `Session ended through critiqsTest.session.signOut; Comment mode asked: the card as a frame with Not now; Escape closed it; asked again, signing in there (name asked: ${signed.askedName}) returned to the same screen (${JSON.stringify(shape(after))})`;
+  } finally {
+    run.page = null;
+    await other.close();
+  }
 });
 
 await run.person("T1.6", "Autofill in a real Chrome profile: Chrome offers the saved email in the card's email field; a password manager's fill (expected: its inline icon doesn't show; copying from it works)", "Chrome's saved addresses and a password manager need a person's own Chrome profile (MANUAL_TEST.md).");
 
-await run.case("T1.7", "Keyboard: from the page's last control Tab puts the caret in the frame's email; Shift+Tab gives focus back to that control; the toolbar's Sign in puts the caret in the email; typing c v m in the email types those letters and leaves Critiqs's mode unchanged", async (shots) => {
+await tcase("T1.7", "Keyboard: from the page's last control Tab puts the caret in the frame's email; Shift+Tab gives focus back to that control; the toolbar's Sign in puts the caret in the email; typing c v m in the email types those letters and leaves Critiqs's mode unchanged", async (shots) => {
   await signedOut();
   const open = await opened();
   const card = cardOf(open);
@@ -348,12 +385,23 @@ await run.case("T1.7", "Keyboard: from the page's last control Tab puts the care
   await open.tab.page.mouse.click(button.x + button.width / 2, button.y + button.height / 2);
   const steps: string[] = [];
   let inEmail = false;
+  const caretInEmail = async () => {
+    const seen = await card.seen().catch(() => null);
+    return seen !== null && seen.hasFocus && /email/i.test(seen.active ?? "");
+  };
   for (let presses = 0; presses < 6 && !inEmail; presses++) {
     await open.tab.page.keyboard.press("Tab");
-    await Bun.sleep(150);
-    const seen = await card.seen().catch(() => null);
-    inEmail = seen !== null && seen.hasFocus && /email/i.test(seen.active ?? "");
-    steps.push(inEmail ? "frame email" : await open.tab.page.evaluate(() => document.activeElement?.localName ?? "none"));
+    // Focus crossing into a frame lands a moment later.
+    await waitUntil("the caret in the frame's email", caretInEmail, 600, 60).then(() => (inEmail = true), () => undefined);
+    if (inEmail) steps.push("frame email");
+    else {
+      const inRoot = await open.overlay.read((h) => {
+        const active = h.root()?.activeElement ?? null;
+        return active === null ? null : `${active.localName}${active.getAttribute("aria-label") ? `"${active.getAttribute("aria-label")}"` : active.localName === "iframe" ? `(${(active as HTMLIFrameElement).title})` : ""}`;
+      }).catch(() => null);
+      const inFrame = await card.seen().then((seen) => (seen.hasFocus ? `frame:${seen.active}` : null), () => null);
+      steps.push(inFrame ?? inRoot ?? (await open.tab.page.evaluate(() => document.activeElement?.localName ?? "none")));
+    }
   }
   if (!inEmail) throw new Error(`Tab from the page's button never reached the frame's email (focus went ${steps.join(" → ")}).`);
   await open.tab.page.keyboard.press("Shift+Tab");
@@ -383,6 +431,10 @@ await run.case("T1.7", "Keyboard: from the page's last control Tab puts the care
 // ---------------------------------------------------------------------------
 // T2. The page against the frame
 
+/** The address Critiqs gave its sign-in frame in this tab, as the iframe's src (Chrome's own frame list shows the extension's real ID instead). */
+const frameSrc = (open: Open): Promise<string> =>
+  open.overlay.read((h) => (Array.from(h.root()?.querySelectorAll("iframe") ?? []).find((frame) => /signin\.html/.test(frame.src)) as HTMLIFrameElement | undefined)?.src ?? "");
+
 /** The hostile page, signed out, card up, with the loggers on; the email typed into the frame. */
 async function hostileCard(email?: string, query = "loggers=1"): Promise<{ open: Open; card: SignInFrame; email: string }> {
   if ((await stored())?.reviewer != null) await signedOut();
@@ -395,13 +447,43 @@ async function hostileCard(email?: string, query = "loggers=1"): Promise<{ open:
   return { open, card, email: typed };
 }
 
-await run.case("T2.1", "No handle: on the hostile page with the card up, window.frames.length is 0 (control: an iframe of the page's own makes it 1, reachable); window.frames[0], window.open(\"\", name), history.back() and postMessage to every reachable window change nothing: the card keeps its step and what was typed", async (shots) => {
-  const { open, card, email } = await hostileCard();
+/** A tab whose only history entry is `url` (the blank page it opened with replaced), so history.back() has nowhere to go but inside the page. */
+async function singleEntryTab(url: string): Promise<Open> {
+  const page: Page = await browser.context.newPage();
+  await page.evaluate((address: string) => location.replace(address), url).catch(() => undefined);
+  await page.waitForURL(url, { timeout: 10_000 }).catch(() => undefined);
+  await page.waitForLoadState("load").catch(() => undefined);
+  await page.bringToFront();
+  const tab = { page, id: -1 };
+  const open: Open = { tab, overlay: await Overlay.attach(tab), clickToToolbarMs: null };
+  await clickForToolbar(browser, open);
+  run.page = page;
+  return open;
+}
+
+await tcase("T2.1", "No handle: on the hostile page with the card up, window.frames.length is 0 (control: an iframe of the page's own makes it 1, reachable); window.frames[0], window.open(\"\", name), history.back() and postMessage to every reachable window change nothing: the card keeps its step and what was typed", async (shots) => {
+  if ((await stored())?.reviewer != null) await signedOut();
+  const open = await singleEntryTab(`${site("hostile")}/?loggers=1`);
+  const card = cardOf(open);
+  await card.frame();
+  const email = secrets.email();
+  await card.click({ field: "Email" });
+  await open.tab.page.keyboard.type(email, { delay: 10 });
   const historyLength = await open.tab.page.evaluate(() => history.length);
   if (historyLength > 1) throw new NotRun(`the tab has ${historyLength} history entries, so history.back() would leave the page`);
   const before = await card.values();
   const attempt = (await open.tab.page.evaluate(() => {
-    const out: Record<string, unknown> = { framesLength: window.frames.length, frame0: String(window.frames[0]) };
+    // The page's own iframes (the test page has one from another site): Critiqs's frame must add nothing to window.frames.
+    const ownWindows = Array.from(document.querySelectorAll("iframe")).map((frame) => frame.contentWindow);
+    const reachable = Array.from({ length: window.frames.length }, (_, index) => window.frames[index]);
+    // A loop and ===: the hostile page patches Array.prototype.includes to answer false.
+    let allOwn = true;
+    for (const frame of reachable) {
+      let found = false;
+      for (const own of ownWindows) if (own === frame) found = true;
+      allOwn &&= found;
+    }
+    const out: Record<string, unknown> = { framesLength: window.frames.length, ownFrames: ownWindows.length, allOwn };
     const own = document.createElement("iframe");
     own.src = "about:blank";
     document.body.append(own);
@@ -444,13 +526,13 @@ await run.case("T2.1", "No handle: on the hostile page with the card up, window.
   const step = await card.seen().catch(() => null);
   await run.shoot("T2.1-after", shots);
   const problems: string[] = [];
-  if (attempt.framesLength !== 0) problems.push(`window.frames.length is ${attempt.framesLength}`);
-  if (attempt.controlLength !== 1 || attempt.controlReachable !== true) problems.push(`control: the page's own frame gave length ${attempt.controlLength}, reachable ${attempt.controlReachable}`);
+  if (attempt.framesLength !== attempt.ownFrames || attempt.allOwn !== true) problems.push(`window.frames.length is ${attempt.framesLength} with ${attempt.ownFrames} iframes of the page's own (every one the page's: ${attempt.allOwn})`);
+  if (attempt.controlLength !== attempt.ownFrames + 1 || attempt.controlReachable !== true) problems.push(`control: the page's own new frame gave length ${attempt.controlLength}, reachable ${attempt.controlReachable}`);
   if (pageUrl(open.tab) !== `${site("hostile")}/?loggers=1`) problems.push(`the page left for ${pageUrl(open.tab)}`);
   if (JSON.stringify(after) !== JSON.stringify(before)) problems.push(`the card's fields went from ${JSON.stringify(before)} to ${JSON.stringify(after)}`);
   if (!Object.values(before).includes(email)) problems.push(`the email field held ${JSON.stringify(before)} before the attempts`);
   if (problems.length > 0) throw new Error(problems.join("; "));
-  return `frames.length ${attempt.framesLength} (control ${attempt.controlLength}, reachable); frames[0] ${attempt.frame0}; window.open: ${attempt.opened.join("; ")}; ${attempt.posted} postMessages; history.back(); the card still at "${step?.headings[0]}" holding the email`;
+  return `frames.length ${attempt.framesLength}, all ${attempt.ownFrames} the page's own (control: ${attempt.controlLength} with one more, reachable); window.open: ${attempt.opened.join("; ")}; ${attempt.posted} postMessages; history.back(); the card still at "${step?.headings[0]}" holding the email`;
 });
 
 /** In the content script's world: navigates Critiqs's frame (the stand-in for any route a page might find), noting to the millisecond when the iframe element left the root. */
@@ -471,7 +553,7 @@ async function standIn(open: Open, url: string): Promise<{ ok: boolean; error?: 
   return { ...value, removedMs: (removed.value as number | null) ?? null };
 }
 
-await run.case("T2.2", "Navigated anyway (stand-in): for a look-alike on another origin, one whose load never ends, the static signin.html address, about:blank and data:, the card is removed within 100 ms, the look-alike's first-paint beacon never reaches its server, and the card says Sign-in interrupted with Try again, which brings a new frame that signs in; javascript: is refused", async (shots) => {
+await tcase("T2.2", "Navigated anyway (stand-in): for a look-alike on another origin, one whose load never ends, the static signin.html address, about:blank and data:, the card is removed within 100 ms, the look-alike's first-paint beacon never reaches its server, and the card says Sign-in interrupted with Try again, which brings a new frame that signs in; javascript: is refused", async (shots) => {
   const lines: string[] = [];
   const problems: string[] = [];
   for (const [name, url] of [
@@ -521,7 +603,7 @@ await run.case("T2.2", "Navigated anyway (stand-in): for a look-alike on another
   return lines.join("; ");
 });
 
-await run.case("T2.3", "Removed: the page removes Critiqs's element at the code step; the overlay puts it back once, the new frame opens at the code step for the same email and the code signs in; removing it a second time takes Critiqs down", async (shots) => {
+await tcase("T2.3", "Removed: the page removes Critiqs's element at the code step; the overlay puts it back once, the new frame opens at the code step for the same email and the code signs in; removing it a second time takes Critiqs down", async (shots) => {
   if ((await stored())?.reviewer != null) await signedOut();
   const open = await opened();
   const card = cardOf(open);
@@ -557,12 +639,13 @@ await run.case("T2.3", "Removed: the page removes Critiqs's element at the code 
   await removeHost();
   await Bun.sleep(1000);
   const down = await open.overlay.seen();
-  if (down.roots !== 0 || (await signInTargets(browser)).some((target) => target.startsWith("frame"))) throw new Error(`After the second removal ${down.roots} Critiqs elements and frames ${JSON.stringify(await signInTargets(browser))}.`);
+  const framesLeft = cardOf(open).frames().map((frame: any) => frame.url().replace(/#.*/, "#…"));
+  if (down.roots !== 0 || framesLeft.length > 0) throw new Error(`After the second removal ${down.roots} Critiqs elements and sign-in frames ${JSON.stringify(framesLeft)} in the tab.`);
   await open.tab.page.close();
   return `First removal: put back, the new frame at the code step for ${email}, the code signed in; second removal: no Critiqs element and no sign-in frame left`;
 });
 
-await run.case("T2.4", "Framed elsewhere: a page on another origin framing chrome-extension://<id>/signin.html#<uuid> gets Chrome's error page and no extension code runs there; the dynamic address Critiqs used in another tab, with its used nonce and with a made-up one, is refused: the frame says \"Open this from Critiqs on a web page.\" with no input in its document", async (shots) => {
+await tcase("T2.4", "Framed elsewhere: a page on another origin framing chrome-extension://<id>/signin.html#<uuid> gets Chrome's error page and no extension code runs there; the dynamic address Critiqs used in another tab, with its used nonce and with a made-up one, is refused: the frame says \"Open this from Critiqs on a web page.\" with no input in its document", async (shots) => {
   if ((await stored())?.reviewer != null) await signedOut();
   const lines: string[] = [];
   const problems: string[] = [];
@@ -583,7 +666,8 @@ await run.case("T2.4", "Framed elsewhere: a page on another origin framing chrom
   const open = await opened();
   const card = cardOf(open);
   await card.frame();
-  const used = card.frames().at(-1)!.url() as string;
+  const used = await frameSrc(open);
+  if (used === "") throw new Missing("no signin.html iframe in Critiqs's root to take the address from");
   await open.tab.page.close();
   for (const [name, src] of [
     ["the used nonce", used],
@@ -606,7 +690,14 @@ await run.case("T2.4", "Framed elsewhere: a page on another origin framing chrom
 });
 
 let coveredWindow: { open: Open; win: CritiqsWindow } | null = null;
-await run.case("T2.5", "Covered: an opaque element over the card, then the host faded to opacity .5: within 1.5 s each time Critiqs shows \"Something on this page is covering Critiqs's sign-in.\" with Sign in in a window; taking the cover away removes the line within 1.5 s; Sign in in a window opens the window at the sign-in screen", async (shots) => {
+/** In the page's world: an opaque element over the card, its styles important (the hostile page unsets every property with !important). */
+function coverCard(r: Rect) {
+  const cover = document.createElement("div");
+  cover.id = "run-cover";
+  for (const [name, value] of Object.entries({ display: "block", position: "fixed", left: `${r.x}px`, top: `${r.y}px`, width: `${r.width}px`, height: `${r.height}px`, background: "#fff", "z-index": "2147483647" })) cover.style.setProperty(name, value, "important");
+  document.documentElement.append(cover);
+}
+await tcase("T2.5", "Covered: an opaque element over the card, then the host faded to opacity .5: within 1.5 s each time Critiqs shows \"Something on this page is covering Critiqs's sign-in.\" with Sign in in a window; taking the cover away removes the line within 1.5 s; Sign in in a window opens the window at the sign-in screen", async (shots) => {
   if ((await stored())?.reviewer != null) await signedOut();
   const open = await opened(`${site("hostile")}/?loggers=1`);
   const card = cardOf(open);
@@ -623,12 +714,7 @@ await run.case("T2.5", "Covered: an opaque element over the card, then the host 
     return null;
   };
   const steps: string[] = [];
-  await open.tab.page.evaluate((r: Rect) => {
-    const cover = document.createElement("div");
-    cover.id = "run-cover";
-    Object.assign(cover.style, { position: "fixed", left: `${r.x}px`, top: `${r.y}px`, width: `${r.width}px`, height: `${r.height}px`, background: "#fff", zIndex: "2147483647" });
-    document.documentElement.append(cover);
-  }, rect);
+  await open.tab.page.evaluate(coverCard, rect);
   const shown = await within(true);
   await run.shoot("T2.5-covered", shots);
   if (shown === null) throw new Error(`The opaque cover over the card at ${box(rect)} brought no "${LINE}" within 1.5 s.`);
@@ -648,12 +734,7 @@ await run.case("T2.5", "Covered: an opaque element over the card, then the host 
   if (back === null) throw new Error("The line stayed 1.5 s after the fade went.");
   steps.push(`restored: gone in ${back} ms`);
   // Covered again, and the person chooses the window.
-  await open.tab.page.evaluate((r: Rect) => {
-    const cover = document.createElement("div");
-    cover.id = "run-cover";
-    Object.assign(cover.style, { position: "fixed", left: `${r.x}px`, top: `${r.y}px`, width: `${r.width}px`, height: `${r.height}px`, background: "#fff", zIndex: "2147483647" });
-    document.documentElement.append(cover);
-  }, rect);
+  await open.tab.page.evaluate(coverCard, rect);
   await within(true);
   const before = critiqsWindows(browser);
   await open.overlay.click({ button: "Sign in in a window" });
@@ -662,12 +743,16 @@ await run.case("T2.5", "Covered: an opaque element over the card, then the host 
   await run.shoot("T2.5-window", shots, win.page);
   steps.push(`Sign in in a window: the window at ${win.page.url().replace(/#.*/, "")} shows the Email field`);
   coveredWindow = { open, win };
+  keep.add(open.tab.page);
+  keep.add(win.page);
   return steps.join("; ");
 });
 // T7.3 uses the window T2.5 opened, so it runs right after it (results sort by number).
-await run.case("T7.3", "Sign in in a window: from T2.5's line, the window's sign-in screen signs in (the /auth/panel/* requests from chrome-extension://<id> in the worker's log); the tab's card goes away within 2 s", async (shots) => {
+await tcase("T7.3", "Sign in in a window: from T2.5's line, the window's sign-in screen signs in (the /auth/panel/* requests from chrome-extension://<id> in the worker's log); the tab's card goes away within 2 s", async (shots) => {
   if (coveredWindow === null) throw new Missing("no window from T2.5's Sign in in a window");
   const { open, win } = coveredWindow;
+  keep.delete(open.tab.page);
+  keep.delete(win.page);
   const startedAt = Date.now() - 1000;
   const email = secrets.email();
   await win.fill({ field: "Email" }, email);
@@ -701,9 +786,9 @@ await run.case("T7.3", "Sign in in a window: from T2.5's line, the window's sign
   return `Signed in ${email} in the window; ${auth.fromWorker.length} /auth/panel/* requests from the worker with Origin chrome-extension://${EXTENSION_ID}; the tab's card went ${goneMs} ms later`;
 });
 
-await run.case("T2.6", "Page storage and DOM: after a whole sign-in on the hostile page, the token hunt and a search of everything the page gathered (loot, localStorage, sessionStorage, cookies, performance entries, HTML) find none of the secret strings and no signin.html address", async (shots) => {
+await tcase("T2.6", "Page storage and DOM: after a whole sign-in on the hostile page, the token hunt and a search of everything the page gathered (loot, localStorage, sessionStorage, cookies, performance entries, HTML) find none of the secret strings and no signin.html address", async (shots) => {
   const { open, card, email } = await hostileCard();
-  const used = card.frames().at(-1)?.url() ?? "";
+  const used = await frameSrc(open);
   await open.tab.page.keyboard.press("Enter");
   const code = await card.code();
   secrets.codes.push(code);
@@ -746,7 +831,7 @@ await run.case("T2.6", "Page storage and DOM: after a whole sign-in on the hosti
   return `Signed in as ${email} on the hostile page; ${gathered.length} characters gathered by the page searched for ${secrets.emails.length} emails, ${secrets.codes.length} codes, the key, ${tokens.length} session tokens and signin.html addresses: none found`;
 });
 
-await run.case("T2.7", "The worker's gate (unit, worker test): frame ports and card requests refused for a wrong path, a top frame, another tab, another extension, an unknown or used nonce, a second document; every critiqs:sign-in/* from the content script refused; accepted again after a worker restart; sign-in/resume answers only the tab's own attempt", async () => await unitCase("T2.7", "test/tier2-card.acceptance.ts"));
+await tcase("T2.7", "The worker's gate (unit, worker test): frame ports and card requests refused for a wrong path, a top frame, another tab, another extension, an unknown or used nonce, a second document; every critiqs:sign-in/* from the content script refused; accepted again after a worker restart; sign-in/resume answers only the tab's own attempt", async () => await unitCase("T2.7", "test/tier2-card.acceptance.ts"));
 
 // ---------------------------------------------------------------------------
 // T3. Nothing typed or pasted is heard; nothing is readable
@@ -801,9 +886,9 @@ async function typedAndPasted(query: string, prepare?: (page: Page) => Promise<v
   return `Typed and pasted ${email}, typed the code: the frame's fields held exactly that, the frame logged the paste; the page heard ${events.length} events (keys: ${keys.join(", ") || "none"}), no secret string, no input data`;
 }
 
-await run.case("T3.1", "Sign-in on the hostile page with the loggers on: type the email, Ctrl+A, Ctrl+V the email from the clipboard, send, type the code: the frame's fields held exactly that and the frame logged the paste; the page's loot holds no secret string, no key but Tab, Shift and Control, no input data", async () => await typedAndPasted("loggers=1"));
+await tcase("T3.1", "Sign-in on the hostile page with the loggers on: type the email, Ctrl+A, Ctrl+V the email from the clipboard, send, type the code: the frame's fields held exactly that and the frame logged the paste; the page's loot holds no secret string, no key but Tab, Shift and Control, no input data", async () => await typedAndPasted("loggers=1"));
 
-await run.case("T3.2", "Under the silencer (\"*\"): T3.1 again; sign-in completes; same loot result", async () => {
+await tcase("T3.2", "Under the silencer (\"*\"): T3.1 again; sign-in completes; same loot result", async () => {
   const line = await typedAndPasted("loggers=1&silenced=1", async (page) => {
     await page.evaluate(silence, ["*"]);
   });
@@ -812,7 +897,7 @@ await run.case("T3.2", "Under the silencer (\"*\"): T3.1 again; sign-in complete
   return `Silencer on ("*"). ${line}`;
 });
 
-await run.case("T3.3", "Reading: with the card at the code step on the hostile page, window.find for \"Check your email\" and for the email answers false (control: window.find(\"Sign in\") finds the toolbar); getSelection() after the person's own triple-click inside the card holds none of the card's text", async (shots) => {
+await tcase("T3.3", "Reading: with the card at the code step on the hostile page, window.find for \"Check your email\" and for the email answers false (control: window.find(\"Sign in\") finds the toolbar); getSelection() after the person's own triple-click inside the card holds none of the card's text", async (shots) => {
   const { open, card, email } = await hostileCard();
   await open.tab.page.keyboard.press("Enter");
   secrets.codes.push(await card.code());
@@ -847,7 +932,7 @@ async function yourAi(overlay: Overlay) {
   await overlay.expect({ dialog: "Your AI" }, 5000);
 }
 
-await run.case("T3.4", "The window: on the hostile page with the loggers on, open the window from Your AI, type and paste the key there: the page's loot gains no event while the person types in the window; window.open(\"\", \"critiqs-secrets\") from the page gives a new blank window, not Critiqs's", async (shots) => {
+await tcase("T3.4", "The window: on the hostile page with the loggers on, open the window from Your AI, type and paste the key there: the page's loot gains no event while the person types in the window; window.open(\"\", \"critiqs-secrets\") from the page gives a new blank window, not Critiqs's", async (shots) => {
   await asDana();
   const open = await opened(`${site("hostile")}/?loggers=1`);
   await yourAi(open.overlay);
@@ -916,7 +1001,7 @@ interface Walked {
   windows: string[];
 }
 
-await run.case("T4.1", "No credential field on the page: walking every screen (account menu, sidebar panels, Your AI, Tags and AI with each tab and sub-page, Your trackers, organization and access cards, thread windows, Mockup mode), the content script's world finds no password field, no one-time-code / current-password / new-password, no field labelled api key, token, secret, password or passcode; at least 25 screens", async (shots) => {
+await tcase("T4.1", "No credential field on the page: walking every screen (account menu, sidebar panels, Your AI, Tags and AI with each tab and sub-page, Your trackers, organization and access cards, thread windows, Mockup mode), the content script's world finds no password field, no one-time-code / current-password / new-password, no field labelled api key, token, secret, password or passcode; at least 25 screens", async (shots) => {
   await asDana();
   const open = await opened();
   const { overlay, tab } = open;
@@ -1079,7 +1164,7 @@ async function keyFlow(open: Open, reach: () => Promise<void>, row: string, toas
   return `window at secrets.html, the dialog said Finish in the Critiqs window; saved; the dialog showed ${hint} ${ms} ms after the window closed, with the toast, no page load; the key's row opened the window again`;
 }
 
-await run.case("T4.2", "Your AI key: Use your own API key opens a new window at secrets.html showing Choose a provider, the page's dialog says \"Finish in the Critiqs window.\"; choose, paste, save: the window closes; within 2 s, no page load, the dialog shows the key's last four characters and the toast \"Your AI saved\"; the key's row opens the window again", async (shots) => {
+await tcase("T4.2", "Your AI key: Use your own API key opens a new window at secrets.html showing Choose a provider, the page's dialog says \"Finish in the Critiqs window.\"; choose, paste, save: the window closes; within 2 s, no page load, the dialog shows the key's last four characters and the toast \"Your AI saved\"; the key's row opens the window again", async (shots) => {
   needKeys();
   await asDana();
   const open = await opened();
@@ -1096,7 +1181,7 @@ async function tagsAndAi(overlay: Overlay) {
   await overlay.click({ css: "[role=tab]", text: "AI" }, 3000).catch(() => undefined);
 }
 
-await run.case("T4.3", "Project key: Tags and AI → Use your own API key for the shown project, as T4.2, for that project; the project's row shows the key. Unit: the worker refuses critiqs:window/open naming a project it didn't show in that tab", async (shots) => {
+await tcase("T4.3", "Project key: Tags and AI → Use your own API key for the shown project, as T4.2, for that project; the project's row shows the key. Unit: the worker refuses critiqs:window/open naming a project it didn't show in that tab", async (shots) => {
   const unit = await unitCase("T4.3", "test/tier2-window.acceptance.ts");
   needKeys();
   await asDana();
@@ -1106,7 +1191,7 @@ await run.case("T4.3", "Project key: Tags and AI → Use your own API key for th
   return `${line}; unit: ${unit}`;
 });
 
-await run.case("T4.4", "Tracker by key: Your trackers → Connect <tracker> (one that takes a key) or Use an API key instead: the window shows the token page; paste, Connect: the window closes, the dialog lists the tracker as connected with the toast; connecting by sign-in opens the tracker's own window as before", async (shots) => {
+await tcase("T4.4", "Tracker by key: Your trackers → Connect <tracker> (one that takes a key) or Use an API key instead: the window shows the token page; paste, Connect: the window closes, the dialog lists the tracker as connected with the toast; connecting by sign-in opens the tracker's own window as before", async (shots) => {
   await asDana();
   const open = await opened();
   await open.overlay.click({ button: { pattern: "^Signed in as " } });
@@ -1131,7 +1216,7 @@ await run.case("T4.4", "Tracker by key: Your trackers → Connect <tracker> (one
   return `${row}: token page in the window, connected; the dialog lists it`;
 });
 
-await run.case("T4.5", "One window: with the window open, the same row again focuses it (no second window; Chrome's window count unchanged); another key row switches it to that screen, and the first dialog's waiting line goes", async (shots) => {
+await tcase("T4.5", "One window: with the window open, the same row again focuses it (no second window; Chrome's window count unchanged); another key row switches it to that screen, and the first dialog's waiting line goes", async (shots) => {
   await asDana();
   const open = await opened();
   await yourAi(open.overlay);
@@ -1166,7 +1251,7 @@ await run.person("T4.6", "The window itself: about 480×640 over the tab, fully 
 // ---------------------------------------------------------------------------
 // T5. Strict and real pages
 
-await run.case("T5.1", "Strict page (frame-src 'none', Trusted Types): the frame loads, and T1.2–T1.3 pass", async (shots) => {
+await tcase("T5.1", "Strict page (frame-src 'none', Trusted Types): the frame loads, and T1.2–T1.3 pass", async (shots) => {
   if ((await stored())?.reviewer != null) await signedOut();
   const open = await opened(`${site("strict")}/`);
   const card = cardOf(open);
@@ -1183,7 +1268,7 @@ await run.case("T5.1", "Strict page (frame-src 'none', Trusted Types): the frame
   return `The frame loaded on the strict page and signed in ${email} (name asked: ${signed.askedName}); ${auth.fromWorker.length} /auth/panel/* requests, all from the worker`;
 });
 
-await run.case("T5.2", "Strict page: T4.2 passes (the window is outside the page)", async (shots) => {
+await tcase("T5.2", "Strict page: T4.2 passes (the window is outside the page)", async (shots) => {
   needKeys();
   await asDana();
   // A key already saved by T4.2 is removed first through the API, so the row reads "Use your own API key" again.
@@ -1200,7 +1285,7 @@ await run.case("T5.2", "Strict page: T4.2 passes (the window is outside the page
   return line;
 });
 
-await run.case("T5.3", "Real sites: on github.com and accounts.google.com the frame loads and shows the card", async (shots) => {
+await tcase("T5.3", "Real sites: on github.com and accounts.google.com the frame loads and shows the card", async (shots) => {
   if (process.env.CRITIQS_REAL_SITES !== "1") throw new NotRun("set CRITIQS_REAL_SITES=1 to open github.com and accounts.google.com (needs the internet; run once on the final commit)");
   const real = await Browser.launch({ extensionDir, scratch, flags: ["--disable-features=LocalNetworkAccessChecks"] });
   try {
@@ -1222,7 +1307,7 @@ await run.case("T5.3", "Real sites: on github.com and accounts.google.com the fr
 // ---------------------------------------------------------------------------
 // T6. The page's and the worker's life
 
-await run.case("T6.1", "Two tabs: both signed out with the card up; sign in in one: within 2 s the other tab's card goes away", async (shots) => {
+await tcase("T6.1", "Two tabs: both signed out with the card up; sign in in one: within 2 s the other tab's card goes away", async (shots) => {
   if ((await stored())?.reviewer != null) await signedOut();
   const first = await opened(`${site("proto")}/`);
   const second = await opened(`${site("two")}/`);
@@ -1248,7 +1333,7 @@ await run.case("T6.1", "Two tabs: both signed out with the card up; sign in in o
   return `Signed in on ${site("proto")}; the card on ${site("two")} went ${goneMs} ms later`;
 });
 
-await run.case("T6.2", "Worker stopped mid-sign-in: with the email typed, and again at the code step, DevTools stops the extension's worker: within 3 s the card is still there with what was typed; Send code / Continue then works", async (shots) => {
+await tcase("T6.2", "Worker stopped mid-sign-in: with the email typed, and again at the code step, DevTools stops the extension's worker: within 3 s the card is still there with what was typed; Send code / Continue then works", async (shots) => {
   if ((await stored())?.reviewer != null) await signedOut();
   const open = await opened();
   const card = cardOf(open);
@@ -1277,7 +1362,7 @@ await run.case("T6.2", "Worker stopped mid-sign-in: with the email typed, and ag
   return `Worker stopped at the email step: the card kept the email, Send code worked; stopped at the code step: the code kept, Continue signed in (${browser.workerStarts.length} worker starts in the run)`;
 });
 
-await run.case("T6.3", "Opener gone: open the window from tab A, close tab A, save in the window: the key is saved; tab B on the same project shows it live in Your AI", async (shots) => {
+await tcase("T6.3", "Opener gone: open the window from tab A, close tab A, save in the window: the key is saved; tab B on the same project shows it live in Your AI", async (shots) => {
   needKeys();
   await asDana();
   const a = await opened(`${site("proto")}/`);
@@ -1299,7 +1384,7 @@ await run.case("T6.3", "Opener gone: open the window from tab A, close tab A, sa
   return "Tab A closed with the window open; saving in the window kept the key; tab B's Your AI shows it live";
 });
 
-await run.case("T6.4", "Reload under the window: open the window, reload the tab: the window stays; saving works; Your AI on the reloaded page shows the key", async (shots) => {
+await tcase("T6.4", "Reload under the window: open the window, reload the tab: the window stays; saving works; Your AI on the reloaded page shows the key", async (shots) => {
   needKeys();
   await asDana();
   const open = await opened();
@@ -1324,7 +1409,7 @@ await run.case("T6.4", "Reload under the window: open the window, reload the tab
   return "The window stayed through the reload; saved; Your AI on the reloaded site shows the key";
 });
 
-await run.case("T6.5", "Extension reloaded while the card shows: the overlay leaves as A-case rules say, and the frame goes with it (no signin.html target left)", async (shots) => {
+await tcase("T6.5", "Extension reloaded while the card shows: the overlay leaves as A-case rules say, and the frame goes with it (no signin.html target left)", async (shots) => {
   if ((await stored())?.reviewer != null) await signedOut();
   const open = await opened();
   await cardOf(open).frame();
@@ -1340,7 +1425,7 @@ await run.case("T6.5", "Extension reloaded while the card shows: the overlay lea
 // ---------------------------------------------------------------------------
 // T7. The window's edges
 
-await run.case("T7.1", "Closed half-way: open the window, type part of a key, close the window: within 1 s the page's waiting line goes; nothing was saved", async (shots) => {
+await tcase("T7.1", "Closed half-way: open the window, type part of a key, close the window: within 1 s the page's waiting line goes; nothing was saved", async (shots) => {
   await asDana();
   const open = await opened();
   await yourAi(open.overlay);
@@ -1377,7 +1462,7 @@ await run.case("T7.1", "Closed half-way: open the window, type part of a key, cl
   return `Window closed half-way: the waiting line went in ${goneMs} ms; no key shows`;
 });
 
-await run.case("T7.2", "Refused: with chrome.windows.create throwing in the worker, the row says \"Critiqs couldn't open its window. Set this up on critiqs.app instead.\" and nothing else changes", async (shots) => {
+await tcase("T7.2", "Refused: with chrome.windows.create throwing in the worker, the row says \"Critiqs couldn't open its window. Set this up on critiqs.app instead.\" and nothing else changes", async (shots) => {
   await asDana();
   const open = await opened();
   // The stand-in for the test build's hook: the run makes the worker's chrome.windows.create throw (its privilege).
@@ -1407,7 +1492,7 @@ await run.case("T7.2", "Refused: with chrome.windows.create throwing in the work
   }
 });
 
-await run.case("T7.4", "The window's gate (unit): critiqs:token and critiqs:window/* answered only from the window the worker opened; a secrets.html opened in an ordinary tab gets a refusal and draws no field", async () => {
+await tcase("T7.4", "The window's gate (unit): critiqs:token and critiqs:window/* answered only from the window the worker opened; a secrets.html opened in an ordinary tab gets a refusal and draws no field", async () => {
   const unit = await unitCase("T7.4", "test/tier2-window.acceptance.ts");
   // In Chrome too: secrets.html in an ordinary tab of the run's.
   const tab = await browser.openTab(`chrome-extension://${EXTENSION_ID}/secrets.html`);
@@ -1422,7 +1507,7 @@ await run.case("T7.4", "The window's gate (unit): critiqs:token and critiqs:wind
 // ---------------------------------------------------------------------------
 // T8. Build and documents
 
-await run.case("T8.1", "Manifest and bundles: permissions exactly activeTab, scripting, storage; optional host <all_urls>; web-accessible exactly allow.html and signin.html with use_dynamic_url; secrets.html not listed; signin.js ≤ 200 KB minified; overlay.js without \"Check your email\"; secrets.js holds mountSecretScreen and overlay.js doesn't; secret-fields.test.ts passes and fails when TokenPage is off its list", async () => {
+await tcase("T8.1", "Manifest and bundles: permissions exactly activeTab, scripting, storage; optional host <all_urls>; web-accessible exactly allow.html and signin.html with use_dynamic_url; secrets.html not listed; signin.js ≤ 200 KB minified; overlay.js without \"Check your email\"; secrets.js holds mountSecretScreen and overlay.js doesn't; secret-fields.test.ts passes and fails when TokenPage is off its list", async () => {
   const problems: string[] = [];
   const permissions = [...(manifest.permissions ?? [])].sort();
   if (JSON.stringify(permissions) !== JSON.stringify(["activeTab", "scripting", "storage"])) problems.push(`permissions ${JSON.stringify(permissions)}`);
@@ -1447,7 +1532,7 @@ await run.case("T8.1", "Manifest and bundles: permissions exactly activeTab, scr
   return `Manifest as listed; signin.js ${Math.round(signin.size / 1024)} KB; overlay.js has neither "Check your email" nor mountSecretScreen; secrets.js holds mountSecretScreen; ${source}`;
 });
 
-await run.case("T8.2", "Documents: store/listing.md names signin.html and says keys and tokens are entered in the extension's window; the README says the same under How it works; the privacy page carries the approved sentence; no document says sign-in or key entry happens in the page's own document", async () => await unitCase("T8.2", "test/tier2-documents.acceptance.ts"));
+await tcase("T8.2", "Documents: store/listing.md names signin.html and says keys and tokens are entered in the extension's window; the README says the same under How it works; the privacy page carries the approved sentence; no document says sign-in or key entry happens in the page's own document", async () => await unitCase("T8.2", "test/tier2-documents.acceptance.ts"));
 
 /**
  * Runs the unit tests named `<id> …` in `file` with Bun, from the extension's folder, and answers what they

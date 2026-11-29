@@ -219,12 +219,12 @@ export class SignInFrame {
     return at;
   }
 
-  /** Clicks a field in the frame, clears it with the keyboard, types `text` key by key. */
+  /** Clicks a field in the frame, clears it with the keyboard, types `text` key by key, at a person's pace. */
   async fill(spec: Find, text: string) {
     await this.click(spec);
     await this.page.keyboard.press("Control+A");
     await this.page.keyboard.press("Backspace");
-    await this.page.keyboard.type(text);
+    await this.page.keyboard.type(text, { delay: 10 });
   }
 
   /** The development code the frame shows at the code step. */
