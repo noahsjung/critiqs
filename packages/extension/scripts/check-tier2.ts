@@ -1351,9 +1351,25 @@ await tcase("T4.4", "Tracker by key: Your trackers → Connect <tracker> (one th
   const before = critiqsWindows(browser);
   await open.overlay.click({ button: row });
   const win = await waitForWindow(browser, 5000, before);
-  await pasteKey(win, secrets.key);
+  // A tracker connects only with a key it accepts: CRITIQS_TRACKER_KEY (a real one for that tracker) connects; the
+  // run's made-up key is sent from the window and refused by the tracker, which the window says.
+  const real = process.env.CRITIQS_TRACKER_KEY ?? "";
+  await pasteKey(win, real || secrets.key);
   await win.click({ button: "Connect" });
-  await waitUntil("the window to close", () => win.closed(), 8000);
+  const end = Date.now() + 15_000;
+  let refusal = "";
+  while (Date.now() < end && !win.closed()) {
+    refusal = await win.read((h) => h.all().filter((element) => element.matches('[role="alert"]') && h.shown(element)).map((element) => h.text(element)).join(" ")).catch(() => "");
+    if (refusal !== "") break;
+    await Bun.sleep(200);
+  }
+  if (!win.closed()) {
+    await run.shoot("T4.4-refused", shots, win.page);
+    if (real !== "" || !/accept|valid|key|token/i.test(refusal)) throw new Error(`The window stayed open after Connect (it says "${refusal.slice(0, 160)}").`);
+    if ((await open.overlay.read((h) => h.all(h.root()).filter((element) => element.matches("input[type=password]")).length)) > 0) throw new Error("A key field showed on the page.");
+    await win.page.close();
+    return `${row}: the token page in the window; the made-up key went from the window and the tracker refused it, which the window says ("${refusal.slice(0, 100)}"); connecting for real needs CRITIQS_TRACKER_KEY, a key the tracker accepts (not given)`;
+  }
   await open.overlay.expect({ text: "Disconnect" }, 5000);
   await run.shoot("T4.4-connected", shots);
   return `${row}: token page in the window, connected; the dialog lists it`;
@@ -1363,6 +1379,12 @@ await tcase("T4.5", "One window: with the window open, the same row again focuse
   await asDana();
   const open = await opened();
   await yourAi(open.overlay);
+  // A key an earlier case saved is removed first, so the row reads "Use your own API key" again.
+  if (await open.overlay.has({ button: "Remove key" })) {
+    await open.overlay.click({ button: "Remove key" });
+    await open.overlay.click({ button: "Remove key" });
+    await Bun.sleep(800);
+  }
   const before = critiqsWindows(browser);
   await open.overlay.click({ button: "Use your own API key" });
   const win = await waitForWindow(browser, 5000, before);
@@ -1374,10 +1396,10 @@ await tcase("T4.5", "One window: with the window open, the same row again focuse
   const countAfter = await windowCount(browser);
   if (windows.length !== 1 || countAfter !== count) throw new Error(`The same row again: ${windows.length} Critiqs windows, Chrome's window count ${count} → ${countAfter}.`);
   const focused = await win.page.evaluate(() => document.hasFocus()).catch(() => false);
-  // Another key row: the project's own key in Tags and AI.
+  // Another key row: the project's own key in Tags and AI (its saved key's row, if an earlier case saved one).
   await open.tab.page.keyboard.press("Escape");
   await tagsAndAi(open.overlay);
-  await open.overlay.click({ button: "Use your own API key" });
+  await open.overlay.click({ button: { pattern: "^Use your own API key$|····" } });
   await Bun.sleep(1000);
   const after = critiqsWindows(browser);
   const screen = after[0] === undefined ? "" : (await new CritiqsWindow(after[0]).seen()).text;
@@ -1515,8 +1537,12 @@ await tcase("T6.3", "Opener gone: open the window from tab A, close tab A, save 
   await a.tab.page.bringToFront();
   await yourAi(a.overlay);
   const before = critiqsWindows(browser);
-  const removable = await a.overlay.has({ button: "Remove key" });
-  if (removable) throw new NotRun("a key is already saved for Dana (remove it first)");
+  // A key an earlier case saved is removed first, so the row reads "Use your own API key" again.
+  if (await a.overlay.has({ button: "Remove key" })) {
+    await a.overlay.click({ button: "Remove key" });
+    await a.overlay.click({ button: "Remove key" });
+    await Bun.sleep(800);
+  }
   await a.overlay.click({ button: "Use your own API key" });
   const win = await waitForWindow(browser, 5000, before);
   await a.tab.page.close();
