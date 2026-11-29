@@ -1063,7 +1063,9 @@ await run.case("A7.4s", "On a page whose silencer, installed at load, stops page
     // The person comments with the silencer switched off: a click shows Critiqs, and the capture is taken.
     await open.tab.page.evaluate(silence, []);
     await clickForToolbar(browser, open);
-    const capture = await commentCaptured(open, `After ${direction} with ${types.join(", ")} stopped`);
+    // A short comment: a long one that wraps can lose its last key to Ctrl+Enter pressed at once (a separate race
+    // in the comment box, as at 309a93c8), which isn't what this case checks.
+    const capture = await commentCaptured(open, `${direction}, silenced ${steps.length + 1}`);
     if (capture !== "captured") throw new Error(`After ${direction} with ${types.join(", ")} stopped and a click, the comment's capture is ${capture}.`);
     steps.push(`${direction}, ${types.join(", ")} stopped: left by itself; after a click a capture ${capture}`);
     await open.tab.page.close();
