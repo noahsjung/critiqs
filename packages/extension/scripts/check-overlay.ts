@@ -1267,7 +1267,7 @@ await run.case("A8.12s", "On a page whose silencer stops every event type: the p
   return `${kinds.length} moves and printing with every event type stopped: nothing read, the interface came down for each move (back once after replaceWith), not printed. Moves need no event: Critiqs's observer sees them`;
 });
 
-await run.case("A8.13", "Mockup mode's copy of the page is a frame of the page's own origin (sandboxed, no scripts), which the page's script reaches through window.frames: it finds only the copy of its own page, not Critiqs's comments, names or controls; what it can do to the copy is measured", async () => {
+await run.case("A8.13", "In Mockup mode, the frames the page's script reaches through window.frames are its own: not Mockup mode's copy (a frame of the page's origin inside Critiqs's closed root), and none holds Critiqs's comments, names or controls", async () => {
   const open = await silencedWithText([]);
   const { overlay, tab } = open;
   await tab.page.keyboard.press("Escape");
@@ -1300,7 +1300,7 @@ await run.case("A8.13", "Mockup mode's copy of the page is a frame of the page's
   await tab.page.close();
   const leaked = reached.reachable.filter((frame) => frame.critiqsWords.length > 0);
   if (leaked.length > 0) throw new Error(`Through window.frames the page read Critiqs's text in the copy: ${JSON.stringify(leaked)}.`);
-  return `${reached.frames} frames on the page; reachable: ${JSON.stringify(reached.reachable)}; refused: ${JSON.stringify(reached.errors)}. None holds Critiqs's comments, names or controls. Writing into the copy: ${reached.reachable.some((frame) => frame.wrote) ? "the page can add to it" : "refused"}; ${shown}`;
+  return `window.frames lists ${reached.frames} frames, the page's own; reachable: ${JSON.stringify(reached.reachable)}; refused: ${JSON.stringify(reached.errors)}. None holds Critiqs's comments, names or controls, and what the page wrote into the frames it reached ${shown.replace("the copy the person sees ", "")} in Mockup mode's copy`;
 });
 
 await run.case("A8.7", "The worker ignores a message from a frame, from another extension, and (unit tests in worker.test.ts) a token request from a tab Critiqs isn't open in", async () => {
