@@ -14,7 +14,7 @@ import type { CardNonce } from "../card-protocol.ts";
 import type { Port } from "../chrome.ts";
 import type { ProjectView } from "../overlay-protocol.ts";
 import { SignInFrame, type SignInFrameHandle } from "./SignInFrame.tsx";
-import { problemOf, type Send, UNREACHABLE, type WorkerSession } from "./WorkerSession.ts";
+import { problemOf, type Send, type WorkerSession } from "./WorkerSession.ts";
 
 /** Something that changes now and then, such as whether Critiqs is hidden. */
 export interface Store<T> {
@@ -70,7 +70,9 @@ export interface GateProps {
  * then Critiqs's own interface, as installed, for that project.
  */
 export function Gate({ send, session, host, shadow, backend, supplyCapture, hidden: hiddenStore, onHiddenChange, changes, asks, allowUrl, connect, signInUrl, reattached, secretScreens, openWindow }: GateProps) {
-  const { reviewer, ready, problem } = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  const { reviewer, ready, problem, signIn } = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  // The worker can't tell whether the sign-in stands: Critiqs says so and keeps trying; it never asks to sign in for it.
+  const unreachable = signIn === "unknown";
   const hidden = useSyncExternalStore(hiddenStore.subscribe, hiddenStore.get);
   const heard = useSyncExternalStore(changes.subscribe, changes.get);
   const [place, setPlace] = useState<Place>({ name: "looking" });
@@ -109,18 +111,20 @@ export function Gate({ send, session, host, shadow, backend, supplyCapture, hidd
   const reviewerId = reviewer?.id ?? null;
   // Critiqs couldn't reach its service, and now can: its interface connects again, since its connection gave up on
   // the token it couldn't get. The comment being written comes back with it.
-  const troubled = reviewer !== null && problem !== null;
-  const wasTroubled = useRef(troubled);
+  const wasUnreachable = useRef(unreachable);
   useEffect(() => {
-    if (wasTroubled.current && !troubled && reviewer !== null) setSignIns((count) => count + 1);
-    wasTroubled.current = troubled;
-  }, [troubled, reviewer]);
+    if (wasUnreachable.current && !unreachable && reviewer !== null) {
+      setSignIns((count) => count + 1);
+      setLookups((count) => count + 1);
+    }
+    wasUnreachable.current = unreachable;
+  }, [unreachable, reviewer]);
   useEffect(() => {
     if (reviewerId === null) return;
     let live = true;
     setPlace({ name: "looking" });
     setError(null);
-    void send({ type: "critiqs:project" }).then((answer) => live && setPlace(placeOf(answer, () => void session.refresh())));
+    void send({ type: "critiqs:project" }).then((answer) => live && setPlace(placeOf(answer, session)));
     return () => {
       live = false;
     };
@@ -147,7 +151,7 @@ export function Gate({ send, session, host, shadow, backend, supplyCapture, hidd
       const answer = await work();
       const failure = problemOf(answer);
       if (failure !== null) return setError(failure);
-      setPlace((current) => placeOf(answer, () => void session.refresh(), current));
+      setPlace((current) => placeOf(answer, session, current));
     } finally {
       setBusy(false);
     }
@@ -160,7 +164,9 @@ export function Gate({ send, session, host, shadow, backend, supplyCapture, hidd
     return (
       <CritiqsRootContext.Provider value={root}>
         <div className="layer">
-          {problem !== null ? (
+          {unreachable ? (
+            <Card title="Critiqs can't reach its service" line="Trying again." />
+          ) : problem !== null ? (
             <Card title="Critiqs can't connect" line={problem}>
               <div className="ds-actions">
                 <button type="button" className="btn primary" onClick={() => void session.refresh()}>Try again</button>
@@ -204,7 +210,11 @@ export function Gate({ send, session, host, shadow, backend, supplyCapture, hidd
 
   switch (place.name) {
     case "looking":
-      return null;
+      return unreachable && !hidden ? (
+        <Layer>
+          <Card title="Critiqs can't reach its service" line="Trying again." />
+        </Layer>
+      ) : null;
     case "error":
       return (
         <Layer>
@@ -327,9 +337,9 @@ export function Gate({ send, session, host, shadow, backend, supplyCapture, hidd
             secretScreens={secretScreens}
             keptDrafts={drafts}
           />
-          {troubled && !asked && !hidden && (
+          {(unreachable || problem !== null) && !asked && !hidden && (
             <Layer>
-              {problem === UNREACHABLE ? <Card title="Critiqs can't reach its service" line="Trying again." /> : <Card title="Critiqs can't connect" line={problem} />}
+              {unreachable ? <Card title="Critiqs can't reach its service" line="Trying again." /> : <Card title="Critiqs can't connect" line={problem} />}
             </Layer>
           )}
           {(asked || allowing) && !hidden && (
@@ -352,8 +362,9 @@ export function Gate({ send, session, host, shadow, backend, supplyCapture, hidd
   }
 }
 
-/** What the worker's answer about the page's project means for the page; a sign-out asks who is signed in again. */
-function placeOf(answer: unknown, signedOut: () => void, current?: Place): Place {
+/** What the worker's answer about the page's project means for the page; what it says of the sign-in goes to the tab's sign-in state. */
+function placeOf(answer: unknown, session: WorkerSession, current?: Place): Place {
+  if (session.observe(answer) !== null) return { name: "looking" };
   const problem = problemOf(answer);
   if (problem !== null) return { name: "error", message: problem };
   const view = answer as ProjectView;
@@ -364,9 +375,6 @@ function placeOf(answer: unknown, signedOut: () => void, current?: Place): Place
       return { name: "choose", origin: view.origin, projects: view.projects, back: null };
     case "none":
       return { name: "none", origin: view.origin };
-    case "signed-out":
-      signedOut();
-      return { name: "looking" };
     case "unsupported":
       return { name: "unsupported" };
   }

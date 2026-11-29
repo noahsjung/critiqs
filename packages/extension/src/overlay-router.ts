@@ -9,6 +9,7 @@ import type { ExtensionSession, Locks } from "./session.ts";
 import { type HeldWindow, type SecretsWindow, secretsWindow } from "./secrets-window.ts";
 import { type SignInCards, signInCards } from "./sign-in-cards.ts";
 import { showsAutomatically, stopShowingAutomatically } from "./site-access.ts";
+import { decide, type SignInState } from "./sign-in-state.ts";
 import { WINDOW_SIGNED_OUT, type WindowAnswers, type WindowRequest } from "./window-protocol.ts";
 
 /**
@@ -32,6 +33,10 @@ export interface Connection {
   signInUrl: string;
   client: PanelSignIn;
   session: ExtensionSession;
+  /** The worker's requests to the service, which turn a fault on the way into ServiceUnreachable. */
+  fetch?: typeof fetch;
+  /** How long the sign-in service last asked to wait, after a rate limit. */
+  notes?: { retryAfterMs: number | null };
 }
 
 type Api = Pick<ChromeApi, "runtime" | "storage" | "tabs" | "permissions" | "scripting" | "windows">;
@@ -115,7 +120,7 @@ export function tabOrigin(url: string | undefined): string | null {
 }
 
 type ProjectContext =
-  | { ready: false; view: Extract<ProjectView, { kind: "signed-out" | "unsupported" }> }
+  | { ready: false; view: Extract<ProjectView, { kind: "unsupported" }> | { signIn: SignInState } }
   | { ready: true; origin: string; reviewerId: string; connection: Connection; projects: ReturnType<typeof convexProjects>; choices: Choices };
 
 const refused = (reason: string): OverlayRefusal => ({ refused: reason });
@@ -123,17 +128,18 @@ const refused = (reason: string): OverlayRefusal => ({ refused: reason });
 /** Told what the worker answered a tab about the sign-in; test builds keep it to explain a failure. */
 export type Trace = (event: Record<string, unknown>) => void;
 
-/** What an answer about the sign-in said, without the token itself: who, or whether a token came and when it expires. */
+/** What an answer about the sign-in said, without the token itself: the sign-in state, and whether a token came and when it expires. */
 function traced(answer: unknown): Record<string, unknown> {
-  const value = (answer ?? {}) as { reviewer?: { id?: string } | null; token?: unknown; refused?: unknown; failed?: unknown };
+  const value = (answer ?? {}) as { signIn?: { state?: string; reviewer?: { id?: string } }; token?: unknown; refused?: unknown; failed?: unknown };
   if (typeof value.refused === "string" || typeof value.failed === "string") return { problem: value.refused ?? value.failed };
-  if ("reviewer" in value) return { reviewer: value.reviewer?.id ?? null };
-  if (typeof value.token !== "string") return { token: null };
+  const signIn = value.signIn === undefined ? null : { state: value.signIn.state, reviewer: value.signIn.reviewer?.id ?? null };
+  if (!("token" in value)) return { signIn };
+  if (typeof value.token !== "string") return { signIn, token: null };
   try {
     const claims = JSON.parse(atob(value.token.split(".")[1]!.replace(/-/g, "+").replace(/_/g, "/"))) as { exp?: number };
-    return { token: true, expiresAt: (claims.exp ?? 0) * 1000 };
+    return { signIn, token: true, expiresAt: (claims.exp ?? 0) * 1000 };
   } catch {
-    return { token: true };
+    return { signIn, token: true };
   }
 }
 
@@ -170,8 +176,10 @@ export function overlayRouter(
     return held.tabId === tabId && held.origin === tabOrigin(tab.url) ? held : null;
   };
 
-  const signInFailure = async (error: unknown, handle: SignInHandle | null): Promise<SignInFailure> => {
+  const signInFailure = async (error: unknown, handle: SignInHandle | null): Promise<SignInFailure & { signIn?: SignInState }> => {
     if (!(error instanceof PanelSignInError)) throw error;
+    // Unreachable or failing: the worker can't tell, and the frame says so; other refusals are the attempt's own.
+    const known = error.code === "network" || error.code === "unexpected" ? decide({ error }) : null;
     // These need a new attempt from the email step.
     if (handle !== null && (error.code === "expired" || error.code === "locked" || error.code === "too-many-codes")) await chrome.storage.session.remove(handleKey(handle));
     return {
@@ -180,7 +188,38 @@ export function overlayRouter(
       message: error.message,
       ...(error.guessesLeft === undefined ? {} : { guessesLeft: error.guessesLeft }),
       ...(error.retryAfter === undefined ? {} : { retryAfter: error.retryAfter }),
+      ...(known === null ? {} : { signIn: known }),
     };
+  };
+
+  /**
+   * What the worker knows about the sign-in for a request, from `decide` alone: from the session it holds, after
+   * the token when one is asked for (`token` plain or forced), or from whatever failed on the way, such as the
+   * settings that couldn't be fetched or a renewal the service failed. Throws only an error that isn't about the
+   * sign-in or the service, which stays a failure.
+   */
+  const signInFor = async (token: "none" | "plain" | "forced"): Promise<{ signIn: SignInState; token: string | null; connection: Connection | null }> => {
+    let connection: Connection;
+    try {
+      connection = await connect();
+    } catch (error) {
+      const known = decide({ error });
+      if (known === null) throw error;
+      return { signIn: known, token: null, connection: null };
+    }
+    const { session } = connection;
+    const looked = () => {
+      const reviewer = session.reviewer;
+      // The end on this computer's clock (the worker's own may be moved in a test build), for the page's own timer.
+      const endsAt = reviewer === null || session.endsAt === null ? null : session.endsAt - (now() - Date.now());
+      return decide({ reviewer: reviewer === null ? null : { id: reviewer.id, name: reviewer.name, email: reviewer.email }, endsAt })!;
+    };
+    if (token === "none") return { signIn: looked(), token: null, connection };
+    const outcome = await session.tokenFor({ force: token === "forced" });
+    if ("token" in outcome) return { signIn: looked(), token: outcome.token, connection };
+    if ("ended" in outcome) return { signIn: decide({ reviewer: null, endsAt: null })!, token: null, connection };
+    // No token while the session stands: whatever the renewal met, the worker can't tell more now.
+    return { signIn: decide({ error: outcome.fault }, connection.notes?.retryAfterMs ?? null) ?? { state: "unknown", retryAfterMs: null }, token: null, connection };
   };
 
   const projectView = (choice: ProjectChoice, origin: string): ProjectView =>
@@ -190,10 +229,11 @@ export function overlayRouter(
   const projectContext = async (tab: Tab): Promise<ProjectContext> => {
     const origin = pageOrigin(tab.url);
     if (origin === null) return { ready: false, view: { kind: "unsupported" } };
-    const connection = await connect();
-    const reviewer = connection.session.reviewer;
-    if (reviewer === null) return { ready: false, view: { kind: "signed-out" } };
-    const projects = convexProjects(connection.url, connection.session);
+    // A token first: the lookups need one, and the tab hears what the worker knows if there is none.
+    const { signIn, connection } = await signInFor("plain");
+    if (signIn.state !== "good" || connection === null) return { ready: false, view: { signIn } };
+    const reviewer = signIn.reviewer;
+    const projects = convexProjects(connection.url, connection.session, connection.fetch);
     await synced(reviewer.id, projects);
     return { ready: true, origin, reviewerId: reviewer.id, connection, projects, choices: new Choices(chrome.storage.local, connection.signInUrl) };
   };
@@ -280,19 +320,11 @@ export function overlayRouter(
 
   async function answer(request: OverlayRequest, tab: Tab, tabId: number): Promise<OverlayAnswers[OverlayRequest["type"]] | OverlayRefusal | OverlayFailure> {
     switch (request.type) {
-      case "critiqs:session": {
-        const { session } = await connect();
-        const reviewer = session.reviewer;
-        // The end on this computer's clock (the worker's own may be moved in a test build), for the page's own timer.
-        if (reviewer === null) return { reviewer: null };
-        const endsAt = session.endsAt === null ? null : session.endsAt - (now() - Date.now());
-        return { reviewer: { id: reviewer.id, name: reviewer.name, email: reviewer.email }, endsAt };
-      }
+      case "critiqs:session":
+        return { signIn: (await signInFor("none")).signIn };
       case "critiqs:token": {
-        const { session } = await connect();
-        const token = await session.fetchAccessToken({ forceRefreshToken: request.force });
-        // No token while the session still stands: the renewal failed for now (offline, or the service), not the sign-in.
-        return token === null && session.reviewer !== null ? { token, unreachable: true } : { token };
+        const { signIn, token } = await signInFor(request.force ? "forced" : "plain");
+        return { signIn, token };
       }
       case "critiqs:card":
         return await cards.issue(tabId, request.closable);
@@ -328,7 +360,7 @@ export function overlayRouter(
       }
       case "critiqs:project/manageable": {
         const context = await projectContext(tab);
-        if (!context.ready) return { failed: context.view.kind === "signed-out" ? "Sign in to Critiqs again." : "No project can list this page's address." };
+        if (!context.ready) return "signIn" in context.view ? context.view : { failed: "No project can list this page's address." };
         return await context.projects.manageable();
       }
       case "critiqs:project/add": {
@@ -365,7 +397,12 @@ export function overlayRouter(
           if (shown !== screen.projectId) return refused("Critiqs shows another project here. Open Tags and AI again.");
         }
         // The window works for whoever is signed in now; a sign-out or another reviewer later ends that.
-        const reviewer = screen.kind === "sign-in" ? null : ((await connect()).session.reviewer?.id ?? null);
+        let reviewer: string | null = null;
+        if (screen.kind !== "sign-in") {
+          const { signIn } = await signInFor("none");
+          if (signIn.state === "unknown") return { signIn };
+          reviewer = signIn.state === "good" ? signIn.reviewer.id : null;
+        }
         return await keeper.open(screen, { ...tab, id: tabId }, reviewer);
       }
     }
@@ -375,8 +412,9 @@ export function overlayRouter(
   async function answerWindow(request: WindowRequest, held: HeldWindow): Promise<WindowAnswers[WindowRequest["type"]] | OverlayRefusal> {
     switch (request.type) {
       case "critiqs:window/screen": {
-        const reviewer = (await connect()).session.reviewer;
-        return { screen: held.screen, reviewer: reviewer === null ? null : { id: reviewer.id, name: reviewer.name, email: reviewer.email } };
+        const { signIn } = await signInFor("none");
+        if (signIn.state === "unknown") return { signIn };
+        return { screen: held.screen, reviewer: signIn.state === "good" ? signIn.reviewer : null };
       }
       case "critiqs:window/done":
         await keeper.done(held, request.outcome);
@@ -387,11 +425,16 @@ export function overlayRouter(
   /** A request from the Critiqs window: its screen and ending, a token for its screen, and sign-in while it shows the sign-in. */
   async function fromWindow(request: AnyRequest, held: HeldWindow): Promise<unknown> {
     // A key or token screen saves for the reviewer it opened for, never for whoever signed in since.
-    if (held.screen.kind !== "sign-in" && request.type !== "critiqs:window/done" && (await connect()).session.reviewer?.id !== held.reviewerId) {
-      return refused(WINDOW_SIGNED_OUT);
+    if (held.screen.kind !== "sign-in" && request.type !== "critiqs:window/done") {
+      const { signIn } = await signInFor("none");
+      if (signIn.state === "unknown") return { signIn };
+      if ((signIn.state === "good" ? signIn.reviewer.id : null) !== held.reviewerId) return refused(WINDOW_SIGNED_OUT);
     }
     if (isWindowRequest(request)) return await answerWindow(request, held);
-    if (request.type === "critiqs:token") return { token: await (await connect()).session.fetchAccessToken({ forceRefreshToken: request.force }) };
+    if (request.type === "critiqs:token") {
+      const { signIn, token } = await signInFor(request.force ? "forced" : "plain");
+      return { signIn, token };
+    }
     if (!isCardRequest(request)) return refused("The Critiqs window doesn't ask that.");
     if (held.screen.kind !== "sign-in") return refused("Sign in in Critiqs's own sign-in card.");
     // The sign-in belongs to the tab that asked for the window: its attempt is that tab's, on that tab's site.
@@ -424,7 +467,7 @@ export function overlayRouter(
         // The window is the extension's own: it answers to the worker that opened it, whatever happened to the tab.
         if (caller.kind === "window") return await fromWindow(request, caller.held);
         if (!(await critiqsOpen(caller.tab, caller.tabId))) return { ...refused("Critiqs isn't open in this tab. Click the Critiqs icon."), notOpen: true };
-        if (isCardRequest(request)) return await answerCard(request, caller.tab, caller.tabId);
+        if (isCardRequest(request)) return await answerCard(request, caller.tab, caller.tabId).catch((error: unknown) => cardFault(error));
         if (isWindowRequest(request)) return refused("Critiqs answers only its own page in a tab.");
         const answered = await answer(request, caller.tab, caller.tabId);
         if (trace !== null && (request.type === "critiqs:session" || request.type === "critiqs:token")) trace({ type: request.type, tabId: caller.tabId, answer: traced(answered) });
@@ -432,7 +475,11 @@ export function overlayRouter(
         if ((answered as { kind?: unknown } | null)?.kind === "show") await chrome.storage.session.set({ [shownKey(caller.tabId)]: (answered as Extract<ProjectView, { kind: "show" }>).project._id });
         return answered;
       } catch (error) {
-        return { failed: failureMessage(error) } satisfies OverlayFailure;
+        // A fault about the sign-in or the service is what the worker knows (`decide`); anything else stays a failure.
+        const known = decide({ error });
+        const answered = known === null ? ({ failed: failureMessage(error) } satisfies OverlayFailure) : { signIn: known };
+        if (trace !== null && caller.kind === "page" && (request.type === "critiqs:session" || request.type === "critiqs:token")) trace({ type: request.type, tabId: caller.tabId, answer: traced(answered) });
+        return answered;
       }
     },
     /** The sign-in frames' keeper, whose ports the worker hands over. */
@@ -447,6 +494,13 @@ export function overlayRouter(
       return Object.entries(items).filter(([key, value]) => key.startsWith("sign-in:") && (value as HeldAttempt | undefined)?.tabId === tabId).map(([key]) => key);
     },
   };
+}
+
+/** A sign-in frame's request that met a fault on the way (its settings): "can't tell", in the frame's own words. */
+function cardFault(error: unknown) {
+  const known = decide({ error });
+  if (known === null) throw error;
+  return { status: "failed" as const, code: "network" as const, message: "Critiqs can't reach its service. Try again in a moment.", signIn: known };
 }
 
 /** A sentence for the page about a failure: Critiqs's own explanation, never the error's details. */

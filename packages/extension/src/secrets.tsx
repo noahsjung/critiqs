@@ -5,7 +5,6 @@ import type { Reviewer, TokenSession } from "../../react/src/session.ts";
 import type { CardSend } from "./card-protocol.ts";
 import type { ChromeApi, MessageSender } from "./chrome.ts";
 import { BACKEND_URL } from "./config.ts";
-import type { SessionView } from "./overlay-protocol.ts";
 import { OVERLAY_STYLES } from "./overlay/styles.ts";
 import { SCREEN_CHANGED, WINDOW_SESSION_CHANGED } from "./secrets-window.ts";
 import { SignInCard } from "./signin/SignInCard.tsx";
@@ -28,6 +27,9 @@ import { WINDOW_SIGNED_OUT, type WindowScreen, windowTitle } from "./window-prot
 export { mountSecretScreen };
 
 const chrome = (globalThis as unknown as { chrome: Pick<ChromeApi, "runtime"> }).chrome;
+
+/** Said instead of a screen while the worker can't reach Critiqs's service. */
+const WINDOW_UNREACHABLE = "Critiqs can't reach its service. Close this window, and try again from the page in a moment.";
 
 /** This window's own: whose window it is, under every screen. */
 const FOOTER = "This window belongs to the Critiqs extension. Critiqs never asks for keys or tokens inside a web page.";
@@ -92,7 +94,9 @@ function refuse(why = "Open this from Critiqs on a web page.") {
 }
 
 async function draw() {
-  const answer = (await ask({ type: "critiqs:window/screen" })) as { screen?: WindowScreen; reviewer?: SessionView["reviewer"]; refused?: string } | null;
+  const answer = (await ask({ type: "critiqs:window/screen" })) as { screen?: WindowScreen; reviewer?: { id: string; name: string; email: string } | null; refused?: string; signIn?: { state: string } } | null;
+  // The worker can't tell right now whether anyone is signed in (its service unreachable): say so, change nothing.
+  if (answer?.signIn?.state === "unknown") return refuse(WINDOW_UNREACHABLE);
   if (answer?.screen === undefined) return refuse(answer?.refused === WINDOW_SIGNED_OUT ? WINDOW_SIGNED_OUT : undefined);
   const { screen } = answer;
   document.title = windowTitle(screen);

@@ -62,3 +62,19 @@ test("T8.2 no document says sign-in or key entry happens in the page's own docum
   }
   expect(found).toEqual([]);
 });
+
+// T9.12 (tier-2 addendum): the README says only what holds about a sign-in that ends while a page is open, naming
+// the three cases separately, and what the page says when it can't reach the service.
+test("T9.12 the README names the three ways a sign-in ends and when each shows, and what the page says when it can't reach the service", async () => {
+  const readme = (await read("../README.md")).replace(/[*_`]/g, "").replace(/\s+/g, " ");
+  const said = sentences(readme);
+  const has = (...parts: RegExp[]) => said.some((sentence) => parts.every((part) => part.test(sentence)));
+  expect({
+    ownEnd: has(/its own end/i, /within (a few )?seconds/i),
+    thisBrowser: has(/on this browser/i, /at once/i),
+    elsewhere: has(/elsewhere/i, /next renews its token/i, /15 minutes/i),
+    unreachable: readme.includes("Critiqs can't reach its service. Trying again.") && has(/never asks? (you )?to sign in|keeps the sign-in/i),
+    // The round-2 sentence that promised a few seconds for every way a sign-in ends is gone.
+    overPromise: /because Critiqs ended it or because it reached its end/i.test(readme),
+  }).toEqual({ ownEnd: true, thisBrowser: true, elsewhere: true, unreachable: true, overPromise: false });
+});

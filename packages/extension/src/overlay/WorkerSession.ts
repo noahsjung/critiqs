@@ -1,5 +1,6 @@
 import type { Reviewer, TokenSession } from "../../../react/src/session.ts";
 import type { OverlayAnswer, OverlayRequest } from "../overlay-protocol.ts";
+import type { SignInState } from "../sign-in-state.ts";
 
 /** Asks the worker; null when no answer came (the extension reloaded, or the worker couldn't answer). */
 export type Send = <T extends OverlayRequest>(request: T) => Promise<OverlayAnswer<T["type"]> | null>;
@@ -26,44 +27,93 @@ export function problemOf(answer: unknown): string | null {
   return null;
 }
 
+/**
+ * What this tab knows about the sign-in, kept from the worker's answers alone (`SignInState`), and what Critiqs
+ * draws from it: `good` draws the interface; `ended` the sign-in card (the comment being written kept); `unknown`
+ * says Critiqs can't reach its service, tries again by itself, never draws the sign-in card, and clears nothing.
+ */
+export type TabSignIn = "loading" | SignInState["state"];
+
 export interface WorkerSnapshot {
-  reviewer: Reviewer | null;
-  /** The worker has answered once, so `reviewer` says whether someone is signed in. */
-  ready: boolean;
   /**
-   * Why the worker couldn't say who is signed in, such as a backend it can't reach; with a reviewer, why Critiqs
-   * has no token for them just now (`UNREACHABLE`), which it keeps trying to get.
+   * The reviewer the interface is for: the signed-in one, or, while the worker can't tell, the one it last knew,
+   * so the interface (and what is being written in it) stays. Null when nobody is signed in.
    */
+  reviewer: Reviewer | null;
+  /** The worker has answered once. */
+  ready: boolean;
+  signIn: TabSignIn;
+  /** A failure that isn't about the sign-in, such as extension storage Chrome wouldn't close to pages. */
   problem: string | null;
 }
 
-/** Said while the sign-in still stands but the worker can't renew it, as when offline. */
+/** Said while the worker can't tell whether the sign-in stands, as when offline. */
 export const UNREACHABLE = "Critiqs can't reach its service. Trying again.";
-/** How often the page tries again for a token while Critiqs can't reach its service. */
+/** How often the page tries again while Critiqs can't reach its service: at first, then after a minute of failing. */
 export const RETRY_MS = 5000;
+export const RETRY_LATER_MS = 30_000;
+const RETRY_LATER_AFTER_MS = 60_000;
 /** At most this often, the page asks the worker again once the session's end has passed. */
 const END_ASK_MS = 5000;
+
+/** The sign-in state an answer carries, if it carries one. */
+const signInOf = (answer: unknown): SignInState | null => {
+  const signIn = (answer as { signIn?: SignInState } | null)?.signIn;
+  return signIn !== undefined && signIn !== null && typeof signIn === "object" && typeof signIn.state === "string" ? signIn : null;
+};
 
 /**
  * The reviewer's sign-in as Critiqs drawn on the page sees it: kept by the
  * extension's worker, which hands this page 15-minute access tokens and the
- * reviewer's name, never the refresh token. Asked again whenever the worker
- * says the sign-in changed.
+ * reviewer's name, never the refresh token. Every answer the worker gives
+ * about the sign-in updates the one state this tab draws from (`observe`).
  */
 export class WorkerSession implements TokenSession {
-  #snapshot: WorkerSnapshot = { reviewer: null, ready: false, problem: null };
+  #snapshot: WorkerSnapshot = { reviewer: null, ready: false, signIn: "loading", problem: null };
   #listeners = new Set<() => void>();
   #asked = 0;
-  /** When the shown session ends, on this computer's clock, as the worker said. */
+  /** When the session ends, on this computer's clock, as the worker said. */
   #endsAt: number | null = null;
   #nextEndAsk = 0;
+  /** While the worker can't tell: since when, and when to ask again. */
+  #unknownSince: number | null = null;
   #nextRetry = 0;
 
   constructor(
     private readonly send: Send,
     /** Critiqs asked the reviewer to sign in, such as after the sign-in ended: the page shows the sign-in card. */
     private readonly askSignIn: () => void,
+    /** This computer's clock, as the page's timer reads it. */
+    private readonly now: () => number = Date.now,
   ) {}
+
+  /**
+   * Takes what the worker knows from any answer: the one place this tab's sign-in state changes. An answer that
+   * didn't come (the worker didn't answer) counts as can't tell.
+   */
+  observe(answer: unknown): SignInState | null {
+    const signIn = answer === null ? ({ state: "unknown", retryAfterMs: null } as const) : signInOf(answer);
+    if (signIn === null) return null;
+    const now = this.now();
+    const shown = this.#snapshot;
+    if (signIn.state === "good") {
+      this.#endsAt = signIn.endsAt;
+      this.#unknownSince = null;
+      const reviewer = { ...signIn.reviewer, pictureUrl: null };
+      this.#set({ reviewer, ready: true, signIn: "good", problem: null });
+    } else if (signIn.state === "ended") {
+      this.#endsAt = null;
+      this.#unknownSince = null;
+      this.#set({ reviewer: null, ready: true, signIn: "ended", problem: null });
+    } else {
+      this.#unknownSince ??= now;
+      const wait = now - this.#unknownSince < RETRY_LATER_AFTER_MS ? RETRY_MS : RETRY_LATER_MS;
+      this.#nextRetry = now + Math.max(wait, signIn.retryAfterMs ?? 0);
+      // The reviewer it last knew stays, and so does the interface; nothing is cleared.
+      this.#set({ reviewer: shown.reviewer, ready: true, signIn: "unknown", problem: null });
+    }
+    return signIn;
+  }
 
   /** Asks the worker who is signed in. */
   async refresh(): Promise<void> {
@@ -71,27 +121,24 @@ export class WorkerSession implements TokenSession {
     const answer = await this.send({ type: "critiqs:session" });
     // Only the latest question counts: an earlier answer may be from before a sign-out.
     if (asked !== this.#asked) return;
-    const problem = problemOf(answer);
-    if (problem !== null || answer === null || !("reviewer" in answer)) return this.#set({ reviewer: this.#snapshot.reviewer, ready: true, problem: problem ?? "Critiqs couldn't answer. Try again." });
-    const found = answer.reviewer;
-    this.#endsAt = found === null ? null : (answer.endsAt ?? null);
-    const reviewer = found === null ? null : { id: found.id, name: found.name, email: found.email, pictureUrl: null };
-    // Still the same reviewer, still without a token: the worker said so; keep saying Critiqs is trying again.
-    const sameReviewer = reviewer !== null && reviewer.id === this.#snapshot.reviewer?.id;
-    this.#set({ reviewer, ready: true, problem: sameReviewer && this.#snapshot.problem === UNREACHABLE ? UNREACHABLE : null });
+    if (this.observe(answer) !== null) return;
+    // Not about the sign-in: a refusal or failure of its own, kept as it is.
+    this.#set({ ...this.#snapshot, ready: true, problem: problemOf(answer) ?? "Critiqs couldn't answer. Try again." });
   }
 
   /**
    * The page's own timer (every half second): once the session's end has passed on this computer's clock, the page
-   * asks the worker who is signed in, whatever its own token's timing; while Critiqs can't reach its service, it
-   * tries again for a token every few seconds. Nothing is asked otherwise, so Chrome can stop the worker.
+   * asks the worker who is signed in, whatever its own token's timing; while the worker can't tell, it asks again
+   * for a token, every few seconds at first and every half minute after a minute (or as long as the service asked).
+   * Nothing is asked otherwise, so Chrome can stop the worker.
    */
   tick(now: number): void {
-    if (this.#endsAt !== null && now >= this.#endsAt && now >= this.#nextEndAsk) {
+    const { signIn } = this.#snapshot;
+    if (signIn === "good" && this.#endsAt !== null && now >= this.#endsAt && now >= this.#nextEndAsk) {
       this.#nextEndAsk = now + END_ASK_MS;
       void this.refresh();
     }
-    if (this.#snapshot.problem === UNREACHABLE && this.#snapshot.reviewer !== null && now >= this.#nextRetry) {
+    if (signIn === "unknown" && now >= this.#nextRetry) {
       this.#nextRetry = now + RETRY_MS;
       void this.fetchAccessToken({ forceRefreshToken: false });
     }
@@ -99,7 +146,7 @@ export class WorkerSession implements TokenSession {
 
   #set(next: WorkerSnapshot) {
     const now = this.#snapshot;
-    if (now.ready === next.ready && now.problem === next.problem && JSON.stringify(now.reviewer) === JSON.stringify(next.reviewer)) return;
+    if (now.ready === next.ready && now.signIn === next.signIn && now.problem === next.problem && JSON.stringify(now.reviewer) === JSON.stringify(next.reviewer)) return;
     this.#snapshot = next;
     for (const listener of [...this.#listeners]) listener();
   }
@@ -112,13 +159,15 @@ export class WorkerSession implements TokenSession {
   };
 
   /**
-   * Critiqs's interface asks the reviewer to sign in: the page shows the sign-in card, unless the worker still hands
-   * out a token, as just after the page loaded, before Critiqs's connection has confirmed the sign-in it holds.
+   * Critiqs's interface asks the reviewer to sign in: the page shows the sign-in card only when the worker says the
+   * sign-in ended, never while it can't tell, nor while it still hands out a token (as just after the page loaded,
+   * before Critiqs's connection has confirmed the sign-in it holds).
    */
   signIn = async () => {
+    if (this.#snapshot.signIn === "unknown") return;
     if (this.#snapshot.reviewer !== null) {
-      // The sign-in still stands while the worker can't reach the service: signing in again wouldn't help.
-      if ((await this.fetchAccessToken({ forceRefreshToken: false })) !== null || this.#snapshot.problem === UNREACHABLE) return;
+      if ((await this.fetchAccessToken({ forceRefreshToken: false })) !== null) return;
+      if (this.#snapshot.signIn !== "ended") return;
     }
     this.askSignIn();
   };
@@ -130,28 +179,27 @@ export class WorkerSession implements TokenSession {
 
   setDisplayName = async (name: string) => {
     const answer = await this.send({ type: "critiqs:set-name", name });
+    const signIn = this.observe(answer);
+    if (signIn !== null) throw new Error(signIn.state === "ended" ? "Sign in to Critiqs again to change your name." : UNREACHABLE);
     const problem = problemOf(answer);
     if (problem !== null) throw new Error(problem);
     await this.refresh();
     return (answer as { applied?: unknown }).applied === true;
   };
 
+  /**
+   * The access token for Critiqs's connection, from the worker, which renews it as needed. Asked with
+   * `forceRefreshToken` when the service refused the one the page held: the worker renews at once, and if the sign-in
+   * ended the page shows the card.
+   */
   fetchAccessToken = async ({ forceRefreshToken }: { forceRefreshToken: boolean }) => {
     const answer = await this.send({ type: "critiqs:token", force: forceRefreshToken });
-    const token = answer !== null && "token" in answer ? answer.token : null;
-    const shown = this.#snapshot;
-    if (token !== null) {
-      // A token again after Critiqs couldn't reach its service: the interface connects again.
-      if (shown.problem === UNREACHABLE) this.#set({ ...shown, problem: null });
-      return token;
+    const signIn = this.observe(answer);
+    if (signIn === null && answer !== null) {
+      // A refusal or failure that isn't about the sign-in.
+      this.#set({ ...this.#snapshot, ready: true, problem: problemOf(answer) });
+      return null;
     }
-    if (shown.reviewer === null) return null;
-    // The worker didn't answer, or the sign-in stands but it couldn't renew it: say so and keep trying, rather than
-    // drop the pins under a signed-in avatar. Otherwise the sign-in ended: ask who is signed in now.
-    if (answer === null || ("unreachable" in answer && answer.unreachable === true)) {
-      if (shown.problem !== UNREACHABLE) this.#nextRetry = Date.now() + RETRY_MS;
-      this.#set({ ...shown, problem: UNREACHABLE });
-    } else void this.refresh();
-    return null;
+    return signIn?.state === "good" && answer !== null && "token" in answer ? answer.token : null;
   };
 }

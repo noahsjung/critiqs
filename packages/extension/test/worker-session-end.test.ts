@@ -1,14 +1,17 @@
 import { expect, test } from "bun:test";
-import { RETRY_MS, type Send, UNREACHABLE, WorkerSession } from "../src/overlay/WorkerSession.ts";
+import { RETRY_LATER_MS, RETRY_MS, type Send, UNREACHABLE, WorkerSession } from "../src/overlay/WorkerSession.ts";
 
-// The page learns that the sign-in ended without waiting for its own token to
-// fall due: the worker tells it when the session ends, on this computer's
-// clock, and the page's own timer asks again then. While the sign-in stands but
-// the worker can't renew it (offline, or the service failed), the page says so
-// and keeps trying, instead of dropping the pins under a signed-in avatar.
+// The tab keeps one sign-in state, taken from the worker's answers: good,
+// ended, or can't tell. Its own timer asks the worker again once the session's
+// end passes (and not before, so Chrome can stop the worker), and, while the
+// worker can't tell, tries again by itself, backing off after a minute and as
+// long as a rate limit asked. Can't tell never asks for the sign-in card and
+// keeps the reviewer the interface is for.
 
 const dana = { id: "dana", name: "Dana", email: "dana@example.com" };
+const good = (endsAt: number | null = null) => ({ state: "good", reviewer: dana, endsAt });
 
+const clock = { at: Date.now() };
 function worker(answers: { session: () => unknown; token: () => unknown }) {
   const sent: string[] = [];
   const send = (async (request: { type: string }) => {
@@ -18,32 +21,31 @@ function worker(answers: { session: () => unknown; token: () => unknown }) {
     return null;
   }) as Send;
   let asked = 0;
-  const made = new WorkerSession(send, () => void asked++);
+  const made = new WorkerSession(send, () => void asked++, () => clock.at);
   return { made, sent, asked: () => asked };
 }
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 test("before the session's end the timer asks the worker nothing, so Chrome can stop it; once it has passed, it asks who is signed in", async () => {
   const now = 1_000_000;
-  let reviewer: typeof dana | null = dana;
-  const { made, sent } = worker({ session: () => ({ reviewer, endsAt: reviewer === null ? undefined : now + 60_000 }), token: () => ({ token: "t" }) });
+  let ended = false;
+  const { made, sent } = worker({ session: () => ({ signIn: ended ? { state: "ended" } : good(now + 60_000) }), token: () => ({ signIn: good(), token: "t" }) });
   await made.refresh();
   sent.length = 0;
   for (let at = now; at < now + 60_000; at += 500) made.tick(at);
   expect(sent).toEqual([]);
-  reviewer = null;
+  ended = true;
   made.tick(now + 60_000);
   await settle();
   expect(sent).toEqual(["critiqs:session"]);
-  expect(made.getSnapshot().reviewer).toBeNull();
-  // Signed out now: nothing more to ask.
+  expect(made.getSnapshot()).toMatchObject({ reviewer: null, signIn: "ended" });
   made.tick(now + 120_000);
   expect(sent).toEqual(["critiqs:session"]);
 });
 
-test("past the end, it asks at most every few seconds while the worker still names the reviewer", async () => {
+test("past the end, it asks at most every few seconds while the worker still says the sign-in is good", async () => {
   const now = 2_000_000;
-  const { made, sent } = worker({ session: () => ({ reviewer: dana, endsAt: now }), token: () => ({ token: "t" }) });
+  const { made, sent } = worker({ session: () => ({ signIn: good(now) }), token: () => ({ signIn: good(), token: "t" }) });
   await made.refresh();
   sent.length = 0;
   for (let at = now; at < now + 4000; at += 500) made.tick(at);
@@ -51,37 +53,84 @@ test("past the end, it asks at most every few seconds while the worker still nam
   expect(sent).toEqual(["critiqs:session"]);
 });
 
-test("no token while the sign-in stands: Critiqs says it can't reach its service, keeps the reviewer, and tries again until a token comes", async () => {
-  let token: string | null = null;
-  const { made, sent, asked } = worker({ session: () => ({ reviewer: dana, endsAt: Date.now() + 86_400_000 }), token: () => (token === null ? { token: null, unreachable: true } : { token }) });
+test("can't tell: the reviewer stays, no sign-in card, and it asks again by itself until the worker can tell", async () => {
+  let reachable = false;
+  const { made, sent, asked } = worker({ session: () => ({ signIn: good() }), token: () => (reachable ? { signIn: good(), token: "back" } : { signIn: { state: "unknown", retryAfterMs: null }, token: null }) });
   await made.refresh();
   expect(await made.fetchAccessToken({ forceRefreshToken: false })).toBeNull();
-  expect(made.getSnapshot()).toMatchObject({ reviewer: { id: "dana" }, problem: UNREACHABLE });
+  expect(made.getSnapshot()).toMatchObject({ reviewer: { id: "dana" }, signIn: "unknown", problem: null });
   expect(UNREACHABLE).toBe("Critiqs can't reach its service. Trying again.");
-  // Asked to sign in meanwhile, it doesn't ask for the card: signing in again wouldn't help.
   await made.signIn();
   expect(asked()).toBe(0);
   sent.length = 0;
-  made.tick(Date.now() + 1000);
+  made.tick(clock.at + 1000);
   expect(sent).toEqual([]);
-  token = "back";
-  made.tick(Date.now() + RETRY_MS + 1000);
+  reachable = true;
+  made.tick(clock.at + RETRY_MS + 1000);
   await settle();
   expect(sent).toEqual(["critiqs:token"]);
-  expect(made.getSnapshot().problem).toBeNull();
+  expect(made.getSnapshot()).toMatchObject({ signIn: "good", reviewer: { id: "dana" } });
 });
 
-test("the worker not answering at all counts as not reaching the service; a token with no reviewer kept is the sign-in ending", async () => {
-  const silent = worker({ session: () => ({ reviewer: dana }), token: () => null });
+test("it backs off to half a minute after a minute of failing, and waits as long as a rate limit asked", async () => {
+  let retryAfterMs: number | null = null;
+  const { made, sent } = worker({ session: () => ({ signIn: good() }), token: () => ({ signIn: { state: "unknown", retryAfterMs }, token: null }) });
+  await made.refresh();
+  const start = (clock.at = 5_000_000);
+  await made.fetchAccessToken({ forceRefreshToken: false });
+  // Every 5 s for the first minute.
+  sent.length = 0;
+  for (let at = start; at <= start + 60_000; at += 500) {
+    clock.at = at;
+    made.tick(at);
+    await settle();
+  }
+  const firstMinute = sent.length;
+  expect(firstMinute).toBeGreaterThanOrEqual(10);
+  expect(firstMinute).toBeLessThanOrEqual(13);
+  // Then every 30 s.
+  sent.length = 0;
+  for (let at = start + 60_500; at <= start + 180_000; at += 500) {
+    clock.at = at;
+    made.tick(at);
+    await settle();
+  }
+  expect(sent.length).toBeLessThanOrEqual(Math.ceil(120_000 / RETRY_LATER_MS) + 2);
+  // A rate limit's Retry-After: nothing asked before it.
+  const limited = worker({ session: () => ({ signIn: good() }), token: () => ({ signIn: { state: "unknown", retryAfterMs: 20_000 }, token: null }) });
+  await limited.made.refresh();
+  const at = (clock.at = 9_000_000);
+  await limited.made.fetchAccessToken({ forceRefreshToken: false });
+  limited.sent.length = 0;
+  for (let t = at; t < at + 19_000; t += 500) {
+    clock.at = t;
+    limited.made.tick(t);
+  }
+  expect(limited.sent).toEqual([]);
+  clock.at = at + 20_500;
+  limited.made.tick(at + 20_500);
+  await settle();
+  expect(limited.sent).toEqual(["critiqs:token"]);
+  retryAfterMs = null;
+});
+
+test("the worker not answering at all is can't tell; ended from any answer draws the sign-in card when asked", async () => {
+  const silent = worker({ session: () => ({ signIn: good() }), token: () => null });
   await silent.made.refresh();
   await silent.made.fetchAccessToken({ forceRefreshToken: false });
-  expect(silent.made.getSnapshot().problem).toBe(UNREACHABLE);
+  expect(silent.made.getSnapshot()).toMatchObject({ signIn: "unknown", reviewer: { id: "dana" } });
 
-  let reviewer: typeof dana | null = dana;
-  const ended = worker({ session: () => ({ reviewer }), token: () => ({ token: null }) });
+  let state: unknown = good();
+  const ended = worker({ session: () => ({ signIn: state }), token: () => ({ signIn: state, token: null }) });
   await ended.made.refresh();
-  reviewer = null;
-  await ended.made.fetchAccessToken({ forceRefreshToken: false });
-  await settle();
-  expect(ended.made.getSnapshot()).toMatchObject({ reviewer: null, problem: null });
+  state = { state: "ended" };
+  await ended.made.signIn();
+  expect(ended.made.getSnapshot()).toMatchObject({ reviewer: null, signIn: "ended" });
+  expect(ended.asked()).toBe(1);
+});
+
+test("a refusal that isn't about the sign-in stays what it is: a problem, not can't tell or ended", async () => {
+  const { made } = worker({ session: () => ({ refused: "Chrome didn't let Critiqs keep its sign-in from pages in this browser." }), token: () => null });
+  await made.refresh();
+  expect(made.getSnapshot()).toMatchObject({ signIn: "loading", problem: "Chrome didn't let Critiqs keep its sign-in from pages in this browser." });
 });

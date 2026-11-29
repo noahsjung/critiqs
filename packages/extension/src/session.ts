@@ -62,6 +62,8 @@ export class ExtensionSession implements TokenSession {
   #snapshot: { reviewer: Reviewer | null } = { reviewer: null };
   /** When the session shown in the snapshot ends, however often it is renewed. */
   #endsAt: number | null = null;
+  /** Why the last renewal gave no token while the session stands: the service's error, for `decide`. */
+  #fault: unknown = null;
   #renewing: Promise<string | null> | null = null;
   #cleaning: Promise<void> | null = null;
   #cleanAgain = false;
@@ -181,6 +183,18 @@ export class ExtensionSession implements TokenSession {
     return this.#snapshot.reviewer?.name === name.trim();
   }
 
+  /**
+   * The access token, or why there is none: the sign-in ended (its own end, a sign-out, or the service refusing
+   * it), or the renewal failed for now, with the service's error for `decide` to judge.
+   */
+  async tokenFor({ force }: { force: boolean }): Promise<{ token: string } | { ended: true } | { fault: unknown }> {
+    this.#fault = null;
+    const token = await this.fetchAccessToken({ forceRefreshToken: force });
+    if (token !== null) return { token };
+    if (this.reviewer === null) return { ended: true };
+    return { fault: this.#fault ?? new Error("The renewal gave no token.") };
+  }
+
   /** The access token for Convex, renewed when asked or shortly before it expires; null once signed out. */
   fetchAccessToken = async ({ forceRefreshToken }: { forceRefreshToken: boolean }): Promise<string | null> => {
     const stored = await this.#read();
@@ -209,6 +223,7 @@ export class ExtensionSession implements TokenSession {
         await this.#endIfCurrent(current);
         return null;
       }
+      this.#fault = error;
       // Refused while this token is still the session's (the service repeats a renewal it already made):
       // the replacement can't be used, so the next renewal chooses another.
       if (error instanceof PanelSignInError && error.code === "invalid-request") {

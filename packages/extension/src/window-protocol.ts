@@ -1,6 +1,6 @@
 import type { TrackerId } from "@critiqs/core";
 import type { SecretScreen } from "../../react/src/secrets.ts";
-import type { SessionView } from "./overlay-protocol.ts";
+import type { SignInAnswer } from "./overlay-protocol.ts";
 
 /**
  * The Critiqs window (`secrets.html`): one popup window of the extension's
@@ -26,7 +26,8 @@ export type WindowRequest =
   | { type: "critiqs:window/done"; outcome: "saved" | "closed" };
 
 export interface WindowAnswers {
-  "critiqs:window/screen": { screen: WindowScreen; reviewer: SessionView["reviewer"] };
+  /** The screen, and who it is for; or, while the worker can't tell whether anyone is signed in, only that. */
+  "critiqs:window/screen": { screen: WindowScreen; reviewer: { id: string; name: string; email: string } | null } | SignInAnswer;
   "critiqs:window/done": { done: true };
 }
 

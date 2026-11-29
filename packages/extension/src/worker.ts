@@ -8,6 +8,7 @@ import { parseWindowRequest } from "./window-protocol.ts";
 import { BACKEND_URL, isBuiltIn } from "./config.ts";
 import { PRESENT, parseOverlayRequest, SESSION_CHANGED, TOGGLE } from "./overlay-protocol.ts";
 import { type Connection, hiddenKey, openKey, overlayRouter, type Trace, tabOrigin } from "./overlay-router.ts";
+import { noting, type ServiceUnreachable, serviceFetch } from "./sign-in-state.ts";
 import { ExtensionSession } from "./session.ts";
 import { enableSite, OVERLAY_SCRIPT, restoreSites, SITES_CHANGED } from "./site-access.ts";
 
@@ -121,15 +122,23 @@ export function startWorker(chrome: ChromeApi, backendUrl: string = BACKEND_URL,
       await locked;
       // A test build's moved clock, read back after a restart, before anything reads the session by it.
       await options.ready;
-      const resolved: Deployment = await resolveDeployment(backendUrl);
+      // Its settings, and later the project lookups, through one fetch that turns every fault on the way into
+      // "can't reach the service"; the sign-in service's own requests note a rate limit's wait.
+      let fault: ServiceUnreachable | null = null;
+      const reach = serviceFetch(undefined, (seen) => (fault = seen));
+      const notes = { retryAfterMs: null as number | null };
+      // The settings reader words every failure its own way; the fault it met is what the worker knows.
+      const resolved: Deployment = await resolveDeployment(backendUrl, reach).catch((error: unknown) => {
+        throw fault ?? error;
+      });
       // A backend the extension can't use gets no calls from here either.
       const problem = backendProblem(resolved);
       if (problem !== null) throw new Error(problem);
       const { backendUrl: url, signInUrl } = resolved;
-      const client = panelSignIn(signInUrl);
+      const client = panelSignIn(signInUrl, { fetch: noting(notes) });
       const session = new ExtensionSession(signInUrl, client, chrome.storage.local, chrome.storage.onChanged, undefined, undefined, options.now);
       await session.ready;
-      return { url, signInUrl, client, session };
+      return { url, signInUrl, client, session, fetch: reach, notes };
     })().catch((error) => {
       connection = null;
       throw error;
@@ -214,12 +223,19 @@ export function startWorker(chrome: ChromeApi, backendUrl: string = BACKEND_URL,
 /** Why Critiqs isn't added when Chrome refused to close extension storage to content scripts. */
 const UNLOCKED = "Chrome didn't let Critiqs keep its sign-in from pages in this browser.";
 
-/** Whether a change to extension storage changes what tabs show: the reviewer, a sign-out, or a site's automatic comments. */
-function tellsTabs(key: string, change: StorageChange): boolean {
+/**
+ * Whether a change to extension storage changes what tabs show: another session (a sign-in, even the same
+ * reviewer's again, or a sign-out), a new name, a sign-out mark, or a site's automatic comments. A renewal keeps the
+ * session (the same end) and the name, so it isn't told.
+ */
+export function tellsTabs(key: string, change: StorageChange): boolean {
   if (key === SITES_CHANGED || key.startsWith("signed-out:")) return true;
   if (!key.startsWith("session:")) return false;
-  const reviewer = (value: unknown) => JSON.stringify((value as { reviewer?: unknown } | undefined)?.reviewer ?? null);
-  return reviewer(change.oldValue) !== reviewer(change.newValue);
+  const session = (value: unknown) => {
+    const held = value as { reviewer?: unknown; sessionEndsAt?: unknown } | undefined;
+    return JSON.stringify([held?.reviewer ?? null, held?.sessionEndsAt ?? null]);
+  };
+  return session(change.oldValue) !== session(change.newValue);
 }
 
 /** Set by the build: true only in test builds (`CRITIQS_TEST=1`), so real builds leave the hook out entirely. */

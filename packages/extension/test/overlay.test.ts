@@ -46,7 +46,7 @@ function fakeRuntime(answers: Record<string, unknown> = {}): FakeRuntime {
       sent.push(message);
       const type = (message as { type: string }).type;
       if (type in answers) return answers[type];
-      if (type === "critiqs:session") return { reviewer: null };
+      if (type === "critiqs:session") return { signIn: { state: "ended" } };
       if (type === "critiqs:card") {
         const nonce = `nonce-${++cards}-${"n".repeat(20)}`;
         return { url: `chrome-extension://${ID}/signin.html#${nonce}`, nonce };
@@ -249,7 +249,7 @@ test("the page removing Critiqs's element: put back once, with a new frame that 
 });
 
 test("a click the page makes up inside Critiqs's root does nothing; the person's own does", async () => {
-  const runtime = fakeRuntime({ "critiqs:session": { reviewer: { id: "u", name: "Dana", email: "dana@example.com" } }, "critiqs:project": { kind: "none", origin: "https://acme.dev" } });
+  const runtime = fakeRuntime({ "critiqs:session": { signIn: { state: "good", reviewer: { id: "u", name: "Dana", email: "dana@example.com" }, endsAt: null } }, "critiqs:project": { kind: "none", origin: "https://acme.dev" } });
   const root = await start(runtime);
   expect(headings(root)).toEqual(["No project for this site yet"]);
   const startButton = button(root, "Start reviewing this site")!;
@@ -296,7 +296,7 @@ test("the worker saying the sign-in changed makes Critiqs ask who is signed in",
 
 test("Critiqs's own timer asks the worker who is signed in once the session's end passes, and not before, so Chrome can stop the worker", async () => {
   const dana = { id: "dana", name: "Dana", email: "dana@example.com" };
-  const runtime = fakeRuntime({ "critiqs:session": { reviewer: dana, endsAt: Date.now() + 1500 } });
+  const runtime = fakeRuntime({ "critiqs:session": { signIn: { state: "good", reviewer: dana, endsAt: Date.now() + 1500 } }, "critiqs:project": { kind: "none", origin: "https://acme.dev" } });
   await start(runtime);
   const asked = () => runtime.sent.filter((message) => (message as { type: string }).type === "critiqs:session").length;
   const before = asked();
@@ -304,6 +304,15 @@ test("Critiqs's own timer asks the worker who is signed in once the session's en
   expect(asked()).toBe(before);
   await act(async () => new Promise((resolve) => setTimeout(resolve, 1300)));
   expect(asked()).toBe(before + 1);
+});
+
+test("while the worker can't tell whether anyone is signed in, Critiqs says it can't reach its service and draws no sign-in card", async () => {
+  const runtime = fakeRuntime({ "critiqs:session": { signIn: { state: "unknown", retryAfterMs: null } } });
+  const root = await start(runtime);
+  expect(headings(root)).toContain("Critiqs can't reach its service");
+  expect(root.textContent).toContain("Trying again.");
+  expect(signInFrames(root)).toHaveLength(0);
+  expect(runtime.sent.some((message) => (message as { type: string }).type === "critiqs:card")).toBe(false);
 });
 
 test("Critiqs on the page listens to no window messages, which any page can send", async () => {
