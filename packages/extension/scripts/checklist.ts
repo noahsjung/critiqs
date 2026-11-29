@@ -29,7 +29,7 @@ import { Browser, EXTENSION_ID, waitUntil } from "./acceptance/browser.ts";
 import { NotRun, Run } from "./acceptance/cases.ts";
 import { beside, capturePixel, clickForToolbar, comment, commentMode, framePoint, type Open, openPage, pageView, savedThread, showCritiqs } from "./acceptance/flows.ts";
 import { box, describe, gap, Missing, type Overlay, type Seen } from "./acceptance/overlay.ts";
-import { asStoredReviewer, createProject, deployment, postThread, seedSession, signInDirectly, storedSession, thread, threadPage, threads } from "./acceptance/people.ts";
+import { asStoredReviewer, createProject, deployment, firstText, postThread, seedSession, signInDirectly, storedSession, thread, threadPage, threads } from "./acceptance/people.ts";
 import { silence } from "./acceptance/silencer.ts";
 import { scratchRoot, startSites, TEAL } from "./acceptance/sites.ts";
 
@@ -1065,7 +1065,12 @@ await run.case("A7.4s", "On a page whose silencer, installed at load, stops page
     await clickForToolbar(browser, open);
     // A short comment: a long one that wraps can lose its last key to Ctrl+Enter pressed at once (a separate race
     // in the comment box, as at 309a93c8), which isn't what this case checks.
-    const capture = await commentCaptured(open, `${direction}, silenced ${steps.length + 1}`);
+    const text = `${direction}, silenced ${steps.length + 1}`;
+    const capture = await commentCaptured(open, text);
+    // Its comment goes once checked, so seven pins don't cover the button the cases after this one comment on.
+    const dana = await asDana();
+    const made = (await threads(dana, acme)).find((summary) => firstText(summary) === text);
+    if (made !== undefined) await dana.mutation(api.threads.remove, { threadId: made._id });
     if (capture !== "captured") throw new Error(`After ${direction} with ${types.join(", ")} stopped and a click, the comment's capture is ${capture}.`);
     steps.push(`${direction}, ${types.join(", ")} stopped: left by itself; after a click a capture ${capture}`);
     await open.tab.page.close();
