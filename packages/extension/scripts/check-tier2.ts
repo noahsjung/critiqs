@@ -1161,7 +1161,8 @@ async function pasteKey(win: CritiqsWindow, key: string) {
 async function saveKeyInWindow(win: CritiqsWindow, key: string) {
   await win.expect({ text: "Choose a provider" }, 5000);
   await pasteKey(win, key);
-  await win.page.keyboard.press("Enter");
+  // The window may save and close on this Enter, before the key is released.
+  await win.page.keyboard.press("Enter").catch(() => undefined);
   let named = false;
   const end = Date.now() + 20_000;
   while (Date.now() < end && !win.closed()) {
@@ -1232,7 +1233,8 @@ async function openTagsAndAi(overlay: Overlay) {
 /** Tags and AI's AI tab. */
 async function tagsAndAi(overlay: Overlay) {
   await openTagsAndAi(overlay);
-  await overlay.click({ css: "[role=tab]", text: "AI" }, 3000).catch(() => undefined);
+  await overlay.click({ button: "AI" }, 5000);
+  await overlay.expect({ button: { pattern: "Use your own API key|····" } }, 5000);
 }
 
 await tcase("T4.3", "Project key: Tags and AI → Use your own API key for the shown project, as T4.2, for that project; the project's row shows the key. Unit: the worker refuses critiqs:window/open naming a project it didn't show in that tab", async (shots) => {
