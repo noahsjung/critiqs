@@ -77,7 +77,17 @@ export class WorkerSession implements TokenSession {
     return () => void this.#listeners.delete(listener);
   };
 
-  signIn = async () => this.askSignIn();
+  /**
+   * Critiqs's interface asks the reviewer to sign in: the page shows the sign-in card, unless the worker still hands
+   * out a token, as just after the page loaded, before Critiqs's connection has confirmed the sign-in it holds.
+   */
+  signIn = async () => {
+    if (this.#snapshot.reviewer !== null) {
+      const answer = await this.send({ type: "critiqs:token", force: false });
+      if (answer !== null && "token" in answer && typeof answer.token === "string") return;
+    }
+    this.askSignIn();
+  };
 
   signOut = async () => {
     await this.send({ type: "critiqs:sign-out" });
