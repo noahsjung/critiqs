@@ -1,0 +1,57 @@
+// Acceptance T8.2: the documents say where sign-in and keys are entered once
+// tier 2 is built: sign-in in `signin.html`, framed in Critiqs's card, and API
+// keys and tracker tokens only in the extension's own window. Named so the
+// default `bun test` doesn't pick it up until then: `bun test
+// ./test/tier2-documents.acceptance.ts` runs it, and `bun run check:tier2`
+// reports it as T8.2. The builder renames it to `.test.ts` once it passes.
+import { expect, test } from "bun:test";
+
+const read = (path: string) => Bun.file(new URL(path, import.meta.url)).text();
+/** Sentences of a document, roughly, with Markdown's emphasis and code marks dropped and quotes made straight. */
+const sentences = (text: string) =>
+  text
+    .replace(/[*_`]/g, "")
+    .replace(/[‘’]/g, "'")
+    .replace(/\s+/g, " ")
+    .split(/(?<=[.!?])\s+/);
+/** The text under a heading, up to the next heading of the same or a higher level. */
+function section(markdown: string, heading: string): string {
+  const lines = markdown.split("\n");
+  const start = lines.findIndex((line) => new RegExp(`^#+\\s+${heading}\\s*$`).test(line));
+  if (start === -1) return "";
+  const level = /^#+/.exec(lines[start]!)![0].length;
+  const end = lines.findIndex((line, index) => index > start && /^#+\s/.test(line) && /^#+/.exec(line)![0].length <= level);
+  return lines.slice(start + 1, end === -1 ? undefined : end).join("\n");
+}
+/** A sentence that says keys and tokens are entered in the extension's own window. */
+const keysInWindow = (sentence: string) => /\bkeys?\b/i.test(sentence) && /\btokens?\b/i.test(sentence) && /window/i.test(sentence) && /(extension|Critiqs)/i.test(sentence);
+
+test("T8.2 the store listing names signin.html and says keys and tokens are entered in the extension's window", async () => {
+  const listing = await read("../store/listing.md");
+  const said = sentences(listing);
+  expect({ namesSignIn: listing.includes("signin.html"), keysInWindow: said.some(keysInWindow) }).toEqual({ namesSignIn: true, keysInWindow: true });
+});
+
+test("T8.2 the extension README says the same under How it works", async () => {
+  const how = section(await read("../README.md"), "How it works");
+  expect(how === "" ? "no How it works section" : "found").toBe("found");
+  expect({ namesSignIn: how.includes("signin.html"), keysInWindow: sentences(how).some(keysInWindow) }).toEqual({ namesSignIn: true, keysInWindow: true });
+});
+
+test("T8.2 the privacy page carries the approved sentence about sign-in and keys", async () => {
+  const privacy = sentences(await read("../../../site-src/content/pages/privacy.md")).join(" ");
+  expect(privacy).toContain("It can't see your sign-in: you sign in in a part of Critiqs the page can't read, and you enter API keys and tokens only in Critiqs's own window.");
+});
+
+test("T8.2 no document says sign-in or key entry happens in the page's own document", async () => {
+  const found: string[] = [];
+  for (const path of ["../README.md", "../MANUAL_TEST.md", "../store/listing.md", "../../../site-src/content/pages/privacy.md"]) {
+    for (const sentence of sentences(await read(path))) {
+      const aboutEntry = /(email and code you sign in with|sign-in card \(email|any key you paste|paste (an? |your )?(api )?key|type (your|the) (key|token|code))/i.test(sentence);
+      const onPage = /(on the page|into Critiqs there|page can see what you type|the page you review)/i.test(sentence);
+      const denied = /(can't|cannot|never|not|only in|window|frame|signin\.html)/i.test(sentence);
+      if (aboutEntry && onPage && !denied) found.push(`${path.replace(/^(\.\.\/)+/, "")}: ${sentence.slice(0, 160)}`);
+    }
+  }
+  expect(found).toEqual([]);
+});
