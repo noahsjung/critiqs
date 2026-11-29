@@ -1350,9 +1350,8 @@ await tcase("T4.3", "Project key: Tags and AI → Use your own API key for the s
   return `${line}; unit: ${unit}`;
 });
 
-await tcase("T4.4", "Tracker by key: Your trackers → Connect <tracker> (one that takes a key) or Use an API key instead: the window shows the token page; paste, Connect: the window closes, the dialog lists the tracker as connected with the toast; connecting by sign-in opens the tracker's own window as before", async (shots) => {
-  await asDana();
-  const open = await opened();
+/** Your trackers' token page in the Critiqs window, from the dialog's first key row; Missing (or not run) without one. */
+async function trackerWindow(open: Open): Promise<{ row: string; win: CritiqsWindow }> {
   await open.overlay.click({ button: { pattern: "^Signed in as " } });
   await open.overlay.click({ menuItem: { pattern: "^Your trackers" } });
   await open.overlay.expect({ dialog: "Your trackers" }, 5000);
@@ -1362,29 +1361,45 @@ await tcase("T4.4", "Tracker by key: Your trackers → Connect <tracker> (one th
   const row = offered.find((name) => /instead$/.test(name)) ?? offered[0]!;
   const before = critiqsWindows(browser);
   await open.overlay.click({ button: row });
-  const win = await waitForWindow(browser, 5000, before);
-  // A tracker connects only with a key it accepts: CRITIQS_TRACKER_KEY (a real one for that tracker) connects; the
-  // run's made-up key is sent from the window and refused by the tracker, which the window says.
-  const real = process.env.CRITIQS_TRACKER_KEY ?? "";
-  await pasteKey(win, real || secrets.key);
+  return { row, win: await waitForWindow(browser, 5000, before) };
+}
+
+await tcase("T4.4", "Tracker by key, the window's half: Your trackers → Connect <tracker> (one that takes a key) or Use an API key instead: the window shows the token page; the key pasted there goes from the window, and the tracker's refusal of a made-up key shows in the window; no key field on the page", async (shots) => {
+  await asDana();
+  const open = await opened();
+  const { row, win } = await trackerWindow(open);
+  await pasteKey(win, secrets.key);
   await win.click({ button: "Connect" });
   const end = Date.now() + 15_000;
   let refusal = "";
-  while (Date.now() < end && !win.closed()) {
+  while (Date.now() < end && !win.closed() && refusal === "") {
     refusal = await win.read((h) => h.all().filter((element) => element.matches('[role="alert"]') && h.shown(element)).map((element) => h.text(element)).join(" ")).catch(() => "");
-    if (refusal !== "") break;
     await Bun.sleep(200);
   }
-  if (!win.closed()) {
-    await run.shoot("T4.4-refused", shots, win.page);
-    if (real !== "" || !/accept|valid|key|token/i.test(refusal)) throw new Error(`The window stayed open after Connect (it says "${refusal.slice(0, 160)}").`);
-    if ((await open.overlay.read((h) => h.all(h.root()).filter((element) => element.matches("input[type=password]")).length)) > 0) throw new Error("A key field showed on the page.");
-    await win.page.close();
-    return `${row}: the token page in the window; the made-up key went from the window and the tracker refused it, which the window says ("${refusal.slice(0, 100)}"); connecting for real needs CRITIQS_TRACKER_KEY, a key the tracker accepts (not given)`;
-  }
+  await run.shoot("T4.4-refused", shots, win.closed() ? open.tab.page : win.page);
+  if (win.closed()) throw new Error("The window closed on a made-up key, as if the tracker accepted it.");
+  if (!/accept|valid|key|token/i.test(refusal)) throw new Error(`The window shows no refusal after Connect (it says "${refusal.slice(0, 160)}").`);
+  const onPage = await open.overlay.read((h) => h.all(h.root()).filter((element) => element.matches("input[type=password]")).length);
+  if (onPage > 0) throw new Error(`${onPage} key fields showed on the page.`);
+  await win.page.close();
+  return `${row}: the token page in the window; the made-up key went from the window and the tracker refused it, which the window says ("${refusal.slice(0, 100)}"); no key field on the page`;
+});
+
+await tcase("T4.4c", "Tracker by key, the connect half: with a key the tracker accepts (CRITIQS_TRACKER_KEY), Connect in the window: the window closes; the page's dialog lists the tracker as connected, with the toast", async (shots) => {
+  const real = process.env.CRITIQS_TRACKER_KEY ?? "";
+  if (real === "") throw new NotRun("needs CRITIQS_TRACKER_KEY, a key the backend's first token tracker accepts (a made-up key is refused by the tracker; T4.4 checks that half)");
+  await asDana();
+  const open = await opened();
+  const { row, win } = await trackerWindow(open);
+  await pasteKey(win, real);
+  await win.click({ button: "Connect" });
+  await waitUntil("the window to close after Connect", () => win.closed(), 15_000);
+  await open.tab.page.bringToFront();
   await open.overlay.expect({ text: "Disconnect" }, 5000);
-  await run.shoot("T4.4-connected", shots);
-  return `${row}: token page in the window, connected; the dialog lists it`;
+  const toasted = await open.overlay.expect({ text: "connected" }, 2000).then(() => true, () => false);
+  await run.shoot("T4.4c-connected", shots);
+  if (!toasted) throw new Error("No \"… connected\" toast on the page.");
+  return `${row}: connected in the window; the window closed; the dialog lists the tracker (Disconnect), with the toast`;
 });
 
 await tcase("T4.5", "One window: with the window open, the same row again focuses it (no second window; Chrome's window count unchanged); another key row switches it to that screen, and the first dialog's waiting line goes", async (shots) => {
