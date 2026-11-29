@@ -38,9 +38,18 @@ test("T8.2 the extension README says the same under How it works", async () => {
   expect({ namesSignIn: how.includes("signin.html"), keysInWindow: sentences(how).some(keysInWindow) }).toEqual({ namesSignIn: true, keysInWindow: true });
 });
 
-test("T8.2 the privacy page carries the approved sentence about sign-in and keys", async () => {
+/**
+ * The privacy page is the owner's legal text: it changes only with his approval. He approved the sentence it carries
+ * now; the design proposes a new one (design §8) for him to approve. Either holds; nothing else does.
+ */
+const PRIVACY_SENTENCES = {
+  approved: "Critiqs runs inside the page you're reviewing, so that page's own code can see what you type into Critiqs there, and may be able to read the comments, names and email addresses Critiqs shows on that page. It can't read your sign-in.",
+  proposed: "It can't see your sign-in: you sign in in a part of Critiqs the page can't read, and you enter API keys and tokens only in Critiqs's own window.",
+};
+
+test("T8.2 the privacy page carries the owner's approved sentence about sign-in, or the proposed one once he approves it", async () => {
   const privacy = sentences(await read("../../../site-src/content/pages/privacy.md")).join(" ");
-  expect(privacy).toContain("It can't see your sign-in: you sign in in a part of Critiqs the page can't read, and you enter API keys and tokens only in Critiqs's own window.");
+  expect(Object.entries(PRIVACY_SENTENCES).filter(([, sentence]) => privacy.includes(sentence)).map(([name]) => name).length).toBe(1);
 });
 
 test("T8.2 no document says sign-in or key entry happens in the page's own document", async () => {
