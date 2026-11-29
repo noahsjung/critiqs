@@ -226,7 +226,13 @@ async function signInTab(url = `${site("proto")}/`, on = browser): Promise<Open>
     run.page = signedOutOpen.tab.page;
     return signedOutOpen;
   }
-  return await opened(url, on);
+  const open = await opened(url, on);
+  // The T1 steps that follow use the same tab, whichever of them run.
+  if (on === browser) {
+    signedOutOpen = open;
+    keep.add(open.tab.page);
+  }
+  return open;
 }
 
 let dev = { code: "", email: DANA.email };
@@ -253,7 +259,14 @@ await tcase("T1.2", "Send code: click the frame's email field, type the email, E
 await tcase("T1.3", "Signed in: type the code, Enter (a name on a first sign-in): the card goes; the project step or the avatar shows; the worker holds the reviewer; every /auth/panel/* request came from the worker with Origin chrome-extension://<id>; critiqs:sign-in/email from the content script's world is refused with no request made", async (shots) => {
   const open = await signInTab();
   const card = cardOf(open);
-  if (dev.code === "") throw new Missing("no code step to finish (T1.2 didn't reach Check your email)");
+  // On its own (T1.2 not run, or another tab): the email step first.
+  if (dev.code === "" || (await card.locate({ field: "Code" }).catch(() => null)) === null) {
+    if ((await stored())?.reviewer != null) await signedOut();
+    await card.fill({ field: "Email" }, DANA.email);
+    await open.tab.page.keyboard.press("Enter");
+    dev = { code: await card.code(), email: DANA.email };
+    secrets.codes.push(dev.code);
+  }
   const startedAt = Date.now() - 120_000;
   await card.click({ field: "Code" });
   await open.tab.page.keyboard.type(dev.code, { delay: 10 });
@@ -1641,17 +1654,19 @@ await tcase("T8.1", "Manifest and bundles: permissions exactly activeTab, script
   if (!resources.every((entry) => entry.use_dynamic_url === true)) problems.push("not every web-accessible entry uses a dynamic URL");
   const file = (name: string) => Bun.file(join(extensionDir, name));
   const signin = file("signin.js");
-  const signinCode = await signin.text().catch(() => "");
   if (!(await signin.exists())) problems.push("no signin.js in the build");
   // React's client alone is about 206 KB minified: the limit keeps the panel (about 800 KB) out of the sign-in page.
   else if (signin.size > 320 * 1024) problems.push(`signin.js is ${Math.round(signin.size / 1024)} KB`);
-  else if (["Change display name", "Show comments"].some((text) => signinCode.includes(text))) problems.push("signin.js holds the panel");
+
   const overlay = await file("overlay.js").text();
   if (overlay.includes("Check your email")) problems.push(`overlay.js contains "Check your email"`);
   const secretsJs = file("secrets.js");
   if (!(await secretsJs.exists())) problems.push("no secrets.js in the build");
   else if (!(await secretsJs.text()).includes("mountSecretScreen")) problems.push("secrets.js doesn't hold mountSecretScreen");
   if (overlay.includes("mountSecretScreen")) problems.push("overlay.js holds mountSecretScreen");
+  // Which modules the sign-in page bundles, and the manifest and bundles of a fresh build (its unit file).
+  const bundles = await unitCase("T8.1", "test/tier2-build.acceptance.ts").catch((error: Error) => `fails: ${error.message}`);
+  if (bundles.startsWith("fails")) problems.push(`tier2-build ${bundles}`);
   const source = await unitCase("T8.1", "./test/secret-fields.test.ts", join(here, "../react")).catch((error: Error) => `fails: ${error.message}`);
   if (source.startsWith("fails")) problems.push(`secret-fields.test.ts ${source}`);
   if (problems.length > 0) throw new Error(problems.join("; "));

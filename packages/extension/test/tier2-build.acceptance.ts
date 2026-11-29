@@ -36,12 +36,10 @@ test("T8.1 the build holds the two extension pages and their scripts", async () 
 
 // React's own client is about 206 KB minified, so the sign-in page, which draws the real sign-in card with React and
 // Critiqs's styles (about 285 KB in all), can't be 200 KB; the limit is there to keep the panel (about 800 KB) out.
-test("T8.1 signin.js is at most 320 KB minified, without the panel", async () => {
+test("T8.1 signin.js is at most 320 KB minified", async () => {
   const signin = file("signin.js");
   expect(await signin.exists()).toBe(true);
   expect(signin.size).toBeLessThanOrEqual(320 * 1024);
-  const code = await signin.text();
-  expect(["Change display name", "Show comments"].filter((text) => code.includes(text))).toEqual([]);
 });
 
 test("T8.1 the sign-in card's text is in signin.js only, not in the content script", async () => {
@@ -52,4 +50,18 @@ test("T8.1 the sign-in card's text is in signin.js only, not in the content scri
 test("T8.1 secrets.js holds mountSecretScreen and overlay.js doesn't", async () => {
   expect((await file("secrets.js").text().catch(() => "")).includes("mountSecretScreen")).toBe(true);
   expect((await file("overlay.js").text()).includes("mountSecretScreen")).toBe(false);
+});
+
+test("T8.1 the sign-in page bundles the sign-in card's own modules only, never the panel", async () => {
+  const built = await Bun.build({ entrypoints: [join(import.meta.dir, "../src/signin.tsx")], target: "browser", format: "iife", minify: true, metafile: true, define: { "process.env.NODE_ENV": '"production"', CRITIQS_BACKEND: '""', CRITIQS_TEST_HOOKS: "false" } } as Parameters<typeof Bun.build>[0] & { metafile: true });
+  expect(built.success).toBe(true);
+  const inputs = Object.keys((built as unknown as { metafile: { inputs: Record<string, unknown> } }).metafile.inputs);
+  const packages = inputs.filter((input) => input.includes("node_modules/")).map((input) => /node_modules\/(?:\.bun\/[^/]+\/node_modules\/)?((?:@[^/]+\/)?[^/]+)\//.exec(input)?.[1] ?? input);
+  expect([...new Set(packages)].filter((name) => !["react", "react-dom", "scheduler"].includes(name))).toEqual([]);
+  // From the package, only Critiqs's element and its styles.
+  const fromPackage = inputs.filter((input) => /(^|\/)react\/src\//.test(input)).map((input) => input.replace(/.*react\/src\//, ""));
+  expect(fromPackage.filter((file) => !["host-element.ts", "styles.ts", "constants.ts"].includes(file))).toEqual([]);
+  // From the extension, nothing that draws or guards Critiqs on the page, and nothing of the worker's.
+  const fromExtension = inputs.filter((input) => /(^|\/)extension\/src\//.test(input)).map((input) => input.replace(/.*extension\/src\//, ""));
+  expect(fromExtension.filter((file) => ["overlay.tsx", "overlay/Gate.tsx", "overlay/SignInFrame.tsx", "overlay/edits.ts", "overlay/selection-lock.ts", "worker.ts", "overlay-router.ts", "session.ts"].includes(file))).toEqual([]);
 });
