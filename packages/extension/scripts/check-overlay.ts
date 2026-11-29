@@ -1054,8 +1054,10 @@ await run.case("A8.6e", "A person's own typing in Critiqs's email fields ends as
     if (!refused) problems.push(`${field}: "not an address" wasn't refused`);
   };
   await page.keyboard.press("v");
-  for (let attempt = 0; attempt < 3 && !(await overlay.has({ field: "Add people" })); attempt++) {
-    await overlay.click({ button: { pattern: "^Project" } });
+  // The sidebar may still show Project setup from an earlier case: back from it, then the project's panel.
+  for (let attempt = 0; attempt < 5 && !(await overlay.has({ field: "Add people" })); attempt++) {
+    if (await overlay.has({ heading: "Project setup" })) await overlay.click({ button: { pattern: "^Back to (comments|project)$" } }, 2000).catch(() => undefined);
+    else await overlay.click({ button: { pattern: "^Project" } }, 2000).catch(() => undefined);
     await Bun.sleep(800);
   }
   await typeIn("Add people", { field: "Add people" });
