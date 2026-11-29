@@ -77,6 +77,8 @@ function store<T>(initial: T): Store<T> & { set(value: T): void } {
 
 /** How often the overlay checks that its extension is still there; Chrome gives no event when it reloads. */
 const ALIVE_CHECK_MS = 500;
+/** A gap this long between those checks means the page was stopped, as in the back-forward cache. */
+const AWAY_MS = 2000;
 /** How long the overlay says it is leaving before it goes. */
 const LEAVING_MS = 2500;
 /** How long it shows text the person hadn't sent, when it leaves. */
@@ -292,7 +294,29 @@ export function startOverlay(chrome: OverlayChrome, document: Document, { onEnd 
     home.appendChild(host);
   });
   observer.observe(document.documentElement, { childList: true, subtree: true });
-  alive = setInterval(() => extensionGone() && leave("updated"), ALIVE_CHECK_MS);
+  // On Critiqs's own schedule, not from events a page can stop: the extension reloaded, or the page was away (in
+  // the back-forward cache, its timers stopped) and the worker no longer counts this tab as one Critiqs is open in.
+  let lastTick = performance.now();
+  let away = false;
+  // The document's activation (the Navigation API's): a restore from the back-forward cache makes it a new one,
+  // which no page's own navigation within the document changes.
+  const restores = () => {
+    const activation = (window as unknown as { navigation?: { activation?: { navigationType?: string; from?: { key?: string } | null; entry?: { key?: string } } | null } }).navigation?.activation;
+    return activation == null ? "" : `${activation.navigationType}|${activation.from?.key ?? ""}|${activation.entry?.key ?? ""}`;
+  };
+  let restored = restores();
+  alive = setInterval(() => {
+    if (extensionGone()) return leave("updated");
+    const now = performance.now();
+    const restoredNow = restores();
+    if (document.visibilityState === "hidden") away = true;
+    else if (away || now - lastTick > AWAY_MS || restoredNow !== restored) {
+      restored = restoredNow;
+      away = false;
+      void send({ type: "critiqs:open" });
+    }
+    lastTick = now;
+  }, ALIVE_CHECK_MS);
   return running;
 }
 

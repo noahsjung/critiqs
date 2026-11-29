@@ -241,6 +241,23 @@ test("when the worker says Critiqs isn't open in this tab any more, such as back
   expect(document.querySelectorAll(HOST)).toHaveLength(0);
 });
 
+test("when Critiqs's own timer finds the page was stopped a while (as in the back-forward cache, whatever events a page stopped), it asks the worker, and leaves if the tab no longer counts", async () => {
+  const runtime = fakeRuntime({ "critiqs:open": { refused: "Critiqs isn't open in this tab. Click the Critiqs icon.", notOpen: true } });
+  await start(runtime);
+  await frames();
+  expect(document.querySelectorAll(HOST)).toHaveLength(1);
+  const now = performance.now.bind(performance);
+  performance.now = () => now() + 10_000;
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    await frames();
+  } finally {
+    performance.now = now;
+  }
+  expect(runtime.sent).toContainEqual({ type: "critiqs:open" });
+  expect(document.querySelectorAll(HOST)).toHaveLength(0);
+});
+
 test("Critiqs's element moved under another parent, or into another document, takes its interface down at once and Critiqs leaves", async () => {
   for (const move of ["parent", "document"] as const) {
     const runtime = fakeRuntime();
