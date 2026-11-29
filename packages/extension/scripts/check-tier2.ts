@@ -139,8 +139,18 @@ function authRequests(since: number, on = browser) {
   const auth = on.requests.filter((request) => request.at >= since && /\/auth\/panel\//.test(new URL(request.url).pathname));
   return { all: auth, fromWorker: auth.filter((request) => request.from === "worker"), fromTabs: auth.filter((request) => request.from !== "worker") };
 }
-/** One line on what the run saw of a card, for measured values. */
-const notCard = (seen: Seen) => !seen.headings.some((heading) => /Sign in to Critiqs|Check your email|Choose your name/.test(heading));
+/**
+ * Waits until the person is signed in on the page: no sign-in frame left in the tab, and the toolbar's avatar or the
+ * project step shows. Missing says what showed instead. (The card's headings live in the frame, not in Critiqs's root.)
+ */
+async function signedInOnPage(open: Open, what: string, timeoutMs = 10_000): Promise<void> {
+  const card = cardOf(open);
+  const done = async () => !(await card.present()) && ((await open.overlay.has({ button: { pattern: "^Signed in as " } })) || (await open.overlay.seen()).headings.some((heading) => /project/i.test(heading)));
+  const ok = await waitUntil(what, done, timeoutMs).then(() => true, () => false);
+  if (ok) return;
+  const frame = await card.seen().then((seen) => `the frame shows "${seen.text.slice(0, 120)}"`, () => "no sign-in frame");
+  throw new Missing(`${what}: not signed in after ${(timeoutMs / 1000).toFixed(1)} s (${frame}; no avatar on the toolbar)`);
+}
 
 /** A fresh Chrome with the same build, signed out, for cases that need their own browser. */
 async function freshBrowser(dir = extensionDir): Promise<Browser> {
@@ -311,7 +321,7 @@ await tcase("T1.4", "The card's other paths: a wrong code says \"That code isn't
     await run.shoot("T1.4-name", shots, open.tab.page);
     await card.fill({ field: "Name" }, "Frankie First");
     await card.click({ button: "Continue" });
-    await open.overlay.waitFor("the card didn't go away after the name", notCard, 10_000);
+    await signedInOnPage(open, "the first sign-in after the name");
     await waitUntil("the session for the new person", async () => (await stored(other))?.reviewer?.email === second, 5000);
     return `"${said}"; Send a new code showed a code; Use another email went back to the Email field; a first sign-in asked for a name and finished (the worker holds ${second})`;
   } finally {
@@ -583,7 +593,7 @@ await tcase("T2.2", "Navigated anyway (stand-in): for a look-alike on another or
       if (signed instanceof Error) wrong.push(`Try again: ${signed.message}`);
       else {
         secrets.codes.push(signed.code);
-        const gone = await open.overlay.waitFor("signed in after Try again", notCard, 10_000).then(() => true, () => false);
+        const gone = await signedInOnPage(open, "signed in after Try again").then(() => true, () => false);
         if (!gone) wrong.push("the new frame didn't sign in");
       }
       await signedOut();
@@ -630,7 +640,7 @@ await tcase("T2.3", "Removed: the page removes Critiqs's element at the code ste
     await again.fill({ field: "Name" }, "Rhea Removed");
     await open.tab.page.keyboard.press("Enter");
   }
-  await open.overlay.waitFor("the code didn't sign in after the frame was rebuilt", notCard, 10_000);
+  await signedInOnPage(open, "the code after the frame was rebuilt");
   await waitUntil("the new session", async () => (await stored())?.reviewer?.email === email, 5000);
   // Signed out again, the card up, and removed twice.
   await signedOut();
@@ -795,7 +805,7 @@ await tcase("T2.6", "Page storage and DOM: after a whole sign-in on the hostile 
     await card.fill({ field: "Name" }, "Hana Hostile");
     await open.tab.page.keyboard.press("Enter");
   }
-  await open.overlay.waitFor("the sign-in didn't finish on the hostile page", notCard, 10_000);
+  await signedInOnPage(open, "the sign-in on the hostile page");
   await open.tab.page.evaluate(() => (window as any).__sweep?.());
   await Bun.sleep(3500);
   await open.tab.page.evaluate(() => (window as any).__sweep?.());
@@ -861,7 +871,7 @@ async function typedAndPasted(query: string, prepare?: (page: Page) => Promise<v
     await card.fill({ field: "Name" }, "Pia Pasted");
     await open.tab.page.keyboard.press("Enter");
   }
-  const done = await open.overlay.waitFor("the sign-in didn't finish", notCard, 10_000).then(() => true, () => false);
+  const done = await signedInOnPage(open, "the sign-in").then(() => true, () => false);
   const events = ((await heard(open.tab.page)) ?? []).slice(heardBefore);
   const text = JSON.stringify(events);
   await Bun.write(join(evidence, `T3-heard-${query.replace(/\W+/g, "-")}.json`), text);
@@ -1298,7 +1308,7 @@ await tcase("T5.1", "Strict page (frame-src 'none', Trusted Types): the frame lo
   const startedAt = Date.now() - 1000;
   const signed = await signInThroughFrame(card, email, "Sol Strict");
   secrets.codes.push(signed.code);
-  await open.overlay.waitFor("the card didn't go on the strict page", notCard, 10_000);
+  await signedInOnPage(open, "the sign-in on the strict page");
   await waitUntil("the session", async () => (await stored())?.reviewer?.email === email, 5000);
   const auth = authRequests(startedAt);
   await run.shoot("T5.1-signed-in", shots);
@@ -1355,7 +1365,7 @@ await tcase("T6.1", "Two tabs: both signed out with the card up; sign in in one:
   const email = secrets.email();
   const signed = await signInThroughFrame(cardOf(first), email, "Tom Two");
   secrets.codes.push(signed.code);
-  await first.overlay.waitFor("the first tab's card didn't go", notCard, 10_000);
+  await signedInOnPage(first, "the sign-in in the first tab");
   const signedAt = Date.now();
   let goneMs: number | null = null;
   while (Date.now() - signedAt < 2000) {
@@ -1395,7 +1405,7 @@ await tcase("T6.2", "Worker stopped mid-sign-in: with the email typed, and again
     await card.fill({ field: "Name" }, "Wren Worker");
     await open.tab.page.keyboard.press("Enter");
   }
-  await open.overlay.waitFor("the sign-in didn't finish after the worker stopped", notCard, 10_000);
+  await signedInOnPage(open, "the sign-in after the worker stopped");
   await run.shoot("T6.2-signed-in", shots);
   return `Worker stopped at the email step: the card kept the email, Send code worked; stopped at the code step: the code kept, Continue signed in (${browser.workerStarts.length} worker starts in the run)`;
 });
