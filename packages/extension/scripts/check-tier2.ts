@@ -17,6 +17,8 @@
 // Needs CRITIQS_BACKEND as checklist.ts does. T4, T5.2, T6.3, T6.4 and T7.1
 // need own keys storable on that backend (CRITIQS_AI_ENCRYPTION_KEY set; the
 // run says "not run" when `/critiqs/config` says they aren't). Opt-in:
+// T4.4c connects a tracker against the run's Linear stand-in on port CRITIQS_LINEAR_STANDIN_PORT (3213 unless
+// set): set CRITIQS_LINEAR_API_URL=http://127.0.0.1:<that port> on the local backend (otherwise it says not run).
 // CRITIQS_REAL_SITES=1 runs T5.3 on github.com and accounts.google.com;
 // CRITIQS_LIVE_MINUTES=17 runs T1.5, which waits up to 15 minutes for the
 // page's own token to fall due.
@@ -34,6 +36,7 @@ import { clickForToolbar, type Open, openPage, showCritiqs } from "./acceptance/
 import { box, Missing, Overlay, type Rect, type Seen } from "./acceptance/overlay.ts";
 import { api } from "@critiqs/backend/api";
 import { createProject, deployment, postThread, seedSession, signInDirectly, storedSession } from "./acceptance/people.ts";
+import { startLinearStandIn } from "./acceptance/linear-standin.ts";
 import { silence } from "./acceptance/silencer.ts";
 import { scratchRoot, startSites } from "./acceptance/sites.ts";
 import {
@@ -1350,6 +1353,21 @@ await tcase("T4.3", "Project key: Tags and AI → Use your own API key for the s
   return `${line}; unit: ${unit}`;
 });
 
+/**
+ * A stand-in for Linear the backend reaches through CRITIQS_LINEAR_API_URL, which the local stack sets to
+ * http://127.0.0.1:<CRITIQS_LINEAR_STANDIN_PORT> (3213 unless set). It accepts the run's own tracker key only.
+ */
+const standInPort = Number(process.env.CRITIQS_LINEAR_STANDIN_PORT ?? 3213);
+const standInKey = `lin_api_standin_${secrets.run}${"k".repeat(24)}`;
+const linear = (() => {
+  try {
+    return startLinearStandIn(standInPort, standInKey);
+  } catch {
+    return null;
+  }
+})();
+process.once("exit", () => linear?.stop());
+
 /** Your trackers' token page in the Critiqs window, from the dialog's first key row; Missing (or not run) without one. */
 async function trackerWindow(open: Open): Promise<{ row: string; win: CritiqsWindow }> {
   await open.overlay.click({ button: { pattern: "^Signed in as " } });
@@ -1385,21 +1403,39 @@ await tcase("T4.4", "Tracker by key, the window's half: Your trackers → Connec
   return `${row}: the token page in the window; the made-up key went from the window and the tracker refused it, which the window says ("${refusal.slice(0, 100)}"); no key field on the page`;
 });
 
-await tcase("T4.4c", "Tracker by key, the connect half: with a key the tracker accepts (CRITIQS_TRACKER_KEY), Connect in the window: the window closes; the page's dialog lists the tracker as connected, with the toast", async (shots) => {
-  const real = process.env.CRITIQS_TRACKER_KEY ?? "";
-  if (real === "") throw new NotRun("needs CRITIQS_TRACKER_KEY, a key the backend's first token tracker accepts (a made-up key is refused by the tracker; T4.4 checks that half)");
+
+await tcase("T4.4c", "Tracker by key, the connect half: with a key the tracker accepts (the run's Linear stand-in, which the backend reaches through CRITIQS_LINEAR_API_URL), Connect in the window: the window closes; the page's dialog lists the tracker as connected, with the toast; the tracker received exactly the key typed in the window", async (shots) => {
+  if (linear === null) throw new NotRun(`the Linear stand-in couldn't listen on port ${standInPort} (CRITIQS_LINEAR_STANDIN_PORT)`);
   await asDana();
   const open = await opened();
   const { row, win } = await trackerWindow(open);
-  await pasteKey(win, real);
+  const heardBefore = linear.heard.length;
+  await pasteKey(win, standInKey);
   await win.click({ button: "Connect" });
-  await waitUntil("the window to close after Connect", () => win.closed(), 15_000);
+  const closed = await waitUntil("the window to close after Connect", () => win.closed(), 15_000).then(() => true, () => false);
+  const received = linear.heard.slice(heardBefore);
+  if (!closed) {
+    const said = await win.read((h) => h.all().filter((element) => element.matches('[role="alert"]') && h.shown(element)).map((element) => h.text(element)).join(" ")).catch(() => "");
+    await run.shoot("T4.4c-not-connected", shots, win.page);
+    if (received.length === 0) throw new NotRun(`the backend didn't reach the run's Linear stand-in at ${linear.url}: set CRITIQS_LINEAR_API_URL=${linear.url} on it (the window says "${said.slice(0, 120)}")`);
+    throw new Error(`The window stayed open after Connect with the key the tracker accepts (it says "${said.slice(0, 160)}"; the tracker heard ${received.map((each) => each.operation).join(", ")}).`);
+  }
   await open.tab.page.bringToFront();
   await open.overlay.expect({ text: "Disconnect" }, 5000);
   const toasted = await open.overlay.expect({ text: "connected" }, 2000).then(() => true, () => false);
   await run.shoot("T4.4c-connected", shots);
   if (!toasted) throw new Error("No \"… connected\" toast on the page.");
-  return `${row}: connected in the window; the window closed; the dialog lists the tracker (Disconnect), with the toast`;
+  const keys = [...new Set(received.map((each) => each.key))];
+  if (keys.length !== 1 || keys[0] !== standInKey) throw new Error(`The tracker received ${keys.length} different keys, not exactly the one typed in the window.`);
+  // Disconnected again, so the cases after this one find the tracker as they did before.
+  await open.overlay.click({ button: "Disconnect" }, 3000);
+  if (await open.overlay.has({ button: "Disconnect" })) await open.overlay.click({ button: "Disconnect" }, 3000).catch(() => undefined);
+  await open.overlay.expect({ button: { pattern: "^Connect " } }, 5000).catch(() => undefined);
+  return `${row}: connected in the window; the window closed; the dialog lists the tracker (Disconnect), with the toast; the tracker heard ${received.map((each) => each.operation).join(", ")} with exactly the key typed in the window`;
+});
+
+await tcase("T4.4r", "A real tracker (Linear itself) connected with a real API key, as T4.4c does with the stand-in", async () => {
+  throw new NotRun("needs a real Linear workspace's key, with the backend pointed at Linear itself; T4.4c checks the same flow against the stand-in");
 });
 
 await tcase("T4.5", "One window: with the window open, the same row again focuses it (no second window; Chrome's window count unchanged); another key row switches it to that screen, and the first dialog's waiting line goes", async (shots) => {
