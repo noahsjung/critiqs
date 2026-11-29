@@ -51,6 +51,11 @@ export function signInCards(chrome: Api, options: { now?: () => number } = {}) {
     if (pair === undefined) pairs.set(nonce, (pair = {}));
     return pair;
   };
+  /** A pair with neither port left, and no wait for the frame, is forgotten. */
+  const tidy = (nonce: string) => {
+    const pair = pairs.get(nonce);
+    if (pair !== undefined && pair.card === undefined && pair.frame === undefined && pair.repair === undefined) pairs.delete(nonce);
+  };
 
   const read = async (tabId: number): Promise<HeldCard | null> => {
     const key = cardKey(tabId);
@@ -112,6 +117,7 @@ export function signInCards(chrome: Api, options: { now?: () => number } = {}) {
     pair.frame = undefined;
     await update(tabId, nonce, { spent: true });
     post(pair.card, { type: "frame-gone" });
+    tidy(nonce);
   };
 
   const acceptFrame = async (port: Port, sender: MessageSender, nonce: string) => {
@@ -149,6 +155,7 @@ export function signInCards(chrome: Api, options: { now?: () => number } = {}) {
     pair.card = port;
     port.onDisconnect.addListener(() => {
       if (pair.card === port) pair.card = undefined;
+      tidy(nonce);
     });
     if (card.spent === true) return post(port, { type: "frame-gone" });
     // The worker restarted while the frame showed: the frame connects again from the same document, or it is gone.
