@@ -1,5 +1,6 @@
 import { MAX_MESSAGE_HASHTAGS, type MentionView, type NewMention, type ParticipantInfo, parseHashtags, tagKey, type TagInfo } from "@critiqs/core";
 import { type HTMLAttributes, type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { fieldWritesGuarded, wroteField } from "../root.ts";
 import { useTransport } from "../transport.ts";
 import { Avatar } from "./common.tsx";
 import { EditHistory, readText, selectIn, selectionIn, showsText, showText, type Snapshot } from "./tag-text.ts";
@@ -176,6 +177,7 @@ export function MentionInput({
   // box, rather than when React next renders.
   const show = (element: HTMLDivElement, text: string, selection: [number, number]) => {
     showText(element, text);
+    wroteField(element);
     if (focused()) selectIn(element, selection);
   };
 
@@ -183,7 +185,9 @@ export function MentionInput({
   const replace = (insert: string, range?: [number, number], mentions?: MentionView[]) => {
     const element = field.current;
     if (element === null) return;
-    const text = readText(element);
+    // Where a guard on edits listens, the text is what the person entered as Critiqs recorded it, not what the
+    // field shows now, which a page's script could have changed.
+    const text = fieldWritesGuarded() ? reported.current : readText(element);
     const [start, end] = range ?? selectionIn(element) ?? [text.length, text.length];
     const position = start + insert.length;
     const next = text.slice(0, start) + insert + text.slice(end);
@@ -213,6 +217,7 @@ export function MentionInput({
     // Redraw the pills where typing changed them, keeping the caret's place in the text.
     const selection = focused() ? selectionIn(element) : null;
     showText(element, value.text);
+    wroteField(element);
     if (selection !== null) {
       const length = value.text.length;
       selectIn(element, [Math.min(selection[0], length), Math.min(selection[1], length)]);
