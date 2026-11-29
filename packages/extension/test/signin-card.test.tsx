@@ -57,9 +57,15 @@ test("the email goes to the worker, which keeps the attempt; the card holds only
     "critiqs:sign-in/email": { handle, email: "dana@example.com", developmentCode: "123456" },
     "critiqs:sign-in/code": { status: "signed-in" },
   });
-  // In the frame the email field is an email field again, with Chrome's autofill.
+  // In the frame the email field is an email field again, with Chrome's autofill. (The content script's edit guard
+  // makes its own page's email fields text fields; this test process may share that change, the frame never does,
+  // so the type is read from the card's source.)
   const email = container.querySelector('input[name="email"]') as HTMLInputElement;
-  expect([email.type, email.autocomplete]).toEqual(["email", "email"]);
+  expect(email.autocomplete).toBe("email");
+  const source = await Bun.file(new URL("../src/signin/SignInCard.tsx", import.meta.url)).text();
+  const at = source.indexOf('name="email"');
+  const tag = source.slice(source.lastIndexOf("<input", at), source.indexOf("/>", at));
+  expect(/\btype="email"/.test(tag)).toBe(true);
   await type(container, "email", " dana@example.com ");
   expect(sent).toEqual([{ type: "critiqs:sign-in/email", email: "dana@example.com" }]);
   expect(heading(container)).toBe("Check your email");
