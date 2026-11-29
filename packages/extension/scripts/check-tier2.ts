@@ -284,33 +284,34 @@ await tcase("T1.4", "The card's other paths: a wrong code says \"That code isn't
     const card = cardOf(open);
     const email = secrets.email();
     await card.fill({ field: "Email" }, email);
-    await open.tab.page.keyboard.press("Enter");
+    await card.click({ button: "Send code" });
     const first = await card.code();
     secrets.codes.push(first);
     const wrong = first === "000000" ? "111111" : "000000";
     await card.fill({ field: "Code" }, wrong);
-    await open.tab.page.keyboard.press("Enter");
+    await card.click({ button: "Continue" });
     await card.expect({ text: "tries left" }, 5000);
     const said = (await card.seen()).text.match(/That code isn't right\.[^.]*\./)?.[0] ?? (await card.seen()).text.slice(0, 120);
     if (!/^That code isn't right\. \d+ tr(y|ies) left\.$/.test(said)) throw new Error(`The wrong code said "${said}".`);
     await run.shoot("T1.4-wrong-code", shots, open.tab.page);
     await card.click({ button: "Send a new code" });
-    await Bun.sleep(800);
+    // The new code's answer: the buttons come back once it has arrived.
+    await card.expect({ button: "Use another email" }, 10_000);
     const again = await card.code();
     secrets.codes.push(again);
     await card.click({ button: "Use another email" });
     await card.expect({ field: "Email" }, 5000);
     const second = secrets.email();
     await card.fill({ field: "Email" }, second);
-    await open.tab.page.keyboard.press("Enter");
+    await card.click({ button: "Send code" });
     const code = await card.code();
     secrets.codes.push(code);
     await card.fill({ field: "Code" }, code);
-    await open.tab.page.keyboard.press("Enter");
+    await card.click({ button: "Continue" });
     await card.expect({ heading: "Choose your name" }, 5000);
     await run.shoot("T1.4-name", shots, open.tab.page);
     await card.fill({ field: "Name" }, "Frankie First");
-    await open.tab.page.keyboard.press("Enter");
+    await card.click({ button: "Continue" });
     await open.overlay.waitFor("the card didn't go away after the name", notCard, 10_000);
     await waitUntil("the session for the new person", async () => (await stored(other))?.reviewer?.email === second, 5000);
     return `"${said}"; Send a new code showed a code; Use another email went back to the Email field; a first sign-in asked for a name and finished (the worker holds ${second})`;
@@ -721,12 +722,11 @@ await tcase("T2.5", "Covered: an opaque element over the card, then the host fad
   const gone = await within(false);
   if (gone === null) throw new Error("The line stayed 1.5 s after the cover went.");
   steps.push(`uncovered: gone in ${gone} ms`);
-  const original = await open.tab.page.evaluate(() => document.querySelector("critiqs-root, [data-critiqs-host]")?.getAttribute("style") ?? "");
   await open.tab.page.evaluate(() => (document.querySelector("critiqs-root, [data-critiqs-host]") as HTMLElement).style.setProperty("opacity", "0.5", "important"));
   const faded = await within(true);
   if (faded === null) throw new Error(`Fading Critiqs's element to opacity .5 brought no "${LINE}" within 1.5 s.`);
   steps.push(`faded: line in ${faded} ms`);
-  await open.tab.page.evaluate((style: string) => document.querySelector("critiqs-root, [data-critiqs-host]")?.setAttribute("style", style), original);
+  await open.tab.page.evaluate(() => (document.querySelector("critiqs-root, [data-critiqs-host]") as HTMLElement).style.removeProperty("opacity"));
   const back = await within(false);
   if (back === null) throw new Error("The line stayed 1.5 s after the fade went.");
   steps.push(`restored: gone in ${back} ms`);
@@ -1026,7 +1026,8 @@ await tcase("T4.1", "No credential field on the page: walking every screen (acco
   };
   const rows = (within: string) =>
     overlay.read((h, css: string) => {
-      const scope = h.find({ css }) ?? h.root();
+      // The first of the scopes that shows, in the order given (an open dialog before the sidebar under it).
+      const scope = css.split(",").map((one) => h.find({ css: one.trim() })).find((found) => found !== null) ?? h.root();
       return h
         .all(scope)
         .filter((element) => h.shown(element) && element.matches("button.ds-nav-row, [role=tab], .link-btn"))
@@ -1085,6 +1086,18 @@ await tcase("T4.1", "No credential field on the page: walking every screen (acco
     const reachable = await reach().then(() => true, () => false);
     if (reachable) await explore(panel, reach, "[role=dialog], aside", 2);
   }
+  // Comment mode and the new comment's box.
+  await escape();
+  if ((await overlay.seen()).sidebar !== null) await overlay.click({ css: '[role="toolbar"] button[aria-pressed]:not([aria-label$="mode"])' }).catch(() => undefined);
+  await tab.page.keyboard.press("c");
+  await overlay.waitFor("Comment mode", (seen) => seen.mode === "comment", 5000).catch(() => undefined);
+  await scan("Comment mode");
+  if (await overlay.pick('[data-critiqs-id="team.save"]').then(() => true, () => false)) {
+    await overlay.waitFor("the comment box", (seen) => seen.commentBox !== null, 5000).catch(() => undefined);
+    await scan("Comment mode › new comment");
+    await tab.page.keyboard.press("Escape");
+  }
+  await tab.page.keyboard.press("v");
   // A thread window, with its ticket flow, and Mockup mode's panel.
   await escape();
   const pin = (await overlay.seen()).pins[0];
@@ -1411,12 +1424,14 @@ await tcase("T6.5", "Extension reloaded while the card shows: the overlay leaves
   const open = await opened();
   await cardOf(open).frame();
   await browser.reloadExtension();
-  await Bun.sleep(1500);
+  // As the A cases have it: the old Critiqs leaves within 5 s.
+  const roots = async () => (await open.tab.page.evaluate(() => document.querySelectorAll("critiqs-root, [data-critiqs-host]").length)) as number;
+  await waitUntil("the old Critiqs and its frame to leave", async () => (await roots()) === 0 && (await signInTargets(browser)).length === 0, 5000).catch(() => undefined);
   const left = await signInTargets(browser);
-  const roots = await open.tab.page.evaluate(() => document.querySelectorAll("critiqs-root, [data-critiqs-host]").length);
+  const rootsLeft = await roots();
   await run.shoot("T6.5-after-reload", shots);
-  if (left.length > 0 || roots > 0) throw new Error(`After reloading the extension: ${roots} Critiqs elements on the page; sign-in documents ${left.join(", ") || "none"}.`);
-  return "After the reload: no Critiqs element on the page, no signin.html target or frame left";
+  if (left.length > 0 || rootsLeft > 0) throw new Error(`5 s after reloading the extension: ${rootsLeft} Critiqs elements on the page; sign-in documents ${left.join(", ") || "none"}.`);
+  return "Within 5 s of the reload: no Critiqs element on the page, no signin.html target or frame left";
 });
 
 // ---------------------------------------------------------------------------
