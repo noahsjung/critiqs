@@ -25,7 +25,9 @@ export type OverlayRequest =
   | { type: "critiqs:auto" }
   /** Stops showing this site's comments automatically; turning it on needs Chrome's prompt, which only `allow.html` can ask for. */
   | { type: "critiqs:auto/off" }
-  | { type: "critiqs:hidden"; hidden: boolean };
+  | { type: "critiqs:hidden"; hidden: boolean }
+  /** Whether Critiqs is still open in this tab, as the worker counts it; refused with `notOpen` when it isn't. */
+  | { type: "critiqs:open" };
 
 /** The worker's answer about the reviewer: no tokens. */
 export type SessionView = { reviewer: { id: string; name: string; email: string } | null };
@@ -67,6 +69,7 @@ export interface OverlayAnswers {
   "critiqs:auto": { on: boolean };
   "critiqs:auto/off": { on: boolean };
   "critiqs:hidden": { hidden: boolean };
+  "critiqs:open": { open: true };
 }
 
 export type OverlayAnswer<T extends OverlayRequest["type"]> = OverlayAnswers[T] | OverlayRefusal | OverlayFailure;
@@ -107,6 +110,7 @@ export function parseOverlayRequest(value: unknown): OverlayRequest | null {
     case "critiqs:capture":
     case "critiqs:auto":
     case "critiqs:auto/off":
+    case "critiqs:open":
       return { type: message.type };
     case "critiqs:token":
       return { type: message.type, force: message.force === true };

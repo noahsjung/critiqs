@@ -251,6 +251,9 @@ export function overlayRouter(
       case "critiqs:hidden":
         await chrome.storage.session.set({ [hiddenKey(tabId)]: request.hidden });
         return { hidden: request.hidden };
+      case "critiqs:open":
+        // Answered only once the tab counts as one Critiqs is open in (checked before every answer).
+        return { open: true };
     }
   }
 

@@ -413,6 +413,7 @@ test("every request from a frame, another extension, or a tab Critiqs isn't open
     { type: "critiqs:capture" },
     { type: "critiqs:auto" },
     { type: "critiqs:hidden", hidden: true },
+    { type: "critiqs:open" },
   ];
   for (const request of requests) {
     for (const sender of [fromTab(chrome, tabOf(7), { frameId: 2 }), fromTab(chrome, tabOf(8)), fromTab(chrome, tabOf(7), { id: "another-extension" })]) {
@@ -423,6 +424,13 @@ test("every request from a frame, another extension, or a tab Critiqs isn't open
   // Nothing changed: still signed in, no screenshot taken.
   expect(await ask(chrome, { type: "critiqs:session" }, fromTab(chrome, tabOf(7)))).toEqual({ reviewer: { id: "dana", name: "Dana", email: "dana@example.com" } });
   expect(chrome.calls.filter((call) => call.startsWith("tabs.captureVisibleTab"))).toEqual([]);
+});
+
+test("critiqs:open answers only for a tab Critiqs is open in; any other tab is told it isn't open", async () => {
+  const { chrome } = setUp([tabOf(7), tabOf(8)]);
+  await clickIcon(chrome, tabOf(7));
+  expect(await ask(chrome, { type: "critiqs:open" }, fromTab(chrome, tabOf(7)))).toEqual({ open: true });
+  expect(await ask(chrome, { type: "critiqs:open" }, fromTab(chrome, tabOf(8)))).toMatchObject({ notOpen: true });
 });
 
 test("critiqs:auto says whether the tab's site shows comments automatically; critiqs:hidden keeps the tab's toggle", async () => {
