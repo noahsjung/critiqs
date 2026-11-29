@@ -200,4 +200,29 @@ window.addEventListener("focus", () => {
   }, 0);
 });
 
+/** Whether something in the card that takes keys has focus: a field, or a button or link the person moved to. */
+const keysHaveSomewhere = () => {
+  const active = shadow.activeElement;
+  return active instanceof HTMLInputElement || active instanceof HTMLButtonElement || active instanceof HTMLAnchorElement || active instanceof HTMLTextAreaElement;
+};
+// A press on the card's own background leaves no field focused, as the second click of a double-click on Send code
+// does, landing as the code step arrives: the caret goes back to the step's field, so what the person types next lands
+// there. A key typed while nothing in the card has focus goes to the field the same way.
+document.addEventListener(
+  "pointerup",
+  () =>
+    setTimeout(() => {
+      if (document.hasFocus() && !keysHaveSomewhere()) field?.focus();
+    }, 0),
+  true,
+);
+window.addEventListener(
+  "keydown",
+  (event) => {
+    if (keysHaveSomewhere() || event.ctrlKey || event.metaKey || event.altKey || event.key.length !== 1) return;
+    field?.focus();
+  },
+  true,
+);
+
 join();
