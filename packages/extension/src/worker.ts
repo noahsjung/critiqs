@@ -3,6 +3,7 @@ import { type Deployment, resolveDeployment } from "../../react/src/deployment.t
 import { backendProblem } from "./backend.ts";
 import type { ChromeApi, MessageSender, StorageChange, Tab } from "./chrome.ts";
 import { parseCardRequest } from "./card-protocol.ts";
+import { parseWindowRequest } from "./window-protocol.ts";
 import { BACKEND_URL, isBuiltIn } from "./config.ts";
 import { PRESENT, parseOverlayRequest, SESSION_CHANGED, TOGGLE } from "./overlay-protocol.ts";
 import { type Connection, hiddenKey, openKey, overlayRouter, tabOrigin } from "./overlay-router.ts";
@@ -142,13 +143,16 @@ export function startWorker(chrome: ChromeApi, backendUrl: string = BACKEND_URL,
     );
   });
 
+  // The Critiqs window closed: the tab that asked for it hears so.
+  chrome.windows?.onRemoved.addListener((windowId) => void router.window.removed(windowId));
+
   // The sign-in card's and its frame's ports; the router's keeper checks each before accepting it.
   chrome.runtime.onConnect?.addListener((port) => {
     if (!router.cards.connect(port)) port.disconnect();
   });
 
   chrome.runtime.onMessage.addListener((message: unknown, sender: MessageSender, respond: (answer: unknown) => void) => {
-    const request = parseOverlayRequest(message) ?? parseCardRequest(message);
+    const request = parseOverlayRequest(message) ?? parseCardRequest(message) ?? parseWindowRequest(message);
     if (request !== null) {
       locked.then(() => (storageClosed ? router.handle(request, sender) : { refused: "Critiqs couldn't keep its sign-in from pages in this browser." })).then(respond, () => respond({ failed: "Critiqs couldn't answer. Try again." }));
       return true;

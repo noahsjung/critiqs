@@ -1,9 +1,10 @@
 // Builds the unpacked extension into dist/: the worker, the content script
 // that draws Critiqs on the page (overlay.js), and the extension's own pages
-// (signin.html, the sign-in card framed in Critiqs on the page; allow.html,
-// framed there to ask Chrome for a site; and notice.html, the icon's popup on
-// pages Chrome protects), each script one self-contained file, plus the
-// manifest and icons. Load dist/ with "Load
+// (signin.html, the sign-in card framed in Critiqs on the page; secrets.html,
+// the Critiqs window, where keys and tokens are entered; allow.html, framed
+// there to ask Chrome for a site; and notice.html, the icon's popup on pages
+// Chrome protects), each script one self-contained file, plus the manifest
+// and icons. Load dist/ with "Load
 // unpacked" in chrome://extensions.
 //
 // CRITIQS_BACKEND names another Convex deployment than Critiqs Cloud, such as
@@ -38,7 +39,7 @@ await rm(out, { recursive: true, force: true });
 await mkdir(out, { recursive: true });
 
 const result = await Bun.build({
-  entrypoints: [`${directory}src/worker.ts`, `${directory}src/overlay.tsx`, `${directory}src/signin.tsx`, `${directory}src/allow.ts`, `${directory}src/notice.ts`],
+  entrypoints: [`${directory}src/worker.ts`, `${directory}src/overlay.tsx`, `${directory}src/signin.tsx`, `${directory}src/secrets.tsx`, `${directory}src/allow.ts`, `${directory}src/notice.ts`],
   outdir: out,
   naming: "[dir]/[name].js",
   target: "browser",
@@ -58,7 +59,7 @@ if (!result.success) throw new AggregateError(result.logs, "The extension didn't
 // encoded". The bundler writes them out raw; written as escapes they mean the same.
 const escapeNoncharacters = (code: string) =>
   code.replace(/[\uFDD0-\uFDEF\uFFFE\uFFFF]/g, (char) => `\\u${char.charCodeAt(0).toString(16).toUpperCase()}`);
-for (const file of ["worker.js", "overlay.js", "signin.js", "allow.js", "notice.js"]) {
+for (const file of ["worker.js", "overlay.js", "signin.js", "secrets.js", "allow.js", "notice.js"]) {
   await Bun.write(`${out}/${file}`, escapeNoncharacters(await Bun.file(`${out}/${file}`).text()));
 }
 
@@ -72,6 +73,7 @@ if (test) {
 }
 await Bun.write(`${out}/manifest.json`, `${JSON.stringify(manifest, null, 2)}\n`);
 await cp(`${directory}static/signin.html`, `${out}/signin.html`);
+await cp(`${directory}static/secrets.html`, `${out}/secrets.html`);
 await cp(`${directory}static/allow.html`, `${out}/allow.html`);
 await cp(`${directory}static/notice.html`, `${out}/notice.html`);
 await cp(`${directory}static/icons`, `${out}/icons`, { recursive: true });

@@ -6,18 +6,22 @@ import type { ChromeApi, MessageSender, Tab } from "./chrome.ts";
 import { Choices, findProject, pageOrigin, type ProjectChoice, StartKeys, addToProject, startReviewing } from "./lookup.ts";
 import type { OverlayAnswers, OverlayFailure, OverlayRefusal, OverlayRequest, ProjectView, SignInFailure, SignInHandle } from "./overlay-protocol.ts";
 import type { ExtensionSession, Locks } from "./session.ts";
+import { type HeldWindow, type SecretsWindow, secretsWindow } from "./secrets-window.ts";
 import { type SignInCards, signInCards } from "./sign-in-cards.ts";
 import { showsAutomatically, stopShowingAutomatically } from "./site-access.ts";
+import type { WindowAnswers, WindowRequest } from "./window-protocol.ts";
 
 /**
- * The worker's answers to Critiqs drawn on a page and to its sign-in frame.
- * Every request passes the same gate first: who is asking (`callerOf`), and
- * whether that caller may ask it (`ALLOWED`). The content script in a tab's
- * top page asks everything but sign-in; Critiqs's sign-in frame, the document
- * the worker pinned for that tab's card, asks only sign-in. Either way the
- * tab must be one the worker opened Critiqs in (for the site it was opened
- * on) or on a site the person allowed, and the page's address always comes
- * from Chrome's `sender.tab`. Sign-in attempts stay here: the frame holds an
+ * The worker's answers to Critiqs drawn on a page, to its sign-in frame, and
+ * to the Critiqs window. Every request passes the same gate first: who is
+ * asking (`callerOf`), and whether that caller may ask it (`ALLOWED`). The
+ * content script in a tab's top page asks everything but sign-in and the
+ * window's own questions; Critiqs's sign-in frame, the document the worker
+ * pinned for that tab's card, asks only sign-in; the Critiqs window, in the
+ * window the worker opened, asks for its screen, a token, and sign-in while
+ * it shows the sign-in. A tab's requests need it to be one the worker opened
+ * Critiqs in (for the site it was opened on) or on a site the person allowed,
+ * and the page's address always comes from Chrome's `sender.tab`. Sign-in attempts stay here: the frame holds an
  * opaque handle, good for its own tab only, for as long as the service keeps
  * the attempt.
  */
@@ -30,22 +34,27 @@ export interface Connection {
   session: ExtensionSession;
 }
 
-type Api = Pick<ChromeApi, "runtime" | "storage" | "tabs" | "permissions" | "scripting">;
+type Api = Pick<ChromeApi, "runtime" | "storage" | "tabs" | "permissions" | "scripting" | "windows">;
 
 /** Any request the worker answers through this router. */
-export type AnyRequest = OverlayRequest | CardRequest;
+export type AnyRequest = OverlayRequest | CardRequest | WindowRequest;
 
 /** Who sent a request, once Chrome's record of the sender passes the checks for one. */
 export type Caller =
   /** The content script in a tab's top page. */
   | { kind: "page"; tab: Tab; tabId: number }
   /** Critiqs's sign-in page, framed in a tab's card, from the document pinned for that card. */
-  | { kind: "card"; tab: Tab; tabId: number; documentId: string };
+  | { kind: "card"; tab: Tab; tabId: number; documentId: string }
+  /** The Critiqs window's page, in the window the worker opened. */
+  | { kind: "window"; held: HeldWindow };
 
 /** Which callers may ask each request. Sign-in is the frame's alone: the reviewed page can't see what is typed there. */
 const ALLOWED: { readonly [T in AnyRequest["type"]]: readonly Caller["kind"][] } = {
   "critiqs:session": ["page"],
-  "critiqs:token": ["page"],
+  "critiqs:token": ["page", "window"],
+  "critiqs:window/open": ["page"],
+  "critiqs:window/screen": ["window"],
+  "critiqs:window/done": ["window"],
   "critiqs:card": ["page"],
   "critiqs:sign-out": ["page"],
   "critiqs:set-name": ["page"],
@@ -59,13 +68,15 @@ const ALLOWED: { readonly [T in AnyRequest["type"]]: readonly Caller["kind"][] }
   "critiqs:auto/off": ["page"],
   "critiqs:hidden": ["page"],
   "critiqs:open": ["page"],
-  "critiqs:sign-in/email": ["card"],
-  "critiqs:sign-in/code": ["card"],
-  "critiqs:sign-in/name": ["card"],
-  "critiqs:sign-in/resume": ["card"],
+  // The window signs in too, while it shows the sign-in (when something covered the card).
+  "critiqs:sign-in/email": ["card", "window"],
+  "critiqs:sign-in/code": ["card", "window"],
+  "critiqs:sign-in/name": ["card", "window"],
+  "critiqs:sign-in/resume": ["card", "window"],
 };
 
 const isCardRequest = (request: AnyRequest): request is CardRequest => request.type.startsWith("critiqs:sign-in/");
+const isWindowRequest = (request: AnyRequest): request is WindowRequest => request.type === "critiqs:window/screen" || request.type === "critiqs:window/done";
 
 /** The service keeps a sign-in attempt this long (the backend's `ATTEMPT_MINUTES`). */
 const ATTEMPT_MS = 30 * 60_000;
@@ -74,6 +85,8 @@ const ATTEMPT_MS = 30 * 60_000;
 export const openKey = (tabId: number) => `overlay:${tabId}`;
 /** Whether the person hid Critiqs in this tab (the icon clicked again, or Ctrl or Cmd + \\), so it stays hidden after a reload. */
 export const hiddenKey = (tabId: number) => `hidden:${tabId}`;
+/** The project the worker last showed in a tab: the only one whose key the tab may open the Critiqs window for. */
+export const shownKey = (tabId: number) => `shown:${tabId}`;
 const handleKey = (handle: string) => `sign-in:${handle}`;
 
 /** A sign-in attempt kept in the worker's session storage, which content scripts can't read. */
@@ -110,10 +123,11 @@ const refused = (reason: string): OverlayRefusal => ({ refused: reason });
 export function overlayRouter(
   chrome: Api,
   connect: () => Promise<Connection>,
-  options: { now?: () => number; locks?: Locks | null; cards?: SignInCards } = {},
+  options: { now?: () => number; locks?: Locks | null; cards?: SignInCards; window?: SecretsWindow } = {},
 ) {
   const now = options.now ?? Date.now;
   const cards = options.cards ?? signInCards(chrome, { now });
+  const keeper = options.window ?? secretsWindow(chrome);
   const locks = options.locks === undefined ? ((globalThis.navigator as { locks?: Locks } | undefined)?.locks ?? null) : options.locks;
 
   /** Whether Critiqs is open in this tab: the worker opened it there for this page's site, or the person allowed the site. */
@@ -317,7 +331,42 @@ export function overlayRouter(
       case "critiqs:open":
         // Answered only once the tab counts as one Critiqs is open in (checked before every answer).
         return { open: true };
+      case "critiqs:window/open": {
+        const screen = request.screen;
+        if (screen === null) return refused("Critiqs doesn't open that in its window.");
+        // A project's key only for the project the worker showed in this tab, never one the page names.
+        if (screen.kind === "project-ai-key") {
+          const shown = (await chrome.storage.session.get(shownKey(tabId)))[shownKey(tabId)];
+          if (shown !== screen.projectId) return refused("Critiqs shows another project here. Open Tags and AI again.");
+        }
+        return await keeper.open(screen, { ...tab, id: tabId });
+      }
     }
+  }
+
+  /** The Critiqs window's own questions, from the window the worker opened. */
+  async function answerWindow(request: WindowRequest, held: HeldWindow): Promise<WindowAnswers[WindowRequest["type"]] | OverlayRefusal> {
+    switch (request.type) {
+      case "critiqs:window/screen": {
+        const reviewer = (await connect()).session.reviewer;
+        return { screen: held.screen, reviewer: reviewer === null ? null : { id: reviewer.id, name: reviewer.name, email: reviewer.email } };
+      }
+      case "critiqs:window/done":
+        await keeper.done(held, request.outcome);
+        return { done: true };
+    }
+  }
+
+  /** A request from the Critiqs window: its screen and ending, a token for its screen, and sign-in while it shows the sign-in. */
+  async function fromWindow(request: AnyRequest, held: HeldWindow): Promise<unknown> {
+    if (isWindowRequest(request)) return await answerWindow(request, held);
+    if (request.type === "critiqs:token") return { token: await (await connect()).session.fetchAccessToken({ forceRefreshToken: request.force }) };
+    if (!isCardRequest(request)) return refused("The Critiqs window doesn't ask that.");
+    if (held.screen.kind !== "sign-in") return refused("Sign in in Critiqs's own sign-in card.");
+    // The sign-in belongs to the tab that asked for the window: its attempt is that tab's, on that tab's site.
+    const opener = await chrome.tabs.get(held.openerTabId).catch(() => null);
+    if (opener === null) return refused("Open Critiqs on a page again, then sign in.");
+    return await answerCard(request, opener, held.openerTabId);
   }
 
   /** Who sent a message, from Chrome's record of the sender; null for anyone the worker doesn't answer. */
@@ -328,6 +377,8 @@ export function overlayRouter(
     if (tab === undefined || tabId === undefined) return null;
     // The content script in a tab's top page (its address is the page's, never one of the extension's own pages).
     if (sender.frameId === 0 && !(sender.url ?? "").startsWith(`chrome-extension://${chrome.runtime.id}/`)) return { kind: "page", tab, tabId };
+    const held = await keeper.windowOf(sender);
+    if (held !== null) return { kind: "window", held };
     const frame = await cards.frameOf(sender, "pinned");
     return frame === null ? null : { kind: "card", tab: frame.tab, tabId: frame.tabId, documentId: sender.documentId! };
   };
@@ -338,17 +389,26 @@ export function overlayRouter(
       const caller = await callerOf(sender);
       if (caller === null) return refused("Critiqs answers only its own page in a tab.");
       if (!ALLOWED[request.type].includes(caller.kind)) return refused(isCardRequest(request) ? "Sign in in Critiqs's own sign-in card." : "Critiqs answers only its own page in a tab.");
-      if (!(await critiqsOpen(caller.tab, caller.tabId))) return { ...refused("Critiqs isn't open in this tab. Click the Critiqs icon."), notOpen: true };
       try {
-        return isCardRequest(request) ? await answerCard(request, caller.tab, caller.tabId) : await answer(request, caller.tab, caller.tabId);
+        // The window is the extension's own: it answers to the worker that opened it, whatever happened to the tab.
+        if (caller.kind === "window") return await fromWindow(request, caller.held);
+        if (!(await critiqsOpen(caller.tab, caller.tabId))) return { ...refused("Critiqs isn't open in this tab. Click the Critiqs icon."), notOpen: true };
+        if (isCardRequest(request)) return await answerCard(request, caller.tab, caller.tabId);
+        if (isWindowRequest(request)) return refused("Critiqs answers only its own page in a tab.");
+        const answered = await answer(request, caller.tab, caller.tabId);
+        // The project shown in the tab, for the Critiqs window's project screens.
+        if ((answered as { kind?: unknown } | null)?.kind === "show") await chrome.storage.session.set({ [shownKey(caller.tabId)]: (answered as Extract<ProjectView, { kind: "show" }>).project._id });
+        return answered;
       } catch (error) {
         return { failed: failureMessage(error) } satisfies OverlayFailure;
       }
     },
     /** The sign-in frames' keeper, whose ports the worker hands over. */
     cards,
+    /** The Critiqs window's keeper, which hears when a window closes. */
+    window: keeper,
     /** Forgets what the worker knew about a tab's page: a new page, or the tab closed. */
-    forgetKeys: (tabId: number) => [openKey(tabId), hiddenKey(tabId), ...cards.keys(tabId)],
+    forgetKeys: (tabId: number) => [openKey(tabId), hiddenKey(tabId), shownKey(tabId), ...cards.keys(tabId)],
     /** The sign-in attempts a tab started, which end when it closes or leaves the site. */
     async attemptKeys(tabId: number): Promise<string[]> {
       const items = await chrome.storage.session.get(null);

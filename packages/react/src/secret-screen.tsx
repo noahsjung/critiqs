@@ -22,6 +22,8 @@ export interface SecretScreenOptions {
   onDone(outcome: "saved" | "closed"): void;
   /** Critiqs's shadow root the screen is drawn in, if it is in one. */
   shadow?: ShadowRoot | null;
+  /** A line under the screen, such as whose window this is. */
+  footer?: string;
 }
 
 /**
@@ -36,7 +38,7 @@ export function mountSecretScreen(container: HTMLElement, options: SecretScreenO
   return () => root.unmount();
 }
 
-function SecretScreenPage({ screen, backend, session, onDone, shadow = null }: SecretScreenOptions) {
+function SecretScreenPage({ screen, backend, session, onDone, shadow = null, footer }: SecretScreenOptions) {
   const [deployment, setDeployment] = useState<Deployment | { error: string } | null>(null);
   useEffect(() => {
     let live = true;
@@ -84,7 +86,14 @@ function SecretScreenPage({ screen, backend, session, onDone, shadow = null }: S
   })();
   return (
     <CritiqsRootContext.Provider value={root}>
-      <TransportContext.Provider value={transport}>{transport.wrap(<div className="layer secret-screen">{drawn}</div>)}</TransportContext.Provider>
+      <TransportContext.Provider value={transport}>
+        {transport.wrap(
+          <div className="layer secret-screen">
+            {drawn}
+            {footer !== undefined && <p className="secret-screen-footer">{footer}</p>}
+          </div>,
+        )}
+      </TransportContext.Provider>
     </CritiqsRootContext.Provider>
   );
 }

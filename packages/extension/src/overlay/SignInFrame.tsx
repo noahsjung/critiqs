@@ -38,6 +38,8 @@ export interface SignInFrameProps {
   /** The card asked for after the sign-in ended: Not now, or Escape in the frame. */
   onClose?: () => void;
   onSignedIn: () => void;
+  /** Something on the page covers the card: the person signs in in the Critiqs window instead. */
+  onWindow: () => void;
   handle?: Ref<SignInFrameHandle>;
 }
 
@@ -59,7 +61,7 @@ const REJOIN_MS = 300;
 
 type Shown = { name: "asking" } | { name: "frame"; nonce: CardNonce; src: string } | { name: "interrupted" } | { name: "problem"; message: string };
 
-export function SignInFrame({ send, connect, frameUrl, reattached, shadow, onClose, onSignedIn, handle }: SignInFrameProps) {
+export function SignInFrame({ send, connect, frameUrl, reattached, shadow, onClose, onSignedIn, onWindow, handle }: SignInFrameProps) {
   const [attempt, setAttempt] = useState(0);
   const [shown, setShown] = useState<Shown>({ name: "asking" });
   const [height, setHeight] = useState(FIRST_HEIGHT);
@@ -233,7 +235,10 @@ export function SignInFrame({ send, connect, frameUrl, reattached, shadow, onClo
       {covered && (
         // Above the frame, never over it: anything painted over the frame keeps Chrome saying it is covered.
         <p className="xt-covered" role="status" style={{ bottom: `${72 + shownHeight + 8}px` }}>
-          Something on this page is covering Critiqs's sign-in.
+          Something on this page is covering Critiqs's sign-in.{" "}
+          <button type="button" className="btn small" onClick={onWindow}>
+            Sign in in a window
+          </button>
         </p>
       )}
       <iframe
