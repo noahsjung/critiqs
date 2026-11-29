@@ -32,14 +32,11 @@ const read = (element: HTMLElement) => (element instanceof HTMLTextAreaElement |
 /** The browser itself changing the field, as an edit or execCommand does: no value setter of Critiqs's world. */
 const edit = (element: HTMLElement, text: string) =>
   browserEdit(() => {
-    if (element instanceof HTMLInputElement && element.type === "number") element.value = text;
-    else if (element instanceof HTMLTextAreaElement || element instanceof HTMLInputElement) element.setRangeText(text, 0, element.value.length, "end");
+    if (element instanceof HTMLTextAreaElement || element instanceof HTMLInputElement) element.setRangeText(text, 0, element.value.length, "end");
     else element.textContent = text;
   });
 /** The caret at the end of the field's text. */
 const caretAtEnd = (element: HTMLElement) => {
-  // A number field has no caret to place, in Chrome as here.
-  if (element instanceof HTMLInputElement && element.type === "number") return;
   if (element instanceof HTMLTextAreaElement || element instanceof HTMLInputElement) return element.setSelectionRange(element.value.length, element.value.length);
   const text = element.firstChild ?? element;
   document.getSelection()?.collapse(text, text === element ? 0 : (text.textContent?.length ?? 0));
@@ -315,26 +312,13 @@ test("controls a page can't write into pass untouched: a file, a date, a checkbo
   expect(heard).toEqual(["input", "input", "select"]);
 });
 
-test("a number field: typed digits as any field; a step of the arrows or spinner (a trusted input event that isn't an edit) is kept when it moves one step within the limits; anything else is put back", () => {
+test("a number field Critiqs draws is a text field with a decimal keyboard: a minus sign, a decimal point and an e come out as typed", () => {
   const { shadow } = setUp("textarea");
-  const number = Object.assign(document.createElement("input"), { type: "number" });
-  number.setAttribute("step", "5");
-  number.setAttribute("max", "20");
+  const number = document.createElement("input");
+  number.type = "number";
   shadow.append(number);
-  typed(number, "1");
-  typed(number, "0");
-  expect(number.value).toBe("10");
-  const step = (to: string) => {
-    edit(number, to);
-    number.dispatchEvent(trusted(new Event("input", { bubbles: true, composed: true })));
-  };
-  step("15");
-  expect(number.value).toBe("15");
-  step("20");
-  expect(number.value).toBe("20");
-  // Past the limit, or not one step: put back.
-  step("25");
-  expect(number.value).toBe("20");
-  step("777");
-  expect(number.value).toBe("20");
+  expect(number.type).toBe("text");
+  expect(number.getAttribute("inputmode")).toBe("decimal");
+  for (const key of ["-", "1", ".", "5"]) typed(number, key);
+  expect(number.value).toBe("-1.5");
 });

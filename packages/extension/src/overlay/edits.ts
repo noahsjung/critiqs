@@ -192,14 +192,11 @@ export function guardEdits(shadow: ShadowRoot): EditGuard {
     const field = fieldOf(target) ?? target;
     // A trusted input event that isn't an edit (Chrome's autofill, a search field's clear): nothing announced what
     // it wrote, and a page's own listener, which hears it first, can write into the field before it arrives. It
-    // counts only where it brings no text from anyone: an emptied field, one that holds the entered text already,
-    // or a number field moved by one step (an arrow or the spinner). Anything else is put back, unheard. Controls a
-    // page can't write into (CONTROL_KINDS) never get here.
+    // counts only where it brings no text from anyone: an emptied field, or one that holds the entered text
+    // already. Anything else is put back, unheard. Controls a page can't write into (CONTROL_KINDS) never get here.
     if (!(event instanceof InputEvent)) {
       const now = snapshot(field).text;
-      const kept = entry(field).text;
-      const stepped = field instanceof HTMLInputElement && controlKind(field) === "number" && steppedOnce(field, kept, now);
-      if (event.isTrusted && (now === "" || now === kept || stepped)) {
+      if (event.isTrusted && (now === "" || now === entry(field).text)) {
         announced = null;
         record(field);
         return;
@@ -261,7 +258,8 @@ export function guardEdits(shadow: ShadowRoot): EditGuard {
     for (const element of [node, ...node.querySelectorAll("input, textarea")]) {
       if (!isTextControl(element)) continue;
       element.setAttribute("autocomplete", "off");
-      if (element instanceof HTMLInputElement && element.getAttribute("type")?.toLowerCase() === "email") element.type = "email";
+      const asked = element instanceof HTMLInputElement ? element.getAttribute("type")?.toLowerCase() : undefined;
+      if (asked === "email" || asked === "number") (element as HTMLInputElement).type = asked;
     }
   };
   for (const child of shadow.children) noAutofill(child);
@@ -334,19 +332,21 @@ function hookValueSetters(listener: (field: Element) => void): () => void {
         });
       }
     }
-    // An email field has no caret Critiqs can read, and Chrome trims the spaces of its value, so a person's space
-    // wouldn't come out as announced: Critiqs's email fields are text fields that ask for an email keyboard. React
-    // sets the type on every render, through this setter. (Critiqs's forms check the address, and so does the
-    // server.)
+    // An email field has no caret Critiqs can read and Chrome trims the spaces of its value; a number field shows
+    // what is typed while its value stays empty until the number is whole (a minus sign, a decimal point, an e).
+    // Neither comes out as announced, so Critiqs's email and number fields are text fields that ask for an email or
+    // decimal keyboard (the arrows and spinner don't step a number in the extension). React sets the type on every
+    // render, through this setter. (The address and the number are checked when sent.)
     const typeDescriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "type");
     if (typeDescriptor?.set !== undefined) {
       const setType = typeDescriptor.set;
       Object.defineProperty(HTMLInputElement.prototype, "type", {
         ...typeDescriptor,
         set(this: HTMLInputElement, value: string) {
-          if (String(value).toLowerCase() === "email") {
+          const asked = String(value).toLowerCase();
+          if (asked === "email" || asked === "number") {
             setType.call(this, "text");
-            if (!this.hasAttribute("inputmode")) this.setAttribute("inputmode", "email");
+            if (!this.hasAttribute("inputmode")) this.setAttribute("inputmode", asked === "email" ? "email" : "decimal");
             return;
           }
           setType.call(this, value);
@@ -406,10 +406,11 @@ function isTextControl(target: EventTarget | null): target is HTMLInputElement |
 /**
  * Which kinds of control Critiqs draws a page can write into, measured in Chrome with each control focused in a
  * closed shadow root (`document.execCommand` from the page: insertText, selectAll, delete, insertHTML,
- * forwardDelete, cut). "text": the page can, and the guard keeps it to what the person entered. "number": the
- * same, and a person's arrow or spinner step (a trusted input event that isn't an edit) moves it by one step.
- * "untouched": the page can't, so the guard leaves it alone and never sets its value (a date's segments, a
- * checkbox, a radio, a chosen file, a select). Kinds not listed count as text: unknown kinds fail closed.
+ * forwardDelete, cut). "text": the page can, and the guard keeps it to what the person entered. Email and number
+ * fields are made text fields (an email or decimal keyboard) before anyone types, since neither shows Chrome's
+ * value as typed. "untouched": the page can't, so the guard leaves it alone and never sets its value (a date's
+ * segments, a checkbox, a radio, a chosen file, a select). Kinds not listed count as text: unknown kinds fail
+ * closed.
  * `test/control-kinds.test.ts` fails when Critiqs draws a kind this table doesn't name.
  */
 export const CONTROL_KINDS = {
@@ -419,7 +420,8 @@ export const CONTROL_KINDS = {
   password: "text",
   /** Never focused or edited (a form posted elsewhere); counted as text. */
   hidden: "text",
-  number: "number",
+  /** Made a text field with a decimal keyboard: its arrows and spinner don't step it in the extension. */
+  number: "text",
   date: "untouched",
   checkbox: "untouched",
   radio: "untouched",
@@ -427,28 +429,14 @@ export const CONTROL_KINDS = {
   textarea: "text",
   select: "untouched",
   contenteditable: "text",
-} as const satisfies Record<string, "text" | "number" | "untouched">;
+} as const satisfies Record<string, "text" | "untouched">;
 
 /** A control's kind in CONTROL_KINDS, from the element. */
-export function controlKind(element: Element): "text" | "number" | "untouched" {
+export function controlKind(element: Element): "text" | "untouched" {
   if (element instanceof HTMLTextAreaElement) return CONTROL_KINDS.textarea;
   if (element instanceof HTMLSelectElement) return CONTROL_KINDS.select;
-  if (element instanceof HTMLInputElement) return (CONTROL_KINDS as Record<string, "text" | "number" | "untouched">)[element.type] ?? "text";
+  if (element instanceof HTMLInputElement) return (CONTROL_KINDS as Record<string, "text" | "untouched">)[element.type] ?? "text";
   return CONTROL_KINDS.contenteditable;
-}
-
-/** A number field moved by one step (an arrow or the spinner), within its limits, or from empty to a first value. */
-function steppedOnce(field: HTMLInputElement, before: string, after: string): boolean {
-  const value = Number(after);
-  if (after.trim() === "" || !Number.isFinite(value)) return false;
-  const step = field.step === "" || field.step === "any" || !(Number(field.step) > 0) ? 1 : Number(field.step);
-  const min = field.min === "" ? -Infinity : Number(field.min);
-  const max = field.max === "" ? Infinity : Number(field.max);
-  if (value < min || value > max) return false;
-  if (before.trim() === "") return [0, step, -step, min, max].some((first) => Math.abs(value - first) < 1e-9);
-  const from = Number(before);
-  if (!Number.isFinite(from)) return false;
-  return Math.abs(Math.abs(value - from) - step) < 1e-9 || ((value === min || value === max) && Math.abs(value - from) < step);
 }
 
 function snapshot(field: Field): Snapshot {
