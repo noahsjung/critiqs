@@ -78,3 +78,25 @@ test("T9.12 the README names the three ways a sign-in ends and when each shows, 
     overPromise: /because Critiqs ended it or because it reached its end/i.test(readme),
   }).toEqual({ ownEnd: true, thisBrowser: true, elsewhere: true, unreachable: true, overPromise: false });
 });
+
+// T9.17 (tier-2 addendum): what the README says about a page that can't reach its service holds for a fault at the
+// renewal, a fault at the settings, and a fault while the tab still holds a good token (no words until the page next
+// needs the worker; a comment shows Saving… and saves once the service is back).
+test("T9.17 the README says what happens when Critiqs can't reach its service, for every kind of fault, and only what holds", async () => {
+  const readme = (await read("../README.md")).replace(/[*_`]/g, "").replace(/\s+/g, " ");
+  const said = sentences(readme);
+  const has = (...parts: RegExp[]) => said.some((sentence) => parts.every((part) => part.test(sentence)));
+  expect({
+    words: readme.includes("Critiqs can't reach its service. Trying again."),
+    // The words come when the page next needs the worker: at its next token renewal, or when the settings are read again.
+    whenShown: has(/next needs the worker|next renews its token/i, /token/i),
+    // Until then the page keeps what it shows, and a comment sent meanwhile waits and saves.
+    goodToken: has(/Saving…/, /saves? (once|when) the service is back/i),
+    // Something in the way answering instead of the service is a fault, not a sign-out.
+    inTheWay: has(/proxy|something in the way/i),
+    onlyRefusal: has(/only/i, /(own|Critiqs's) answer/i, /ended|signs? (the person|you) out/i),
+    rateLimitCap: has(/rate limit/i, /2 minutes/i),
+    // The round-3 sentence that promised the words for every fault, whenever it happened, is gone.
+    overPromise: /\(offline, the service failing or limiting requests, or its settings not loading\), the page says/i.test(readme),
+  }).toEqual({ words: true, whenShown: true, goodToken: true, inTheWay: true, onlyRefusal: true, rateLimitCap: true, overPromise: false });
+});
