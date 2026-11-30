@@ -2453,11 +2453,12 @@ await tcase("T9.16", "A rate limit's wait is kept: the service answers 429 with 
   const stack = await short();
   if (stack.lifetime > 60) throw new NotRun(`the short-token backend's tokens last ${stack.lifetime} s; set CRITIQS_TEST_ACCESS_TOKEN_SECONDS=30 on it`);
   const { proxy } = await faultStack(stack);
-  const { chrome, open } = await faultPage(stack, "Rae Rate");
   const toService = (since: number) => proxy.heard.filter((request) => request.at > since && /^\/(auth\/|critiqs\/config$)/.test(request.path));
-  try {
-    const results: string[] = [];
-    for (const wait of [20, 100_000]) {
+  const results: string[] = [];
+  // Each wait in a page of its own, so the second doesn't start in the first one's recovery.
+  for (const wait of [20, 100_000]) {
+    const { chrome, open } = await faultPage(stack, `Rae Rate ${wait}`);
+    try {
       const start = Date.now();
       await proxy.set({ status: 429, body: "Slow down", headers: { "Retry-After": String(wait) }, paths: /^\/(auth\/|critiqs\/config$)/ });
       // The first 429: when the page's token falls due and the worker renews.
@@ -2477,16 +2478,13 @@ await tcase("T9.16", "A rate limit's wait is kept: the service answers 429 with 
       if (wait === 20 && (gap < 20_000 || gap > 30_000)) throw new Error(`After a 429 with Retry-After: 20, the worker asked the service again ${(gap / 1000).toFixed(1)} s later (${first.path} then ${next.path}).`);
       if (wait !== 20 && gap > 120_000 + 5000) throw new Error(`After a 429 with Retry-After: ${wait}, the worker waited ${(gap / 1000).toFixed(1)} s, past the 2-minute cap.`);
       results.push(`Retry-After: ${wait}: asked again ${(gap / 1000).toFixed(1)} s later (${first.path} then ${next.path})`);
+    } finally {
       await proxy.set("up");
-      // Back to normal before the next part.
-      await waitUntil("the page back", async () => !UNREACHABLE_WORDS.test((await open.overlay.seen().catch(() => null))?.text ?? ""), 150_000).catch(() => undefined);
+      run.page = null;
+      await chrome.close();
     }
-    return results.join("; ");
-  } finally {
-    await proxy.set("up");
-    run.page = null;
-    await chrome.close();
   }
+  return results.join("; ");
 });
 
 await tcase("T9.11", "The table (unit, the worker): each temporary fault at each request a tab, its frame or the window can make, with the worker just started and already running: can't tell, the session kept, no tab told; each definite end: ended, and the session cleared", async () => await unitCase("T9.11", "test/sign-in-state.test.ts"));
