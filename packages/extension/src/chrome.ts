@@ -17,15 +17,6 @@ export interface Tab {
   lastAccessed?: number;
 }
 
-export interface Port {
-  name: string;
-  sender?: { tab?: Tab };
-  postMessage(message: unknown): void;
-  onMessage: ChromeEvent<(message: unknown) => void>;
-  onDisconnect: ChromeEvent<() => void>;
-  disconnect(): void;
-}
-
 export interface MessageSender {
   tab?: Tab;
   /** Set for messages from a page's frames; absent from extension pages. */
@@ -62,21 +53,15 @@ export interface ChromeApi {
     getURL(path: string): string;
     sendMessage(message: unknown): Promise<unknown>;
     onMessage: ChromeEvent<(message: unknown, sender: MessageSender, respond: (answer: unknown) => void) => boolean | void>;
-    onConnect: ChromeEvent<(port: Port) => void>;
-    connect?(info: { name: string }): Port;
+    /** The browser started with this profile: listening makes Chrome start the worker then. */
+    onStartup?: ChromeEvent<() => void>;
   };
   tabs: {
     get(tabId: number): Promise<Tab>;
-    /** The tab this extension page is in; undefined outside a tab, such as in the side panel. */
-    getCurrent?(): Promise<Tab | undefined>;
-    create?(properties: { url: string; windowId?: number; index?: number; openerTabId?: number; active?: boolean }): Promise<Tab>;
-    update?(tabId: number, properties: { url?: string; active?: boolean }): Promise<Tab>;
-    remove?(tabId: number): Promise<void>;
     captureVisibleTab(windowId: number, options: { format: "png" | "jpeg" }): Promise<string>;
     query(filter: Record<string, never>): Promise<Tab[]>;
-    /** A message to the content scripts in a tab's pages. */
-    sendMessage(tabId: number, message: unknown): Promise<unknown>;
-    connect(tabId: number, info: { name: string; frameId?: number }): Port;
+    /** A message to the content scripts in a tab's pages, or only in one frame's. */
+    sendMessage(tabId: number, message: unknown, options?: { frameId?: number }): Promise<unknown>;
     onRemoved: ChromeEvent<(tabId: number) => void>;
     onUpdated: ChromeEvent<(tabId: number, change: { status?: string; url?: string }, tab: Tab) => void>;
   };
@@ -84,11 +69,10 @@ export interface ChromeApi {
     onClicked: ChromeEvent<(tab: Tab) => void>;
     setTitle(details: { tabId?: number; title: string }): Promise<void>;
     setBadgeText(details: { tabId?: number; text: string }): Promise<void>;
-  };
-  sidePanel: {
-    setPanelBehavior(behavior: { openPanelOnActionClick: boolean }): Promise<void>;
-    setOptions(options: { tabId?: number; path?: string; enabled?: boolean }): Promise<void>;
-    open(options: { tabId?: number; windowId?: number }): Promise<void>;
+    /** The page the icon opens for a tab instead of running `onClicked`; "" for none. */
+    setPopup(details: { tabId?: number; popup: string }): Promise<void>;
+    /** Opens the icon's popup; refused while its window isn't focused. */
+    openPopup(options?: { windowId?: number }): Promise<void>;
   };
   scripting: {
     executeScript(injection: { target: { tabId: number; frameIds?: number[] }; files: string[] }): Promise<{ result?: unknown }[]>;

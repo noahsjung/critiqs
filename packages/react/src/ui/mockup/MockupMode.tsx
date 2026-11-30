@@ -464,9 +464,11 @@ export function MockupMode(props: {
       setOriginal(true);
     };
     const onUp = (event: KeyboardEvent) => {
-      if (isO(event)) setOriginal(false);
+      if (isO(event) && !madeUp(event, trustedEventsOnly)) setOriginal(false);
     };
-    const release = () => setOriginal(false);
+    const release = (event: Event) => {
+      if (!madeUp(event, trustedEventsOnly)) setOriginal(false);
+    };
     window.addEventListener("keydown", onDown, true);
     window.addEventListener("keyup", onUp, true);
     window.addEventListener("blur", release);

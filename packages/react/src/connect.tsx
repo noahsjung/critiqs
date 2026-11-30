@@ -2,7 +2,7 @@ import type { ConvexReactClient } from "convex/react";
 import { useEffect, useMemo, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { type AccountItem, App, type MockupPlace, type ReviewSurface, type SupplyCapture } from "./App.tsx";
-import { HOST_TAG } from "./constants.ts";
+import { HOST_TAG, PLAIN_HOST_ATTRIBUTE } from "./constants.ts";
 import { convexClient } from "./convex/client.ts";
 import { convexTransport } from "./convex/transport.tsx";
 import { checkProject, type Deployment, HOSTED_BACKEND_URL, type PanelSurface, resolveDeployment } from "./deployment.ts";
@@ -44,19 +44,23 @@ export function mountShadowRoot(): { root: Root; host: HTMLElement; shadow: Shad
 /**
  * Critiqs's element in `parent`, with a shadow root holding Critiqs's styles
  * and an empty container to render into. The root is open unless `mode` says
- * closed, as the browser extension draws it, so the page can't read Critiqs;
+ * closed, as the browser extension draws it, so the page's code can't open it;
  * either way it is returned, for everything that draws into it.
  */
-export function attachHost(parent: Element, { mode = "open" }: { mode?: ShadowRootMode } = {}): { host: HTMLElement; shadow: ShadowRoot; container: HTMLElement } {
-  const host = document.createElement(HOST_TAG);
+export function attachHost(parent: Element, { mode = "open", plain = false }: { mode?: ShadowRootMode; plain?: boolean } = {}): { host: HTMLElement; shadow: ShadowRoot; container: HTMLElement } {
+  // `plain`: a `div`, marked, rather than Critiqs's own element, which a page could define itself and so reach the root.
+  const host = document.createElement(plain ? "div" : HOST_TAG);
+  if (plain) host.setAttribute(PLAIN_HOST_ATTRIBUTE, "");
   // Inline and important, so page rules such as `* { font-family: … }` cannot
   // style the host element and be inherited into Critiqs.
   host.style.setProperty("all", "initial", "important");
   // Turbo 8's morph refresh removes elements the server's new page lacks; it
   // leaves permanent ones. (Without an id, the mark does nothing on visits.)
   host.setAttribute("data-turbo-permanent", "");
+  // A closed root is attached before the element joins the page, so no page script sees the element without it.
+  const early = mode === "closed" ? host.attachShadow({ mode }) : null;
   parent.appendChild(host);
-  const shadow = host.attachShadow({ mode });
+  const shadow = early ?? host.attachShadow({ mode });
   const container = document.createElement("div");
   shadow.append(container);
   adoptStyles(shadow);
@@ -92,6 +96,10 @@ export interface PanelPage {
   trustedEventsOnly?: boolean;
   /** More items in the account menu, after Critiqs's own, such as the extension's. */
   accountItems?: AccountItem[];
+  /** Hides or shows all of Critiqs, as its Ctrl or Cmd + \ shortcut does, such as from the extension's icon. */
+  hidden?: boolean;
+  /** Told whenever Critiqs is hidden or shown, by the shortcut or by `hidden`. */
+  onHiddenChange?: (hidden: boolean) => void;
 }
 
 /** Critiqs's element, and the shadow root it renders in, which a closed root hides from `host.shadowRoot`. */
@@ -139,7 +147,7 @@ function Connected(args: ConnectedProps) {
 }
 
 /** A server in the host app: cookie sign-in on this site, checked for changes every few seconds. */
-function ConnectedHttp({ props, host, shadow, deployment, page, supplyCapture, review, surface, trustedEventsOnly, accountItems }: ConnectedProps) {
+function ConnectedHttp({ props, host, shadow, deployment, page, supplyCapture, review, surface, trustedEventsOnly, accountItems, hidden, onHiddenChange }: ConnectedProps) {
   const session = useMemo(() => new CookieSession(deployment.backendUrl, deployment.signIn), [deployment.backendUrl, deployment.signIn]);
   const transport = useMemo(() => httpTransport(deployment, session), [deployment, session]);
   useEffect(() => {
@@ -147,7 +155,7 @@ function ConnectedHttp({ props, host, shadow, deployment, page, supplyCapture, r
   }, [session]);
   return (
     <TransportContext.Provider value={transport}>
-      <App props={props} deployment={deployment} session={session} host={host} shadow={shadow} page={page} supplyCapture={supplyCapture} review={review} surface={surface} trustedEventsOnly={trustedEventsOnly} accountItems={accountItems} />
+      <App props={props} deployment={deployment} session={session} host={host} shadow={shadow} page={page} supplyCapture={supplyCapture} review={review} surface={surface} trustedEventsOnly={trustedEventsOnly} accountItems={accountItems} hidden={hidden} onHiddenChange={onHiddenChange} />
     </TransportContext.Provider>
   );
 }

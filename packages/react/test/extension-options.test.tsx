@@ -37,7 +37,7 @@ async function frames() {
   for (let i = 0; i < 3; i++) await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
 }
 
-type Options = { trustedEventsOnly?: boolean; accountItems?: { label: string; onSelect(): void }[] };
+type Options = { trustedEventsOnly?: boolean; accountItems?: { label: string; onSelect(): void }[]; hidden?: boolean; onHiddenChange?: (hidden: boolean) => void };
 
 async function mount(options: Options = {}) {
   (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL("https://prototype.example/pilot");
@@ -48,16 +48,22 @@ async function mount(options: Options = {}) {
   root = createRoot(attached.container);
   const session = new Session(SIGN_IN, localStorage, async () => new Response(null, { status: 204 }));
   const deployment = { backendUrl: "https://backend.convex.cloud", siteUrl: "https://backend.convex.site", signInUrl: SIGN_IN, transport: "convex", signIn: null, mockups: true } as const;
-  await act(async () =>
-    root!.render(
-      <TransportContext.Provider value={fakeTransport(backend())}>
-        <App props={{ projectId: "project", getContext: () => ({ screen: "pilot" }) }} deployment={deployment} session={session} host={attached.host} shadow={attached.shadow} {...options} />
-      </TransportContext.Provider>,
-    ),
-  );
-  await frames();
+  const transport = fakeTransport(backend());
+  const render = async (current: Options) => {
+    await act(async () =>
+      root!.render(
+        <TransportContext.Provider value={transport}>
+          <App props={{ projectId: "project", getContext: () => ({ screen: "pilot" }) }} deployment={deployment} session={session} host={attached.host} shadow={attached.shadow} {...current} />
+        </TransportContext.Provider>,
+      ),
+    );
+    await frames();
+  };
+  await render(options);
+  rerender = render;
   return attached.shadow;
 }
+let rerender: (options: Options) => Promise<void> = async () => undefined;
 
 const keydown = (init: KeyboardEventInit) => new KeyboardEvent("keydown", { bubbles: true, composed: true, cancelable: true, ...init });
 async function send(target: EventTarget, event: Event) {
@@ -170,4 +176,82 @@ test("without accountItems, the account menu is as today", async () => {
   expect(labels.at(-1)).toBe("Sign out");
   expect(labels).not.toContain("Show comments here automatically");
   expect(labels[0]).toBe("Project setup");
+});
+
+test("the surface hides and shows Critiqs as the shortcut does, and hears of every change, the shortcut's included", async () => {
+  const told: boolean[] = [];
+  const onHiddenChange = (hidden: boolean) => told.push(hidden);
+  const shadow = await mount({ trustedEventsOnly: true, hidden: false, onHiddenChange });
+  await send(document.body, real(keydown({ key: "c" })));
+  expect(mode(shadow)).toBe("Comment mode");
+  await rerender({ trustedEventsOnly: true, hidden: true, onHiddenChange });
+  expect(host!.style.getPropertyValue("display")).toBe("none");
+  // Hidden, Critiqs's keys belong to the page.
+  await send(document.body, real(keydown({ key: "v" })));
+  await rerender({ trustedEventsOnly: true, hidden: false, onHiddenChange });
+  expect(host!.style.getPropertyValue("display")).toBe("");
+  // Back in the mode it was in.
+  expect(mode(shadow)).toBe("Comment mode");
+  await send(document.body, real(keydown(hide)));
+  expect(host!.style.getPropertyValue("display")).toBe("none");
+  expect(told).toEqual([false, true, false, true]);
+});
+
+test("without the surface's hidden, Critiqs starts shown, as installed", async () => {
+  await mount();
+  expect(host!.style.getPropertyValue("display")).toBe("");
+});
+
+test("with trustedEventsOnly, a key Critiqs passes on from the person's key in its own frame counts; one passed on from a made-up key doesn't", async () => {
+  const { passedOnFrom } = await import("../src/root.ts");
+  const shadow = await mount({ trustedEventsOnly: true });
+  // The event Critiqs makes is itself made up, as every event a script dispatches is.
+  await send(window, passedOnFrom(madeUp(keydown({ key: "c" })), madeUp(keydown({ key: "c" }))));
+  expect(mode(shadow)).toBe("Browse mode");
+  await send(window, passedOnFrom(madeUp(keydown({ key: "c" })), real(keydown({ key: "c" }))));
+  expect(mode(shadow)).toBe("Comment mode");
+});
+
+/** A button of the prototype's own, which Comment mode picks: whatever is under the pointer. */
+function pageButton() {
+  const button = document.createElement("button");
+  button.textContent = "Save changes";
+  button.setAttribute("data-critiqs-id", "team.save");
+  document.body.append(button);
+  document.elementFromPoint = () => button;
+  return button;
+}
+const clickAt = (init: MouseEventInit = {}) => new MouseEvent("click", { bubbles: true, composed: true, cancelable: true, clientX: 40, clientY: 40, ...init });
+const pointerAt = () => new PointerEvent("pointerdown", { bubbles: true, composed: true, cancelable: true, clientX: 600, clientY: 500 });
+const commentBox = (shadow: ShadowRoot) => shadow.querySelector('form[aria-label="New comment"]');
+
+test("with trustedEventsOnly, a click the page makes up in Comment mode opens no comment box; the person's click does", async () => {
+  const button = pageButton();
+  const shadow = await mount({ trustedEventsOnly: true });
+  await send(document.body, real(keydown({ key: "c" })));
+  expect(mode(shadow)).toBe("Comment mode");
+  await send(button, madeUp(clickAt()));
+  expect(commentBox(shadow)).toBeNull();
+  await send(button, real(clickAt()));
+  expect(commentBox(shadow)).not.toBeNull();
+  button.remove();
+});
+
+test("without trustedEventsOnly, Comment mode picks with any click, as installed", async () => {
+  const button = pageButton();
+  const shadow = await mount();
+  await send(document.body, real(keydown({ key: "c" })));
+  await send(button, madeUp(clickAt()));
+  expect(commentBox(shadow)).not.toBeNull();
+  button.remove();
+});
+
+test("with trustedEventsOnly, a press the page makes up doesn't close an open menu; the person's press does", async () => {
+  const shadow = await mount({ trustedEventsOnly: true });
+  await send(shadow.querySelector("button.who")!, real(clickAt()));
+  expect(shadow.querySelector("[role='menu']")).not.toBeNull();
+  await send(document.body, madeUp(pointerAt()));
+  expect(shadow.querySelector("[role='menu']")).not.toBeNull();
+  await send(document.body, real(pointerAt()));
+  expect(shadow.querySelector("[role='menu']")).toBeNull();
 });

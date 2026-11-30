@@ -8,48 +8,81 @@ Chrome Web Store (see [Publishing](#publishing-to-the-chrome-web-store)).
 
 ## How it works
 
+Critiqs draws its own interface on the page you review: the same toolbar,
+Comment mode, comment box and thread window beside the element, sidebar and
+Mockup mode a team gets by installing the Critiqs package, here added by the
+extension instead.
+
 - **No site access at install.** The extension asks only for `activeTab`,
-  `sidePanel`, `scripting`, and `storage`. Every site is optional and asked
-  for one at a time.
+  `scripting`, and `storage`. Every site is optional and asked for one at a
+  time.
 - **Clicking the icon** (or Alt+Shift+C) runs the worker's `action.onClicked`,
-  which opens Chrome's side panel for that tab and adds Critiqs's page layer
-  to the page as a content script. Chrome grants the page to the extension
-  for that click (`activeTab`). The icon doesn't open the panel by itself
-  (`openPanelOnActionClick` is off), because Chrome grants nothing then.
-- **The side panel** signs the reviewer in (email, code, and a name on a first
-  sign-in, with no popup), finds the page's project by its origin among the
-  projects the reviewer can already reach, then shows Critiqs's own panel for
-  it. The panel and the page layer talk through a `chrome.runtime` port with
-  the page layer protocol. The session is kept in `chrome.storage.local`.
-- **Screenshots** use `chrome.tabs.captureVisibleTab` when Chrome allows it,
-  which is after a click on the icon on that page, or with every site allowed.
-  Otherwise the page layer's own capture is used, and the panel says once how
-  to get real pixels.
-- **Show comments here automatically** (in the panel's Settings) asks Chrome
-  for that one site and registers the page layer for it, so pins show on later
-  visits with no click. Turning it off removes both.
-- **Sites with Critiqs installed** get nothing from the extension; the panel
-  says **Built in**.
+  which adds Critiqs to the page as a content script (`overlay.js`). Chrome
+  grants the page to the extension for that click (`activeTab`) and keeps the
+  grant while the tab stays on the site. Clicking again hides Critiqs; once
+  more shows it as it was.
+- **On the page**, signed out, Critiqs shows its toolbar and a sign-in card
+  (email, code, and a name on a first sign-in, with no popup). Then it finds
+  the page's project by its origin among the projects the reviewer can reach:
+  the project, a choice between several, or **Start reviewing this site** and
+  **Add to a project**. Then it shows Critiqs's own interface for that project,
+  drawn in a closed shadow root on a plain element, which the page's code
+  can't open.
+- **The worker holds the sign-in.** Sign-in, the refresh token, renewals, the
+  project lookup (from Chrome's own address for the tab, never from the page)
+  and screenshots run in the extension's worker. The page gets 15-minute
+  access tokens by message and keeps the live connection to Critiqs itself, so
+  new comments arrive while Chrome stops the worker. The worker closes
+  extension storage to content scripts at every start, before anything else.
+- **Screenshots** use `chrome.tabs.captureVisibleTab`, which Chrome allows
+  after the click on the icon on that page, so frames, canvases and video show
+  as on screen. Critiqs's own toolbar and windows aren't in them.
+- **After a reload** Critiqs comes back by itself, unless it was hidden. On
+  another site in the tab it needs a click there, and again when the tab comes
+  back to the first site, since Chrome's grant ended. A page Chrome brings back
+  with Back or Forward (from its back-forward cache) still holds the Critiqs it
+  had, which then leaves; text the person hadn't sent is shown as it goes. On a
+  site whose comments show automatically, it stays.
+- **Show comments here automatically**, in the account menu behind your
+  picture on the toolbar, opens a small card with **Allow Critiqs on this
+  site**: an extension page framed in it, since Chrome asks for a site only
+  from one (`allow.html`, the extension's only web-accessible page, at an
+  address Chrome changes each session). Chrome asks for that one site; then
+  Critiqs shows on its pages with no click. Choosing the item again turns it
+  off, with no prompt. The site's script is registered for one browser session
+  at a time, and the worker registers it again at its first start in the next,
+  after closing storage, so no Critiqs script ever runs before that lock.
+- **Pages Chrome protects** (`chrome://` pages, the Chrome Web Store, the PDF
+  viewer): the icon's badge shows `!` and its popup says **Critiqs can't open
+  here**.
+- **Sites with Critiqs installed** get nothing from the extension; the icon's
+  badge shows ✓ and its title says **Built in**.
 - **Sharing a comment:** **⋯ → Copy link** in a comment copies its page on
   Critiqs's website (`<website>/t/<key>`) where the deployment has one, as on
   Critiqs Cloud. That page opens for people without the extension once they
   sign in. Without a website, the link is the page's own address with the
-  comment in it.
-- **Mockup mode** opens in a tab of its own beside the page, the Mockup tab,
-  since its copy of the page covers a window and the side panel has no page
-  beneath it. The tab freezes the page through a page layer of its own there
-  and shows Critiqs's Mockup panel; Mockup threads are made there as when
-  installed. Holding O to compare with the live page isn't offered there, and
-  leaving Mockup mode (V) closes the tab and goes back to the page. When the
-  page reloads, the Mockup tab says on top of the copy to click the Critiqs
-  icon on the page; the copy and its threads keep working meanwhile.
+  comment in it (`?critiqs=`), which Critiqs opens once it is on that page.
+- **When the extension updates or reloads**, Critiqs on open pages says so and
+  removes itself; the next click starts the new version.
+- **What the page can see:** Critiqs draws inside the page you review. That
+  page can read what Critiqs shows on it (comments, names, email addresses),
+  most easily anything you click or select, and can see what you type or
+  paste into Critiqs there, including the email and code you sign in with and
+  any key you paste. Critiqs keeps its interface in a closed root, ignores
+  clicks and keys the page makes up, keeps its text unselectable when you are
+  not selecting it, and keeps its fields to what you entered, as
+  hardening against the simple ways, not a guarantee. The page can't read your
+  sign-in, call Critiqs as you, or reach projects that don't list its site.
+  But it is the page's own document: it can cover or move what you see there
+  and so steer a click. Don't review a site you think is trying to trick you.
 
 | File | Runs in |
 | --- | --- |
-| `src/worker.ts` | The background service worker |
-| `src/page.ts` | The page, as a content script: the page layer |
-| `src/panel/` | The side panel |
-| `src/mockup/`, `src/mockup-tab.ts` | The Mockup tab, and opening it from the side panel |
+| `src/worker.ts`, `src/overlay-router.ts` | The background service worker: the icon, the sign-in, the project lookup, screenshots |
+| `src/overlay.tsx`, `src/overlay/` | The page, as a content script: Critiqs's interface, the sign-in card and the project steps |
+| `src/overlay-protocol.ts` | The messages between the two |
+| `src/allow.ts`, `static/allow.html` | The frame in Critiqs's card that asks Chrome for a site |
+| `src/notice.ts`, `static/notice.html` | The icon's popup on pages Chrome protects |
 
 ## Build and load it unpacked
 
@@ -63,8 +96,8 @@ unpacked**, and pick `packages/extension/dist`. Pin Critiqs to the toolbar
 from the puzzle-piece menu.
 
 The manifest's `key` gives the development build a stable ID:
-`pfdpnmmiemejphfghkalofichdcoandg`. The sign-in service accepts the side
-panel only when its deployment lists that ID:
+`pfdpnmmiemejphfghkalofichdcoandg`. The sign-in service accepts the
+extension only when its deployment lists that ID:
 
 ```sh
 bunx convex env set CRITIQS_EXTENSION_IDS pfdpnmmiemejphfghkalofichdcoandg
@@ -76,6 +109,26 @@ is in this repository, so anyone can load an extension with that ID.
 Every build takes the Critiqs packages' shared version from the `critiqs`
 package (`packages/critiqs/package.json`), which each release moves. Nothing
 in this folder holds a version.
+
+A public page under review against a Convex deployment on your own computer
+(`127.0.0.1`) needs Chrome's local network prompt answered with **Allow**:
+Chrome's Local Network Access blocks a public page's requests to this
+computer, Critiqs's included, until then. Critiqs Cloud and other hosted
+deployments are public addresses, so this never applies to them.
+
+### Trying a build against Critiqs Cloud
+
+Critiqs Cloud accepts only the extension IDs it lists. Until the Chrome Web
+Store's ID exists, Cloud lists one more for trying unpacked builds. The
+operator keeps the public key that gives that ID with Cloud's settings; it
+isn't in this repository, since anyone with the key can load an extension
+with that ID. Build with it, and load `dist` unpacked:
+
+```sh
+CRITIQS_EXTENSION_KEY='<public key, base64, one line>' bun run build
+```
+
+Chrome shows the ID in `chrome://extensions`; it is the one Cloud lists.
 
 ## Publishing to the Chrome Web Store
 
@@ -116,41 +169,38 @@ and lists that build's ID there: the development ID, with the caution above.
 ```sh
 bun run test             # unit tests, with a fake chrome API
 bun run typecheck
-bun run check:checklist  # the manual test, run in real Chrome
-bun run check:chrome     # more lookup and screenshot cases, with a test build
+bun run check:acceptance # every acceptance case a script can drive (below)
+bun run check:checklist  # A1 to A7, A9, A10 in real Chrome
+bun run check:overlay    # A8, A11, A12 in real Chrome
+bun run check:documents  # A13
 ```
 
-`check:checklist` runs [the manual test](MANUAL_TEST.md) step by step in
-Chrome for Testing with the real build: no test hooks and no site access at
-install. Chrome DevTools' `Extensions.triggerAction` runs the extension's
+`check:acceptance` runs every case of the acceptance contract for Critiqs on
+the page that a script can drive, each named by its number: `check:checklist`
+(A1 to A7, A9, A10), `check:overlay` (A8, A11, A12: the strict and hostile
+pages, the token hunt, storage closed to the content script, also after the
+whole browser restarts, made-up events, the worker stopped while a second
+reviewer comments, bundle size and click-to-toolbar timing) and
+`check:documents` (A13). The Chrome checks load the real build (no test
+hooks, no site access at install) in Chrome for Testing; only the browser
+restart case (A8.9) adds a test build (`CRITIQS_TEST=1`), which is granted the
+run's sites at install, since a script can't answer Chrome's prompt for one. Chrome DevTools' `Extensions.triggerAction` runs the extension's
 action the way the toolbar icon does, so Chrome grants the page for that
-click (`activeTab`) and opens the real side panel, which the run drives over
-its own DevTools target. It writes `results.md`, with pass, fail, or "not
-automatable" and the reason for every step, and a screenshot of the page and
-the side panel for each, to `CRITIQS_EVIDENCE_DIR`. It needs
-`CRITIQS_BACKEND`, a local Convex deployment with development sign-in
-(`bun run setup:local` in `packages/backend`) and `CRITIQS_EXTENSION_IDS`
-set. `CHROME_PATH` defaults to the newest Chromium Playwright installed;
-branded Chrome no longer loads unpacked extensions from the command line.
-`CRITIQS_EXTENSION_DIR` runs it against an extension built elsewhere, such as
-from an older commit.
+click (`activeTab`). Critiqs draws into a closed shadow root, so the run reads
+it only through the content script's own world (DevTools `Runtime.evaluate`
+in the extension's isolated world, with `chrome.dom.openOrClosedShadowRoot`),
+and acts only with the real mouse and keyboard. Each writes `results.md`, with
+pass, fail, "not run" or "not automatable" and the reason for every case, and a
+screenshot per case, to `CRITIQS_EVIDENCE_DIR`. They need `CRITIQS_BACKEND`, a
+local Convex deployment with development sign-in (`bun run setup:local` in
+`packages/backend`) and `CRITIQS_EXTENSION_IDS` set, and the `critiqs`
+package built (`bun run build` in `packages/critiqs`) for the page with
+Critiqs installed. `CHROME_PATH` defaults to the newest Chromium Playwright
+installed; branded Chrome no longer loads unpacked extensions from the command
+line. `CRITIQS_EXTENSION_DIR` runs them against an extension built elsewhere;
+`CRITIQS_CASES` picks cases (`A4.3,A8`). Opt-in: `CRITIQS_LIVE_MINUTES=17`
+for the 10- and 17-minute idle runs (A11.2, A11.3), `CRITIQS_REAL_SITES=1`
+for github.com and accounts.google.com (A8.2).
 
-What it can't do: answer Chrome's own prompt for a site's access (it allows
-the site through **Details → Site access** instead), press Chrome's keyboard
-shortcut, or click the side panel's X. Those steps are still checked by hand.
-
-What it measured in Chrome 151:
-
-- A click inside the side panel doesn't grant the page: `executeScript` and
-  `captureVisibleTab` are refused until the icon is clicked.
-- The icon's grant lasts through reloads of the same site and ends when the
-  tab opens another site. So after a reload the screenshots are still real
-  pixels, though the panel still asks for a click to add the page layer again.
-- A click on a pin opens the side panel on its comment.
-
-`check:chrome` loads a test build (`CRITIQS_TEST=1`), which grants its test
-sites at install and lets the run call the worker's click handler, with the
-side panel's page in a window of its own. It covers several projects for one
-site, an ambiguous origin, two people adding addresses at once, and real
-pixels with every site allowed. It needs `CRITIQS_BACKEND`, `CHROME_PATH`, and
-`PLAYWRIGHT_CORE` (the path of a `playwright-core` package).
+What they can't do: answer Chrome's own prompt for a site's access, or press
+Chrome's keyboard shortcut. Those cases are in [the manual test](MANUAL_TEST.md).

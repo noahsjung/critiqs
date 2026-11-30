@@ -2,16 +2,17 @@
   "name": "@critiqs/extension",
   "version": "0.0.0",
   "private": true,
-  "description": "Critiqs for Chromium browsers: comment on any page from the side panel, without the team installing anything.",
+  "description": "Critiqs for Chromium browsers: comment on any page with Critiqs drawn on it, without the team installing anything.",
   "type": "module",
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
     "test": "bun test",
     "build": "bun scripts/build.ts",
     "package": "bun scripts/package.ts",
-    "check:chrome": "bun scripts/check-extension.ts",
     "check:checklist": "bun scripts/checklist.ts",
-    "check:storage-lock": "bun scripts/check-storage-lock.ts"
+    "check:overlay": "bun scripts/check-overlay.ts",
+    "check:documents": "bun test ./test/documents.test.ts",
+    "check:acceptance": "bun scripts/acceptance.ts"
   },
   "devDependencies": {
     "@critiqs/backend": "workspace:*",

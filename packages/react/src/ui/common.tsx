@@ -74,6 +74,7 @@ export function Menu({
     // Hidden, the host page's clicks and keys are its own.
     if (hidden) return;
     const onPointer = (event: PointerEvent) => {
+      if (madeUp(event, trustedEventsOnly)) return;
       const path = eventPath(event, shadow);
       if (!path.includes(ref.current!) && !path.includes(anchor)) {
         clickedAway.current = true;

@@ -10,9 +10,9 @@ with the manifest: a new permission needs a justification here before it ships.
   one for an extension that handles personal data. The page is built from
   `site-src/content/pages/privacy.md`; fill in its marked decisions and remove
   its draft note before entering the URL.
-- **Screenshots.** At least one, 1280×800 or 640×400: the page with pins and
-  the side panel beside it, and the Mockup tab. `bun run check:checklist`
-  saves both as it runs.
+- **Screenshots.** At least one, 1280×800 or 640×400: a page with Critiqs's
+  toolbar, a comment beside its element, and Mockup mode over the page.
+  `bun run check:checklist` saves them as it runs.
 - **A small promo tile**, 440×280, if the listing should have one.
 
 ## Listing
@@ -29,22 +29,22 @@ with the manifest: a new permission needs a justification here before it ships.
 
 > Critiqs lets you leave feedback on a web page in place: on a staging site,
 > a prototype, a logged-in app, or a page on your own computer. Click the
-> Critiqs icon, and the side panel opens beside the page.
+> Critiqs icon, and Critiqs's toolbar appears on the page.
 >
 > - Comment on an element: pick it on the page, write, and a pin marks it.
 >   The comment keeps a screenshot of what you saw.
 > - Your team sees the same pins and threads, replies, and resolves them.
 > - Copy a comment's link to share it. It opens on Critiqs's website, even for
 >   people without the extension.
-> - Mockup mode freezes the page into a copy beside it, where you ask Critiqs
->   AI for a change and see the new version.
+> - Mockup mode freezes the page into a copy, where you ask Critiqs AI for a
+>   change and see the new version in place.
 > - Sites with Critiqs already built in keep their own; the extension stays
 >   out of the way.
 >
 > Critiqs asks for no access to your sites when you install it. It reads a page
 > only after you click its icon there. To show comments on a site without a
-> click, turn on **Show comments here automatically** in the panel's
-> settings: Chrome then asks you for that one site.
+> click, turn on **Show comments here automatically** in Critiqs's account
+> menu: Chrome then asks you for that one site.
 
 ## Single purpose
 
@@ -55,14 +55,16 @@ with the manifest: a new permission needs a justification here before it ships.
 
 | Permission | Why Critiqs needs it |
 | --- | --- |
-| `activeTab` | When the person clicks the Critiqs icon, Critiqs adds its comment layer (pins, element selection) to that tab and takes the screenshot a new comment keeps. It has no access to the page before that click. |
-| `sidePanel` | Critiqs's panel (sign-in, comments, settings) shows in Chrome's side panel beside the page, so it never covers the page being reviewed. |
-| `scripting` | Adds Critiqs's comment layer to the tab after the click. For a site where the person turned on **Show comments here automatically**, registers the layer for that one site so pins show on later visits. |
+| `activeTab` | When the person clicks the Critiqs icon, Critiqs adds its toolbar and comments to that tab and takes the screenshot a new comment keeps. It has no access to the page before that click. |
+| `scripting` | Adds Critiqs to the tab after the click, and again when that tab reloads on the same site. For a site where the person turned on **Show comments here automatically**, registers Critiqs for that one site so it shows on later visits. |
 | `storage` | Keeps the person signed in, the project they chose for each site, and their settings, on this computer. |
 | Optional host access (`<all_urls>`) | Never asked for at install. Requested for one site at a time, only when the person turns on **Show comments here automatically** for it, and given back when they turn it off. |
 
 **Remote code:** No. Every script is in the package. Mockup mode shows a copy
-of the page in a frame where no script runs.
+of the page in a frame where no script runs. One page of the extension is
+web-accessible, `allow.html`, at an address Chrome changes each session: it is
+framed in Critiqs's card on the page to ask Chrome for that site's access from
+the person's click.
 
 ## Data use
 

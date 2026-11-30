@@ -160,6 +160,10 @@ interface AppProps {
   trustedEventsOnly?: boolean;
   /** More items in the account menu, after Critiqs's own. */
   accountItems?: AccountItem[];
+  /** Hides or shows all of Critiqs from outside, as Ctrl or Cmd + \ does, such as the extension's icon. */
+  hidden?: boolean;
+  /** Told each time Critiqs is hidden or shown, by either. */
+  onHiddenChange?: (hidden: boolean) => void;
 }
 
 /**
@@ -173,26 +177,26 @@ function pinTickets(tickets: ThreadSummary["tickets"]): TicketBadge[] {
 }
 
 export function App({ page, ...args }: AppProps) {
-  const own = useInDocumentPage(page === undefined ? args.host : null, args.shadow, args.props);
+  const own = useInDocumentPage(page === undefined ? args.host : null, args.shadow, args.props, args.trustedEventsOnly === true);
   const link = page ?? own;
   return link === null ? null : <PanelApp {...args} page={link} />;
 }
 
 /** Runs the page layer in this document for as long as the panel is shown. */
-function useInDocumentPage(host: HTMLElement | null, shadow: ShadowRoot, props: CritiqsProps): PageLink | null {
+function useInDocumentPage(host: HTMLElement | null, shadow: ShadowRoot, props: CritiqsProps, trustedEventsOnly: boolean): PageLink | null {
   const [made, setMade] = useState<ReturnType<typeof inDocumentPage> | null>(null);
   const { getContext, restoreContext } = props;
   const pageHost = useRef({ getContext, restoreContext });
   pageHost.current = { getContext, restoreContext };
   useLayoutEffect(() => {
     if (host === null) return;
-    const created = inDocumentPage(host, shadow, pageHost.current);
+    const created = inDocumentPage(host, shadow, pageHost.current, { trustedEventsOnly });
     setMade(created);
     return () => {
       created.destroy();
       setMade((current) => (current === created ? null : current));
     };
-  }, [host, shadow]);
+  }, [host, shadow, trustedEventsOnly]);
   // The host's functions as of its latest render: a restore changes the app's
   // state, and the context Critiqs checks afterwards must be the new one.
   useLayoutEffect(() => {
@@ -215,6 +219,8 @@ function PanelApp({
   surface,
   trustedEventsOnly = false,
   accountItems,
+  hidden: hiddenFromSurface,
+  onHiddenChange,
 }: Omit<AppProps, "page"> & { page: PageLink }) {
   const root = useMemo(() => ({ shadow, trustedEventsOnly }), [shadow, trustedEventsOnly]);
   const reviewRef = useRef(review);
@@ -296,7 +302,16 @@ function PanelApp({
   const [tagsDialog, setTagsDialog] = useState<"groups" | "ai" | null>(null);
   const [search, setSearch] = useState<SearchState>({ status: "idle" });
   /** Everything of Critiqs hidden (Ctrl or Cmd + \), keeping its state for when it returns. Not kept across reloads. */
-  const [hidden, setHidden] = useState(false);
+  const [hidden, setHidden] = useState(hiddenFromSurface ?? false);
+  // The panel's surface may hide or show Critiqs too, and hears of every change, the shortcut's included.
+  useEffect(() => {
+    if (hiddenFromSurface !== undefined) setHidden(hiddenFromSurface);
+  }, [hiddenFromSurface]);
+  const hiddenChanged = useRef(onHiddenChange);
+  hiddenChanged.current = onHiddenChange;
+  useEffect(() => {
+    hiddenChanged.current?.(hidden);
+  }, [hidden]);
   const [pendingLink, setPendingLink] = useState(() => parseLink(page.getState().url) ?? (openThread === undefined ? null : { threadId: openThread, messageId: null }));
   // Mockup mode: a mockup to open on entering it, its panel (in the sidebar's place), and what Escape closes there.
   const [mockupRequest, setMockupRequest] = useState<MockupRequest | null>(() =>

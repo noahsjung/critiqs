@@ -76,6 +76,7 @@ export function createPageLayer({
   shadow,
   container,
   pageHost = {},
+  trustedEventsOnly = false,
 }: {
   transport: PageTransport;
   channel: string;
@@ -83,15 +84,21 @@ export function createPageLayer({
   shadow: ShadowRoot;
   container: HTMLElement;
   pageHost?: PageHost;
+  /** Pointer events the page's own scripts make up don't pick elements, as where Critiqs runs inside a page it doesn't trust. */
+  trustedEventsOnly?: boolean;
 }): PageLayer {
   let current = pageHost;
   /** Names this page layer for the panel; a new document gets a new one. */
   const documentId = typeof crypto.randomUUID === "function" ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
-  /** The view when the pins were hidden for a screenshot from outside the page, and how many page changes there had been. */
-  let shot: { view: ViewShot; changes: number } | null = null;
-  /** Counts every change to the page as it happens, including scrolling anywhere in it. */
-  let changes = 0;
-  const noteChange = () => void changes++;
+  /**
+   * The view when the pins were hidden for a screenshot from outside the page,
+   * how many times the page had scrolled or resized, and where the element
+   * being commented on was.
+   */
+  let shot: { view: ViewShot; moves: number; target: string | null } | null = null;
+  /** Counts every scroll anywhere in the page and every resize, as they happen. */
+  let moves = 0;
+  const noteMove = () => void moves++;
   let display = NO_DISPLAY;
   let concealed = false;
   let version = 0;
@@ -120,6 +127,13 @@ export function createPageLayer({
     return element;
   };
   const occurrenceOf = (element: Element): Occurrence => ({ ref: refOf(element), recordKey: recordKeyOf(element) });
+  /** Where the element being commented on is drawn, or null when there is none. */
+  const targetPlace = (): string | null => {
+    const element = elementOf(display.picked);
+    if (element === null) return null;
+    const { x, y, width, height } = element.getBoundingClientRect();
+    return JSON.stringify([x, y, width, height].map((value) => Math.round(value)));
+  };
   const prune = () => {
     if (elements.size < 1000) return;
     for (const [ref, weak] of elements) if (weak.deref() === undefined) elements.delete(ref);
@@ -153,7 +167,7 @@ export function createPageLayer({
 
   const root: Root = createRoot(container);
   // Its own React root: Critiqs's shadow root reaches it here, not through the panel's tree.
-  const inRoot = { shadow, trustedEventsOnly: false };
+  const inRoot = { shadow, trustedEventsOnly };
   const draw = () => {
     if (destroyed) return;
     const pins: PinTarget[] = display.pins.flatMap((pin) => {
@@ -224,12 +238,14 @@ export function createPageLayer({
     async capture({ marker, image }) {
       // A screenshot from outside the page is used only when the page has
       // nothing masked, then or now: it would show masked content, and what
-      // overflows it, wherever it was at that instant. And only when nothing
-      // changed since the pins were hidden, so the marker is where the target
-      // was. Otherwise the page's own capture, which leaves masked content out.
+      // overflows it, wherever it was at that instant. And only when the page
+      // didn't scroll or resize and the element commented on didn't move since
+      // the pins were hidden, so the marker is where the target was. Changes
+      // elsewhere on the page, such as an animation, don't matter. Otherwise
+      // the page's own capture, which leaves masked content out.
       const before = shot;
       shot = null;
-      const still = before !== null && before.changes === changes && !hasMasks(document) && sameShot(before.view, viewShot());
+      const still = before !== null && before.moves === moves && !hasMasks(document) && sameShot(before.view, viewShot()) && before.target === targetPlace();
       if (image === null || !still) return await captureView(host, marker);
       return await markSuppliedCapture(image, { marker, ...before.view });
     },
@@ -239,7 +255,7 @@ export function createPageLayer({
       if (!next) return null;
       // The view as the screenshot is about to be taken, once the hidden pins are painted.
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      shot = hasMasks(document) ? null : { view: viewShot(), changes };
+      shot = hasMasks(document) ? null : { view: viewShot(), moves, target: targetPlace() };
       return null;
     },
     async copyPage() {
@@ -351,18 +367,15 @@ export function createPageLayer({
       changed();
     });
   };
-  const observer = new MutationObserver(() => {
-    noteChange();
-    bump();
-  });
+  const observer = new MutationObserver(bump);
   // The whole document, not today's <body>: client routers such as Astro's replace the body on navigation.
   observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, characterData: true });
   window.addEventListener("popstate", bump);
   window.addEventListener("hashchange", bump);
   window.addEventListener("resize", bump);
   // Scrolling moves masked content without changing the page; scroll events from any element reach here while capturing.
-  window.addEventListener("scroll", noteChange, true);
-  window.addEventListener("resize", noteChange);
+  window.addEventListener("scroll", noteMove, true);
+  window.addEventListener("resize", noteMove);
   // pushState and replaceState fire no event, so notice URL changes by checking.
   let href = window.location.href;
   const poll = setInterval(() => {
@@ -391,8 +404,8 @@ export function createPageLayer({
       window.removeEventListener("popstate", bump);
       window.removeEventListener("hashchange", bump);
       window.removeEventListener("resize", bump);
-      window.removeEventListener("scroll", noteChange, true);
-      window.removeEventListener("resize", noteChange);
+      window.removeEventListener("scroll", noteMove, true);
+      window.removeEventListener("resize", noteMove);
       // Right after the panel's own change finishes: a root can't be unmounted
       // while another is rendering, and Comment mode's listeners on the page
       // must be gone before anything else happens there.

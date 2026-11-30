@@ -14,9 +14,42 @@ export const CritiqsRootContext = createContext<CritiqsRoot>({ shadow: null, tru
 
 export const useCritiqsRoot = (): CritiqsRoot => useContext(CritiqsRootContext);
 
+/**
+ * Told each time Critiqs itself sets a text field's content (the mention field
+ * draws its own text), so a guard on edits can tell Critiqs's writes from a
+ * page's. With a listener, Critiqs also reads such a field only from its own
+ * record of what the person entered, never back from the field. The browser
+ * extension listens; an install has no listener, and nothing changes there.
+ */
+let fieldWrites: ((field: HTMLElement) => void) | null = null;
+
+export function listenForFieldWrites(listener: (field: HTMLElement) => void): () => void {
+  fieldWrites = listener;
+  return () => {
+    if (fieldWrites === listener) fieldWrites = null;
+  };
+}
+
+/** Critiqs set this field's content itself. */
+export function wroteField(field: HTMLElement): void {
+  fieldWrites?.(field);
+}
+
+/** Whether a guard on edits listens, so fields are read from Critiqs's own record rather than back from the page. */
+export const fieldWritesGuarded = (): boolean => fieldWrites !== null;
+
+/** Key events Critiqs passed on itself from the person's own keys in a frame of its own, such as Mockup mode's copy of the page. */
+const passedOn = new WeakSet<Event>();
+
+/** Marks a key event Critiqs made from a person's key, which counts as theirs; any other made-up event doesn't. */
+export function passedOnFrom<T extends Event>(event: T, from: Event): T {
+  if (from.isTrusted) passedOn.add(event);
+  return event;
+}
+
 /** A key event a page's script made, where only the person's own keys count. */
 export function madeUp(event: Event, trustedEventsOnly: boolean): boolean {
-  return trustedEventsOnly && event.isTrusted === false;
+  return trustedEventsOnly && event.isTrusted === false && !passedOn.has(event);
 }
 
 /**

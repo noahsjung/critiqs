@@ -1,6 +1,7 @@
 import { MOCKUP_NODE_ATTRIBUTE, type MockupEdit, type Rect } from "@critiqs/core";
 import { type Ref, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { useFrameValue } from "../../hooks.ts";
+import { madeUp, passedOnFrom, useCritiqsRoot } from "../../root.ts";
 import { renderSnapshot } from "../../mockup/render.ts";
 import type { ElementChoice } from "../../mockup/state.ts";
 import { initials } from "../format.ts";
@@ -82,6 +83,7 @@ export function Canvas({
 
   // Shows new content in the hidden frame, then swaps it to the front.
   const shownCopy = useRef<string | null>(null);
+  const { trustedEventsOnly } = useCritiqsRoot();
   useEffect(() => {
     if (content === null) return;
     let cancelled = false;
@@ -93,7 +95,7 @@ export function Canvas({
     void renderSnapshot(frame, content.html, content.edits, scrollY).then(() => {
       if (cancelled) return;
       const doc = frame.contentDocument;
-      if (doc !== null) guard(doc, (element) => choose(element, frame), setHovered);
+      if (doc !== null) guard(doc, (element) => choose(element, frame), setHovered, trustedEventsOnly);
       shownCopy.current = content.copyKey;
       setHovered(null);
       setFront({ index: back, key: content.key });
@@ -194,7 +196,7 @@ function samePins(a: { threadId: string; x: number; y: number }[], b: { threadId
  * Critiqs's own window, since the frame runs no scripts. Keys pressed while
  * the copy has focus are passed to Critiqs's window, so shortcuts still work.
  */
-function guard(doc: Document, onChoose: (element: Element) => void, onHover: (rect: Rect | null) => void) {
+function guard(doc: Document, onChoose: (element: Element) => void, onHover: (rect: Rect | null) => void, trustedEventsOnly: boolean) {
   const frame = doc.defaultView?.frameElement as HTMLIFrameElement | null;
   const stop = (event: Event) => {
     event.preventDefault();
@@ -206,21 +208,25 @@ function guard(doc: Document, onChoose: (element: Element) => void, onHover: (re
     "click",
     (event) => {
       stop(event);
+      // A click a page's script made up in the copy chooses nothing.
+      if (madeUp(event, trustedEventsOnly)) return;
       const element = chosenElement(event.target);
       if (element !== null) onChoose(element);
     },
     true,
   );
   doc.addEventListener("mousemove", (event) => {
+    if (madeUp(event, trustedEventsOnly)) return;
     const element = chosenElement(event.target);
     onHover(element === null || frame === null ? null : windowRect(element, frame));
   });
-  doc.addEventListener("mouseleave", () => onHover(null));
-  doc.defaultView?.addEventListener("scroll", () => onHover(null), { passive: true });
+  doc.addEventListener("mouseleave", (event) => madeUp(event, trustedEventsOnly) || onHover(null));
+  doc.defaultView?.addEventListener("scroll", (event) => madeUp(event, trustedEventsOnly) || onHover(null), { passive: true });
   for (const type of ["keydown", "keyup"] as const) {
     doc.addEventListener(type, (event) => {
       // Typing into the copy's fields does nothing, since nothing in it runs.
-      const forwarded = new KeyboardEvent(type, {
+      // Passed on as the person's own key only when it was: a page's script can reach the copy's document.
+      const forwarded = passedOnFrom(new KeyboardEvent(type, {
         key: event.key,
         code: event.code,
         repeat: event.repeat,
@@ -230,7 +236,7 @@ function guard(doc: Document, onChoose: (element: Element) => void, onHover: (re
         metaKey: event.metaKey,
         bubbles: true,
         cancelable: true,
-      });
+      }), event);
       if (!window.dispatchEvent(forwarded)) event.preventDefault();
     });
   }

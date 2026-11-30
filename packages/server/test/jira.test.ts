@@ -206,6 +206,24 @@ test("required fields: asked for by kind, those Critiqs can't fill named, and se
   });
 });
 
+test("a required number field that isn't a number (letters, two decimal points, nothing) is refused with its name, and Jira is never asked to create the issue", async () => {
+  const { adapter, pasted, standIn } = setup();
+  const base = { destinationId: "10002/10020", title: "Checkout is down", body: md("Down"), labels: [], templateId: null };
+  for (const typed of ["abc", "1.5.2", "", "  "]) {
+    const before = standIn.requests.filter((request) => request.startsWith("POST ") && request.endsWith("/rest/api/3/issue")).length;
+    const outcome = await adapter.create(pasted, { ...base, creationId: crypto.randomUUID(), fields: { priority: "1", customfield_10050: "All of them", customfield_10051: typed } });
+    expect(outcome).toMatchObject({ status: "refused", error: { message: "Affected users must be a number." } });
+    expect(standIn.requests.filter((request) => request.startsWith("POST ") && request.endsWith("/rest/api/3/issue")).length).toBe(before);
+  }
+  // A whole number, a decimal, a negative and an exponent are numbers.
+  const posts = () => standIn.requests.filter((request) => request.startsWith("POST ") && request.endsWith("/rest/api/3/issue")).length;
+  for (const typed of ["40", "1.5", "-2", "1e3"]) {
+    const before = posts();
+    expect((await adapter.create(pasted, { ...base, creationId: crypto.randomUUID(), fields: { priority: "1", customfield_10050: "All of them", customfield_10051: typed } })).status).toBe("created");
+    expect(posts()).toBe(before + 1);
+  }
+});
+
 test("a refusal Jira answers with is refused; a server error or a lost answer is unknown", async () => {
   const { adapter, pasted, standIn } = setup();
   const input = { destinationId: "10001/99999", title: "T", body: md("B"), labels: [], templateId: null, creationId: crypto.randomUUID() };

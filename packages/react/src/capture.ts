@@ -1,6 +1,6 @@
 import type { Rect } from "@critiqs/core";
 import { createContext, destroyContext, domToForeignObjectSvg, type Context } from "modern-screenshot";
-import { HOST_TAG, MASK_ATTRIBUTE } from "./constants.ts";
+import { isCritiqsHostElement, MASK_ATTRIBUTE } from "./constants.ts";
 
 const CAPTURE_TIMEOUT_MS = 10_000;
 /** How long copying the page runs before the page gets a turn to handle input and timers. */
@@ -252,7 +252,7 @@ function cover(copy: Element): void {
 }
 
 function isCritiqsHost(node: Node): boolean {
-  return isElement(node) && node.localName === HOST_TAG;
+  return isElement(node) && isCritiqsHostElement(node);
 }
 
 /** Nodes inside a same-origin frame belong to another window's constructors. */

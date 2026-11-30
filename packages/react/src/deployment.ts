@@ -234,17 +234,11 @@ export type PanelSurface = "extension";
 
 /**
  * A new thread's `madeWith` argument: `extension` when the panel's surface is
- * the extension's, or it runs in the browser extension's own page (a
- * `chrome-extension:` document), only for backends that report
- * `threadMadeWith`. Every other panel is an install's, which backends assume.
+ * the browser extension's, only for backends that report `threadMadeWith`.
+ * Every other panel is an install's, which backends assume.
  */
-export function madeWithArg(
-  deployment: Deployment,
-  location: Pick<Location, "protocol"> | undefined = globalThis.location,
-  surface?: PanelSurface,
-): { madeWith?: "extension" } {
-  const extension = surface === "extension" || location?.protocol === "chrome-extension:";
-  return deployment.threadMadeWith === true && extension ? { madeWith: "extension" } : {};
+export function madeWithArg(deployment: Deployment, surface?: PanelSurface): { madeWith?: "extension" } {
+  return deployment.threadMadeWith === true && surface === "extension" ? { madeWith: "extension" } : {};
 }
 
 /**

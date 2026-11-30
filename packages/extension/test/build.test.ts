@@ -18,17 +18,17 @@ test("a real build asks for no site at install, and its scripts are files Chrome
     const manifest = await Bun.file(join(out, "manifest.json")).json();
     expect(manifest.host_permissions).toBeUndefined();
     expect(manifest.name).toBe("Critiqs");
-    for (const file of ["worker.js", "page.js", "panel.js", "mockup.js"]) {
+    for (const file of ["worker.js", "overlay.js", "allow.js", "notice.js"]) {
       const code = await Bun.file(join(out, file)).text();
       // Chrome refuses a content script holding a Unicode noncharacter as "isn't UTF-8 encoded".
       expect(/[﷐-﷯￾￿]/.test(code)).toBe(false);
       // Test hooks stay out of real builds.
       expect(code.includes("critiqsTest")).toBe(false);
     }
-    expect(await Bun.file(join(out, "panel.html")).exists()).toBe(true);
-    expect(await Bun.file(join(out, "mockup.html")).exists()).toBe(true);
+    expect(await Bun.file(join(out, "allow.html")).exists()).toBe(true);
+    expect(await Bun.file(join(out, "notice.html")).exists()).toBe(true);
     // Only the files Chrome loads: no folders the bundler left behind.
-    expect((await Array.fromAsync(new Bun.Glob("**/*").scan({ cwd: out }))).filter((file) => !file.startsWith("icons/")).sort()).toEqual(["manifest.json", "mockup.html", "mockup.js", "page.js", "panel.html", "panel.js", "worker.js"]);
+    expect((await Array.fromAsync(new Bun.Glob("**/*").scan({ cwd: out }))).filter((file) => !file.startsWith("icons/")).sort()).toEqual(["allow.html", "allow.js", "manifest.json", "notice.html", "notice.js", "overlay.js", "worker.js"]);
     expect(await Bun.file(join(out, "icons/128.png")).exists()).toBe(true);
   } finally {
     await rm(out, { recursive: true, force: true });
@@ -60,6 +60,17 @@ test("every build takes the Critiqs packages' shared version; the development bu
   }
 }, 60_000);
 
+test("CRITIQS_EXTENSION_KEY gives an unpacked build another key, and so the ID a deployment lists", async () => {
+  const out = await build({ CRITIQS_EXTENSION_KEY: "QUJDRA==" });
+  try {
+    expect((await Bun.file(join(out, "manifest.json")).json()).key).toBe("QUJDRA==");
+  } finally {
+    await rm(out, { recursive: true, force: true });
+  }
+  const refused = Bun.spawn(["bun", "scripts/build.ts"], { cwd: join(import.meta.dir, ".."), env: { ...process.env, CRITIQS_EXTENSION_KEY: "not a key", CRITIQS_EXTENSION_OUT: join(process.env.TMPDIR ?? tmpdir(), "critiqs-refused") }, stderr: "pipe" });
+  expect(await refused.exited).not.toBe(0);
+}, 60_000);
+
 test("the Chrome Web Store's build has no development key and refuses a test build or another backend", async () => {
   const out = await build({ CRITIQS_STORE: "1" });
   try {
@@ -71,7 +82,7 @@ test("the Chrome Web Store's build has no development key and refuses a test bui
   } finally {
     await rm(out, { recursive: true, force: true });
   }
-  for (const env of [{ CRITIQS_TEST: "1" }, { CRITIQS_BACKEND: "http://127.0.0.1:3210" }]) {
+  for (const env of [{ CRITIQS_TEST: "1" }, { CRITIQS_BACKEND: "http://127.0.0.1:3210" }, { CRITIQS_EXTENSION_KEY: "AAAA" }]) {
     const refused = Bun.spawn(["bun", "scripts/build.ts"], { cwd: join(import.meta.dir, ".."), env: { ...process.env, CRITIQS_STORE: "1", ...env, CRITIQS_EXTENSION_OUT: join(process.env.TMPDIR ?? tmpdir(), "critiqs-refused") }, stderr: "pipe" });
     expect(await refused.exited).not.toBe(0);
   }
@@ -88,7 +99,7 @@ test("bun run package zips the store's build with the manifest at the root, the 
     const first = await pack();
     expect(Buffer.from(await pack()).equals(Buffer.from(first))).toBe(true);
     const listed = Bun.spawnSync(["unzip", "-Z1", join(release, `critiqs-extension-${sharedVersion}.zip`)]).stdout.toString().trim().split("\n").sort();
-    expect(listed).toEqual(["icons/128.png", "icons/16.png", "icons/32.png", "icons/48.png", "manifest.json", "mockup.html", "mockup.js", "page.js", "panel.html", "panel.js", "worker.js"]);
+    expect(listed).toEqual(["allow.html", "allow.js", "icons/128.png", "icons/16.png", "icons/32.png", "icons/48.png", "manifest.json", "notice.html", "notice.js", "overlay.js", "worker.js"]);
     const manifest = JSON.parse(Bun.spawnSync(["unzip", "-p", join(release, `critiqs-extension-${sharedVersion}.zip`), "manifest.json"]).stdout.toString());
     expect(manifest.key).toBeUndefined();
     expect(manifest.version).toBe(sharedVersion);
