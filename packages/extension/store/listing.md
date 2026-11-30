@@ -65,7 +65,8 @@ of the page in a frame where no script runs. Two pages of the extension are
 web-accessible, at addresses Chrome changes each session, and are framed in
 Critiqs's card on the page: `allow.html`, which asks Chrome for that site's
 access from the person's click, and `signin.html`, where the person signs in,
-so the page can't see what they type.
+so the page can't see what they type. Keys and tokens are entered in a window
+of the extension's own, never on the page.
 
 ## Data use
 

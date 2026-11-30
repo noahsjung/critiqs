@@ -64,6 +64,16 @@ export interface RegisteredContentScript {
   allFrames?: boolean;
 }
 
+/** A browser window, as Chrome describes it. */
+export interface BrowserWindow {
+  id?: number;
+  left?: number;
+  top?: number;
+  width?: number;
+  height?: number;
+  focused?: boolean;
+}
+
 export interface ChromeApi {
   runtime: {
     id: string;
@@ -104,6 +114,14 @@ export interface ChromeApi {
     request(permissions: { origins: string[] }): Promise<boolean>;
     remove(permissions: { origins: string[] }): Promise<boolean>;
     contains(permissions: { origins: string[] }): Promise<boolean>;
+  };
+  /** Windows: the Critiqs window, a popup of the extension's own. Needs no permission. */
+  windows?: {
+    create(options: { type: "popup"; url: string; width?: number; height?: number; left?: number; top?: number; focused?: boolean }): Promise<BrowserWindow>;
+    get(windowId: number): Promise<BrowserWindow>;
+    update(windowId: number, change: { focused?: boolean }): Promise<BrowserWindow>;
+    remove(windowId: number): Promise<void>;
+    onRemoved: ChromeEvent<(windowId: number) => void>;
   };
   storage: {
     local: StorageArea & { setAccessLevel(access: { accessLevel: StorageAccessLevel }): Promise<void> };

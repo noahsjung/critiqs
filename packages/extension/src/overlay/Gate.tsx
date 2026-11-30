@@ -7,6 +7,8 @@ import { NavRow } from "../../../react/src/ui/ds.tsx";
 import { BackIcon } from "../../../react/src/ui/icons.tsx";
 import { Toolbar } from "../../../react/src/ui/Toolbar.tsx";
 import { inSeveralOrganizations, siteName, waitingFor } from "../lookup.ts";
+import type { SecretOutcome, SecretScreens } from "../../../react/src/secrets.ts";
+import type { WindowScreen } from "../window-protocol.ts";
 import type { CardNonce } from "../card-protocol.ts";
 import type { Port } from "../chrome.ts";
 import type { ProjectView } from "../overlay-protocol.ts";
@@ -54,6 +56,10 @@ export interface GateProps {
   signInUrl: (nonce: CardNonce) => string;
   /** Ticks each time the overlay put its element back after the page removed it. */
   reattached: Store<number>;
+  /** Screens that take a key or token, which Critiqs draws in its own window instead of on the page. */
+  secretScreens: SecretScreens;
+  /** Opens the Critiqs window at a screen, such as the sign-in; resolves when it is saved, closed, or couldn't open. */
+  openWindow: (screen: WindowScreen) => Promise<SecretOutcome>;
 }
 
 /**
@@ -62,7 +68,7 @@ export interface GateProps {
  * page's project (found by the worker from Chrome's address for the tab),
  * then Critiqs's own interface, as installed, for that project.
  */
-export function Gate({ send, session, host, shadow, backend, supplyCapture, hidden: hiddenStore, onHiddenChange, changes, asks, allowUrl, connect, signInUrl, reattached }: GateProps) {
+export function Gate({ send, session, host, shadow, backend, supplyCapture, hidden: hiddenStore, onHiddenChange, changes, asks, allowUrl, connect, signInUrl, reattached, secretScreens, openWindow }: GateProps) {
   const { reviewer, ready, problem } = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const hidden = useSyncExternalStore(hiddenStore.subscribe, hiddenStore.get);
   const heard = useSyncExternalStore(changes.subscribe, changes.get);
@@ -81,6 +87,12 @@ export function Gate({ send, session, host, shadow, backend, supplyCapture, hidd
   const [error, setError] = useState<string | null>(null);
   const requests = useRef(0);
   const card = useRef<SignInFrameHandle | null>(null);
+  // Something on the page covers the card: the sign-in opens in the Critiqs window instead.
+  const signInInWindow = (signedIn: () => void) => async () => {
+    const outcome = await openWindow({ kind: "sign-in" });
+    if (outcome === "saved") signedIn();
+    return outcome;
+  };
   const root = useMemo(() => ({ shadow, trustedEventsOnly: true }), [shadow]);
 
   // Critiqs's own interface hides itself; until it shows, these cards hide the same way.
@@ -143,7 +155,7 @@ export function Gate({ send, session, host, shadow, backend, supplyCapture, hidd
               </div>
             </Card>
           ) : (
-            <SignInFrame send={send} connect={connect} frameUrl={signInUrl} reattached={reattached} shadow={shadow} handle={card} onSignedIn={() => void session.refresh()} />
+            <SignInFrame send={send} connect={connect} frameUrl={signInUrl} reattached={reattached} shadow={shadow} handle={card} onSignedIn={() => void session.refresh()} onWindow={signInInWindow(() => void session.refresh())} />
           )}
           <Toolbar
             mode="browse"
@@ -300,11 +312,12 @@ export function Gate({ send, session, host, shadow, backend, supplyCapture, hidd
             accountItems={accountItems}
             hidden={hidden}
             onHiddenChange={onHiddenChange}
+            secretScreens={secretScreens}
           />
           {(asked || allowing) && !hidden && (
             <Layer>
               {asked ? (
-                <SignInFrame send={send} connect={connect} frameUrl={signInUrl} reattached={reattached} shadow={shadow} onSignedIn={() => (answerAsk(), setSignIns((count) => count + 1), void session.refresh())} onClose={answerAsk} />
+                <SignInFrame send={send} connect={connect} frameUrl={signInUrl} reattached={reattached} shadow={shadow} onSignedIn={() => (answerAsk(), setSignIns((count) => count + 1), void session.refresh())} onClose={answerAsk} onWindow={signInInWindow(() => (answerAsk(), setSignIns((count) => count + 1), void session.refresh()))} />
               ) : (
                 <Card title="Show comments here automatically" line={<>Allow Critiqs on <span className="xt-site">{site}</span> in Chrome, and it shows on this site's pages without a click.</>}>
                   <iframe className="xt-allow" title="Allow Critiqs on this site" src={allowUrl} />

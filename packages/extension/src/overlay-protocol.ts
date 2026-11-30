@@ -1,5 +1,6 @@
 import type { ManageableProjects, PanelSignInErrorCode, ProjectInfo } from "@critiqs/core";
 import type { CardNonce } from "./card-protocol.ts";
+import { parseWindowScreen, type WindowScreen } from "./window-protocol.ts";
 
 /**
  * Messages between Critiqs drawn on a page (a content script) and the
@@ -31,7 +32,12 @@ export type OverlayRequest =
   | { type: "critiqs:auto/off" }
   | { type: "critiqs:hidden"; hidden: boolean }
   /** Whether Critiqs is still open in this tab, as the worker counts it; refused with `notOpen` when it isn't. */
-  | { type: "critiqs:open" };
+  | { type: "critiqs:open" }
+  /**
+   * Opens the Critiqs window at a screen that takes a key or token, or at the sign-in (`window-protocol.ts`); a
+   * screen the worker doesn't know is null, and refused. `ticket` names this opening in `critiqs:window/ended`.
+   */
+  | { type: "critiqs:window/open"; screen: WindowScreen | null };
 
 /** The worker's answer about the reviewer: no tokens. */
 export type SessionView = { reviewer: { id: string; name: string; email: string } | null };
@@ -72,6 +78,7 @@ export interface OverlayAnswers {
   "critiqs:auto/off": { on: boolean };
   "critiqs:hidden": { hidden: boolean };
   "critiqs:open": { open: true };
+  "critiqs:window/open": { opened: true; ticket: number };
 }
 
 export type OverlayAnswer<T extends OverlayRequest["type"]> = OverlayAnswers[T] | OverlayRefusal | OverlayFailure;
@@ -81,9 +88,14 @@ export type OverlayAnswer<T extends OverlayRequest["type"]> = OverlayAnswers[T] 
  * signed in or out, changed their name, or this site's automatic comments
  * were turned on or off; ask again. `toggle`: the icon was clicked again,
  * answered with `{ toggled: true }`. `present`: whether Critiqs already runs
- * in the page, answered with `{ present: true }`.
+ * in the page, answered with `{ present: true }`. `window/ended`: the Critiqs
+ * window this tab opened (its `ticket`) was saved or closed.
  */
-export type WorkerMessage = { type: "critiqs:session-changed" } | { type: "critiqs:toggle" } | { type: "critiqs:present" };
+export type WorkerMessage =
+  | { type: "critiqs:session-changed" }
+  | { type: "critiqs:toggle" }
+  | { type: "critiqs:present" }
+  | { type: "critiqs:window/ended"; outcome: "saved" | "closed"; ticket: number };
 
 export const SESSION_CHANGED = { type: "critiqs:session-changed" } as const satisfies WorkerMessage;
 export const TOGGLE = { type: "critiqs:toggle" } as const satisfies WorkerMessage;
@@ -122,6 +134,8 @@ export function parseOverlayRequest(value: unknown): OverlayRequest | null {
       return typeof message.hidden === "boolean" ? { type: message.type, hidden: message.hidden } : null;
     case "critiqs:set-name":
       return text(message.name, LIMITS.name) ? { type: message.type, name: message.name } : null;
+    case "critiqs:window/open":
+      return { type: message.type, screen: parseWindowScreen(message.screen) };
     case "critiqs:project/choose":
     case "critiqs:project/add":
       return text(message.projectId, LIMITS.id) ? { type: message.type, projectId: message.projectId } : null;
@@ -133,6 +147,7 @@ export function parseOverlayRequest(value: unknown): OverlayRequest | null {
 /** Whether a message to the page is the worker's, from this extension. */
 export function isWorkerMessage(value: unknown): value is WorkerMessage {
   if (typeof value !== "object" || value === null) return false;
-  const type = (value as { type?: unknown }).type;
+  const { type, outcome, ticket } = value as { type?: unknown; outcome?: unknown; ticket?: unknown };
+  if (type === "critiqs:window/ended") return (outcome === "saved" || outcome === "closed") && typeof ticket === "number";
   return type === "critiqs:session-changed" || type === "critiqs:toggle" || type === "critiqs:present";
 }

@@ -1,10 +1,12 @@
 import { type AiRule, type AiSettingsInput, type AiSettingsView, cleanPresetTag, MAX_PRESET_TAGS, type TagGrouping, type TagInfo, tagKey } from "@critiqs/core";
 import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type SecretScreen, useSecretScreen } from "../secrets.ts";
 import { errorMessage, useTransport } from "../transport.ts";
 import { type ConnectionDraft, connectionDraftOf, connectionInput, credits, managedOptions, keyName, OwnKeySetup, PlanCredits } from "./AiConnectionForm.tsx";
 import { Dialog, Menu, MenuItem, useMenu } from "./common.tsx";
 import { DialogHeader, NavRow, Select, SettingRow, Switch, usePageFocus } from "./ds.tsx";
 import { tagDisplay } from "./MentionInput.tsx";
+import { SecretScreenLine } from "./SecretScreenLine.tsx";
 import { TicketsTab } from "./TicketSettings.tsx";
 
 const GROUPING: Record<TagGrouping, string> = {
@@ -28,6 +30,8 @@ export function TagsAiDialog({
   modelLists = false,
   presetTags = false,
   tickets,
+  only,
+  onDone,
 }: {
   projectId: string;
   initialTab: "groups" | "ai" | "tickets";
@@ -44,10 +48,22 @@ export function TagsAiDialog({
    * (`tickets.defaultDestinations`).
    */
   tickets?: { templates: boolean; resolveWhenDone: boolean; defaults?: boolean };
+  /** Just the project's own-key steps, ending with `onDone`: the secret screen a surface draws elsewhere (`SecretScreens`). */
+  only?: "key";
+  onDone?: (outcome: "saved" | "closed") => void;
 }) {
   const ticketsTab = tickets !== undefined && (tickets.templates || tickets.resolveWhenDone || tickets.defaults === true);
   const [tab, setTab] = useState(initialTab === "tickets" && !ticketsTab ? "groups" : initialTab);
   const label = { groups: "Tags", ai: "AI", tickets: "Tickets" }[tab];
+  if (only === "key") {
+    return (
+      <Dialog label="Tags and AI" onClose={onClose}>
+        <div className="dialog-scroll">
+          <AiTab projectId={projectId} notify={notify} modelLists={modelLists} only="key" onDone={onDone} />
+        </div>
+      </Dialog>
+    );
+  }
   return (
     <Dialog label="Tags and AI" onClose={onClose}>
       <div className="row between">
@@ -513,14 +529,29 @@ function withModel(allowed: string[], model: string, offered: string[]): string[
  * credits, and, a step deeper, the models people may choose and an own API
  * key. Each change saves at once.
  */
-function AiTab({ projectId, notify, modelLists }: { projectId: string; notify: (message: string) => void; modelLists: boolean }) {
+function AiTab({
+  projectId,
+  notify,
+  modelLists,
+  only,
+  onDone,
+}: {
+  projectId: string;
+  notify: (message: string) => void;
+  modelLists: boolean;
+  only?: "key";
+  onDone?: (outcome: "saved" | "closed") => void;
+}) {
   const transport = useTransport();
+  // The own-key steps take a key: where the surface draws key screens elsewhere, they open there.
+  const secret = useSecretScreen(() => notify("AI settings saved"));
+  const keyScreen: SecretScreen = { kind: "project-ai-key", projectId };
   const state = transport.useAiSettings(projectId);
   const usage = transport.useUsage(projectId);
   const project = transport.useProject(projectId);
   // What a save returned, shown until the settings are read again.
   const [returned, setReturned] = useState<{ view: AiSettingsView; over: AiSettingsView } | null>(null);
-  const [page, setPage] = useState<"main" | "key" | "models">("main");
+  const [page, setPage] = useState<"main" | "key" | "models">(only === "key" ? "key" : "main");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmSwitch, setConfirmSwitch] = useState(false);
@@ -593,10 +624,12 @@ function AiTab({ projectId, notify, modelLists }: { projectId: string; notify: (
     // The project's own model is always one it allows.
     return commit({ ...draft, connection, allowed: withModel(draft.allowed, connection.managedModel, offered) });
   };
-  /** Another page starts without the last page's error. */
+  /** Another page starts without the last page's error. The key's page opens where the surface draws key screens, if it does. */
   const go = (next: "main" | "key" | "models") => {
     setError(null);
     setConfirmSwitch(false);
+    if (next === "key" && secret !== null) return secret.open(keyScreen);
+    if (next === "main" && only === "key") return onDone?.("closed");
     setPage(next);
   };
   const errorLine = error !== null && (
@@ -614,8 +647,9 @@ function AiTab({ projectId, notify, modelLists }: { projectId: string; notify: (
         error={error}
         clearError={() => setError(null)}
         loadModels={modelLists ? (request) => transport.listAiModels(projectId, request) : undefined}
+        forProject={only === "key" && project.status === "ready" ? project.data.name : undefined}
         onExit={() => go("main")}
-        onSave={(connection) => void commit({ ...draft, connection }).then((ok) => ok && setPage("main"))}
+        onSave={(connection) => void commit({ ...draft, connection }).then((ok) => ok && (only === "key" ? onDone?.("saved") : setPage("main")))}
       />
     );
   }
@@ -676,6 +710,7 @@ function AiTab({ projectId, notify, modelLists }: { projectId: string; notify: (
         </div>
       )}
       {errorLine}
+      <SecretScreenLine secret={secret} onShow={() => secret?.open(keyScreen)} />
       {enabled && (
         <>
           {(own || onCritiqs || view.rule !== undefined) && (

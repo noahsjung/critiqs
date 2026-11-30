@@ -25,16 +25,27 @@ extension instead.
   sign-in card: the extension's own sign-in page, `signin.html`, framed
   exactly where the card sits, which asks for an email, the code sent to it,
   and a name on a first sign-in, with no popup. The page can't hear or read
-  what you type there, or reach the frame. Only that frame may ask the worker to sign in, and the worker accepts
-  it only from the frame document it issued a one-time address for in that
-  tab. If something makes the frame show another page, the card comes down at
+  what you type there, or reach the frame. Only that frame, or the Critiqs window when it shows the sign-in, may
+  ask the worker to sign in; the worker accepts the frame only from the frame
+  document it issued a one-time address for in that tab, and the window only
+  in the window it opened. If something makes the frame show another page, the card comes down at
   once and says **Sign-in interrupted**; if something on the page covers the
-  card, it says so above it. Then it finds
+  card, it says so above it and offers **Sign in in a window**. Then it finds
   the page's project by its origin among the projects the reviewer can reach:
   the project, a choice between several, or **Start reviewing this site** and
   **Add to a project**. Then it shows Critiqs's own interface for that project,
   drawn in a closed shadow root on a plain element, which the page's code
   can't open.
+- **Keys and tokens are entered in the Critiqs window,** never on the page.
+  **Use your own API key** in Your AI or in Tags and AI, a saved key's row, and
+  a tracker's token page in Your trackers open the Critiqs window
+  (`secrets.html`): a popup window of the extension's own, which no page can
+  open or reach. The dialog on the page says **Finish in the Critiqs window**
+  until the person saves or closes it, then shows the saved key or the
+  connected tracker by itself. There is one Critiqs window: the same row again
+  brings it forward, another key row shows that screen in it. Everything else
+  in those dialogs stays on the page, as installed: Critiqs AI, models, Remove
+  key, Disconnect, and connecting a tracker by its own sign-in window.
 - **The worker holds the sign-in.** Sign-in, the refresh token, renewals, the
   project lookup (from Chrome's own address for the tab, never from the page)
   and screenshots run in the extension's worker. The page gets 15-minute
@@ -74,10 +85,11 @@ extension instead.
 - **What the page can see:** Critiqs draws inside the page you review. That
   page can read what Critiqs shows on it (comments, names, email addresses),
   most easily anything you click or select, and can see what you type or
-  paste into Critiqs there, including any API key or tracker token you paste
-  into Your AI, Tags and AI or Your trackers. Not the sign-in: you sign in in
-  `signin.html`, an extension page framed in Critiqs's card, which the page
-  can't read or hear. Critiqs keeps its interface in a closed root, ignores
+  paste into Critiqs's comments and other fields there. Not the sign-in or a
+  key: you sign in in `signin.html`, an extension page framed in Critiqs's
+  card, which the page can't read or hear, and you enter API keys and tracker
+  tokens only in the Critiqs window, the extension's own. Critiqs keeps its
+  interface in a closed root, ignores
   clicks and keys the page makes up, keeps its text unselectable when you are
   not selecting it, and keeps its fields to what you entered, as
   hardening against the simple ways, not a guarantee. The page can't read your
@@ -92,6 +104,8 @@ extension instead.
 | `src/overlay-protocol.ts` | The messages between the two |
 | `src/signin.tsx`, `src/signin/`, `static/signin.html` | The sign-in page, framed in Critiqs's card on the page |
 | `src/card-protocol.ts`, `src/sign-in-cards.ts` | The sign-in frame's messages and ports, and the worker's keeper of each tab's frame |
+| `src/secrets.tsx`, `static/secrets.html` | The Critiqs window, where keys and tokens are entered (and the sign-in, when something covers the card) |
+| `src/window-protocol.ts`, `src/secrets-window.ts` | The window's messages, and the worker's keeper of the one window |
 | `src/allow.ts`, `static/allow.html` | The frame in Critiqs's card that asks Chrome for a site |
 | `src/notice.ts`, `static/notice.html` | The icon's popup on pages Chrome protects |
 

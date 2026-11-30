@@ -1,9 +1,14 @@
 import type { PersonalAiSettingsView } from "@critiqs/core";
 import { useEffect, useRef, useState } from "react";
+import { type SecretScreen, useSecretScreen } from "../secrets.ts";
 import { errorMessage, useTransport } from "../transport.ts";
 import { type ConnectionDraft, connectionDraftOf, connectionInput, managedOptions, keyName, OwnKeySetup, PlanCredits } from "./AiConnectionForm.tsx";
 import { Dialog } from "./common.tsx";
 import { DialogHeader, NavRow, Select, SettingRow, usePageFocus } from "./ds.tsx";
+import { SecretScreenLine } from "./SecretScreenLine.tsx";
+
+/** Your AI's own-key steps, as a secret screen. */
+const KEY_SCREEN: SecretScreen = { kind: "your-ai-key" };
 
 /**
  * The signed-in person's own AI: Critiqs AI on their own plan, which everyone
@@ -11,14 +16,32 @@ import { DialogHeader, NavRow, Select, SettingRow, usePageFocus } from "./ds.tsx
  * Projects whose AI usage rule allows it use it for AI the person starts.
  * Each change saves at once. `modelLists`: the backend lists providers'
  * models, so an own key's models are picked from its list.
+ *
+ * The own-key steps take a key, so where the surface draws key screens
+ * elsewhere (`SecretScreens`, the browser extension's window), they open
+ * there and this dialog says so; `only: "key"` is that screen, drawn alone,
+ * ending with `onDone`.
  */
-export function YourAiDialog({ onClose, notify, modelLists = false }: { onClose: () => void; notify: (message: string) => void; modelLists?: boolean }) {
+export function YourAiDialog({
+  onClose,
+  notify,
+  modelLists = false,
+  only,
+  onDone,
+}: {
+  onClose: () => void;
+  notify: (message: string) => void;
+  modelLists?: boolean;
+  only?: "key";
+  onDone?: (outcome: "saved" | "closed") => void;
+}) {
   const transport = useTransport();
+  const secret = useSecretScreen(() => notify("Your AI saved"));
   const state = transport.usePersonalAiSettings(true);
   const usage = transport.usePersonalAiUsage(true);
   // What a save or Remove returned, shown until the settings are read again.
   const [returned, setReturned] = useState<{ view: PersonalAiSettingsView; over: PersonalAiSettingsView } | null>(null);
-  const [page, setPage] = useState<"main" | "key">("main");
+  const [page, setPage] = useState<"main" | "key">(only === "key" ? "key" : "main");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
@@ -64,10 +87,12 @@ export function YourAiDialog({ onClose, notify, modelLists = false }: { onClose:
         setBusy(false);
       }
     };
-    /** Another page starts without the last page's error. */
+    /** Another page starts without the last page's error. The key's page opens where the surface draws key screens, if it does. */
     const go = (next: "main" | "key") => {
       setError(null);
       setConfirmRemove(false);
+      if (next === "key" && secret !== null) return secret.open(KEY_SCREEN);
+      if (next === "main" && only === "key") return onDone?.("closed");
       setPage(next);
     };
     const remove = async () => {
@@ -98,7 +123,7 @@ export function YourAiDialog({ onClose, notify, modelLists = false }: { onClose:
           clearError={() => setError(null)}
           loadModels={modelLists ? (request) => transport.listPersonalAiModels(request) : undefined}
           onExit={() => go("main")}
-          onSave={(next) => void commit(next).then((ok) => ok && setPage("main"))}
+          onSave={(next) => void commit(next).then((ok) => ok && (only === "key" ? onDone?.("saved") : setPage("main")))}
         />
       );
     }
@@ -132,6 +157,7 @@ export function YourAiDialog({ onClose, notify, modelLists = false }: { onClose:
             {error}
           </p>
         )}
+        <SecretScreenLine secret={secret} onShow={() => secret?.open(KEY_SCREEN)} />
         {own ? (
           <div className="ds-group">
             <SettingRow label="Model">

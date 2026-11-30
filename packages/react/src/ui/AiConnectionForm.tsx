@@ -236,9 +236,12 @@ export function OwnKeySetup({
   busy,
   error,
   clearError,
+  forProject,
 }: {
   view: ConnectionView;
   draft: ConnectionDraft;
+  /** The project whose key this is, named in each step's heading where the steps stand alone (a window of their own). */
+  forProject?: string;
   onSave: (draft: ConnectionDraft) => void;
   onExit: () => void;
   loadModels?: LoadModels;
@@ -280,7 +283,7 @@ export function OwnKeySetup({
   if (step === 1) {
     return (
       <div ref={pageRef} className="ds-page">
-        <DialogHeader title="Choose a provider" onBack={onExit} step={{ current: 1, count }} />
+        <DialogHeader title={forProject === undefined ? "Choose a provider" : `Choose a provider for ${forProject}`} onBack={onExit} step={{ current: 1, count }} />
         <div className="ds-group">
           {providers.map((entry) => (
             <NavRow
@@ -330,7 +333,7 @@ export function OwnKeySetup({
           void next();
         }}
       >
-        <DialogHeader title={key.provider === "compatible" ? "Connect your endpoint" : `Add your ${providerLabel(key.provider as AiProvider)} key`} onBack={() => {
+        <DialogHeader title={forProject !== undefined ? (key.provider === "compatible" ? `Connect an endpoint for ${forProject}` : `Add the ${providerLabel(key.provider as AiProvider)} key for ${forProject}`) : key.provider === "compatible" ? "Connect your endpoint" : `Add your ${providerLabel(key.provider as AiProvider)} key`} onBack={() => {
             forgetList();
             goStep(1);
           }} step={{ current: 2, count }} />
@@ -423,7 +426,7 @@ export function OwnKeySetup({
 
   return (
     <div ref={pageRef} className="ds-page">
-      <DialogHeader title="Choose models" onBack={() => goStep(2)} step={{ current: 3, count }} />
+      <DialogHeader title={forProject === undefined ? "Choose models" : `Choose models for ${forProject}`} onBack={() => goStep(2)} step={{ current: 3, count }} />
       {listed?.ok !== true && <p className="note">Add the names of the models to offer.</p>}
       <ModelPicker
         picked={key.models}

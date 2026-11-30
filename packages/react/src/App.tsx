@@ -30,6 +30,7 @@ import type { PageLink } from "./page-layer/link.ts";
 import { PAGE_ANSWER_MS, PAGE_CAPTURE_MS } from "./page-layer/deadlines.ts";
 import { sameViewState } from "./page-layer/view.ts";
 import { type ReviewerSession, SignInError } from "./session.ts";
+import { type SecretScreens, SecretScreensContext } from "./secrets.ts";
 import { openLayer, Toasts, useToasts } from "./ui/common.tsx";
 import { ExportDialog } from "./ui/ExportDialog.tsx";
 import { HiddenContext } from "./ui/hidden.ts";
@@ -164,6 +165,8 @@ interface AppProps {
   hidden?: boolean;
   /** Told each time Critiqs is hidden or shown, by either. */
   onHiddenChange?: (hidden: boolean) => void;
+  /** Where screens that take a key or token are drawn instead of in their dialogs, such as the browser extension's window. */
+  secretScreens?: SecretScreens;
 }
 
 /**
@@ -176,10 +179,15 @@ function pinTickets(tickets: ThreadSummary["tickets"]): TicketBadge[] {
   return (tickets ?? []).map(({ tracker, key, status }) => ({ tracker, key, status }));
 }
 
-export function App({ page, ...args }: AppProps) {
+export function App({ page, secretScreens, ...args }: AppProps) {
   const own = useInDocumentPage(page === undefined ? args.host : null, args.shadow, args.props, args.trustedEventsOnly === true);
   const link = page ?? own;
-  return link === null ? null : <PanelApp {...args} page={link} />;
+  if (link === null) return null;
+  return (
+    <SecretScreensContext.Provider value={secretScreens ?? null}>
+      <PanelApp {...args} page={link} />
+    </SecretScreensContext.Provider>
+  );
 }
 
 /** Runs the page layer in this document for as long as the panel is shown. */

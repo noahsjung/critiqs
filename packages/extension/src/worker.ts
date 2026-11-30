@@ -3,6 +3,8 @@ import { type Deployment, resolveDeployment } from "../../react/src/deployment.t
 import { backendProblem } from "./backend.ts";
 import type { ChromeApi, MessageSender, StorageChange, Tab } from "./chrome.ts";
 import { parseCardRequest } from "./card-protocol.ts";
+import { WINDOW_SESSION_CHANGED } from "./secrets-window.ts";
+import { parseWindowRequest } from "./window-protocol.ts";
 import { BACKEND_URL, isBuiltIn } from "./config.ts";
 import { PRESENT, parseOverlayRequest, SESSION_CHANGED, TOGGLE } from "./overlay-protocol.ts";
 import { type Connection, hiddenKey, openKey, overlayRouter, tabOrigin } from "./overlay-router.ts";
@@ -136,11 +138,16 @@ export function startWorker(chrome: ChromeApi, backendUrl: string = BACKEND_URL,
   // on or off, so what they show follows. A renewal alone changes nothing they show, so it isn't told.
   chrome.storage.onChanged.addListener((changes: Record<string, StorageChange>, area: string) => {
     if (area !== "local" || !Object.entries(changes).some(([key, change]) => tellsTabs(key, change))) return;
+    // The Critiqs window too, which works only for the reviewer it opened with.
+    void chrome.runtime.sendMessage(WINDOW_SESSION_CHANGED).catch(() => undefined);
     void chrome.tabs.query({}).then(
       (tabs) => tabs.forEach((tab) => tab.id !== undefined && void chrome.tabs.sendMessage(tab.id, SESSION_CHANGED, { frameId: 0 }).catch(() => undefined)),
       () => undefined,
     );
   });
+
+  // The Critiqs window closed: the tab that asked for it hears so.
+  chrome.windows?.onRemoved.addListener((windowId) => void router.window.removed(windowId));
 
   // The sign-in card's and its frame's ports; the router's keeper checks each before accepting it.
   chrome.runtime.onConnect?.addListener((port) => {
@@ -148,7 +155,7 @@ export function startWorker(chrome: ChromeApi, backendUrl: string = BACKEND_URL,
   });
 
   chrome.runtime.onMessage.addListener((message: unknown, sender: MessageSender, respond: (answer: unknown) => void) => {
-    const request = parseOverlayRequest(message) ?? parseCardRequest(message);
+    const request = parseOverlayRequest(message) ?? parseCardRequest(message) ?? parseWindowRequest(message);
     if (request !== null) {
       locked.then(() => (storageClosed ? router.handle(request, sender) : { refused: "Critiqs couldn't keep its sign-in from pages in this browser." })).then(respond, () => respond({ failed: "Critiqs couldn't answer. Try again." }));
       return true;

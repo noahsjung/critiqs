@@ -8,7 +8,9 @@ import { type EditGuard, guardEdits } from "./overlay/edits.ts";
 import { COPYABLE, lockSelection, type SelectionLock } from "./overlay/selection-lock.ts";
 import { OVERLAY_STYLES } from "./overlay/styles.ts";
 import { workerSend, WorkerSession } from "./overlay/WorkerSession.ts";
+import type { SecretOutcome, SecretScreens } from "../../react/src/secrets.ts";
 import { isWorkerMessage } from "./overlay-protocol.ts";
+import type { WindowScreen } from "./window-protocol.ts";
 
 /**
  * The content script: Critiqs's own interface on the reviewed page, as an
@@ -108,6 +110,16 @@ export function startOverlay(chrome: OverlayChrome, document: Document, { onEnd 
   const changes = store(0);
   const asks = store(0);
   const reattachments = store(0);
+  // Openings of the Critiqs window this tab asked for, by ticket, until the worker says each ended.
+  const opened = new Map<number, ((outcome: SecretOutcome) => void)[]>();
+  /** Opens the Critiqs window at a screen; resolves when the person saves or leaves it, or at once when it can't open. */
+  const openWindow = async (screen: WindowScreen): Promise<SecretOutcome> => {
+    const answer = await send({ type: "critiqs:window/open", screen });
+    if (answer === null || !("ticket" in answer)) return "unavailable";
+    return await new Promise<SecretOutcome>((resolve) => opened.set(answer.ticket, [...(opened.get(answer.ticket) ?? []), resolve]));
+  };
+  /** Screens that take a key or token, drawn in the Critiqs window instead of on the page. */
+  const secretScreens: SecretScreens = { open: openWindow };
 
   const onWorker = (message: unknown, sender: MessageSender, respond: (answer: unknown) => void) => {
     // Only the worker's own messages: from this extension, and from no tab.
@@ -116,6 +128,11 @@ export function startOverlay(chrome: OverlayChrome, document: Document, { onEnd 
     if (message.type === "critiqs:toggle") {
       running.toggle();
       return respond({ toggled: true });
+    }
+    if (message.type === "critiqs:window/ended") {
+      for (const resolve of opened.get(message.ticket) ?? []) resolve(message.outcome);
+      opened.delete(message.ticket);
+      return;
     }
     changes.set(changes.get() + 1);
     void session.refresh();
@@ -255,6 +272,8 @@ export function startOverlay(chrome: OverlayChrome, document: Document, { onEnd 
         connect={(name) => chrome.runtime.connect!({ name })}
         signInUrl={(nonce) => `${chrome.runtime.getURL("signin.html")}#${nonce}`}
         reattached={reattachments}
+        secretScreens={secretScreens}
+        openWindow={openWindow}
       />,
     );
   };

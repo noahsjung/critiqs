@@ -7,10 +7,8 @@
 // person saves or closes it. A project screen must name the project the
 // worker last showed in that tab.
 //
-// Named so the default `bun test` doesn't pick it up until the window is
-// built (tier 2's second pull request): `bun test ./test/tier2-window.acceptance.ts`
-// runs it, and `bun run check:tier2` reports it as T4.3 and T7.4. The builder
-// renames it to `tier2-window.test.ts` once it passes.
+// Part of the default `bun test`; `bun run check:tier2` reports it as T4.3
+// and T7.4.
 import { afterEach, expect, test } from "bun:test";
 import type { MessageSender, Tab } from "../src/chrome.ts";
 import { sessionKey } from "../src/session.ts";

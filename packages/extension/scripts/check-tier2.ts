@@ -17,6 +17,8 @@
 // Needs CRITIQS_BACKEND as checklist.ts does. T4, T5.2, T6.3, T6.4 and T7.1
 // need own keys storable on that backend (CRITIQS_AI_ENCRYPTION_KEY set; the
 // run says "not run" when `/critiqs/config` says they aren't). Opt-in:
+// T4.4c connects a tracker against the run's Linear stand-in on port CRITIQS_LINEAR_STANDIN_PORT (3213 unless
+// set): set CRITIQS_LINEAR_API_URL=http://127.0.0.1:<that port> on the local backend (otherwise it says not run).
 // CRITIQS_REAL_SITES=1 runs T5.3 on github.com and accounts.google.com;
 // CRITIQS_LIVE_MINUTES=17 runs T1.5, which waits up to 15 minutes for the
 // page's own token to fall due.
@@ -34,6 +36,7 @@ import { clickForToolbar, type Open, openPage, showCritiqs } from "./acceptance/
 import { box, Missing, Overlay, type Rect, type Seen } from "./acceptance/overlay.ts";
 import { api } from "@critiqs/backend/api";
 import { createProject, deployment, postThread, seedSession, signInDirectly, storedSession } from "./acceptance/people.ts";
+import { startLinearStandIn } from "./acceptance/linear-standin.ts";
 import { silence } from "./acceptance/silencer.ts";
 import { scratchRoot, startSites } from "./acceptance/sites.ts";
 import {
@@ -1030,6 +1033,18 @@ async function yourAi(overlay: Overlay) {
   await overlay.expect({ dialog: "Your AI" }, 5000);
 }
 
+/**
+ * Your AI without a saved key: waits for the dialog to show its rows, and removes a key an earlier case saved (its
+ * Remove key row, then the confirmation's Remove key), so the dialog offers Use your own API key again.
+ */
+async function withoutSavedKey(overlay: Overlay) {
+  await overlay.expect({ button: { pattern: "^(Use your own API key|Remove key|Use Critiqs AI instead)$" } }, 10_000);
+  if (await overlay.has({ button: "Use your own API key" })) return;
+  await overlay.click({ button: { pattern: "^(Remove key|Use Critiqs AI instead)$" } });
+  await overlay.click({ button: "Remove key" });
+  await overlay.expect({ button: "Use your own API key" }, 10_000);
+}
+
 await tcase("T3.4", "The window: on the hostile page with the loggers on, open the window from Your AI, type and paste the key there: the page's loot gains no event while the person types in the window; window.open(\"\", \"critiqs-secrets\") from the page gives a new blank window, not Critiqs's", async (shots) => {
   await asDana();
   const open = await opened(`${site("hostile")}/?loggers=1`);
@@ -1329,7 +1344,7 @@ async function tagsAndAi(overlay: Overlay) {
 }
 
 await tcase("T4.3", "Project key: Tags and AI → Use your own API key for the shown project, as T4.2, for that project; the project's row shows the key. Unit: the worker refuses critiqs:window/open naming a project it didn't show in that tab", async (shots) => {
-  const unit = await unitCase("T4.3", "test/tier2-window.acceptance.ts");
+  const unit = await unitCase("T4.3", "test/tier2-window.test.ts");
   needKeys();
   await asDana();
   const open = await opened();
@@ -1338,9 +1353,23 @@ await tcase("T4.3", "Project key: Tags and AI → Use your own API key for the s
   return `${line}; unit: ${unit}`;
 });
 
-await tcase("T4.4", "Tracker by key: Your trackers → Connect <tracker> (one that takes a key) or Use an API key instead: the window shows the token page; paste, Connect: the window closes, the dialog lists the tracker as connected with the toast; connecting by sign-in opens the tracker's own window as before", async (shots) => {
-  await asDana();
-  const open = await opened();
+/**
+ * A stand-in for Linear the backend reaches through CRITIQS_LINEAR_API_URL, which the local stack sets to
+ * http://127.0.0.1:<CRITIQS_LINEAR_STANDIN_PORT> (3213 unless set). It accepts the run's own tracker key only.
+ */
+const standInPort = Number(process.env.CRITIQS_LINEAR_STANDIN_PORT ?? 3213);
+const standInKey = `lin_api_standin_${secrets.run}${"k".repeat(24)}`;
+const linear = (() => {
+  try {
+    return startLinearStandIn(standInPort, standInKey);
+  } catch {
+    return null;
+  }
+})();
+process.once("exit", () => linear?.stop());
+
+/** Your trackers' token page in the Critiqs window, from the dialog's first key row; Missing (or not run) without one. */
+async function trackerWindow(open: Open): Promise<{ row: string; win: CritiqsWindow }> {
   await open.overlay.click({ button: { pattern: "^Signed in as " } });
   await open.overlay.click({ menuItem: { pattern: "^Your trackers" } });
   await open.overlay.expect({ dialog: "Your trackers" }, 5000);
@@ -1350,19 +1379,71 @@ await tcase("T4.4", "Tracker by key: Your trackers → Connect <tracker> (one th
   const row = offered.find((name) => /instead$/.test(name)) ?? offered[0]!;
   const before = critiqsWindows(browser);
   await open.overlay.click({ button: row });
-  const win = await waitForWindow(browser, 5000, before);
+  return { row, win: await waitForWindow(browser, 5000, before) };
+}
+
+await tcase("T4.4", "Tracker by key, the window's half: Your trackers → Connect <tracker> (one that takes a key) or Use an API key instead: the window shows the token page; the key pasted there goes from the window, and the tracker's refusal of a made-up key shows in the window; no key field on the page", async (shots) => {
+  await asDana();
+  const open = await opened();
+  const { row, win } = await trackerWindow(open);
   await pasteKey(win, secrets.key);
   await win.click({ button: "Connect" });
-  await waitUntil("the window to close", () => win.closed(), 8000);
+  const end = Date.now() + 15_000;
+  let refusal = "";
+  while (Date.now() < end && !win.closed() && refusal === "") {
+    refusal = await win.read((h) => h.all().filter((element) => element.matches('[role="alert"]') && h.shown(element)).map((element) => h.text(element)).join(" ")).catch(() => "");
+    await Bun.sleep(200);
+  }
+  await run.shoot("T4.4-refused", shots, win.closed() ? open.tab.page : win.page);
+  if (win.closed()) throw new Error("The window closed on a made-up key, as if the tracker accepted it.");
+  if (!/accept|valid|key|token/i.test(refusal)) throw new Error(`The window shows no refusal after Connect (it says "${refusal.slice(0, 160)}").`);
+  const onPage = await open.overlay.read((h) => h.all(h.root()).filter((element) => element.matches("input[type=password]")).length);
+  if (onPage > 0) throw new Error(`${onPage} key fields showed on the page.`);
+  await win.page.close();
+  return `${row}: the token page in the window; the made-up key went from the window and the tracker refused it, which the window says ("${refusal.slice(0, 100)}"); no key field on the page`;
+});
+
+
+await tcase("T4.4c", "Tracker by key, the connect half: with a key the tracker accepts (the run's Linear stand-in, which the backend reaches through CRITIQS_LINEAR_API_URL), Connect in the window: the window closes; the page's dialog lists the tracker as connected, with the toast; the tracker received exactly the key typed in the window", async (shots) => {
+  if (linear === null) throw new NotRun(`the Linear stand-in couldn't listen on port ${standInPort} (CRITIQS_LINEAR_STANDIN_PORT)`);
+  await asDana();
+  const open = await opened();
+  const { row, win } = await trackerWindow(open);
+  const heardBefore = linear.heard.length;
+  await pasteKey(win, standInKey);
+  await win.click({ button: "Connect" });
+  const closed = await waitUntil("the window to close after Connect", () => win.closed(), 15_000).then(() => true, () => false);
+  const received = linear.heard.slice(heardBefore);
+  if (!closed) {
+    const said = await win.read((h) => h.all().filter((element) => element.matches('[role="alert"]') && h.shown(element)).map((element) => h.text(element)).join(" ")).catch(() => "");
+    await run.shoot("T4.4c-not-connected", shots, win.page);
+    if (received.length === 0) throw new NotRun(`the backend didn't reach the run's Linear stand-in at ${linear.url}: set CRITIQS_LINEAR_API_URL=${linear.url} on it (the window says "${said.slice(0, 120)}")`);
+    throw new Error(`The window stayed open after Connect with the key the tracker accepts (it says "${said.slice(0, 160)}"; the tracker heard ${received.map((each) => each.operation).join(", ")}).`);
+  }
+  await open.tab.page.bringToFront();
   await open.overlay.expect({ text: "Disconnect" }, 5000);
-  await run.shoot("T4.4-connected", shots);
-  return `${row}: token page in the window, connected; the dialog lists it`;
+  const toasted = await open.overlay.expect({ text: "connected" }, 2000).then(() => true, () => false);
+  await run.shoot("T4.4c-connected", shots);
+  if (!toasted) throw new Error("No \"… connected\" toast on the page.");
+  const keys = [...new Set(received.map((each) => each.key))];
+  if (keys.length !== 1 || keys[0] !== standInKey) throw new Error(`The tracker received ${keys.length} different keys, not exactly the one typed in the window.`);
+  // Disconnected again, so the cases after this one find the tracker as they did before.
+  await open.overlay.click({ button: "Disconnect" }, 3000);
+  if (await open.overlay.has({ button: "Disconnect" })) await open.overlay.click({ button: "Disconnect" }, 3000).catch(() => undefined);
+  await open.overlay.expect({ button: { pattern: "^Connect " } }, 5000).catch(() => undefined);
+  return `${row}: connected in the window; the window closed; the dialog lists the tracker (Disconnect), with the toast; the tracker heard ${received.map((each) => each.operation).join(", ")} with exactly the key typed in the window`;
+});
+
+await tcase("T4.4r", "A real tracker (Linear itself) connected with a real API key, as T4.4c does with the stand-in", async () => {
+  throw new NotRun("needs a real Linear workspace's key, with the backend pointed at Linear itself; T4.4c checks the same flow against the stand-in");
 });
 
 await tcase("T4.5", "One window: with the window open, the same row again focuses it (no second window; Chrome's window count unchanged); another key row switches it to that screen, and the first dialog's waiting line goes", async (shots) => {
   await asDana();
   const open = await opened();
   await yourAi(open.overlay);
+  // A key an earlier case saved is removed first, so the row reads "Use your own API key" again.
+  await withoutSavedKey(open.overlay);
   const before = critiqsWindows(browser);
   await open.overlay.click({ button: "Use your own API key" });
   const win = await waitForWindow(browser, 5000, before);
@@ -1374,10 +1455,10 @@ await tcase("T4.5", "One window: with the window open, the same row again focuse
   const countAfter = await windowCount(browser);
   if (windows.length !== 1 || countAfter !== count) throw new Error(`The same row again: ${windows.length} Critiqs windows, Chrome's window count ${count} → ${countAfter}.`);
   const focused = await win.page.evaluate(() => document.hasFocus()).catch(() => false);
-  // Another key row: the project's own key in Tags and AI.
+  // Another key row: the project's own key in Tags and AI (its saved key's row, if an earlier case saved one).
   await open.tab.page.keyboard.press("Escape");
   await tagsAndAi(open.overlay);
-  await open.overlay.click({ button: "Use your own API key" });
+  await open.overlay.click({ button: { pattern: "^Use your own API key$|····" } });
   await Bun.sleep(1000);
   const after = critiqsWindows(browser);
   const screen = after[0] === undefined ? "" : (await new CritiqsWindow(after[0]).seen()).text;
@@ -1418,11 +1499,7 @@ await tcase("T5.2", "Strict page: T4.2 passes (the window is outside the page)",
   // A key already saved by T4.2 is removed first through the API, so the row reads "Use your own API key" again.
   const open = await opened(`${site("strict")}/`);
   await yourAi(open.overlay);
-  if (!(await open.overlay.has({ button: "Use your own API key" }))) {
-    await open.overlay.click({ button: "Remove key" }, 2000).catch(() => undefined);
-    await open.overlay.click({ button: "Remove key" }, 2000).catch(() => undefined);
-    await Bun.sleep(800);
-  }
+  await withoutSavedKey(open.overlay);
   await open.tab.page.keyboard.press("Escape");
   const line = await keyFlow(open, () => yourAi(open.overlay), "Use your own API key", /Your AI saved/);
   await run.shoot("T5.2-saved", shots);
@@ -1515,8 +1592,8 @@ await tcase("T6.3", "Opener gone: open the window from tab A, close tab A, save 
   await a.tab.page.bringToFront();
   await yourAi(a.overlay);
   const before = critiqsWindows(browser);
-  const removable = await a.overlay.has({ button: "Remove key" });
-  if (removable) throw new NotRun("a key is already saved for Dana (remove it first)");
+  // A key an earlier case saved is removed first, so the row reads "Use your own API key" again.
+  await withoutSavedKey(a.overlay);
   await a.overlay.click({ button: "Use your own API key" });
   const win = await waitForWindow(browser, 5000, before);
   await a.tab.page.close();
@@ -1533,11 +1610,7 @@ await tcase("T6.4", "Reload under the window: open the window, reload the tab: t
   await asDana();
   const open = await opened();
   await yourAi(open.overlay);
-  if (await open.overlay.has({ button: "Remove key" })) {
-    await open.overlay.click({ button: "Remove key" });
-    await open.overlay.click({ button: "Remove key" });
-    await Bun.sleep(800);
-  }
+  await withoutSavedKey(open.overlay);
   const before = critiqsWindows(browser);
   await open.overlay.click({ button: "Use your own API key" });
   const win = await waitForWindow(browser, 5000, before);
@@ -1575,12 +1648,7 @@ await tcase("T7.1", "Closed half-way: open the window, type part of a key, close
   await asDana();
   const open = await opened();
   await yourAi(open.overlay);
-  const had = await open.overlay.has({ text: `····${secrets.key.slice(-4)}` });
-  if (had) {
-    await open.overlay.click({ button: "Remove key" });
-    await open.overlay.click({ button: "Remove key" });
-    await Bun.sleep(800);
-  }
+  await withoutSavedKey(open.overlay);
   const before = critiqsWindows(browser);
   await open.overlay.click({ button: "Use your own API key" });
   const win = await waitForWindow(browser, 5000, before);
@@ -1621,6 +1689,8 @@ await tcase("T7.2", "Refused: with chrome.windows.create throwing in the worker,
   });
   try {
     await yourAi(open.overlay);
+    // Without a saved key, so the row reads "Use your own API key" (an earlier case may have saved one).
+    await withoutSavedKey(open.overlay);
     const seen = await open.overlay.seen();
     const before = critiqsWindows(browser).length;
     await open.overlay.click({ button: "Use your own API key" });
@@ -1639,7 +1709,7 @@ await tcase("T7.2", "Refused: with chrome.windows.create throwing in the worker,
 });
 
 await tcase("T7.4", "The window's gate (unit): critiqs:token and critiqs:window/* answered only from the window the worker opened; a secrets.html opened in an ordinary tab gets a refusal and draws no field", async () => {
-  const unit = await unitCase("T7.4", "test/tier2-window.acceptance.ts");
+  const unit = await unitCase("T7.4", "test/tier2-window.test.ts");
   // In Chrome too: secrets.html in an ordinary tab of the run's.
   const tab = await browser.openTab(`chrome-extension://${EXTENSION_ID}/secrets.html`);
   await Bun.sleep(1500);
@@ -1676,7 +1746,7 @@ await tcase("T8.1", "Manifest and bundles: permissions exactly activeTab, script
   else if (!(await secretsJs.text()).includes("mountSecretScreen")) problems.push("secrets.js doesn't hold mountSecretScreen");
   if (overlay.includes("mountSecretScreen")) problems.push("overlay.js holds mountSecretScreen");
   // Which modules the sign-in page bundles, and the manifest and bundles of a fresh build (its unit file).
-  const bundles = await unitCase("T8.1", "test/tier2-build.acceptance.ts").catch((error: Error) => `fails: ${error.message}`);
+  const bundles = await unitCase("T8.1", "test/tier2-build.test.ts").catch((error: Error) => `fails: ${error.message}`);
   if (bundles.startsWith("fails")) problems.push(`tier2-build ${bundles}`);
   const source = await unitCase("T8.1", "./test/secret-fields.test.ts", join(here, "../react")).catch((error: Error) => `fails: ${error.message}`);
   if (source.startsWith("fails")) problems.push(`secret-fields.test.ts ${source}`);
@@ -1684,7 +1754,7 @@ await tcase("T8.1", "Manifest and bundles: permissions exactly activeTab, script
   return `Manifest as listed; signin.js ${Math.round(signin.size / 1024)} KB; overlay.js has neither "Check your email" nor mountSecretScreen; secrets.js holds mountSecretScreen; ${source}`;
 });
 
-await tcase("T8.2", "Documents: store/listing.md names signin.html and says keys and tokens are entered in the extension's window; the README says the same under How it works; the privacy page carries the approved sentence; no document says sign-in or key entry happens in the page's own document", async () => await unitCase("T8.2", "test/tier2-documents.acceptance.ts"));
+await tcase("T8.2", "Documents: store/listing.md names signin.html and says keys and tokens are entered in the extension's window; the README says the same under How it works; the privacy page carries the approved sentence; no document says sign-in or key entry happens in the page's own document", async () => await unitCase("T8.2", "test/tier2-documents.test.ts"));
 
 /**
  * Runs the unit tests named `<id> …` in `file` with Bun, from the extension's folder, and answers what they

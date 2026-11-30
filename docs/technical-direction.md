@@ -686,7 +686,19 @@ opens, as an install does, for teams that installed nothing.
   only from that document; the content script can't ask for sign-in. The
   card's own port hears the moment the frame's document goes, for any
   reason, and the card comes down (**Sign-in interrupted**). IntersectionObserver
-  v2 in the frame says when something covers it.
+  v2 in the frame says when something covers it; then **Sign in in a window**
+  signs in in the Critiqs window instead.
+- **Keys and tokens are entered in the Critiqs window.** Screens that take a
+  credential (Your AI's and Tags and AI's own-key steps, Your trackers' token
+  page) are drawn through the panel's `secretScreens` (`secrets.ts`): the
+  extension opens them in one popup window of its own, `secrets.html`, which
+  isn't web-accessible, and the dialog on the page waits for it. The worker
+  keeps which screen the window shows and for which tab, answers the window's
+  questions and token requests only from the window it opened, opens a
+  project's key only for the project it showed in that tab, and tells the tab
+  when the window was saved or closed. Installs draw those screens in their
+  dialogs as before. `test/secret-fields.test.ts` fails for a field that takes
+  a credential anywhere else.
 - **Storage is locked to trusted contexts.** At every start, before anything
   else, the worker closes `chrome.storage` to content scripts
   (`setAccessLevel`). Chrome keeps the lock on disk, across browser restarts
@@ -705,8 +717,8 @@ opens, as an install does, for teams that installed nothing.
   document. Treat the page as able to read what Critiqs shows on it
   (comments, names, email addresses), most easily anything the person clicks
   or selects, and to see what the person types or pastes into Critiqs there,
-  any pasted key included, but not the sign-in, which is typed in the
-  extension's own frame; the privacy page says so. The page's listeners on the window run before Critiqs's and can
+  but not the sign-in or a key or token, which are typed in the extension's
+  own frame and window; the privacy page says so. The page's listeners on the window run before Critiqs's and can
   stop any event in the document, so none of the following depends on
   Critiqs hearing an event: it fails closed when one doesn't arrive. All of
   it is hardening against the simple ways to read or write, not a guarantee:
