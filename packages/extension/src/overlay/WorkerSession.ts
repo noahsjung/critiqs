@@ -109,8 +109,9 @@ export class WorkerSession implements TokenSession {
       this.#set({ reviewer: null, ready: true, signIn: "ended", problem: null });
     } else {
       this.#unknownSince ??= now;
-      const wait = now - this.#unknownSince < RETRY_LATER_AFTER_MS ? RETRY_MS : RETRY_LATER_MS;
-      this.#nextRetry = now + Math.max(wait, signIn.retryAfterMs ?? 0);
+      const backoff = now - this.#unknownSince < RETRY_LATER_AFTER_MS ? RETRY_MS : RETRY_LATER_MS;
+      // As long as a rate limit asked (what is left of it, from the worker), then at once; otherwise the backoff.
+      this.#nextRetry = now + (signIn.retryAfterMs === null ? backoff : signIn.retryAfterMs + 250);
       // The reviewer it last knew stays, and so does the interface; nothing is cleared.
       this.#set({ reviewer: shown.reviewer, ready: true, signIn: "unknown", problem: null });
     }
