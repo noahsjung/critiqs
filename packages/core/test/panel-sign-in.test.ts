@@ -153,3 +153,40 @@ test("panel sign-in is offered only where the sign-in service says this page can
   // Codes can't be sent; this origin isn't listed; an older service; none reachable, or an answer the browser hid.
   for (let i = 0; i < 4; i++) expect(await client.available()).toBe(false);
 });
+
+// Only the service's own refusal ends a session: a 401 whose body is exactly the text the backend sends. A 401 from
+// anything else in the way (a company proxy's page, an empty body, other JSON) is an answer the client doesn't
+// understand, so nothing is ended for it; a 429 keeps the wait it asked for.
+test("only the service's own 401 ends a session; any other 401 is an answer the client doesn't understand", async () => {
+  const others = [
+    new Response("<html><body>Authorization Required: Company proxy</body></html>", { status: 401, headers: { "Content-Type": "text/html" } }),
+    new Response("", { status: 401 }),
+    Response.json({ message: "Unauthorized", statusCode: 401 }, { status: 401 }),
+    new Response("Signed out.", { status: 401 }),
+  ];
+  for (const answer of others) {
+    const { client } = service(answer.clone(), answer.clone());
+    expect((await rejection(client.refresh("refresh-1"))).code).toBe("unexpected");
+    expect((await rejection(client.setDisplayName("refresh-1", "Dana"))).code).toBe("unexpected");
+  }
+  const { client } = service(new Response("Signed out", { status: 401 }), new Response("Signed out", { status: 401 }));
+  expect((await rejection(client.refresh("refresh-1"))).code).toBe("signed-out");
+  expect((await rejection(client.setDisplayName("refresh-1", "Dana"))).code).toBe("signed-out");
+});
+
+test("a 429 on renewal is a rate limit with the wait it asked for", async () => {
+  const { client } = service(new Response("Slow down", { status: 429, headers: { "Retry-After": "20" } }));
+  const error = await rejection(client.refresh("refresh-1"));
+  expect({ code: error.code, retryAfter: error.retryAfter }).toEqual({ code: "rate-limited", retryAfter: 20 });
+});
+
+test("the refusal the client accepts is exactly what the backend's refresh and profile routes send", async () => {
+  const { SESSION_REFUSAL } = await import("../src/panel-sign-in.ts");
+  const http = await Bun.file(new URL("../../backend/convex/http.ts", import.meta.url)).text();
+  // Every 401 the backend answers on the sign-in's own routes, with its body.
+  const route = (path: string) => http.slice(http.indexOf(`"${path}"`), http.indexOf("\nhttp.route(", http.indexOf(`"${path}"`) + 1));
+  for (const path of ["/auth/refresh", "/auth/profile"]) {
+    const bodies = [...route(path).matchAll(/new Response\(("[^"]*"), \{ status: 401/g)].map((match) => JSON.parse(match[1]!));
+    expect({ path, bodies: [...new Set(bodies)] }).toEqual({ path, bodies: [SESSION_REFUSAL] });
+  }
+});

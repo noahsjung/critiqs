@@ -536,3 +536,25 @@ test("a new sign-in by the same reviewer is told to every tab, even before the e
   expect(tellsTabs(key, { oldValue: again, newValue: { ...again, reviewer: { ...again.reviewer, name: "Dana Lee" } } })).toBe(true);
   expect(tellsTabs(key, { oldValue: again, newValue: undefined })).toBe(true);
 });
+
+test("a token answer never carries a token beside anything but good, even if the session ended while it was fetched", async () => {
+  const { overlayRouter, openKey } = await import("../src/overlay-router.ts");
+  const chrome = fakeChrome();
+  chrome.behavior.tab = () => tabOf(7);
+  await chrome.storage.session.set({ [openKey(7)]: { origin: ORIGIN } });
+  // A session whose token came back just as its end passed: the reviewer is gone by the time the answer is made.
+  let ended = false;
+  const session = {
+    tokenFor: async () => {
+      ended = true;
+      return { token: "a-token-from-just-before-the-end" };
+    },
+    get reviewer() {
+      return ended ? null : { id: "dana", name: "Dana", email: "dana@example.com", pictureUrl: null };
+    },
+    endsAt: null,
+  };
+  const router = overlayRouter(chrome, async () => ({ url: BACKEND, signInUrl: SIGN_IN, client: panelSignIn(SIGN_IN), session: session as never }));
+  const answer = await router.handle({ type: "critiqs:token", force: false }, fromTab(chrome, tabOf(7)));
+  expect(answer).toEqual({ signIn: { state: "ended" }, token: null });
+});

@@ -216,7 +216,11 @@ export function overlayRouter(
     };
     if (token === "none") return { signIn: looked(), token: null, connection };
     const outcome = await session.tokenFor({ force: token === "forced" });
-    if ("token" in outcome) return { signIn: looked(), token: outcome.token, connection };
+    if ("token" in outcome) {
+      // Never a token beside anything but good: the session may have ended while the token was fetched.
+      const signIn = looked();
+      return { signIn, token: signIn.state === "good" ? outcome.token : null, connection };
+    }
     if ("ended" in outcome) return { signIn: decide({ reviewer: null, endsAt: null })!, token: null, connection };
     // No token while the session stands: whatever the renewal met, the worker can't tell more now.
     return { signIn: decide({ error: outcome.fault }, connection.notes?.retryAfterMs ?? null) ?? { state: "unknown", retryAfterMs: null }, token: null, connection };

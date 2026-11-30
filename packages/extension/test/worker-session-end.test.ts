@@ -134,3 +134,29 @@ test("a refusal that isn't about the sign-in stays what it is: a problem, not ca
   await made.refresh();
   expect(made.getSnapshot()).toMatchObject({ signIn: "loading", problem: "Chrome didn't let Critiqs keep its sign-in from pages in this browser." });
 });
+
+test("a retry still out starts no other, however long its answer takes", async () => {
+  let answer: (value: unknown) => void = () => undefined;
+  const sent: string[] = [];
+  const send = (async (request: { type: string }) => {
+    sent.push(request.type);
+    if (request.type === "critiqs:session") return { signIn: good() };
+    return await new Promise((resolve) => (answer = resolve as (value: unknown) => void));
+  }) as Send;
+  const made = new WorkerSession(send, () => undefined, () => clock.at);
+  await made.refresh();
+  clock.at = 20_000_000;
+  // The first ask goes unanswered for long: the session can't tell.
+  void made.fetchAccessToken({ forceRefreshToken: false });
+  answer({ signIn: { state: "unknown", retryAfterMs: null }, token: null });
+  await settle();
+  sent.length = 0;
+  // A retry goes out, and stays out past several retry intervals.
+  for (let at = clock.at + RETRY_MS; at < clock.at + RETRY_MS + 4 * RETRY_MS; at += 500) made.tick(at);
+  expect(sent).toEqual(["critiqs:token"]);
+  answer({ signIn: { state: "unknown", retryAfterMs: null }, token: null });
+  await settle();
+  clock.at += 10 * RETRY_MS;
+  made.tick(clock.at);
+  expect(sent).toEqual(["critiqs:token", "critiqs:token"]);
+});

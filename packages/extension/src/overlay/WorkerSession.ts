@@ -78,6 +78,8 @@ export class WorkerSession implements TokenSession {
   /** While the worker can't tell: since when, and when to ask again. */
   #unknownSince: number | null = null;
   #nextRetry = 0;
+  /** A retry still out: the timer starts no other until it is answered. */
+  #retrying = false;
 
   constructor(
     private readonly send: Send,
@@ -138,9 +140,11 @@ export class WorkerSession implements TokenSession {
       this.#nextEndAsk = now + END_ASK_MS;
       void this.refresh();
     }
-    if (signIn === "unknown" && now >= this.#nextRetry) {
-      this.#nextRetry = now + RETRY_MS;
-      void this.fetchAccessToken({ forceRefreshToken: false });
+    if (signIn === "unknown" && now >= this.#nextRetry && !this.#retrying) {
+      this.#retrying = true;
+      void this.fetchAccessToken({ forceRefreshToken: false }).finally(() => {
+        this.#retrying = false;
+      });
     }
   }
 

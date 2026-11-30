@@ -8,7 +8,7 @@ import { parseWindowRequest } from "./window-protocol.ts";
 import { BACKEND_URL, isBuiltIn } from "./config.ts";
 import { PRESENT, parseOverlayRequest, SESSION_CHANGED, TOGGLE } from "./overlay-protocol.ts";
 import { type Connection, hiddenKey, openKey, overlayRouter, type Trace, tabOrigin } from "./overlay-router.ts";
-import { noting, type ServiceUnreachable, serviceFetch } from "./sign-in-state.ts";
+import { noting, type ServiceUnreachable, serviceFetch, serviceGate } from "./sign-in-state.ts";
 import { ExtensionSession } from "./session.ts";
 import { enableSite, OVERLAY_SCRIPT, restoreSites, SITES_CHANGED } from "./site-access.ts";
 
@@ -114,6 +114,8 @@ export function startWorker(chrome: ChromeApi, backendUrl: string = BACKEND_URL,
     })();
   });
 
+  // A rate limit's wait, which every request of this worker's to the service keeps.
+  const gate = serviceGate(options.now ?? Date.now);
   // One session for this run of the worker, kept up to date with storage, so renewals asked for at
   // once share one request and every part of the extension sees the same reviewer.
   let connection: Promise<Connection> | null = null;
@@ -125,7 +127,7 @@ export function startWorker(chrome: ChromeApi, backendUrl: string = BACKEND_URL,
       // Its settings, and later the project lookups, through one fetch that turns every fault on the way into
       // "can't reach the service"; the sign-in service's own requests note a rate limit's wait.
       let fault: ServiceUnreachable | null = null;
-      const reach = serviceFetch(undefined, (seen) => (fault = seen));
+      const reach = serviceFetch(undefined, (seen) => (fault = seen), gate);
       const notes = { retryAfterMs: null as number | null };
       // The settings reader words every failure its own way; the fault it met is what the worker knows.
       const resolved: Deployment = await resolveDeployment(backendUrl, reach).catch((error: unknown) => {
@@ -135,7 +137,7 @@ export function startWorker(chrome: ChromeApi, backendUrl: string = BACKEND_URL,
       const problem = backendProblem(resolved);
       if (problem !== null) throw new Error(problem);
       const { backendUrl: url, signInUrl } = resolved;
-      const client = panelSignIn(signInUrl, { fetch: noting(notes) });
+      const client = panelSignIn(signInUrl, { fetch: noting(notes, gate) });
       const session = new ExtensionSession(signInUrl, client, chrome.storage.local, chrome.storage.onChanged, undefined, undefined, options.now);
       await session.ready;
       return { url, signInUrl, client, session, fetch: reach, notes };
