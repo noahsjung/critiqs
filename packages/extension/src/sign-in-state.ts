@@ -27,6 +27,14 @@ export class ServiceUnreachable extends Error {
   }
 }
 
+/** A request that needed the sign-in found what the worker knows about it, such as a lookup whose token renewal met a fault. */
+export class SignInKnown extends Error {
+  constructor(readonly signIn: SignInState) {
+    super(signIn.state === "ended" ? "Your sign-in has ended. Sign in again." : "Critiqs can't reach its service.");
+    this.name = "SignInKnown";
+  }
+}
+
 /** What happened when the worker looked at the sign-in: who the session names, or what went wrong on the way. */
 export type Looked = { reviewer: { id: string; name: string; email: string } | null; endsAt: number | null } | { error: unknown };
 
@@ -39,6 +47,7 @@ export type Looked = { reviewer: { id: string; name: string; email: string } | n
 export function decide(looked: Looked, retryAfterMs: number | null = null): SignInState | null {
   if (!("error" in looked)) return looked.reviewer === null ? { state: "ended" } : { state: "good", reviewer: looked.reviewer, endsAt: looked.endsAt };
   const { error } = looked;
+  if (error instanceof SignInKnown) return error.signIn;
   if (error instanceof ServiceUnreachable) return { state: "unknown", retryAfterMs: error.retryAfterMs ?? retryAfterMs };
   if (error instanceof PanelSignInError) {
     // The service said the session is no longer valid.

@@ -9,7 +9,7 @@ import type { ExtensionSession, Locks } from "./session.ts";
 import { type HeldWindow, type SecretsWindow, secretsWindow } from "./secrets-window.ts";
 import { type SignInCards, signInCards } from "./sign-in-cards.ts";
 import { showsAutomatically, stopShowingAutomatically } from "./site-access.ts";
-import { decide, type SignInState } from "./sign-in-state.ts";
+import { decide, SignInKnown, type SignInState } from "./sign-in-state.ts";
 import { WINDOW_SIGNED_OUT, type WindowAnswers, type WindowRequest } from "./window-protocol.ts";
 
 /**
@@ -237,7 +237,18 @@ export function overlayRouter(
     const { signIn, connection } = await signInFor("plain");
     if (signIn.state !== "good" || connection === null) return { ready: false, view: { signIn } };
     const reviewer = signIn.reviewer;
-    const projects = convexProjects(connection.url, connection.session, connection.fetch);
+    // The lookups' own token, read as `signInFor` reads one: when it falls due and its renewal meets a fault, the
+    // request answers what the worker knows, never a project failure.
+    const token = {
+      fetchAccessToken: async ({ forceRefreshToken }: { forceRefreshToken: boolean }) => {
+        const outcome = await connection.session.tokenFor({ force: forceRefreshToken });
+        if ("token" in outcome) return outcome.token;
+        if ("ended" in outcome) throw new SignInKnown({ state: "ended" });
+        const known = decide({ error: outcome.fault }, connection.notes?.retryAfterMs ?? null);
+        throw known === null ? outcome.fault : new SignInKnown(known);
+      },
+    };
+    const projects = convexProjects(connection.url, token, connection.fetch);
     await synced(reviewer.id, projects);
     return { ready: true, origin, reviewerId: reviewer.id, connection, projects, choices: new Choices(chrome.storage.local, connection.signInUrl) };
   };
