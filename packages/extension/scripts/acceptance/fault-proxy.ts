@@ -5,12 +5,25 @@
 // come through it too. WebSockets (Convex's live connection) are passed through while it is up, and closed when it
 // goes down or fails.
 
-export type FaultMode = "up" | "down" | "500";
+/**
+ * `up` passes everything through; `down` refuses connections; `500` answers every request with a server error; an
+ * answer object answers the requests whose path matches `paths` (every request without it) with that status, body
+ * and headers, and passes the rest through.
+ */
+export type FaultMode = "up" | "down" | "500" | FaultAnswer;
+export interface FaultAnswer {
+  status: number;
+  body?: string;
+  headers?: Record<string, string>;
+  paths?: RegExp;
+}
 
 export interface FaultProxy {
   /** The address the extension uses as its backend. */
   url: string;
   mode(): FaultMode;
+  /** Every request that reached it (not refused), with when, its path and the status it was answered with. */
+  heard: { at: number; method: string; path: string; status: number }[];
   set(mode: FaultMode): Promise<void>;
   stop(): void;
 }
@@ -24,6 +37,7 @@ interface Socket {
 /** Starts the proxy in front of a backend whose API is `cloud` and whose site is `site` (http://127.0.0.1:port each). */
 export async function startFaultProxy(cloud: string, site: string): Promise<FaultProxy> {
   let mode: FaultMode = "up";
+  const heard: FaultProxy["heard"] = [];
   const open = new Set<{ close(): void }>();
   let servers: { stop(close?: boolean): void }[] = [];
   let port = 0;
@@ -35,8 +49,19 @@ export async function startFaultProxy(cloud: string, site: string): Promise<Faul
       hostname: "127.0.0.1",
       async fetch(request, server) {
         const url = new URL(request.url);
-        const cors = { "Access-Control-Allow-Origin": request.headers.get("origin") ?? "*", "Access-Control-Allow-Credentials": "true" };
-        if (mode === "500") return new Response("Internal error (the run's fault proxy)", { status: 500, headers: cors });
+        const note = (status: number) => void heard.push({ at: Date.now(), method: request.method, path: url.pathname, status });
+        // As a well-behaved gateway answers a browser: its Retry-After readable.
+        const cors = { "Access-Control-Allow-Origin": request.headers.get("origin") ?? "*", "Access-Control-Allow-Credentials": "true", "Access-Control-Expose-Headers": "Retry-After" };
+        if (mode === "500") {
+          note(500);
+          return new Response("Internal error (the run's fault proxy)", { status: 500, headers: cors });
+        }
+        if (typeof mode === "object" && (mode.paths === undefined || mode.paths.test(url.pathname))) {
+          if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: { ...cors, "Access-Control-Allow-Headers": "content-type, authorization", "Access-Control-Allow-Methods": "GET, POST, OPTIONS" } });
+          note(mode.status);
+          if (request.headers.get("upgrade")?.toLowerCase() === "websocket") return new Response("Refused (the run's fault proxy)", { status: mode.status, headers: cors });
+          return new Response(mode.body ?? "", { status: mode.status, headers: { ...cors, ...(mode.headers ?? {}) } });
+        }
         if (request.headers.get("upgrade")?.toLowerCase() === "websocket") {
           const wsUpstream = upstream.replace(/^http/, "ws");
           return server.upgrade(request, { data: { upstream: `${wsUpstream}${url.pathname}${url.search}`, queue: [] } }) ? undefined : new Response("Upgrade failed", { status: 400 });
@@ -53,6 +78,7 @@ export async function startFaultProxy(cloud: string, site: string): Promise<Faul
         const out = new Headers(answer.headers);
         out.delete("content-encoding");
         out.delete("content-length");
+        if (request.method !== "OPTIONS") note(answer.status);
         if (url.pathname === "/critiqs/config") {
           const [api, siteHere] = local();
           const text = (await answer.text()).replaceAll(site, siteHere).replaceAll(cloud, api);
@@ -108,6 +134,7 @@ export async function startFaultProxy(cloud: string, site: string): Promise<Faul
   return {
     url: local()[0],
     mode: () => mode,
+    heard,
     async set(next) {
       if (next === mode) return;
       if (next === "down") {
@@ -116,7 +143,7 @@ export async function startFaultProxy(cloud: string, site: string): Promise<Faul
         for (const server of servers) server.stop(true);
         servers = [];
       } else if (mode === "down") listen();
-      if (next === "500") closeSockets();
+      if (next === "500" || (typeof next === "object" && next.paths === undefined)) closeSockets();
       mode = next;
     },
     stop() {

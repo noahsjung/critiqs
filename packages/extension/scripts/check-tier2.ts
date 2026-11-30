@@ -34,7 +34,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Browser, EXTENSION_ID, type Page, waitUntil } from "./acceptance/browser.ts";
 import { NotRun, Run, selected } from "./acceptance/cases.ts";
-import { clickForToolbar, comment, type Open, openPage, savedThread, showCritiqs } from "./acceptance/flows.ts";
+import { clickForToolbar, comment, commentMode, type Open, openPage, savedThread, showCritiqs } from "./acceptance/flows.ts";
 import { box, Missing, Overlay, type Rect, type Seen } from "./acceptance/overlay.ts";
 import { api } from "@critiqs/backend/api";
 import { panelSignIn } from "@critiqs/core";
@@ -2141,7 +2141,27 @@ await tcase("T9.9", "Refused, never silent: signed in with a comment box open, t
     if (named !== null) await open.tab.page.keyboard.press(named.toLowerCase());
     const back = await open.overlay.waitFor("the comment box", (seen) => seen.commentBox !== null, 3000).catch(() => open.overlay.seen());
     if (back.commentText !== text) throw new Error(`After signing in again${named === null ? "" : ` and pressing ${named}`}, ${back.commentBox === null ? "no comment box opened" : `the comment box holds "${back.commentText ?? ""}"`}, not the comment that was refused`);
-    return `The service refused the tab's token ${((refusedAt - sent) / 1000).toFixed(1)} s after the person sent the comment, and the card showed ${(card / 1000).toFixed(1)} s after that; nothing was saved; after signing in again${named === null ? "" : ` and pressing ${named}`}, the comment's text was back`;
+    // On a backend whose tokens outlive the worker's 60 s renewal margin (the main one, 15 minutes), a plain request
+    // for a token never renews a fresh one: on the 30-second backend above, every request renews, so this tells
+    // "renews when the token is refused or due" apart from "always renews".
+    const plain = await freshBrowser();
+    let plainRenewals = -1;
+    try {
+      const person = await signInDirectly(where, secrets.email(), "Pat Plain");
+      await createProject(person, "T9.9 plain renewals", [site("proto")]);
+      await seedSession(plain, where, person.signedIn);
+      await Bun.sleep(1500);
+      const since = Date.now();
+      const page = await opened(`${site("proto")}/`, plain);
+      await page.tab.page.keyboard.press("c");
+      await Bun.sleep(20_000);
+      plainRenewals = plain.requests.filter((request) => request.at >= since && request.from === "worker" && new URL(request.url).pathname === "/auth/refresh").length;
+    } finally {
+      run.page = open.tab.page;
+      await plain.close();
+    }
+    if (plainRenewals !== 0) throw new Error(`On the 15-minute backend the worker renewed a fresh token ${plainRenewals} times for plain requests (page load, C, 20 s): it renews always, not only when refused or due.`);
+    return `The service refused the tab's token ${((refusedAt - sent) / 1000).toFixed(1)} s after the person sent the comment, and the card showed ${(card / 1000).toFixed(1)} s after that; nothing was saved; on the 15-minute backend a fresh token wasn't renewed for plain requests (0 renewals in 20 s); after signing in again${named === null ? "" : ` and pressing ${named}`}, the comment's text was back`;
   } finally {
     run.page = null;
     await chrome.close();
@@ -2246,9 +2266,232 @@ await tcase("T9.10", "A temporary fault is never a sign-out, with the worker sto
   return outcomes.join("; ");
 });
 
+/** A React error the page's console logged: a render loop is error #185 ("Maximum update depth exceeded"). */
+const REACT_ERROR = /Minified React error|Maximum update depth|React error|Warning: Cannot update|Too many re-renders|#185/;
+
+await tcase("T9.15", "No render loop, and a comment saves after a fault: the worker stopped then the Comment button, and the worker running then C, each with 500 and 503, three times each (12 runs): no React error in the page's console; after recovery a new comment saves within 15 s with its pin and thread; nothing stays on Saving…", async (shots) => {
+  const stack = await short();
+  if (stack.lifetime > 60) throw new NotRun(`the short-token backend's tokens last ${stack.lifetime} s; set CRITIQS_TEST_ACCESS_TOKEN_SECONDS=30 on it`);
+  const { proxy, dir, where: through } = await faultStack(stack);
+  const runs: { status: 500 | 503; stopped: boolean; n: number }[] = [];
+  for (const status of [500, 503] as const) for (const stopped of [true, false]) for (let n = 1; n <= 3; n++) runs.push({ status, stopped, n });
+  const outcomes: string[] = [];
+  const problems: string[] = [];
+  for (const each of runs) {
+    const label = `${each.status}, worker ${each.stopped ? "stopped, then the Comment button" : "running, then C"}, run ${each.n}`;
+    const reviewer = await shortReviewer(stack, `Lou Loop ${each.status} ${each.stopped ? "s" : "r"} ${each.n}`);
+    const chrome = await Browser.launch({ extensionDir: dir, scratch });
+    try {
+      await seedSession(chrome, through, reviewer.person.signedIn);
+      await Bun.sleep(1500);
+      const open = await opened(`${site("proto")}/`, chrome);
+      await open.overlay.waitFor("the comment's pin on the test page", (seen) => seen.pins.length > 0, 20_000);
+      const ended: Ended = { at: Date.now(), starts: chrome.workerStarts.length };
+      if (each.stopped) await chrome.stopWorker();
+      await proxy.set({ status: each.status, body: each.status === 500 ? "Internal error" : "Unavailable" });
+      await open.tab.page.mouse.click(8, 8);
+      if (each.stopped) await open.overlay.click({ button: "Comment mode" }, 3000).catch(() => undefined);
+      else await open.tab.page.keyboard.press("c");
+      // The fault for 50 s: the words come when the page next needs the worker. The page is read every quarter
+      // second throughout, as the re-check did, so its timing matches.
+      const watch = async (ms: number) => {
+        const until = Date.now() + ms;
+        while (Date.now() < until) {
+          await open.overlay.seen().catch(() => null);
+          await cardOf(open).present().catch(() => false);
+          await signedInShown(open).catch(() => false);
+          await open.overlay.has({ button: "Signing in…" }).catch(() => false);
+          await Bun.sleep(250);
+        }
+      };
+      await watch(50_000);
+      await proxy.set("up");
+      const back = await waitUntil("the words gone and the pins back", async () => {
+        const seen = await open.overlay.seen().catch(() => null);
+        return seen !== null && !UNREACHABLE_WORDS.test(seen.text) && (seen.pins.length > 0 || seen.mode !== "browse");
+      }, 30_000).then(() => true, () => false);
+      // As in the re-check: a while later, a new comment (Escape first, then Comment mode, an element, the text, send).
+      await watch(40_000);
+      await open.tab.page.keyboard.press("Escape");
+      await Bun.sleep(300);
+      const text = `Saved after a ${each.status} ${each.stopped ? "s" : "r"}${each.n} ${secrets.run}`;
+      const before = (await open.overlay.seen()).pins.length;
+      let saved: string | null = null;
+      const sentAt = Date.now();
+      try {
+        await commentMode(open.overlay);
+        await open.overlay.pick('[data-critiqs-id="team.save"]');
+        await open.overlay.waitFor("the comment box", (seen) => seen.commentBox !== null, 5000);
+        await open.tab.page.keyboard.type(text);
+        await open.tab.page.keyboard.press("Control+Enter");
+        await open.overlay.waitFor("the new pin and its thread", (seen) => seen.pins.length > before && seen.threadWindow !== null, 15_000);
+        await savedThread(await asNow(stack, reviewer.email, reviewer.name), reviewer.project, text, 5000);
+      } catch (error) {
+        saved = (error as Error).message.slice(0, 200);
+      }
+      const saving = /Saving…/.test((await open.overlay.seen().catch(() => null))?.text ?? "");
+      const reactErrors = chrome.consoleErrors.filter((entry) => entry.at >= ended.at && REACT_ERROR.test(entry.text));
+      await run.shoot(`T9.15-${each.status}-${each.stopped ? "stopped" : "running"}-${each.n}`, shots, open.tab.page);
+      if (reactErrors.length > 0) await Bun.write(join(evidence, `T9.15-${each.status}-${each.stopped ? "stopped" : "running"}-${each.n}-console.txt`), chrome.consoleErrors.map((entry) => `${new Date(entry.at).toISOString()} ${entry.text}`).join("\n\n"));
+      const problem: string[] = [];
+      if (!back) problem.push(`30 s after the service came back the page wasn't back (${await scene(open)})`);
+      if (reactErrors.length > 0) problem.push(`${reactErrors.length} React errors in the console ("${reactErrors[0]!.text.slice(0, 140)}")`);
+      if (saved !== null) problem.push(`the new comment didn't save with its pin and thread within 15 s: ${saved}`);
+      if (saving) problem.push("the comment box still says Saving…");
+      if (problem.length > 0) problems.push(`${label}: ${problem.join("; ")}`);
+      else outcomes.push(`${label}: no React error; saved ${((Date.now() - sentAt) / 1000).toFixed(1)} s after sending`);
+    } finally {
+      await proxy.set("up");
+      run.page = null;
+      await chrome.close();
+    }
+  }
+  // The loop's cause, in the package's own test: the toolbar re-measured (and set state) on every render while a
+  // comment was being written, since the rect it avoids is a new object each time.
+  const unit = await unitCase("T9.15", "./test/beside-sidebar.test.tsx", join(here, "../react")).catch((error: Error) => `fails: ${error.message}`);
+  if (unit.startsWith("fails")) problems.push(`the toolbar's unit test ${unit}`);
+  if (problems.length > 0) throw new Error(`${problems.length} problems in ${runs.length} runs and the unit test: ${problems.join(" | ")}`);
+  return `${runs.length} of ${runs.length} runs: ${outcomes.join("; ")}; ${unit}`;
+});
+
+/** A page signed in through the fault proxy, with its pin, in a Chrome of its own; the person who owns it. */
+async function faultPage(stack: ShortStack, name: string) {
+  const { dir, where: through } = await faultStack(stack);
+  const reviewer = await shortReviewer(stack, name);
+  const chrome = await Browser.launch({ extensionDir: dir, scratch });
+  await seedSession(chrome, through, reviewer.person.signedIn);
+  await Bun.sleep(1500);
+  const open = await opened(`${site("proto")}/`, chrome);
+  await open.overlay.waitFor("the comment's pin on the test page", (seen) => seen.pins.length > 0, 20_000);
+  return { chrome, open, reviewer, through };
+}
+/** Watches up to `limitMs`: the card (a failure here), or the words. */
+async function wordsOrCard(open: Open, limitMs: number): Promise<{ words: number | null; card: boolean }> {
+  const start = Date.now();
+  while (Date.now() - start < limitMs) {
+    if (await cardOf(open).present()) return { words: null, card: true };
+    if (UNREACHABLE_WORDS.test((await open.overlay.seen().catch(() => null))?.text ?? "")) return { words: Date.now() - start, card: false };
+    await Bun.sleep(250);
+  }
+  return { words: null, card: false };
+}
+const PROXY_PAGE = "<!doctype html><html><head><title>Authorization Required</title></head><body><h1>Authorization Required</h1><p>Company proxy: sign in to continue.</p></body></html>";
+
+await tcase("T9.14", "The same in Chrome: a proxy answers the renewal with 401 and an HTML page, then with an empty 401: no card, the sign-in kept, the words, and after the proxy goes the page is back within 30 s and a comment saves; the settings answered 403 and 404 with the worker stopped first: the words, a retry, back within 30 s of the service answering; then the real refusal (the session ended on the backend): the card", async (shots) => {
+  const stack = await short();
+  if (stack.lifetime > 60) throw new NotRun(`the short-token backend's tokens last ${stack.lifetime} s; set CRITIQS_TEST_ACCESS_TOKEN_SECONDS=30 on it`);
+  const { proxy } = await faultStack(stack);
+  const faults: { label: string; answer: FaultMode; stopped: boolean }[] = [
+    { label: "the renewal answered 401 with an HTML page", answer: { status: 401, body: PROXY_PAGE, headers: { "Content-Type": "text/html" }, paths: /^\/auth\// }, stopped: false },
+    { label: "the renewal answered an empty 401", answer: { status: 401, body: "", paths: /^\/auth\// }, stopped: false },
+    { label: "the settings answered 403, worker stopped", answer: { status: 403, body: "<html><body>Forbidden</body></html>", headers: { "Content-Type": "text/html" }, paths: /^\/critiqs\/config$/ }, stopped: true },
+    { label: "the settings answered 404, worker stopped", answer: { status: 404, body: "<html><body>Not Found</body></html>", headers: { "Content-Type": "text/html" }, paths: /^\/critiqs\/config$/ }, stopped: true },
+  ];
+  const outcomes: string[] = [];
+  const problems: string[] = [];
+  for (const fault of faults) {
+    const { chrome, open, reviewer, through } = await faultPage(stack, `Pia Proxy ${faults.indexOf(fault) + 1}`);
+    try {
+      const ended: Ended = { at: Date.now(), starts: chrome.workerStarts.length };
+      if (fault.stopped) await chrome.stopWorker();
+      await proxy.set(fault.answer);
+      // The page's token falls due, the worker renews (or, stopped, starts and reads its settings).
+      const seen = await wordsOrCard(open, 45_000);
+      await run.shoot(`T9.14-${faults.indexOf(fault) + 1}`, shots, open.tab.page);
+      const keptSession = (await storedSession(chrome, through).catch(() => null)) !== null;
+      // The retry the page makes by itself while the fault lasts: it asks the worker again (the worker's trace), and
+      // the worker reads its settings again (Chrome may answer that from its cache, so the proxy needn't hear it).
+      const asked = ((await chrome.inWorker(async () => (await (globalThis as any).critiqsTest?.trace?.()) ?? []).catch(() => [])) as { at: number; type: string }[]).filter((event) => event.at >= ended.at && event.type === "critiqs:token").length;
+      await proxy.set("up");
+      const backAt = Date.now();
+      const back = await waitUntil("the page back", async () => {
+        const now = await open.overlay.seen().catch(() => null);
+        return now !== null && !UNREACHABLE_WORDS.test(now.text) && now.pins.length > 0 && !(await cardOf(open).present());
+      }, 30_000).then(() => Date.now() - backAt, () => null);
+      const problem: string[] = [];
+      if (seen.card) problem.push(`the sign-in card showed for a person whose sign-in is good (${await scene(open)})`);
+      if (!seen.card && seen.words === null) problem.push(`in 45 s the page never said Critiqs can't reach its service (${await scene(open)})`);
+      if (!keptSession) problem.push("the stored sign-in was cleared");
+      if (fault.stopped && asked < 2) problem.push(`the page asked the worker for a token ${asked} times during the fault: no retry`);
+      if (back === null) problem.push(`30 s after the proxy went, the page wasn't back (${await scene(open)})`);
+      else {
+        const text = `Saved after ${fault.label} ${secrets.run}`;
+        const saved = await comment(open.overlay, '[data-critiqs-id="team.save"]', text)
+          .then(async () => await savedThread(await asNow(stack, reviewer.email, reviewer.name), reviewer.project, text))
+          .then(() => null, (error: Error) => error.message.slice(0, 160));
+        if (saved !== null) problem.push(`a comment didn't save after: ${saved}`);
+      }
+      if (problem.length > 0) problems.push(`${fault.label}: ${problem.join("; ")}. Why: ${await whyNoCard(`T9.14-${faults.indexOf(fault) + 1}`, chrome, open, ended)}`);
+      else outcomes.push(`${fault.label}: the words ${(seen.words! / 1000).toFixed(1)} s in, no card, sign-in kept${fault.stopped ? `, the page asked again ${asked - 1} times` : ""}; back ${(back! / 1000).toFixed(1)} s after the proxy went; a comment saved`);
+    } finally {
+      await proxy.set("up");
+      run.page = null;
+      await chrome.close();
+    }
+  }
+  // The service's own refusal: the session ended on the backend. The card, and the sign-in cleared.
+  const { chrome, open, through } = await faultPage(stack, "Pia Proxy refused");
+  try {
+    await revoke(stack, chrome);
+    const seen = await wordsOrCard(open, 45_000);
+    await run.shoot("T9.14-refused", shots, open.tab.page);
+    if (!seen.card) problems.push(`the real refusal: no sign-in card in 45 s (${await scene(open)})`);
+    else if ((await storedSession(chrome, through).catch(() => null)) !== null) problems.push("the real refusal: the card showed, but the stored sign-in stayed");
+    else outcomes.push("the real refusal (the session ended on the backend): the card, the sign-in cleared");
+  } finally {
+    run.page = null;
+    await chrome.close();
+  }
+  if (problems.length > 0) throw new Error(problems.join(" | "));
+  return outcomes.join("; ");
+});
+
+await tcase("T9.16", "A rate limit's wait is kept: the service answers 429 with Retry-After: 20; the worker's next request to it comes no sooner than 20 s later and no later than 30 s; with Retry-After: 100000, no later than the cap the README names (2 minutes)", async (shots) => {
+  const stack = await short();
+  if (stack.lifetime > 60) throw new NotRun(`the short-token backend's tokens last ${stack.lifetime} s; set CRITIQS_TEST_ACCESS_TOKEN_SECONDS=30 on it`);
+  const { proxy } = await faultStack(stack);
+  const { chrome, open } = await faultPage(stack, "Rae Rate");
+  const toService = (since: number) => proxy.heard.filter((request) => request.at > since && /^\/(auth\/|critiqs\/config$)/.test(request.path));
+  try {
+    const results: string[] = [];
+    for (const wait of [20, 100_000]) {
+      const start = Date.now();
+      await proxy.set({ status: 429, body: "Slow down", headers: { "Retry-After": String(wait) }, paths: /^\/(auth\/|critiqs\/config$)/ });
+      // The first 429: when the page's token falls due and the worker renews.
+      const first = await waitUntil("the first rate-limited request", async () => toService(start).some((request) => request.status === 429), 45_000).then(() => toService(start).find((request) => request.status === 429)!, () => null);
+      if (first === null) throw new Missing(`no request reached the service in 45 s after the rate limit began (${await scene(open)})`);
+      const limit = wait === 20 ? 30_000 : 120_000;
+      const next = await waitUntil("the next request to the service", async () => toService(first.at).length > 0, limit + 10_000).then(() => toService(first.at)[0]!, () => null);
+      await run.shoot(`T9.16-${wait}`, shots, open.tab.page);
+      if (next === null) throw new Error(`After a 429 with Retry-After: ${wait}, no request reached the service again within ${(limit + 10_000) / 1000} s.`);
+      const gap = next.at - first.at;
+      if (wait === 20 && (gap < 20_000 || gap > 30_000)) throw new Error(`After a 429 with Retry-After: 20, the worker asked the service again ${(gap / 1000).toFixed(1)} s later (${first.path} then ${next.path}).`);
+      if (wait !== 20 && gap > 120_000 + 5000) throw new Error(`After a 429 with Retry-After: ${wait}, the worker waited ${(gap / 1000).toFixed(1)} s, past the 2-minute cap.`);
+      results.push(`Retry-After: ${wait}: asked again ${(gap / 1000).toFixed(1)} s later (${first.path} then ${next.path})`);
+      await proxy.set("up");
+      // Back to normal before the next part.
+      await waitUntil("the page back", async () => !UNREACHABLE_WORDS.test((await open.overlay.seen().catch(() => null))?.text ?? ""), 150_000).catch(() => undefined);
+    }
+    return results.join("; ");
+  } finally {
+    await proxy.set("up");
+    run.page = null;
+    await chrome.close();
+  }
+});
+
 await tcase("T9.11", "The table (unit, the worker): each temporary fault at each request a tab, its frame or the window can make, with the worker just started and already running: can't tell, the session kept, no tab told; each definite end: ended, and the session cleared", async () => await unitCase("T9.11", "test/sign-in-state.test.ts"));
 
 await tcase("T9.12", "Documents say only what holds (unit, the documents test): the README names its own end, ended on this browser and ended from elsewhere separately, with when each shows, and what the page says when it can't reach the service", async () => await unitCase("T9.12", "test/tier2-documents.test.ts"));
+
+await tcase("T9.13", "Only the service can end a sign-in (unit, at the edge, a generated table): on the renewal, the rename and the settings, worker just started and already running, every answer that isn't the route's own (400, 401 with a page, empty or other JSON, 403, 404, 407, 408, 409, 418, 429 with and without Retry-After, 500, 502, 503, 504, a redirect elsewhere, a 200 of another shape) gives can't tell, keeps the sign-in and tells no tab; only the service's own refusal ends it; the refusal the client accepts is pinned to the backend's source", async () => {
+  const worker = await unitCase("T9.13", "test/edge-answers.test.ts");
+  const client = await unitCase("only the service's own 401", "./test/panel-sign-in.test.ts", join(here, "../core"));
+  const pinned = await unitCase("the refusal the client accepts", "./test/panel-sign-in.test.ts", join(here, "../core"));
+  return `${worker}; the sign-in client: ${client}; the refusal pinned: ${pinned}`;
+});
+
+await tcase("T9.17", "Documents (unit, the documents test): what the README says about a page that can't reach its service holds for a fault at the renewal, at the settings, and while the tab still holds a good token", async () => await unitCase("T9.17", "test/tier2-documents.test.ts"));
 
 await tcase("T9.6", "Still renews while the session is good: signed in, session not ended, wait past two token lifetimes (70 s), then send a comment: it saves, and no card showed", async (shots) => {
   const stack = await short();

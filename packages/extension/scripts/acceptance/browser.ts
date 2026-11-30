@@ -140,6 +140,8 @@ let launches = 0;
 export class Browser {
   readonly requests: SeenRequest[] = [];
   readonly pageErrors: string[] = [];
+  /** Every console error a page logged (its content scripts' too), with the page's address and when. */
+  readonly consoleErrors: { at: number; url: string; text: string }[] = [];
   /** When Chrome started the extension's service worker, each time (milliseconds since 1970). */
   readonly workerStarts: number[] = [];
   #sessions = new Map<string, string>();
@@ -255,6 +257,11 @@ export class Browser {
 
   #watchPage(page: Page) {
     page.on("pageerror", (error: Error) => this.pageErrors.push(`${page.url()}: ${error.message}`));
+    page.on("console", (message: any) => {
+      if (message.type() === "error") this.consoleErrors.push({ at: Date.now(), url: page.url(), text: message.text() });
+    });
+    // Uncaught errors too (a render loop is thrown, not logged), with the same record.
+    page.on("pageerror", (error: Error) => this.consoleErrors.push({ at: Date.now(), url: page.url(), text: `${error.message}\n${error.stack ?? ""}` }));
     const seenOf = new WeakMap<object, SeenRequest>();
     page.on("request", (request: any) => {
       const headers = request.headers();
