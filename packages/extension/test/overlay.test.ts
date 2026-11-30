@@ -426,3 +426,41 @@ test("Critiqs's element removed by the page comes back once; removed again, it i
   await frames();
   expect(document.querySelectorAll(HOST)).toHaveLength(0);
 });
+
+test("T9.14 the page's own read of the settings meeting an answer that isn't the service's: the words, never the unavailable notice; it tries again and reads them again", async () => {
+  const dana = { id: "dana", name: "Dana", email: "dana@example.com" };
+  const project = { _id: "project-1", name: "Pilot", tags: [], createdAt: 1, reviewUrl: null, isOwner: true };
+  const runtime = fakeRuntime({
+    "critiqs:session": { signIn: { state: "good", reviewer: dana, endsAt: null } },
+    "critiqs:token": { signIn: { state: "good", reviewer: dana, endsAt: null }, token: "token" },
+    "critiqs:project": { kind: "show", project, choices: null, origin: "https://acme.dev" },
+  });
+  const inner = globalThis.fetch;
+  const reads: number[] = [];
+  const answers = [
+    () => new Response("<html><body><h1>Authorization Required</h1></body></html>", { status: 401, headers: { "Content-Type": "text/html" } }),
+    () => new Response("Unavailable", { status: 503 }),
+  ];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (!url.endsWith("/critiqs/config")) return await inner(input, init);
+    reads.push(Date.now());
+    return answers[Math.min(reads.length, answers.length) - 1]!();
+  }) as typeof fetch;
+  try {
+    const root = await start(runtime);
+    await frames(6);
+    expect(reads.length).toBe(1);
+    expect(headings(root)).toContain("Critiqs can't reach its service");
+    expect(root.textContent).not.toContain("can't reach its backend");
+    // It tries again by itself (5 s, the service having said nothing of a wait) and reads the settings again.
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 6000)));
+    await frames(6);
+    expect(reads.length).toBe(2);
+    expect(reads[1]! - reads[0]!).toBeGreaterThanOrEqual(4500);
+    expect(headings(root)).toContain("Critiqs can't reach its service");
+    expect(root.textContent).not.toContain("can't reach its backend");
+  } finally {
+    globalThis.fetch = inner;
+  }
+}, 15_000);

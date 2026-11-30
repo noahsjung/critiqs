@@ -2449,19 +2449,27 @@ await tcase("T9.14", "The same in Chrome: a proxy answers the renewal with 401 a
   return outcomes.join("; ");
 });
 
-await tcase("T9.16", "A rate limit's wait is kept: the service answers 429 with Retry-After: 20; the worker's next request to it comes no sooner than 20 s later and no later than 30 s; with Retry-After: 100000, no later than the cap the README names (2 minutes)", async (shots) => {
+await tcase("T9.16", "A rate limit's wait is kept: the service answers 429 with Retry-After: 20; the worker's next request to it comes no sooner than 20 s later and no later than 30 s; then at once, as the page comes back from that, with Retry-After: 100000, no later than the cap the README names (2 minutes); once the service answers, the page is back (pins, no words); the settings rate-limited as the page reloads: the words, then back; and it never says it can't find the project or reach its backend", async (shots) => {
   const stack = await short();
   if (stack.lifetime > 60) throw new NotRun(`the short-token backend's tokens last ${stack.lifetime} s; set CRITIQS_TEST_ACCESS_TOKEN_SECONDS=30 on it`);
   const { proxy } = await faultStack(stack);
   const toService = (since: number) => proxy.heard.filter((request) => request.at > since && /^\/(auth\/|critiqs\/config$)/.test(request.path));
   const results: string[] = [];
-  // Each wait in a page of its own, so the second doesn't start in the first one's recovery.
-  for (const wait of [20, 100_000]) {
-    const { chrome, open } = await faultPage(stack, `Rae Rate ${wait}`);
-    try {
+  const { chrome, open } = await faultPage(stack, "Rae Rate");
+  // What the page must never say for a rate limit: a failure of its project or its backend, which doesn't try again.
+  const WRONG = /can't find this site's project|can't reach its backend/i;
+  let wrong: string | null = null;
+  const watch = setInterval(() => {
+    void open.overlay.seen().then((seen) => {
+      const said = WRONG.exec(seen?.text ?? "");
+      if (said !== null && wrong === null) wrong = `${said[0]} (${(seen?.text ?? "").slice(0, 160)})`;
+    }, () => undefined);
+  }, 500);
+  try {
+    // The second rate limit starts as the page comes back from the first, with no pause.
+    for (const wait of [20, 100_000]) {
       const start = Date.now();
       await proxy.set({ status: 429, body: "Slow down", headers: { "Retry-After": String(wait) }, paths: /^\/(auth\/|critiqs\/config$)/ });
-      // The first 429: when the page's token falls due and the worker renews.
       const first = await waitUntil("the first rate-limited request", async () => toService(start).some((request) => request.status === 429), 45_000).then(() => toService(start).find((request) => request.status === 429)!, () => null);
       if (first === null) throw new Missing(`no request reached the service in 45 s after the rate limit began (${await scene(open)})`);
       const limit = wait === 20 ? 30_000 : 120_000;
@@ -2471,20 +2479,51 @@ await tcase("T9.16", "A rate limit's wait is kept: the service answers 429 with 
         const trace = ((await chrome.inWorker(async () => (await (globalThis as any).critiqsTest?.trace?.()) ?? []).catch(() => [])) as Record<string, any>[]).filter((event) => event.at >= first.at - 1000);
         const tab = await open.overlay.evaluate("JSON.stringify(globalThis.critiqsOverlayTest?.state?.() ?? null)").then((answer) => answer.value, () => null);
         const heard = proxy.heard.filter((request) => request.at >= first.at - 1000).map((request) => `${((request.at - first.at) / 1000).toFixed(1)} ${request.method} ${request.path} ${request.status}`);
-        await Bun.write(join(evidence, `T9.16-${wait}-record.json`), JSON.stringify({ first, heard, trace, tab }, null, 1));
-        throw new Error(`After a 429 with Retry-After: ${wait}, no request reached the service again within ${(limit + 10_000) / 1000} s (the proxy heard: ${heard.slice(0, 8).join("; ")}; the worker answered: ${trace.filter((event) => event.type === "critiqs:token").map((event) => `${((event.at - first.at) / 1000).toFixed(1)} ${JSON.stringify(event.answer?.signIn)}`).slice(-4).join("; ")}) (T9.16-${wait}-record.json)`);
+        await Bun.write(join(evidence, `T9.16-${wait}-record.json`), JSON.stringify({ first, heard, trace, tab, scene: await scene(open) }, null, 1));
+        throw new Error(`After a 429 with Retry-After: ${wait}, no request reached the service again within ${(limit + 10_000) / 1000} s (the proxy heard: ${heard.slice(0, 8).join("; ")}; the worker answered: ${trace.filter((event) => event.type === "critiqs:token").map((event) => `${((event.at - first.at) / 1000).toFixed(1)} ${JSON.stringify(event.answer?.signIn)}`).slice(-4).join("; ")}; the page: ${await scene(open)}) (T9.16-${wait}-record.json)`);
       }
       const gap = next.at - first.at;
       if (wait === 20 && (gap < 20_000 || gap > 30_000)) throw new Error(`After a 429 with Retry-After: 20, the worker asked the service again ${(gap / 1000).toFixed(1)} s later (${first.path} then ${next.path}).`);
       if (wait !== 20 && gap > 120_000 + 5000) throw new Error(`After a 429 with Retry-After: ${wait}, the worker waited ${(gap / 1000).toFixed(1)} s, past the 2-minute cap.`);
       results.push(`Retry-After: ${wait}: asked again ${(gap / 1000).toFixed(1)} s later (${first.path} then ${next.path})`);
-    } finally {
       await proxy.set("up");
-      run.page = null;
-      await chrome.close();
     }
+    // Back once the service answers: within the longest wait the worker keeps, and a retry.
+    const answered = Date.now();
+    const back = await waitUntil("the page back", async () => {
+      const seen = await open.overlay.seen().catch(() => null);
+      return seen !== null && seen.pins.length > 0 && !UNREACHABLE_WORDS.test(seen.text);
+    }, 135_000).then(() => Date.now() - answered, () => null);
+    await run.shoot("T9.16-back", shots, open.tab.page);
+    if (wrong !== null) throw new Error(`During the rate limits the page said: ${wrong}.`);
+    if (back === null) throw new Error(`Once the service answered again, the page wasn't back (pins, no words) within 135 s (${await scene(open)}).`);
+    results.push(`back ${(back / 1000).toFixed(1)} s after the service answered`);
+    // The page reads the settings itself when it draws Critiqs again: a rate limit there, as the page reloads.
+    await proxy.set({ status: 429, body: "Slow down", headers: { "Retry-After": "20" }, paths: /^\/critiqs\/config$/ });
+    const reloaded = Date.now();
+    await open.tab.page.reload();
+    const words = await waitUntil("the words after the reload", async () => UNREACHABLE_WORDS.test((await open.overlay.seen().catch(() => null))?.text ?? "") || WRONG.test((await open.overlay.seen().catch(() => null))?.text ?? ""), 30_000).then(() => Date.now() - reloaded, () => null);
+    await run.shoot("T9.16-reloaded", shots, open.tab.page);
+    if (wrong !== null) throw new Error(`With the settings rate-limited as the page reloaded, the page said: ${wrong}.`);
+    if (words === null) throw new Error(`With the settings rate-limited as the page reloaded, the page didn't say it can't reach its service within 30 s (${await scene(open)}).`);
+    await Bun.sleep(5000);
+    await proxy.set("up");
+    const answeredAgain = Date.now();
+    const backAgain = await waitUntil("the page back after the reload", async () => {
+      const seen = await open.overlay.seen().catch(() => null);
+      return seen !== null && seen.pins.length > 0 && !UNREACHABLE_WORDS.test(seen.text);
+    }, 45_000).then(() => Date.now() - answeredAgain, () => null);
+    await run.shoot("T9.16-reloaded-back", shots, open.tab.page);
+    if (wrong !== null) throw new Error(`With the settings rate-limited as the page reloaded, the page said: ${wrong}.`);
+    if (backAgain === null) throw new Error(`After the reload's rate limit ended, the page wasn't back (pins, no words) within 45 s (${await scene(open)}).`);
+    results.push(`the settings rate-limited as the page reloaded: the words ${(words / 1000).toFixed(1)} s after, back ${(backAgain / 1000).toFixed(1)} s after the service answered; never a project or backend failure`);
+    return results.join("; ");
+  } finally {
+    clearInterval(watch);
+    await proxy.set("up");
+    run.page = null;
+    await chrome.close();
   }
-  return results.join("; ");
 });
 
 await tcase("T9.11", "The table (unit, the worker): each temporary fault at each request a tab, its frame or the window can make, with the worker just started and already running: can't tell, the session kept, no tab told; each definite end: ended, and the session cleared", async () => await unitCase("T9.11", "test/sign-in-state.test.ts"));

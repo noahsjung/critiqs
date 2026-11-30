@@ -140,3 +140,36 @@ test("T9.13 a rate limit's wait is kept: no request reaches the service again be
   expect(again.signIn.retryAfterMs).toBeGreaterThan(15_000);
   expect(renewals).toBe(1);
 });
+
+test("T9.13 a project lookup whose own token renewal meets a fault is can't tell, never a project failure; the refusal there is ended", async () => {
+  // The lookup renews its token itself when it falls due (a short token, as on the test backend): the first renewal
+  // (the tab's) answers, the next (the lookup's) meets the answer.
+  const cases: { name: string; answer: () => Response | Promise<Response>; state: string; retryAfterMs?: number }[] = [
+    { name: "429 with Retry-After: 20", answer: () => new Response("Slow down", { status: 429, headers: { "Retry-After": "20" } }), state: "unknown", retryAfterMs: 20_000 },
+    { name: "401 with an HTML page", answer: () => new Response(html("Authorization Required: Company proxy"), { status: 401, headers: { "Content-Type": "text/html" } }), state: "unknown" },
+    { name: "503", answer: () => new Response("Unavailable", { status: 503 }), state: "unknown" },
+    { name: "connection refused", answer: () => Promise.reject(new TypeError("Failed to fetch")), state: "unknown" },
+    { name: "the service's own refusal", answer: () => new Response(SESSION_REFUSAL, { status: 401 }), state: "ended" },
+  ];
+  for (const each of cases) {
+    const chrome = await setUp();
+    const inner = globalThis.fetch;
+    let renewals = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (!url.endsWith("/auth/refresh")) return await inner(input, init);
+      if (++renewals > 1) return await each.answer();
+      const tokens = await (await inner(input, init)).json();
+      return Response.json({ ...tokens, expiresAt: Date.now() + 30_000 });
+    }) as typeof fetch;
+    const answer = await ask(chrome, { type: "critiqs:project" }, page(chrome));
+    await settle(20);
+    // The lookup renewed for itself (at least once after the tab's renewal).
+    expect({ name: each.name, lookupRenewed: renewals >= 2 }).toEqual({ name: each.name, lookupRenewed: true });
+    const seen = { name: each.name, state: answer?.signIn?.state ?? `no state (${JSON.stringify(answer).slice(0, 100)})`, kept: kept(chrome), told: told(chrome) };
+    expect(seen).toEqual({ name: each.name, state: each.state, kept: each.state !== "ended", told: each.state === "ended" });
+    // The wait it asked for, or what is left of it when the lookup's next request met the kept wait.
+    if (each.retryAfterMs !== undefined) expect(answer.signIn.retryAfterMs).toBeWithin(each.retryAfterMs - 5000, each.retryAfterMs + 1);
+    backend!.restore();
+  }
+});
