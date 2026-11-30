@@ -671,10 +671,22 @@ opens, as an install does, for teams that installed nothing.
   token, renewals, the project lookup (from Chrome's own address for the tab,
   never from the page), and `captureVisibleTab` run in the extension's worker,
   which answers only the top frame of a tab Critiqs is open in, from this
-  extension. The content script gets 15-minute access tokens by message and
+  extension, and, for sign-in alone, that tab's sign-in frame (below). The
+  content script gets 15-minute access tokens by message and
   holds the Convex connection itself, so live comments keep coming while
   Chrome stops the worker; a renewal wakes it. The sign-in attempt key stays in
   the worker behind an opaque handle.
+- **Sign-in happens in a frame of the extension's own.** The sign-in card is
+  `signin.html`, a web-accessible extension page (at the per-session address
+  Chrome gives such pages) that the content script frames where the card
+  sits; the page can't read it, hear what is typed in it, or reach its window.
+  The worker gives each tab's card a one-time nonce in the frame's address,
+  accepts the frame's port only from its own `signin.html` framed in that tab,
+  pins the frame's document at first contact, and answers sign-in requests
+  only from that document; the content script can't ask for sign-in. The
+  card's own port hears the moment the frame's document goes, for any
+  reason, and the card comes down (**Sign-in interrupted**). IntersectionObserver
+  v2 in the frame says when something covers it.
 - **Storage is locked to trusted contexts.** At every start, before anything
   else, the worker closes `chrome.storage` to content scripts
   (`setAccessLevel`). Chrome keeps the lock on disk, across browser restarts
@@ -693,8 +705,8 @@ opens, as an install does, for teams that installed nothing.
   document. Treat the page as able to read what Critiqs shows on it
   (comments, names, email addresses), most easily anything the person clicks
   or selects, and to see what the person types or pastes into Critiqs there,
-  the sign-in email and code and any pasted key included; the privacy page
-  says so. The page's listeners on the window run before Critiqs's and can
+  any pasted key included, but not the sign-in, which is typed in the
+  extension's own frame; the privacy page says so. The page's listeners on the window run before Critiqs's and can
   stop any event in the document, so none of the following depends on
   Critiqs hearing an event: it fails closed when one doesn't arrive. All of
   it is hardening against the simple ways to read or write, not a guarantee:
@@ -743,8 +755,9 @@ opens, as an install does, for teams that installed nothing.
   - Critiqs isn't printed.
 
   The page can't reach the extension (no `externally_connectable`, no window
-  message listener, one web-accessible page behind an address Chrome changes
-  each session), read the session, call Critiqs as the reviewer, or reach
+  message listener, and two web-accessible pages, `allow.html` and
+  `signin.html`, behind addresses Chrome changes each session), read the
+  session, call Critiqs as the reviewer, or reach
   projects that don't list its site.
 - **The icon.** A click adds Critiqs (`activeTab`); another hides or shows it.
   Chrome keeps the click's grant while the tab stays on the site, so Critiqs

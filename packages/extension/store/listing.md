@@ -61,10 +61,11 @@ with the manifest: a new permission needs a justification here before it ships.
 | Optional host access (`<all_urls>`) | Never asked for at install. Requested for one site at a time, only when the person turns on **Show comments here automatically** for it, and given back when they turn it off. |
 
 **Remote code:** No. Every script is in the package. Mockup mode shows a copy
-of the page in a frame where no script runs. One page of the extension is
-web-accessible, `allow.html`, at an address Chrome changes each session: it is
-framed in Critiqs's card on the page to ask Chrome for that site's access from
-the person's click.
+of the page in a frame where no script runs. Two pages of the extension are
+web-accessible, at addresses Chrome changes each session, and are framed in
+Critiqs's card on the page: `allow.html`, which asks Chrome for that site's
+access from the person's click, and `signin.html`, where the person signs in,
+so the page can't see what they type.
 
 ## Data use
 

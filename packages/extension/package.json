@@ -12,6 +12,7 @@
     "check:checklist": "bun scripts/checklist.ts",
     "check:overlay": "bun scripts/check-overlay.ts",
     "check:documents": "bun test ./test/documents.test.ts",
+    "check:tier2": "bun scripts/check-tier2.ts",
     "check:acceptance": "bun scripts/acceptance.ts"
   },
   "devDependencies": {

@@ -32,6 +32,7 @@ import { box, describe, gap, Missing, type Overlay, type Seen } from "./acceptan
 import { asStoredReviewer, createProject, deployment, firstText, postThread, seedSession, signInDirectly, storedSession, thread, threadPage, threads } from "./acceptance/people.ts";
 import { silence } from "./acceptance/silencer.ts";
 import { scratchRoot, startSites, TEAL } from "./acceptance/sites.ts";
+import { SignInFrame } from "./acceptance/tier2.ts";
 
 const here = fileURLToPath(new URL("../", import.meta.url));
 const backend = process.env.CRITIQS_BACKEND ?? "";
@@ -130,24 +131,30 @@ async function accountMenu(overlay: Overlay): Promise<string> {
   return (await overlay.locate({ css: '[role="menu"]' }))!.text;
 }
 
+/** Critiqs's sign-in card on a page: an extension page in a frame inside Critiqs's root, driven with the real mouse and keyboard. */
+const cardOf = (open: Open) => new SignInFrame(open.tab, open.overlay);
+
 /** Signs in on the page with the card: email, code, and a name if asked. Returns the steps seen. */
-async function signInOnPage(overlay: Overlay, name: string): Promise<{ askedName: boolean; code: string }> {
-  await overlay.fill({ field: "Email" }, DANA.email);
-  await overlay.click({ button: "Send code" });
-  await overlay.expect({ heading: "Check your email" });
-  const code = /Development code: (\d+)/.exec((await overlay.seen()).text)?.[1];
+async function signInOnPage(card: SignInFrame, name: string): Promise<{ askedName: boolean; code: string }> {
+  await card.fill({ field: "Email" }, DANA.email);
+  await card.click({ button: "Send code" });
+  await card.expect({ heading: "Check your email" });
+  const code = /Development code: (\d+)/.exec((await card.seen()).text)?.[1];
   if (code === undefined) throw new Missing("the card shows no development code");
-  await overlay.fill({ field: "Code" }, code);
-  await overlay.click({ button: "Continue" });
-  const asked = await overlay.expect({ heading: "Choose your name" }, 2500).then(() => true, () => false);
+  await card.fill({ field: "Code" }, code);
+  await card.click({ button: "Continue" });
+  const asked = await card.expect({ heading: "Choose your name" }, 2500).then(() => true, () => false);
   if (asked) {
-    await overlay.fill({ field: "Name" }, name);
-    await overlay.click({ button: "Continue" });
+    await card.fill({ field: "Name" }, name);
+    await card.click({ button: "Continue" });
   }
   return { askedName: asked, code };
 }
 
-const notSignInCard = (seen: Seen) => !seen.headings.some((heading) => /Sign in to Critiqs|Check your email|Choose your name/.test(heading));
+/** Whether the sign-in card is gone from the page: no sign-in frame in the tab. */
+const cardGone = async (open: Open) => !(await cardOf(open).present());
+/** The development code the card shows, or "". */
+const shownCode = async (card: SignInFrame) => /Development code: (\d+)/.exec((await card.seen().catch(() => null))?.text ?? "")?.[1] ?? "";
 const panelTargets = async () => (await browser.targets()).filter((target) => target.url.startsWith(`chrome-extension://${EXTENSION_ID}/panel.html`));
 
 /** What is wrong with a manifest against A1.1, as a list. */
@@ -159,15 +166,15 @@ function manifestProblems(found: Record<string, any>): string[] {
   if (found.host_permissions !== undefined) problems.push(`host_permissions is ${JSON.stringify(found.host_permissions)}`);
   if ("side_panel" in found) problems.push("it has side_panel");
   const resources = found.web_accessible_resources ?? [];
-  const only = resources.length === 1 && JSON.stringify(resources[0].resources) === JSON.stringify(["allow.html"]) && resources[0].use_dynamic_url === true;
-  if (!only) problems.push(`web_accessible_resources is ${JSON.stringify(resources)}, not only allow.html with use_dynamic_url`);
+  const only = resources.length === 1 && JSON.stringify([...resources[0].resources].sort()) === JSON.stringify(["allow.html", "signin.html"]) && resources[0].use_dynamic_url === true;
+  if (!only) problems.push(`web_accessible_resources is ${JSON.stringify(resources)}, not only allow.html and signin.html with use_dynamic_url`);
   return problems;
 }
 
 // ---------------------------------------------------------------------------
 // A1. Install and the icon
 
-await run.case("A1.1", "Manifest: development ID, no site in Site access, exactly activeTab/scripting/storage, optional <all_urls>, no side panel, only allow.html web-accessible with a dynamic URL", async () => {
+await run.case("A1.1", "Manifest: development ID, no site in Site access, exactly activeTab/scripting/storage, optional <all_urls>, no side panel, only allow.html and signin.html web-accessible with a dynamic URL", async () => {
   const info = await browser.extensionInfo();
   const granted = await browser.inWorker(() => (globalThis as any).chrome.permissions.getAll());
   const problems = manifestProblems(manifest);
@@ -184,10 +191,11 @@ await run.case("A1.2", "First click, signed out: within 1.5 s the toolbar at the
   const clicked = Date.now();
   await browser.clickIcon(first.tab);
   let seen: Seen | null = null;
-  let card: { rect: { y: number } } | null = null;
+  let card: { y: number } | null = null;
   while (Date.now() - clicked < 1500) {
     seen = await first.overlay.seen().catch(() => seen);
-    card = seen?.toolbar != null ? await first.overlay.locate({ heading: "Sign in to Critiqs" }).catch(() => null) : null;
+    // The card's heading, in Critiqs's sign-in frame on the page.
+    card = seen?.toolbar != null ? await cardOf(first).locate({ heading: "Sign in to Critiqs" }).catch(() => null) : null;
     if (seen?.toolbar != null && card !== null) break;
     await Bun.sleep(25);
   }
@@ -199,8 +207,8 @@ await run.case("A1.2", "First click, signed out: within 1.5 s the toolbar at the
     const { toolbar, viewport } = seen;
     const centre = toolbar.x + toolbar.width / 2;
     if (Math.abs(centre - viewport.width / 2) > 48 || viewport.height - (toolbar.y + toolbar.height) > 120) problems.push(`the toolbar is at ${box(toolbar)}, not at the bottom centre of ${viewport.width}×${viewport.height}`);
-    if (card === null) problems.push(`no "Sign in to Critiqs" card on the page (${seen.headings.length === 0 ? "no headings" : `headings ${JSON.stringify(seen.headings)}`})`);
-    else if (card.rect.y > toolbar.y) problems.push("the sign-in card isn't above the toolbar");
+    if (card === null) problems.push(`no "Sign in to Critiqs" card on the page (${await cardOf(first).frame(200).then(() => "the sign-in frame shows no heading", (error: Error) => error.message)})`);
+    else if (card.y > toolbar.y) problems.push("the sign-in card isn't above the toolbar");
   }
   const panels = await panelTargets();
   if (panels.length > 0) problems.push(`a side panel opened (${panels.map((target) => target.url).join(", ")})`);
@@ -245,10 +253,11 @@ const signInTab = async () => {
 await run.case("A2.1", "Enter an email and choose Send code: the card says Check your email, with the development code from a local backend", async () => {
   const open = await signInTab();
   run.page = open.tab.page;
-  await open.overlay.fill({ field: "Email" }, DANA.email);
-  await open.overlay.click({ button: "Send code" });
-  await open.overlay.expect({ heading: "Check your email" });
-  code = /Development code: (\d+)/.exec((await open.overlay.seen()).text)?.[1] ?? "";
+  const card = cardOf(open);
+  await card.fill({ field: "Email" }, DANA.email);
+  await card.click({ button: "Send code" });
+  await card.expect({ heading: "Check your email" });
+  code = await shownCode(card);
   if (code === "") throw new Missing("the card says Check your email but shows no development code");
   return `Check your email; development code ${code}`;
 });
@@ -256,37 +265,42 @@ await run.case("A2.1", "Enter an email and choose Send code: the card says Check
 await run.case("A2.3", "A wrong code says \"That code isn't right. N tries left.\"; Send a new code and Use another email work", async () => {
   const open = await signInTab();
   run.page = open.tab.page;
-  if (!(await open.overlay.has({ field: "Code" }))) throw new Missing("no Code field on the page (A2.1 didn't reach Check your email)");
+  const card = cardOf(open);
+  if ((await card.locate({ field: "Code" }).catch(() => null)) === null) throw new Missing("no Code field on the page (A2.1 didn't reach Check your email)");
   const wrong = code.replace(/\d/g, (digit) => String((Number(digit) + 1) % 10)) || "000000";
-  await open.overlay.fill({ field: "Code" }, wrong);
-  await open.overlay.click({ button: "Continue" });
-  const said = await open.overlay.expect({ text: "That code isn't right." }).then(async () => (await open.overlay.locate({ text: "That code isn't right." }))!.text);
+  await card.fill({ field: "Code" }, wrong);
+  await card.click({ button: "Continue" });
+  await card.expect({ text: "That code isn't right." });
+  const said = /That code isn't right\.[^.]*\./.exec((await card.seen()).text)?.[0] ?? "";
   if (!/That code isn't right\. \d+ tr(y|ies) left\./.test(said)) throw new Error(`It said "${said}".`);
-  await open.overlay.click({ button: "Send a new code" });
-  await waitUntil("the wrong-code message to clear after Send a new code", async () => !(await open.overlay.has({ text: "That code isn't right." })) && (await open.overlay.has({ button: "Use another email" })), 10_000);
-  const again = /Development code: (\d+)/.exec((await open.overlay.seen()).text)?.[1] ?? "";
-  await open.overlay.click({ button: "Use another email" });
-  await open.overlay.expect({ field: "Email" });
-  await open.overlay.fill({ field: "Email" }, DANA.email);
-  await open.overlay.click({ button: "Send code" });
-  await open.overlay.expect({ heading: "Check your email" });
-  code = /Development code: (\d+)/.exec((await open.overlay.seen()).text)?.[1] ?? "";
+  await card.click({ button: "Send a new code" });
+  await waitUntil("the wrong-code message to clear after Send a new code", async () => !(await card.seen()).text.includes("That code isn't right.") && (await card.locate({ button: "Use another email" })) !== null, 10_000);
+  const again = await shownCode(card);
+  await card.click({ button: "Use another email" });
+  await card.expect({ field: "Email" });
+  await card.fill({ field: "Email" }, DANA.email);
+  await card.click({ button: "Send code" });
+  await card.expect({ heading: "Check your email" });
+  code = await shownCode(card);
   return `"${said}"; Send a new code showed code ${again}; Use another email went back to the Email field; sent again (code ${code})`;
 });
 
 await run.case("A2.2", "Enter the code (and a name on a first sign-in): the card goes; the project step or the avatar shows; the worker holds the session; every /auth/* request came from the worker with the extension's Origin, none from the page", async () => {
   const open = await signInTab();
   run.page = open.tab.page;
-  if (!(await open.overlay.has({ field: "Code" })) || code === "") throw new Missing("no Code field with a development code on the page (A2.1 didn't reach Check your email)");
+  const card = cardOf(open);
+  if ((await card.locate({ field: "Code" }).catch(() => null)) === null || code === "") throw new Missing("no Code field with a development code on the page (A2.1 didn't reach Check your email)");
   const startedAt = Date.now();
-  await open.overlay.fill({ field: "Code" }, code);
-  await open.overlay.click({ button: "Continue" });
-  const askedName = await open.overlay.expect({ heading: "Choose your name" }, 4000).then(() => true, () => false);
+  await card.fill({ field: "Code" }, code);
+  await card.click({ button: "Continue" });
+  const askedName = await card.expect({ heading: "Choose your name" }, 4000).then(() => true, () => false);
   if (askedName) {
-    await open.overlay.fill({ field: "Name" }, DANA.name);
-    await open.overlay.click({ button: "Continue" });
+    await card.fill({ field: "Name" }, DANA.name);
+    await card.click({ button: "Continue" });
   }
-  const after = await open.overlay.waitFor("the sign-in card didn't go away", (seen) => notSignInCard(seen) && (seen.headings.some((heading) => /project/i.test(heading)) || /Signed in as/.test(seen.text) || seen.toolbar !== null), 10_000);
+  await waitUntil("the sign-in card to go away", () => cardGone(open), 10_000).catch(() => undefined);
+  const after = await open.overlay.waitFor("the sign-in card didn't go away", (seen) => seen.headings.some((heading) => /project/i.test(heading)) || /Signed in as/.test(seen.text) || seen.toolbar !== null, 10_000);
+  if (!(await cardGone(open))) throw new Error("The sign-in card stayed after the code.");
   const avatar = await open.overlay.has({ button: { pattern: "^Signed in as " } });
   await waitUntil("the session in the extension", signedIn, 5000).catch(() => undefined);
   const stored = await storedSession(browser, where);
@@ -333,19 +347,19 @@ await run.case("A2.4", "Sign out from the account menu: the sign-in card shows, 
   await accountMenu(one.overlay);
   await one.overlay.click({ menuItem: "Sign out" });
   const signedOutAt = Date.now();
-  await one.overlay.expect({ heading: "Sign in to Critiqs" }, 5000);
+  await cardOf(one).expect({ heading: "Sign in to Critiqs" }, 5000);
   let other = -1;
   while (Date.now() - signedOutAt < 2000 && other < 0) {
-    const out = !(await two.overlay.has({ button: { pattern: "^Signed in as " } })) && ((await two.overlay.has({ heading: "Sign in to Critiqs" })) || (await two.overlay.has({ button: "Sign in" })));
+    const out = !(await two.overlay.has({ button: { pattern: "^Signed in as " } })) && ((await cardOf(two).present()) || (await two.overlay.has({ button: "Sign in" })));
     if (out) other = Date.now() - signedOutAt;
     else await Bun.sleep(80);
   }
   if (other < 0) throw new Missing(`the other tab still shows the reviewer signed in 2 s after signing out (${describe(await two.overlay.seen())})`);
   await run.shoot("signed-out", shots);
   await one.tab.page.bringToFront();
-  const again = await signInOnPage(one.overlay, DANA.name);
+  const again = await signInOnPage(cardOf(one), DANA.name);
   if (again.askedName) throw new Error("Signing in again asked for a name.");
-  await one.overlay.waitFor("the card didn't go after signing in again", notSignInCard, 10_000);
+  await waitUntil("the card to go after signing in again", () => cardGone(one), 10_000);
   await one.tab.page.close();
   await two.tab.page.close();
   return `The card showed after Sign out; the other tab showed signed out after ${other} ms; signing in again went from the code straight in (no name step)`;

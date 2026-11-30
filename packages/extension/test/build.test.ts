@@ -18,17 +18,18 @@ test("a real build asks for no site at install, and its scripts are files Chrome
     const manifest = await Bun.file(join(out, "manifest.json")).json();
     expect(manifest.host_permissions).toBeUndefined();
     expect(manifest.name).toBe("Critiqs");
-    for (const file of ["worker.js", "overlay.js", "allow.js", "notice.js"]) {
+    for (const file of ["worker.js", "overlay.js", "signin.js", "allow.js", "notice.js"]) {
       const code = await Bun.file(join(out, file)).text();
       // Chrome refuses a content script holding a Unicode noncharacter as "isn't UTF-8 encoded".
       expect(/[﷐-﷯￾￿]/.test(code)).toBe(false);
       // Test hooks stay out of real builds.
       expect(code.includes("critiqsTest")).toBe(false);
     }
+    expect(await Bun.file(join(out, "signin.html")).exists()).toBe(true);
     expect(await Bun.file(join(out, "allow.html")).exists()).toBe(true);
     expect(await Bun.file(join(out, "notice.html")).exists()).toBe(true);
     // Only the files Chrome loads: no folders the bundler left behind.
-    expect((await Array.fromAsync(new Bun.Glob("**/*").scan({ cwd: out }))).filter((file) => !file.startsWith("icons/")).sort()).toEqual(["allow.html", "allow.js", "manifest.json", "notice.html", "notice.js", "overlay.js", "worker.js"]);
+    expect((await Array.fromAsync(new Bun.Glob("**/*").scan({ cwd: out }))).filter((file) => !file.startsWith("icons/")).sort()).toEqual(["allow.html", "allow.js", "manifest.json", "notice.html", "notice.js", "overlay.js", "signin.html", "signin.js", "worker.js"]);
     expect(await Bun.file(join(out, "icons/128.png")).exists()).toBe(true);
   } finally {
     await rm(out, { recursive: true, force: true });
@@ -99,7 +100,7 @@ test("bun run package zips the store's build with the manifest at the root, the 
     const first = await pack();
     expect(Buffer.from(await pack()).equals(Buffer.from(first))).toBe(true);
     const listed = Bun.spawnSync(["unzip", "-Z1", join(release, `critiqs-extension-${sharedVersion}.zip`)]).stdout.toString().trim().split("\n").sort();
-    expect(listed).toEqual(["allow.html", "allow.js", "icons/128.png", "icons/16.png", "icons/32.png", "icons/48.png", "manifest.json", "notice.html", "notice.js", "overlay.js", "worker.js"]);
+    expect(listed).toEqual(["allow.html", "allow.js", "icons/128.png", "icons/16.png", "icons/32.png", "icons/48.png", "manifest.json", "notice.html", "notice.js", "overlay.js", "signin.html", "signin.js", "worker.js"]);
     const manifest = JSON.parse(Bun.spawnSync(["unzip", "-p", join(release, `critiqs-extension-${sharedVersion}.zip`), "manifest.json"]).stdout.toString());
     expect(manifest.key).toBeUndefined();
     expect(manifest.version).toBe(sharedVersion);

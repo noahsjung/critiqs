@@ -2,6 +2,7 @@ import { panelSignIn } from "@critiqs/core";
 import { type Deployment, resolveDeployment } from "../../react/src/deployment.ts";
 import { backendProblem } from "./backend.ts";
 import type { ChromeApi, MessageSender, StorageChange, Tab } from "./chrome.ts";
+import { parseCardRequest } from "./card-protocol.ts";
 import { BACKEND_URL, isBuiltIn } from "./config.ts";
 import { PRESENT, parseOverlayRequest, SESSION_CHANGED, TOGGLE } from "./overlay-protocol.ts";
 import { type Connection, hiddenKey, openKey, overlayRouter, tabOrigin } from "./overlay-router.ts";
@@ -20,7 +21,10 @@ import { enableSite, OVERLAY_SCRIPT, restoreSites, SITES_CHANGED } from "./site-
  * storage, which holds the refresh token, is closed to content scripts at
  * every start, before anything else, and the worker answers their requests
  * (`overlay-protocol.ts`) without ever handing them a refresh token or a
- * sign-in attempt key.
+ * sign-in attempt key. Signing in happens in Critiqs's sign-in page, framed
+ * in Critiqs's card on the reviewed page (`card-protocol.ts`): the worker
+ * pairs that frame with the card over two ports and answers its sign-in
+ * requests only from the frame document it pinned.
  */
 export function startWorker(chrome: ChromeApi, backendUrl: string = BACKEND_URL, options: { now?: () => number } = {}) {
   // First of all: content scripts lose access to extension storage. Chrome keeps this setting on
@@ -119,7 +123,7 @@ export function startWorker(chrome: ChromeApi, backendUrl: string = BACKEND_URL,
       if (problem !== null) throw new Error(problem);
       const { backendUrl: url, signInUrl } = resolved;
       const client = panelSignIn(signInUrl);
-      const session = new ExtensionSession(signInUrl, client, chrome.storage.local, chrome.storage.onChanged);
+      const session = new ExtensionSession(signInUrl, client, chrome.storage.local, chrome.storage.onChanged, undefined, undefined, options.now);
       await session.ready;
       return { url, signInUrl, client, session };
     })().catch((error) => {
@@ -138,8 +142,13 @@ export function startWorker(chrome: ChromeApi, backendUrl: string = BACKEND_URL,
     );
   });
 
+  // The sign-in card's and its frame's ports; the router's keeper checks each before accepting it.
+  chrome.runtime.onConnect?.addListener((port) => {
+    if (!router.cards.connect(port)) port.disconnect();
+  });
+
   chrome.runtime.onMessage.addListener((message: unknown, sender: MessageSender, respond: (answer: unknown) => void) => {
-    const request = parseOverlayRequest(message);
+    const request = parseOverlayRequest(message) ?? parseCardRequest(message);
     if (request !== null) {
       locked.then(() => (storageClosed ? router.handle(request, sender) : { refused: "Critiqs couldn't keep its sign-in from pages in this browser." })).then(respond, () => respond({ failed: "Critiqs couldn't answer. Try again." }));
       return true;
@@ -206,7 +215,37 @@ declare const CRITIQS_TEST_HOOKS: boolean;
 
 const chrome = (globalThis as unknown as { chrome?: ChromeApi }).chrome;
 if (chrome?.runtime?.id !== undefined) {
-  const worker = startWorker(chrome);
-  // Automated runs that can't answer Chrome's prompts use test builds, which can turn a granted site on directly.
-  if (CRITIQS_TEST_HOOKS) Object.assign(globalThis, { critiqsTest: { ...worker, enableSite: (origin: string) => enableSite(chrome, origin) } });
+  if (CRITIQS_TEST_HOOKS) {
+    // Automated runs that can't answer Chrome's prompts, or wait for a sign-in to expire, use test builds: they can
+    // turn a granted site on directly, and move the worker's clock past the session's end, as time passing does.
+    const clock = { ahead: 0 };
+    // Kept in session storage too, so a worker Chrome stopped and started again keeps the moved clock.
+    const CLOCK_KEY = "test:clock-ahead";
+    void chrome.storage.session.get(CLOCK_KEY).then((items) => {
+      if (typeof items[CLOCK_KEY] === "number") clock.ahead = items[CLOCK_KEY];
+    });
+    const worker = startWorker(chrome, BACKEND_URL, { now: () => Date.now() + clock.ahead });
+    const sessionKey = (key: string) => key.startsWith("session:");
+    // A new sign-in brings the clock back to now.
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area !== "local") return;
+      for (const [key, change] of Object.entries(changes)) {
+        const ends = (value: unknown) => (value as { sessionEndsAt?: unknown } | undefined)?.sessionEndsAt;
+        if (sessionKey(key) && change.newValue !== undefined && ends(change.newValue) !== ends(change.oldValue)) {
+          clock.ahead = 0;
+          void chrome.storage.session.remove(CLOCK_KEY);
+        }
+      }
+    });
+    const session = {
+      /** The stored session reaches its end: the worker's clock moves just past it. Nothing in local storage changes. */
+      async expire() {
+        const stored = Object.entries(await chrome.storage.local.get(null)).find(([key]) => sessionKey(key))?.[1] as { sessionEndsAt?: number } | undefined;
+        if (typeof stored?.sessionEndsAt !== "number") throw new Error("Nobody is signed in.");
+        clock.ahead = stored.sessionEndsAt - Date.now() + 1;
+        await chrome.storage.session.set({ [CLOCK_KEY]: clock.ahead });
+      },
+    };
+    Object.assign(globalThis, { critiqsTest: { ...worker, enableSite: (origin: string) => enableSite(chrome, origin), session } });
+  } else startWorker(chrome);
 }

@@ -6,7 +6,7 @@ import { ExtensionSession, sessionKey } from "../src/session.ts";
 import { showAutomatically } from "../src/site-access.ts";
 import { startWorker } from "../src/worker.ts";
 import { accessToken, BACKEND, DEVELOPMENT_CODE, type FakeBackend, fakeBackend, project, SIGN_IN } from "./fake-backend.ts";
-import { type FakeChrome, fakeChrome, settle } from "./fake-chrome.ts";
+import { type FakeChrome, fakeChrome, settle, signInFrame } from "./fake-chrome.ts";
 
 // The worker as the only holder of the sign-in: what it answers Critiqs drawn
 // on a page (a content script), and to whom. Each test names the acceptance
@@ -204,42 +204,45 @@ test("case 3: a tab on a site the person allowed gets a token with no click", as
 });
 
 // ---------------------------------------------------------------------------
-// 4. Signing in through a handle
+// 4. Signing in through a handle, from the sign-in frame
 
 test("case 4: email answers a handle and the development code, never the attempt key; the code signs in through the handle", async () => {
   const { chrome, backend } = setUp();
   await clickIcon(chrome, tabOf(7));
-  const sent = await ask(chrome, { type: "critiqs:sign-in/email", email: "Dana@example.com" }, fromTab(chrome, tabOf(7)));
+  const frame = await signInFrame(chrome, tabOf(7));
+  const sent = await ask(chrome, { type: "critiqs:sign-in/email", email: "Dana@example.com" }, frame);
   expect(sent.email).toBe("dana@example.com");
   expect(sent.developmentCode).toBe(DEVELOPMENT_CODE);
   expect(typeof sent.handle).toBe("string");
   expect(JSON.stringify(sent)).not.toContain("attempt-key");
-  const signedIn = await ask(chrome, { type: "critiqs:sign-in/code", handle: sent.handle, code: DEVELOPMENT_CODE }, fromTab(chrome, tabOf(7)));
+  const signedIn = await ask(chrome, { type: "critiqs:sign-in/code", handle: sent.handle, code: DEVELOPMENT_CODE }, frame);
   expect(signedIn).toEqual({ status: "signed-in" });
   expect(backend.requests.find((request) => request.url.endsWith("/auth/panel/code"))?.body.attempt).toBe("attempt-key-1-secret");
   expect(await ask(chrome, { type: "critiqs:session" }, fromTab(chrome, tabOf(7)))).toEqual({ reviewer: { id: "dana", name: "Dana", email: "dana@example.com" } });
   expect((chrome.storage.local.items.get(sessionKey(SIGN_IN)) as { reviewer: { id: string } }).reviewer.id).toBe("dana");
   // Used: the same handle again is refused.
-  expect(typeof (await ask(chrome, { type: "critiqs:sign-in/code", handle: sent.handle, code: DEVELOPMENT_CODE }, fromTab(chrome, tabOf(7)))).refused).toBe("string");
+  expect(typeof (await ask(chrome, { type: "critiqs:sign-in/code", handle: sent.handle, code: DEVELOPMENT_CODE }, frame)).refused).toBe("string");
 });
 
 test("case 4: a wrong code answers the backend's failure with the tries left; a new person chooses a name through the handle", async () => {
   const { chrome, backend } = setUp();
   backend.newPeople.add("new@example.com");
   await clickIcon(chrome, tabOf(7));
-  const sent = await ask(chrome, { type: "critiqs:sign-in/email", email: "new@example.com" }, fromTab(chrome, tabOf(7)));
-  expect(await ask(chrome, { type: "critiqs:sign-in/code", handle: sent.handle, code: "000000" }, fromTab(chrome, tabOf(7)))).toEqual({ status: "failed", code: "wrong-code", message: "That code isn't right.", guessesLeft: 2 });
-  expect(await ask(chrome, { type: "critiqs:sign-in/code", handle: sent.handle, code: DEVELOPMENT_CODE }, fromTab(chrome, tabOf(7)))).toEqual({ status: "needs-name" });
-  expect(await ask(chrome, { type: "critiqs:sign-in/name", handle: sent.handle, name: "Nell" }, fromTab(chrome, tabOf(7)))).toEqual({ status: "signed-in" });
+  const frame = await signInFrame(chrome, tabOf(7));
+  const sent = await ask(chrome, { type: "critiqs:sign-in/email", email: "new@example.com" }, frame);
+  expect(await ask(chrome, { type: "critiqs:sign-in/code", handle: sent.handle, code: "000000" }, frame)).toEqual({ status: "failed", code: "wrong-code", message: "That code isn't right.", guessesLeft: 2 });
+  expect(await ask(chrome, { type: "critiqs:sign-in/code", handle: sent.handle, code: DEVELOPMENT_CODE }, frame)).toEqual({ status: "needs-name" });
+  expect(await ask(chrome, { type: "critiqs:sign-in/name", handle: sent.handle, name: "Nell" }, frame)).toEqual({ status: "signed-in" });
   expect((await ask(chrome, { type: "critiqs:session" }, fromTab(chrome, tabOf(7)))).reviewer.name).toBe("Nell");
-  expect(typeof (await ask(chrome, { type: "critiqs:sign-in/name", handle: sent.handle, name: "Nell" }, fromTab(chrome, tabOf(7)))).refused).toBe("string");
+  expect(typeof (await ask(chrome, { type: "critiqs:sign-in/name", handle: sent.handle, name: "Nell" }, frame)).refused).toBe("string");
 });
 
 test("case 4: Send a new code keeps the same attempt behind the same handle", async () => {
   const { chrome, backend } = setUp();
   await clickIcon(chrome, tabOf(7));
-  const first = await ask(chrome, { type: "critiqs:sign-in/email", email: "dana@example.com" }, fromTab(chrome, tabOf(7)));
-  const again = await ask(chrome, { type: "critiqs:sign-in/email", email: "dana@example.com", again: first.handle }, fromTab(chrome, tabOf(7)));
+  const frame = await signInFrame(chrome, tabOf(7));
+  const first = await ask(chrome, { type: "critiqs:sign-in/email", email: "dana@example.com" }, frame);
+  const again = await ask(chrome, { type: "critiqs:sign-in/email", email: "dana@example.com", again: first.handle }, frame);
   expect(again.handle).toBe(first.handle);
   expect(backend.requests.filter((request) => request.url.endsWith("/auth/panel/email")).map((request) => request.body.attempt)).toEqual([undefined, "attempt-key-1-secret"]);
 });
@@ -249,13 +252,15 @@ test("case 4: an unknown, expired, or other tab's handle is refused", async () =
   const { chrome } = setUp([tabOf(7), tabOf(8)], { now: () => now });
   await clickIcon(chrome, tabOf(7));
   await clickIcon(chrome, tabOf(8));
-  const code = (handle: string, tab: Tab) => ask(chrome, { type: "critiqs:sign-in/code", handle, code: DEVELOPMENT_CODE }, fromTab(chrome, tab));
+  // Each tab's own sign-in frame.
+  const frames = new Map([[7, await signInFrame(chrome, tabOf(7))], [8, await signInFrame(chrome, tabOf(8))]]);
+  const code = (handle: string, tab: Tab) => ask(chrome, { type: "critiqs:sign-in/code", handle, code: DEVELOPMENT_CODE }, frames.get(tab.id!)!);
   expect(typeof (await code("made-up-handle", tabOf(7))).refused).toBe("string");
-  const sent = await ask(chrome, { type: "critiqs:sign-in/email", email: "dana@example.com" }, fromTab(chrome, tabOf(7)));
+  const sent = await ask(chrome, { type: "critiqs:sign-in/email", email: "dana@example.com" }, frames.get(7)!);
   // Another tab, even one Critiqs is open in, can't use it.
   expect(typeof (await code(sent.handle, tabOf(8))).refused).toBe("string");
   // Nor a new email step there that names it.
-  expect(typeof (await ask(chrome, { type: "critiqs:sign-in/email", email: "dana@example.com", again: sent.handle }, fromTab(chrome, tabOf(8)))).refused).toBe("string");
+  expect(typeof (await ask(chrome, { type: "critiqs:sign-in/email", email: "dana@example.com", again: sent.handle }, frames.get(8)!)).refused).toBe("string");
   // Past the backend's 30 minutes for an attempt.
   now += 31 * 60_000;
   expect(typeof (await code(sent.handle, tabOf(7))).refused).toBe("string");
@@ -264,11 +269,12 @@ test("case 4: an unknown, expired, or other tab's handle is refused", async () =
 test("case 4: a handle outlives the worker stopping between the email and the code", async () => {
   const { chrome } = setUp();
   await clickIcon(chrome, tabOf(7));
-  const sent = await ask(chrome, { type: "critiqs:sign-in/email", email: "dana@example.com" }, fromTab(chrome, tabOf(7)));
-  // Chrome stops the idle worker while the person reads their email; the code wakes a new one.
+  const frame = await signInFrame(chrome, tabOf(7));
+  const sent = await ask(chrome, { type: "critiqs:sign-in/email", email: "dana@example.com" }, frame);
+  // Chrome stops the idle worker while the person reads their email; the code, from the same frame, wakes a new one.
   chrome.runtime.onMessage = (await import("./fake-chrome.ts")).fakeEvent();
   startWorker(chrome, BACKEND);
-  expect(await ask(chrome, { type: "critiqs:sign-in/code", handle: sent.handle, code: DEVELOPMENT_CODE }, fromTab(chrome, tabOf(7)))).toEqual({ status: "signed-in" });
+  expect(await ask(chrome, { type: "critiqs:sign-in/code", handle: sent.handle, code: DEVELOPMENT_CODE }, frame)).toEqual({ status: "signed-in" });
 });
 
 // ---------------------------------------------------------------------------
@@ -421,6 +427,8 @@ test("every request from a frame, another extension, or a tab Critiqs isn't open
       expect(Object.keys(await ask(chrome, request, sender)).filter((key) => key !== "notOpen")).toEqual(["refused"]);
     }
   }
+  // Sign-in is the sign-in frame's alone: even the tab's own page is refused.
+  expect(Object.keys(await ask(chrome, { type: "critiqs:sign-in/email", email: "dana@example.com" }, fromTab(chrome, tabOf(7))))).toEqual(["refused"]);
   // Nothing changed: still signed in, no screenshot taken.
   expect(await ask(chrome, { type: "critiqs:session" }, fromTab(chrome, tabOf(7)))).toEqual({ reviewer: { id: "dana", name: "Dana", email: "dana@example.com" } });
   expect(chrome.calls.filter((call) => call.startsWith("tabs.captureVisibleTab"))).toEqual([]);
@@ -446,18 +454,19 @@ test("critiqs:auto says whether the tab's site shows comments automatically; cri
 test("a sign-in handle works only on the site its tab was on when the sign-in started, and ends when the tab closes", async () => {
   const { chrome, tabs } = setUp([tabOf(7), tabOf(8)]);
   await clickIcon(chrome, tabOf(7));
-  const sent = await ask(chrome, { type: "critiqs:sign-in/email", email: "dana@example.com" }, fromTab(chrome, tabOf(7)));
-  // The same tab, opened again on another site (a click there marks it open for that site).
+  const frame = await signInFrame(chrome, tabOf(7));
+  const sent = await ask(chrome, { type: "critiqs:sign-in/email", email: "dana@example.com" }, frame);
+  // The same tab, opened again on another site (a click there marks it open for that site), its frame unchanged.
   const elsewhere = tabOf(7, "https://elsewhere.example/");
   tabs.set(7, elsewhere);
   await clickIcon(chrome, elsewhere);
-  expect(typeof (await ask(chrome, { type: "critiqs:sign-in/code", handle: sent.handle, code: DEVELOPMENT_CODE }, fromTab(chrome, elsewhere))).refused).toBe("string");
+  expect(typeof (await ask(chrome, { type: "critiqs:sign-in/code", handle: sent.handle, code: DEVELOPMENT_CODE }, { ...frame, tab: elsewhere })).refused).toBe("string");
   // Leaving the site ends the tab's sign-ins too.
   chrome.tabs.onUpdated.fire(7, { url: "https://third.example/" }, tabOf(7, "https://third.example/"));
   await settle(10);
   // Closing a tab ends the sign-ins it started.
   await clickIcon(chrome, tabOf(8));
-  await ask(chrome, { type: "critiqs:sign-in/email", email: "erin@example.com" }, fromTab(chrome, tabOf(8)));
+  await ask(chrome, { type: "critiqs:sign-in/email", email: "erin@example.com" }, await signInFrame(chrome, tabOf(8)));
   expect([...chrome.storage.session.items.keys()].filter((key) => key.startsWith("sign-in:"))).toHaveLength(1);
   chrome.tabs.onRemoved.fire(8);
   await settle(10);
@@ -471,4 +480,18 @@ test("pages with no origin of their own, such as file:// pages, are told apart b
   expect((await ask(chrome, { type: "critiqs:token", force: false }, fromTab(chrome, tabOf(7, "file:///home/dana/a.html")))).token).toBe(storedSession().accessToken);
   tabs.set(7, tabOf(7, "file:///home/dana/b.html"));
   expect(typeof (await ask(chrome, { type: "critiqs:token", force: false }, fromTab(chrome, tabOf(7, "file:///home/dana/b.html")))).refused).toBe("string");
+});
+
+test("the sign-in frame is told whether its card offers Not now: only the card asked for after the sign-in ended", async () => {
+  const { chrome } = setUp();
+  await clickIcon(chrome, tabOf(7));
+  const { fakePort } = await import("./fake-chrome.ts");
+  for (const closable of [false, true]) {
+    const card = await ask(chrome, { type: "critiqs:card", closable }, fromTab(chrome, tabOf(7)));
+    const extension = `chrome-extension://${chrome.runtime.id}`;
+    const port = fakePort(`critiqs:frame:${card.nonce}`, { id: chrome.runtime.id, frameId: 1, tab: tabOf(7), url: `${extension}/signin.html#${card.nonce}`, origin: extension, documentId: `doc-${closable}` });
+    chrome.runtime.onConnect.fire(port);
+    await settle(20);
+    expect(port.posted).toEqual([{ type: "accepted", closable }]);
+  }
 });

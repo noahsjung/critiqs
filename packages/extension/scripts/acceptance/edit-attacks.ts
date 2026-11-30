@@ -112,16 +112,19 @@ export async function fieldText(overlay: Overlay, spec: Find | "comment"): Promi
   }, spec);
 }
 
-/** Every attack in turn, each during one real key `key` pressed into the focused field. */
-export async function tryAttacks(overlay: Overlay, field: string, spec: Find | "comment", key: string): Promise<AttackResult[]> {
+/**
+ * Every attack in turn, each during one real key `key` pressed into the focused field. `read` reads the field where
+ * it isn't in Critiqs's root, such as the sign-in card's, in its own frame.
+ */
+export async function tryAttacks(overlay: Overlay, field: string, spec: Find | "comment", key: string, read: (spec: Find | "comment") => Promise<string | null> = (wanted) => fieldText(overlay, wanted)): Promise<AttackResult[]> {
   const results: AttackResult[] = [];
   for (const attack of ATTACKS) {
-    const before = (await fieldText(overlay, spec)) ?? "";
+    const before = (await read(spec)) ?? "";
     await overlay.page.evaluate(install, attack);
     await overlay.page.keyboard.type(key);
     await Bun.sleep(450);
     const { heard, edited } = await overlay.page.evaluate(uninstall, { phase: attack.phase, type: attack.event });
-    const after = (await fieldText(overlay, spec)) ?? "";
+    const after = (await read(spec)) ?? "";
     const capturedCancel = attack.cancel === true && attack.phase === "capture";
     const kept = after === before + key || (capturedCancel && after === before);
     results.push({ field, attack: attack.id, before, after, heard: [...new Set(heard as string[])], edited: edited as boolean, kept });

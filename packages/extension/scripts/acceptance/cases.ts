@@ -2,7 +2,8 @@
 // pass, fail, "not run" with the reason, or "not automatable" with the reason
 // (a person's case, kept in MANUAL_TEST.md). Results go to results.md and
 // results.json with a screenshot per case. CRITIQS_CASES picks some cases
-// (comma-separated numbers or prefixes, such as `A4.3,A8`).
+// (comma-separated numbers or prefixes, such as `A4.3,A8`, or `T` for every
+// tier-2 case).
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { Page } from "./browser.ts";
@@ -27,7 +28,8 @@ const picked = (process.env.CRITIQS_CASES ?? "")
   .split(",")
   .map((part) => part.trim())
   .filter(Boolean);
-export const selected = (id: string) => picked.length === 0 || picked.some((prefix) => id === prefix || id.startsWith(`${prefix}.`) || (prefix.endsWith(".") && id.startsWith(prefix)));
+// A letter alone picks its whole contract: `T` runs every tier-2 case.
+export const selected = (id: string) => picked.length === 0 || picked.some((prefix) => id === prefix || id.startsWith(`${prefix}.`) || (prefix.endsWith(".") && id.startsWith(prefix)) || (/^[A-Z]$/.test(prefix) && id.startsWith(prefix)));
 
 export class Run {
   readonly results: Result[] = [];
@@ -86,7 +88,7 @@ export class Run {
   }
 
   async write(header: string[]) {
-    const order = (id: string) => id.replace(/^A/, "").split(".").map((part) => part.padStart(3, "0")).join(".");
+    const order = (id: string) => id.replace(/^[A-Z]/, "").split(".").map((part) => part.padStart(3, "0")).join(".");
     const sorted = [...this.results].sort((a, b) => order(a.id).localeCompare(order(b.id)));
     const counts = this.counts();
     const cell = (text: string) => text.replace(/\|/g, "\\|").replace(/\n/g, " ");

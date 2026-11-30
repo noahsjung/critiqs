@@ -21,8 +21,8 @@ test("the icon runs the worker's click, which Chrome grants the page for, rather
   expect(manifest.action.default_popup).toBeUndefined();
 });
 
-test("pages can reach only allow.html, and only through an address Chrome changes each session", () => {
-  expect(manifest.web_accessible_resources).toEqual([{ resources: ["allow.html"], matches: ["<all_urls>"], use_dynamic_url: true }]);
+test("pages can reach only allow.html and signin.html, framed in Critiqs's card, and only through an address Chrome changes each session", () => {
+  expect(manifest.web_accessible_resources).toEqual([{ resources: ["allow.html", "signin.html"], matches: ["<all_urls>"], use_dynamic_url: true }]);
   expect(manifest.externally_connectable).toBeUndefined();
 });
 
