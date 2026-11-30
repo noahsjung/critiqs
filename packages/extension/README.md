@@ -66,13 +66,14 @@ extension instead.
   a company proxy, answering instead of it), Critiqs keeps the sign-in and
   never asks to sign in again for it. Only Critiqs's own answer that the
   session has ended signs the person out. The page says "Critiqs can't reach
-  its service. Trying again." once it next needs the worker: when it next
-  renews its token, at most the token's lifetime, or when the worker has to
-  read its settings again. Until then the page keeps showing what it showed,
-  and a comment sent meanwhile shows "Saving…" and saves once the service is
-  back. While the words show, the page tries again by itself: every 5 seconds,
-  every 30 seconds after a minute, or as long as a rate limit asks, at most
-  2 minutes.
+  its service. Trying again." once it next needs the worker or the settings:
+  when it next renews its token, at most the token's lifetime, when the worker
+  has to read its settings again, or when the page draws Critiqs again (after
+  coming back from a fault, or a reload) and reads the settings itself. Until
+  then the page keeps showing what it showed, and a comment sent meanwhile
+  shows "Saving…" and saves once the service is back. While the words show,
+  the page tries again by itself: every 5 seconds, every 30 seconds after a
+  minute, or as long as a rate limit asks, at most 2 minutes.
 - **Screenshots** use `chrome.tabs.captureVisibleTab`, which Chrome allows
   after the click on the icon on that page, so frames, canvases and video show
   as on screen. Critiqs's own toolbar and windows aren't in them.
