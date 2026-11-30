@@ -57,14 +57,22 @@ export function Toolbar(props: ToolbarProps) {
   const [atTop, setAtTop] = useState(false);
   const account = useMenu();
 
+  // The rect to avoid arrives as a new object on every render (the element being commented on, measured as the
+  // panel renders): the toolbar moves only when its numbers change. Run on the object itself, this effect set state
+  // after every render, which, with the page's own updates arriving, kept the panel re-rendering until React stopped
+  // it (error 185) and a comment being sent stayed on "Saving…".
+  const avoidX = props.avoid?.x ?? null;
+  const avoidY = props.avoid?.y ?? null;
+  const avoidWidth = props.avoid?.width ?? null;
+  const avoidHeight = props.avoid?.height ?? null;
   useEffect(() => {
-    if (props.avoid === null || ref.current === null) return setAtTop(false);
+    if (avoidX === null || avoidY === null || avoidWidth === null || avoidHeight === null || ref.current === null) return setAtTop(false);
     const bar = ref.current.getBoundingClientRect();
     const bottomBar = { top: window.innerHeight - MARGIN - bar.height, bottom: window.innerHeight - MARGIN };
-    const overlapsX = props.avoid.x < bar.right && props.avoid.x + props.avoid.width > bar.left;
-    const overlapsY = props.avoid.y < bottomBar.bottom && props.avoid.y + props.avoid.height > bottomBar.top - 8;
+    const overlapsX = avoidX < bar.right && avoidX + avoidWidth > bar.left;
+    const overlapsY = avoidY < bottomBar.bottom && avoidY + avoidHeight > bottomBar.top - 8;
     setAtTop(overlapsX && overlapsY);
-  }, [props.avoid]);
+  }, [avoidX, avoidY, avoidWidth, avoidHeight]);
 
   // Beside an open sidebar, the toolbar keeps to the page left of it, so a wide sidebar never sits under it.
   // Its width is measured after each layout, collapsed or not, so placing it never uses a stale width.
