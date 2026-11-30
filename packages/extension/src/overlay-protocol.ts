@@ -1,3 +1,4 @@
+import type { SignInState } from "./sign-in-state.ts";
 import type { ManageableProjects, PanelSignInErrorCode, ProjectInfo } from "@critiqs/core";
 import type { CardNonce } from "./card-protocol.ts";
 import { parseWindowScreen, type WindowScreen } from "./window-protocol.ts";
@@ -39,8 +40,15 @@ export type OverlayRequest =
    */
   | { type: "critiqs:window/open"; screen: WindowScreen | null };
 
+/**
+ * What the worker knows about the sign-in (`SignInState`: good, ended, or
+ * can't tell), which any answer may carry: the session and token answers
+ * always, and any other answer instead of its own when the sign-in or the
+ * service stood in the way.
+ */
+export type SignInAnswer = { signIn: SignInState };
 /** The worker's answer about the reviewer: no tokens. */
-export type SessionView = { reviewer: { id: string; name: string; email: string } | null };
+export type SessionView = SignInAnswer;
 
 /** An opaque key the worker maps to the sign-in attempt it holds; the attempt key itself never leaves the worker. */
 export type SignInHandle = string & { readonly __brand: "SignInHandle" };
@@ -51,7 +59,6 @@ export type ProjectView =
   | { kind: "show"; project: ProjectInfo; choices: ProjectInfo[] | null; origin: string }
   | { kind: "choose"; projects: ProjectInfo[]; origin: string }
   | { kind: "none"; origin: string }
-  | { kind: "signed-out" }
   /** An address no project can list, such as `file://`. */
   | { kind: "unsupported" };
 
@@ -64,7 +71,8 @@ export type OverlayFailure = { failed: string };
 /** What the worker answers to each request, besides a refusal or a failure. */
 export interface OverlayAnswers {
   "critiqs:session": SessionView;
-  "critiqs:token": { token: string | null };
+  /** A token only while the sign-in is good. */
+  "critiqs:token": SignInAnswer & { token: string | null };
   "critiqs:card": { url: string; nonce: CardNonce };
   "critiqs:sign-out": { signedOut: true };
   "critiqs:set-name": { applied: boolean };
@@ -81,7 +89,7 @@ export interface OverlayAnswers {
   "critiqs:window/open": { opened: true; ticket: number };
 }
 
-export type OverlayAnswer<T extends OverlayRequest["type"]> = OverlayAnswers[T] | OverlayRefusal | OverlayFailure;
+export type OverlayAnswer<T extends OverlayRequest["type"]> = OverlayAnswers[T] | SignInAnswer | OverlayRefusal | OverlayFailure;
 
 /**
  * Worker to page (`chrome.tabs.sendMessage`). `session-changed`: the reviewer

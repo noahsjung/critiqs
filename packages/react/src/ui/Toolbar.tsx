@@ -4,7 +4,7 @@ import { useStoredState } from "../hooks.ts";
 import type { AccountItem } from "../App.tsx";
 import type { Reviewer } from "../session.ts";
 import { Avatar, Menu, MenuItem, useMenu } from "./common.tsx";
-import { useWindowWidth } from "./sidebar-width.tsx";
+import { useWindowHeight, useWindowWidth } from "./sidebar-width.tsx";
 import { CollapseIcon, CommentIcon, CursorIcon, GripIcon, LogoIcon, MockupIcon, SidebarIcon } from "./icons.tsx";
 
 export type Mode = "browse" | "comment" | "mockup";
@@ -57,24 +57,20 @@ export function Toolbar(props: ToolbarProps) {
   const [atTop, setAtTop] = useState(false);
   const account = useMenu();
 
-  useEffect(() => {
-    if (props.avoid === null || ref.current === null) return setAtTop(false);
-    const bar = ref.current.getBoundingClientRect();
-    const bottomBar = { top: window.innerHeight - MARGIN - bar.height, bottom: window.innerHeight - MARGIN };
-    const overlapsX = props.avoid.x < bar.right && props.avoid.x + props.avoid.width > bar.left;
-    const overlapsY = props.avoid.y < bottomBar.bottom && props.avoid.y + props.avoid.height > bottomBar.top - 8;
-    setAtTop(overlapsX && overlapsY);
-  }, [props.avoid]);
-
   // Beside an open sidebar, the toolbar keeps to the page left of it, so a wide sidebar never sits under it.
-  // Its width is measured after each layout, collapsed or not, so placing it never uses a stale width.
+  // Its size is measured after each layout, collapsed or not, so placing it never uses a stale size.
   const [barWidth, setBarWidth] = useState(0);
+  const [barHeight, setBarHeight] = useState(0);
   // Centered by pixels, so it follows the window as it resizes.
   const windowWidth = useWindowWidth();
+  const windowHeight = useWindowHeight();
   useLayoutEffect(() => {
     const element = ref.current;
     if (element === null) return;
-    const measure = () => setBarWidth(element.offsetWidth);
+    const measure = () => {
+      setBarWidth(element.offsetWidth);
+      setBarHeight(element.offsetHeight);
+    };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
@@ -86,8 +82,38 @@ export function Toolbar(props: ToolbarProps) {
     return Math.max(-limit, Math.min(limit, value));
   };
 
+  // The bar's center: the window or the page beside the sidebar, moved by the drag.
+  const left = area / 2 + clampOffset(offset);
+
+  // Whether the bar would cover the element being commented on, decided again whenever a number it depends on
+  // changes, and only then: the element's box (its four numbers, not the object, which the panel makes anew on every
+  // render), the window's height (where the bottom edge is), and what places the bar's own box: its center (the
+  // window's width, the sidebar's edge, the drag), its measured size, and whether it is collapsed. Every dependency is
+  // a number or a boolean, and the state is set only when the answer changes: run on the rect object, this effect set
+  // state after every render, which, with the page's own updates arriving, kept the panel re-rendering until React
+  // stopped it (error 185) and a comment being sent stayed on "Saving…".
+  const avoidX = props.avoid?.x ?? null;
+  const avoidY = props.avoid?.y ?? null;
+  const avoidWidth = props.avoid?.width ?? null;
+  const avoidHeight = props.avoid?.height ?? null;
+  // The answer last set (only this effect sets it), so the same answer sets nothing.
+  const placedAtTop = useRef(atTop);
+  useEffect(() => {
+    let next = false;
+    if (avoidX !== null && avoidY !== null && avoidWidth !== null && avoidHeight !== null && ref.current !== null) {
+      const bar = ref.current.getBoundingClientRect();
+      const bottomBar = { top: windowHeight - MARGIN - bar.height, bottom: windowHeight - MARGIN };
+      const overlapsX = avoidX < bar.right && avoidX + avoidWidth > bar.left;
+      const overlapsY = avoidY < bottomBar.bottom && avoidY + avoidHeight > bottomBar.top - 8;
+      next = overlapsX && overlapsY;
+    }
+    if (next === placedAtTop.current) return;
+    placedAtTop.current = next;
+    setAtTop(next);
+  }, [avoidX, avoidY, avoidWidth, avoidHeight, windowHeight, windowWidth, left, barWidth, barHeight, collapsed]);
+
   const style = {
-    left: `${area / 2 + clampOffset(offset)}px`,
+    left: `${left}px`,
     transform: "translateX(-50%)",
     ...(atTop ? { top: MARGIN } : { bottom: MARGIN }),
   };

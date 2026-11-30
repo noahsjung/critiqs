@@ -47,6 +47,8 @@ export interface PageLayer {
   state(): PageState;
   /** The element a handle stands for, while it exists; for a panel in the same document only. */
   element(ref: ElementRef): Element | null;
+  /** A handle for an element of the page, as a click on it gives, such as for a comment kept while the panel was drawn anew. */
+  occurrence(element: Element): Occurrence;
   /** Stops answering, removes what it drew, and stops watching the page. */
   destroy(): void;
 }
@@ -393,6 +395,7 @@ export function createPageLayer({
     },
     state: () => state,
     element: (ref) => elementOf(ref),
+    occurrence: (element) => occurrenceOf(element),
     destroy() {
       if (destroyed) return;
       destroyed = true;

@@ -1,7 +1,9 @@
 import type { ManageableProjects, ProjectInfo } from "@critiqs/core";
-import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { AccountItem, SupplyCapture } from "../../../react/src/App.tsx";
 import { Connect } from "../../../react/src/connect.tsx";
+import { type Deployment, resolveDeployment } from "../../../react/src/deployment.ts";
+import { keptDrafts } from "../../../react/src/kept-drafts.ts";
 import { CritiqsRootContext } from "../../../react/src/root.ts";
 import { NavRow } from "../../../react/src/ui/ds.tsx";
 import { BackIcon } from "../../../react/src/ui/icons.tsx";
@@ -13,6 +15,7 @@ import type { CardNonce } from "../card-protocol.ts";
 import type { Port } from "../chrome.ts";
 import type { ProjectView } from "../overlay-protocol.ts";
 import { SignInFrame, type SignInFrameHandle } from "./SignInFrame.tsx";
+import { type ServiceUnreachable, serviceFetch } from "../sign-in-state.ts";
 import { problemOf, type Send, type WorkerSession } from "./WorkerSession.ts";
 
 /** Something that changes now and then, such as whether Critiqs is hidden. */
@@ -69,7 +72,9 @@ export interface GateProps {
  * then Critiqs's own interface, as installed, for that project.
  */
 export function Gate({ send, session, host, shadow, backend, supplyCapture, hidden: hiddenStore, onHiddenChange, changes, asks, allowUrl, connect, signInUrl, reattached, secretScreens, openWindow }: GateProps) {
-  const { reviewer, ready, problem } = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  const { reviewer, ready, problem, signIn } = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  // The worker can't tell whether the sign-in stands: Critiqs says so and keeps trying; it never asks to sign in for it.
+  const unreachable = signIn === "unknown";
   const hidden = useSyncExternalStore(hiddenStore.subscribe, hiddenStore.get);
   const heard = useSyncExternalStore(changes.subscribe, changes.get);
   const [place, setPlace] = useState<Place>({ name: "looking" });
@@ -94,6 +99,9 @@ export function Gate({ send, session, host, shadow, backend, supplyCapture, hidd
     return outcome;
   };
   const root = useMemo(() => ({ shadow, trustedEventsOnly: true }), [shadow]);
+  // A comment being written when the sign-in ends: the interface gives way to the sign-in card, and when the same
+  // reviewer signs in again it is drawn anew with that comment. Nobody else gets it.
+  const drafts = useMemo(() => keptDrafts(), []);
 
   // Critiqs's own interface hides itself; until it shows, these cards hide the same way.
   useLayoutEffect(() => {
@@ -102,13 +110,38 @@ export function Gate({ send, session, host, shadow, backend, supplyCapture, hidd
     else host.style.removeProperty("display");
   }, [hidden, host, place.name, reviewer]);
 
+  // The page's own read of the settings, by the worker's rule for the service's answers: one that isn't the service's
+  // settings (a page from something in the way, a server error, a rate limit) is "can't tell" for the tab, which says
+  // so, tries again, and connects again once it can. Critiqs's interface draws nothing meanwhile.
+  const readSettings = useCallback(
+    async (backendUrl: string): Promise<Deployment> => {
+      const seen: { fault: ServiceUnreachable | null } = { fault: null };
+      try {
+        return await resolveDeployment(backendUrl, serviceFetch(undefined, (fault) => (seen.fault = fault)));
+      } catch (error) {
+        if (seen.fault === null) throw error;
+        session.observe({ signIn: { state: "unknown", retryAfterMs: seen.fault.retryAfterMs } });
+        return await new Promise<never>(() => undefined);
+      }
+    },
+    [session],
+  );
+
   const reviewerId = reviewer?.id ?? null;
+  // Critiqs couldn't reach its service, and now can: the project is looked up again, and its interface, drawn anew
+  // after the lookup, connects again, since its connection gave up on the token it couldn't get. The comment being
+  // written comes back with it. (Drawn once: the lookup takes the interface down until it answers.)
+  const wasUnreachable = useRef(unreachable);
+  useEffect(() => {
+    if (wasUnreachable.current && !unreachable && reviewer !== null) setLookups((count) => count + 1);
+    wasUnreachable.current = unreachable;
+  }, [unreachable, reviewer]);
   useEffect(() => {
     if (reviewerId === null) return;
     let live = true;
     setPlace({ name: "looking" });
     setError(null);
-    void send({ type: "critiqs:project" }).then((answer) => live && setPlace(placeOf(answer, () => void session.refresh())));
+    void send({ type: "critiqs:project" }).then((answer) => live && setPlace(placeOf(answer, session)));
     return () => {
       live = false;
     };
@@ -135,7 +168,7 @@ export function Gate({ send, session, host, shadow, backend, supplyCapture, hidd
       const answer = await work();
       const failure = problemOf(answer);
       if (failure !== null) return setError(failure);
-      setPlace((current) => placeOf(answer, () => void session.refresh(), current));
+      setPlace((current) => placeOf(answer, session, current));
     } finally {
       setBusy(false);
     }
@@ -148,7 +181,9 @@ export function Gate({ send, session, host, shadow, backend, supplyCapture, hidd
     return (
       <CritiqsRootContext.Provider value={root}>
         <div className="layer">
-          {problem !== null ? (
+          {unreachable ? (
+            <Card title="Critiqs can't reach its service" line="Trying again." />
+          ) : problem !== null ? (
             <Card title="Critiqs can't connect" line={problem}>
               <div className="ds-actions">
                 <button type="button" className="btn primary" onClick={() => void session.refresh()}>Try again</button>
@@ -186,13 +221,17 @@ export function Gate({ send, session, host, shadow, backend, supplyCapture, hidd
   const who = (
     <p className="xt-who">
       Signed in as {reviewer.name} ({reviewer.email}).{" "}
-      <button type="button" className="btn ghost small" onClick={() => void session.signOut()}>Sign out</button>
+      <button type="button" className="btn ghost small" onClick={() => (drafts.drop(), void session.signOut())}>Sign out</button>
     </p>
   );
 
   switch (place.name) {
     case "looking":
-      return null;
+      return unreachable && !hidden ? (
+        <Layer>
+          <Card title="Critiqs can't reach its service" line="Trying again." />
+        </Layer>
+      ) : null;
     case "error":
       return (
         <Layer>
@@ -313,7 +352,14 @@ export function Gate({ send, session, host, shadow, backend, supplyCapture, hidd
             hidden={hidden}
             onHiddenChange={onHiddenChange}
             secretScreens={secretScreens}
+            keptDrafts={drafts}
+            readSettings={readSettings}
           />
+          {(unreachable || problem !== null) && !asked && !hidden && (
+            <Layer>
+              {unreachable ? <Card title="Critiqs can't reach its service" line="Trying again." /> : <Card title="Critiqs can't connect" line={problem} />}
+            </Layer>
+          )}
           {(asked || allowing) && !hidden && (
             <Layer>
               {asked ? (
@@ -334,8 +380,9 @@ export function Gate({ send, session, host, shadow, backend, supplyCapture, hidd
   }
 }
 
-/** What the worker's answer about the page's project means for the page; a sign-out asks who is signed in again. */
-function placeOf(answer: unknown, signedOut: () => void, current?: Place): Place {
+/** What the worker's answer about the page's project means for the page; what it says of the sign-in goes to the tab's sign-in state. */
+function placeOf(answer: unknown, session: WorkerSession, current?: Place): Place {
+  if (session.observe(answer) !== null) return { name: "looking" };
   const problem = problemOf(answer);
   if (problem !== null) return { name: "error", message: problem };
   const view = answer as ProjectView;
@@ -346,9 +393,6 @@ function placeOf(answer: unknown, signedOut: () => void, current?: Place): Place
       return { name: "choose", origin: view.origin, projects: view.projects, back: null };
     case "none":
       return { name: "none", origin: view.origin };
-    case "signed-out":
-      signedOut();
-      return { name: "looking" };
     case "unsupported":
       return { name: "unsupported" };
   }

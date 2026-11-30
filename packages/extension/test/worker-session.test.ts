@@ -109,14 +109,14 @@ test("case 2: critiqs:session answers the reviewer and no token; signed out it a
   signIn(chrome, { nextRefreshToken: pending });
   await clickIcon(chrome, tabOf(7));
   const answer = await ask(chrome, { type: "critiqs:session" }, fromTab(chrome, tabOf(7)));
-  expect(answer).toEqual({ reviewer: { id: "dana", name: "Dana", email: "dana@example.com" } });
+  expect(answer).toEqual({ signIn: { state: "good", reviewer: { id: "dana", name: "Dana", email: "dana@example.com" }, endsAt: expect.any(Number) } });
   const json = JSON.stringify(answer);
   const stored = storedSession();
   for (const secret of [stored.accessToken, stored.refreshToken, pending]) expect(json).not.toContain(secret);
   // Signed out elsewhere: Chrome tells the worker the session left storage.
   await chrome.storage.local.remove(sessionKey(SIGN_IN));
   await settle(10);
-  expect(await ask(chrome, { type: "critiqs:session" }, fromTab(chrome, tabOf(7)))).toEqual({ reviewer: null });
+  expect(await ask(chrome, { type: "critiqs:session" }, fromTab(chrome, tabOf(7)))).toEqual({ signIn: { state: "ended" } });
 });
 
 // ---------------------------------------------------------------------------
@@ -126,7 +126,7 @@ test("case 3: an access token goes to the top frame of a tab Critiqs was opened 
   const { chrome, backend } = setUp();
   signIn(chrome);
   await clickIcon(chrome, tabOf(7));
-  expect(await ask(chrome, { type: "critiqs:token", force: false }, fromTab(chrome, tabOf(7)))).toEqual({ token: storedSession().accessToken });
+  expect(await ask(chrome, { type: "critiqs:token", force: false }, fromTab(chrome, tabOf(7)))).toMatchObject({ signIn: { state: "good" }, token: storedSession().accessToken });
   const renewed = await ask(chrome, { type: "critiqs:token", force: true }, fromTab(chrome, tabOf(7)));
   expect(renewed.token).not.toBe(storedSession().accessToken);
   expect(renewed.token).toBe(accessToken("Dana", 1));
@@ -169,7 +169,7 @@ test("case 3: a page on another site in the tab ends the grant, a reload on the 
   // A reload: Chrome keeps the click's grant for the same site, and so does the worker.
   chrome.tabs.onUpdated.fire(7, { status: "loading" }, tabOf(7));
   await settle(10);
-  expect(await ask(chrome, { type: "critiqs:token", force: false }, fromTab(chrome, tabOf(7)))).toEqual({ token: storedSession().accessToken });
+  expect(await ask(chrome, { type: "critiqs:token", force: false }, fromTab(chrome, tabOf(7)))).toMatchObject({ signIn: { state: "good" }, token: storedSession().accessToken });
   // Another site in the tab: Chrome's grant ends there, and coming back needs a click again.
   tabs.set(7, tabOf(7, "https://elsewhere.example/"));
   chrome.tabs.onUpdated.fire(7, { status: "loading" }, tabOf(7, "https://elsewhere.example/"));
@@ -193,14 +193,14 @@ test("case 3: the script's first request, sent as Chrome starts it, already find
     first = ask(chrome, { type: "critiqs:token", force: false }, fromTab(chrome, tabOf(7)));
   };
   await clickIcon(chrome, tabOf(7));
-  expect(await first!).toEqual({ token: storedSession().accessToken });
+  expect(await first!).toMatchObject({ signIn: { state: "good" }, token: storedSession().accessToken });
 });
 
 test("case 3: a tab on a site the person allowed gets a token with no click", async () => {
   const { chrome } = setUp();
   signIn(chrome);
   expect(await showAutomatically(chrome, ORIGIN)).toBe(true);
-  expect(await ask(chrome, { type: "critiqs:token", force: false }, fromTab(chrome, tabOf(7)))).toEqual({ token: storedSession().accessToken });
+  expect(await ask(chrome, { type: "critiqs:token", force: false }, fromTab(chrome, tabOf(7)))).toMatchObject({ signIn: { state: "good" }, token: storedSession().accessToken });
 });
 
 // ---------------------------------------------------------------------------
@@ -218,7 +218,7 @@ test("case 4: email answers a handle and the development code, never the attempt
   const signedIn = await ask(chrome, { type: "critiqs:sign-in/code", handle: sent.handle, code: DEVELOPMENT_CODE }, frame);
   expect(signedIn).toEqual({ status: "signed-in" });
   expect(backend.requests.find((request) => request.url.endsWith("/auth/panel/code"))?.body.attempt).toBe("attempt-key-1-secret");
-  expect(await ask(chrome, { type: "critiqs:session" }, fromTab(chrome, tabOf(7)))).toEqual({ reviewer: { id: "dana", name: "Dana", email: "dana@example.com" } });
+  expect(await ask(chrome, { type: "critiqs:session" }, fromTab(chrome, tabOf(7)))).toEqual({ signIn: { state: "good", reviewer: { id: "dana", name: "Dana", email: "dana@example.com" }, endsAt: expect.any(Number) } });
   expect((chrome.storage.local.items.get(sessionKey(SIGN_IN)) as { reviewer: { id: string } }).reviewer.id).toBe("dana");
   // Used: the same handle again is refused.
   expect(typeof (await ask(chrome, { type: "critiqs:sign-in/code", handle: sent.handle, code: DEVELOPMENT_CODE }, frame)).refused).toBe("string");
@@ -233,7 +233,7 @@ test("case 4: a wrong code answers the backend's failure with the tries left; a 
   expect(await ask(chrome, { type: "critiqs:sign-in/code", handle: sent.handle, code: "000000" }, frame)).toEqual({ status: "failed", code: "wrong-code", message: "That code isn't right.", guessesLeft: 2 });
   expect(await ask(chrome, { type: "critiqs:sign-in/code", handle: sent.handle, code: DEVELOPMENT_CODE }, frame)).toEqual({ status: "needs-name" });
   expect(await ask(chrome, { type: "critiqs:sign-in/name", handle: sent.handle, name: "Nell" }, frame)).toEqual({ status: "signed-in" });
-  expect((await ask(chrome, { type: "critiqs:session" }, fromTab(chrome, tabOf(7)))).reviewer.name).toBe("Nell");
+  expect((await ask(chrome, { type: "critiqs:session" }, fromTab(chrome, tabOf(7)))).signIn.reviewer.name).toBe("Nell");
   expect(typeof (await ask(chrome, { type: "critiqs:sign-in/name", handle: sent.handle, name: "Nell" }, frame)).refused).toBe("string");
 });
 
@@ -327,7 +327,7 @@ test("case 5: signed out, or on an address no project lists, the lookup says so 
   const { chrome, backend } = setUp([tabOf(7), tabOf(8, "file:///home/report.html")]);
   await clickIcon(chrome, tabOf(7));
   await clickIcon(chrome, tabOf(8, "file:///home/report.html"));
-  expect(await ask(chrome, { type: "critiqs:project" }, fromTab(chrome, tabOf(7)))).toEqual({ kind: "signed-out" });
+  expect(await ask(chrome, { type: "critiqs:project" }, fromTab(chrome, tabOf(7)))).toEqual({ signIn: { state: "ended" } });
   signIn(chrome);
   expect(await ask(chrome, { type: "critiqs:project" }, fromTab(chrome, tabOf(8, "file:///home/report.html")))).toEqual({ kind: "unsupported" });
   expect(backend.calls).toEqual([]);
@@ -365,13 +365,13 @@ test("case 7: signing out and changing the name reach every tab with Critiqs ope
   await settle(10);
   expect(chrome.tabMessages).toContainEqual([7, SESSION_CHANGED]);
   expect(chrome.tabMessages).toContainEqual([9, SESSION_CHANGED]);
-  expect((await ask(chrome, { type: "critiqs:session" }, fromTab(chrome, tabOf(9, "https://other.example/")))).reviewer.name).toBe("Dana Lee");
+  expect((await ask(chrome, { type: "critiqs:session" }, fromTab(chrome, tabOf(9, "https://other.example/")))).signIn.reviewer.name).toBe("Dana Lee");
   chrome.tabMessages.length = 0;
   expect(await ask(chrome, { type: "critiqs:sign-out" }, fromTab(chrome, tabOf(7)))).toEqual({ signedOut: true });
   await settle(10);
   expect(chrome.tabMessages).toContainEqual([7, SESSION_CHANGED]);
   expect(chrome.tabMessages).toContainEqual([9, SESSION_CHANGED]);
-  expect(await ask(chrome, { type: "critiqs:session" }, fromTab(chrome, tabOf(9, "https://other.example/")))).toEqual({ reviewer: null });
+  expect(await ask(chrome, { type: "critiqs:session" }, fromTab(chrome, tabOf(9, "https://other.example/")))).toEqual({ signIn: { state: "ended" } });
 });
 
 test("case 7: signing in, renaming or out elsewhere in the extension reaches every tab too; a renewal alone doesn't", async () => {
@@ -430,7 +430,7 @@ test("every request from a frame, another extension, or a tab Critiqs isn't open
   // Sign-in is the sign-in frame's alone: even the tab's own page is refused.
   expect(Object.keys(await ask(chrome, { type: "critiqs:sign-in/email", email: "dana@example.com" }, fromTab(chrome, tabOf(7))))).toEqual(["refused"]);
   // Nothing changed: still signed in, no screenshot taken.
-  expect(await ask(chrome, { type: "critiqs:session" }, fromTab(chrome, tabOf(7)))).toEqual({ reviewer: { id: "dana", name: "Dana", email: "dana@example.com" } });
+  expect(await ask(chrome, { type: "critiqs:session" }, fromTab(chrome, tabOf(7)))).toEqual({ signIn: { state: "good", reviewer: { id: "dana", name: "Dana", email: "dana@example.com" }, endsAt: expect.any(Number) } });
   expect(chrome.calls.filter((call) => call.startsWith("tabs.captureVisibleTab"))).toEqual([]);
 });
 
@@ -494,4 +494,67 @@ test("the sign-in frame is told whether its card offers Not now: only the card a
     await settle(20);
     expect(port.posted).toEqual([{ type: "accepted", closable }]);
   }
+});
+
+// ---------------------------------------------------------------------------
+// A sign-in that ends while a page stays open (tier-2 addendum, T9)
+
+test("T9: the session answer gives the session's end on this computer's clock; a renewal the service fails is can't tell, while past the end the sign-in has ended", async () => {
+  let ahead = 0;
+  const { chrome } = setUp([tabOf(7)], { now: () => Date.now() + ahead });
+  const endsAt = Date.now() + 86_400_000;
+  signIn(chrome, { expiresAt: Date.now() + 10_000, sessionEndsAt: endsAt });
+  await clickIcon(chrome, tabOf(7));
+  const tab = fromTab(chrome, tabOf(7));
+  // The worker's clock runs a second ahead: the end it gives is still on the computer's clock.
+  ahead = 1000;
+  const view = await ask(chrome, { type: "critiqs:session" }, tab);
+  expect(view.signIn.reviewer.id).toBe("dana");
+  expect(Math.abs(view.signIn.endsAt - (endsAt - 1000))).toBeLessThan(50);
+  // The service fails the renewal: no token, and the worker can't tell; the sign-in stands.
+  const inner = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) =>
+    String(input instanceof Request ? input.url : input).endsWith("/auth/refresh") ? new Response("Unavailable", { status: 503 }) : inner(input, init)) as typeof fetch;
+  expect(await ask(chrome, { type: "critiqs:token", force: false }, tab)).toEqual({ signIn: { state: "unknown", retryAfterMs: null }, token: null });
+  expect((await ask(chrome, { type: "critiqs:session" }, tab)).signIn.state).toBe("good");
+  // Past the session's end: ended, from either request.
+  ahead = 2 * 86_400_000;
+  expect(await ask(chrome, { type: "critiqs:token", force: false }, tab)).toEqual({ signIn: { state: "ended" }, token: null });
+  expect(await ask(chrome, { type: "critiqs:session" }, tab)).toEqual({ signIn: { state: "ended" } });
+});
+
+test("a new sign-in by the same reviewer is told to every tab, even before the ended session was cleared; a renewal isn't", async () => {
+  const { tellsTabs } = await import("../src/worker.ts");
+  const key = sessionKey(SIGN_IN);
+  const ended = storedSession({ sessionEndsAt: Date.now() - 1 });
+  const again = storedSession({ refreshToken: `new-refresh-${"n".repeat(40)}`, sessionEndsAt: Date.now() + 90 * 86_400_000 });
+  // The same reviewer signs in again over the session that ended, before it was deleted: tabs that saw "signed out" hear it.
+  expect(tellsTabs(key, { oldValue: ended, newValue: again })).toBe(true);
+  // A renewal: a new token, the same session.
+  expect(tellsTabs(key, { oldValue: again, newValue: { ...again, accessToken: accessToken("Dana", 9), refreshToken: `renewed-${"r".repeat(40)}` } })).toBe(false);
+  // A new name is told, as before; so is a sign-out.
+  expect(tellsTabs(key, { oldValue: again, newValue: { ...again, reviewer: { ...again.reviewer, name: "Dana Lee" } } })).toBe(true);
+  expect(tellsTabs(key, { oldValue: again, newValue: undefined })).toBe(true);
+});
+
+test("a token answer never carries a token beside anything but good, even if the session ended while it was fetched", async () => {
+  const { overlayRouter, openKey } = await import("../src/overlay-router.ts");
+  const chrome = fakeChrome();
+  chrome.behavior.tab = () => tabOf(7);
+  await chrome.storage.session.set({ [openKey(7)]: { origin: ORIGIN } });
+  // A session whose token came back just as its end passed: the reviewer is gone by the time the answer is made.
+  let ended = false;
+  const session = {
+    tokenFor: async () => {
+      ended = true;
+      return { token: "a-token-from-just-before-the-end" };
+    },
+    get reviewer() {
+      return ended ? null : { id: "dana", name: "Dana", email: "dana@example.com", pictureUrl: null };
+    },
+    endsAt: null,
+  };
+  const router = overlayRouter(chrome, async () => ({ url: BACKEND, signInUrl: SIGN_IN, client: panelSignIn(SIGN_IN), session: session as never }));
+  const answer = await router.handle({ type: "critiqs:token", force: false }, fromTab(chrome, tabOf(7)));
+  expect(answer).toEqual({ signIn: { state: "ended" }, token: null });
 });

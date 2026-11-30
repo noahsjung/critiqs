@@ -55,3 +55,21 @@ test("page copies go to the deployment's own route with the token, and to an old
   expect(requests[1]!.headers.has("Authorization")).toBe(false);
   await expect(uploadFile("https://evil.test/mockup/upload", site, html, async () => "secret", fetchFn, "page copy")).rejects.toThrow("The page copy upload address is not trusted.");
 });
+
+test("T9.9 a token the upload route refuses is renewed at once, and the upload sent once more; with no token (the sign-in ended), the person is asked to sign in", async () => {
+  const asked: boolean[] = [];
+  const sent: (string | null)[] = [];
+  const answers = [new Response("Unauthorized", { status: 401 }), Response.json({ storageId: "after-renewal" })];
+  const fetchFn = (async (url: RequestInfo | URL, init?: RequestInit) => {
+    sent.push(new Headers(init?.headers).get("Authorization"));
+    return answers.shift()!;
+  }) as typeof fetch;
+  const getToken = async (force?: boolean) => (asked.push(force === true), force === true ? "renewed" : "stale");
+  expect(await uploadCapture(`${site}/capture/upload?fileId=file`, site, image, getToken, fetchFn)).toBe("after-renewal");
+  expect({ asked, sent }).toEqual({ asked: [false, true], sent: ["Bearer stale", "Bearer renewed"] });
+
+  // The sign-in ended: the forced renewal gives no token.
+  const ended = (async () => new Response("Unauthorized", { status: 401 })) as unknown as typeof fetch;
+  const refused = await uploadCapture(`${site}/capture/upload?fileId=file`, site, image, async (force) => (force === true ? null : "stale"), ended).catch((error: Error) => error.message);
+  expect(refused).toBe("Sign in again to upload the screenshot.");
+});

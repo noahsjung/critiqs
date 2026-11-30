@@ -108,6 +108,19 @@ export interface PanelSignIn {
   signOut(refreshToken: string): Promise<boolean>;
 }
 
+/**
+ * The service's own refusal of a session, and the only answer that ends one: a 401 whose body is exactly this text,
+ * as every released backend's `/auth/refresh` and `/auth/profile` send it (`packages/backend/convex/http.ts`). A 401
+ * with anything else, such as a company proxy's login page or an empty body, isn't the service speaking: the client
+ * can't tell what it means, and nothing is ended for it.
+ */
+export const SESSION_REFUSAL = "Signed out";
+
+/** Whether an answer is the service's own refusal of a session. */
+async function refusesSession(response: Response): Promise<boolean> {
+  return response.status === 401 && (await response.text().catch(() => null)) === SESSION_REFUSAL;
+}
+
 const CODE_MESSAGES: Partial<Record<PanelSignInErrorCode, string>> = {
   "signed-out": "Your sign-in has ended. Sign in again.",
   network: "Critiqs's sign-in service couldn't be reached. Check your connection and try again.",
@@ -197,7 +210,9 @@ export function panelSignIn(
 
     async refresh(refreshToken, nextRefreshToken) {
       const response = await post("/auth/refresh", nextRefreshToken === undefined ? { refreshToken } : { refreshToken, nextRefreshToken });
-      if (response.status === 401) throw failure("signed-out");
+      if (await refusesSession(response)) throw failure("signed-out");
+      // A rate limit, with the wait it asked for.
+      if (response.status === 429) throw new PanelSignInError("rate-limited", "Critiqs's sign-in service is busy. Try again in a moment.", undefined, retryAfterOf(response));
       // Such as a replacement already in use; the session itself is unchanged.
       if (response.status === 400) throw failure("invalid-request", "This request is incomplete.");
       if (!response.ok) throw failure("unexpected");
@@ -209,7 +224,7 @@ export function panelSignIn(
     async setDisplayName(refreshToken, name) {
       const response = await post("/auth/profile", { refreshToken, name });
       if (response.status === 204) return;
-      if (response.status === 401) throw failure("signed-out");
+      if (await refusesSession(response)) throw failure("signed-out");
       if (response.status === 400) {
         const body = await response.json().catch(() => null);
         if (isObject(body) && typeof body.error === "string") throw new PanelSignInError("invalid-name", body.error);

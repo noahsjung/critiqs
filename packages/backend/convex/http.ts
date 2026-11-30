@@ -968,8 +968,8 @@ function sessionCors(origin: string | null): Record<string, string> {
     "Access-Control-Allow-Origin": origin ?? "null",
     "Access-Control-Allow-Methods": "POST, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type",
-    // Lets a page on another origin read whether sign-out found the session.
-    "Access-Control-Expose-Headers": "Critiqs-Session-Ended",
+    // Lets a page on another origin read whether sign-out found the session, and how long a rate limit asks to wait.
+    "Access-Control-Expose-Headers": "Critiqs-Session-Ended, Retry-After",
     "Cache-Control": "no-store",
     Vary: "Origin",
   };

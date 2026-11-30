@@ -65,3 +65,34 @@ test("the toolbar centers beside an open sidebar and follows the window as it re
     setWindowWidth(original);
   }
 });
+
+test("T9.15 the toolbar measures where to sit only when the rect it avoids changes, not each time it is handed a new object with the same numbers", async () => {
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  const props = {
+    mode: "comment" as const, onMode: () => undefined, sidebarOpen: false, onToggleSidebar: () => undefined, unreadCount: 0, reviewer: null,
+    onSignIn: () => undefined, onSignOut: () => undefined, onRename: () => undefined, onYourAi: null, onYourTrackers: null,
+    onOrganization: null, onBilling: null, onNotifications: null,
+    mockupAvailable: true, needsSetup: false, onSetup: () => undefined,
+  };
+  // The element being commented on, measured afresh on every render of the panel: a new object each time.
+  const avoid = () => ({ x: 40, y: 80, width: 120, height: 30 });
+  let measured = 0;
+  const original = HTMLElement.prototype.getBoundingClientRect;
+  HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+    if (this.getAttribute("role") === "toolbar") measured++;
+    return original.call(this);
+  };
+  try {
+    await act(async () => root!.render(<Toolbar {...props} avoid={avoid()} />));
+    const first = measured;
+    // Twenty renders, each with a new object of the same numbers (as the page's updates re-render the panel).
+    for (let i = 0; i < 20; i++) await act(async () => root!.render(<Toolbar {...props} avoid={avoid()} />));
+    expect(measured).toBe(first);
+    // The numbers change: it measures again.
+    await act(async () => root!.render(<Toolbar {...props} avoid={{ x: 40, y: 600, width: 120, height: 30 }} />));
+    expect(measured).toBe(first + 1);
+  } finally {
+    HTMLElement.prototype.getBoundingClientRect = original;
+  }
+});

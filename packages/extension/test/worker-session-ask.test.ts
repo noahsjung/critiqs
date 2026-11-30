@@ -10,8 +10,9 @@ function session(token: string | null, reviewer: { id: string; name: string; ema
   let asked = 0;
   const send = (async (request: { type: string }) => {
     sent.push(request.type);
-    if (request.type === "critiqs:session") return { reviewer };
-    if (request.type === "critiqs:token") return { token };
+    const good = reviewer === null ? null : { state: "good", reviewer, endsAt: null };
+    if (request.type === "critiqs:session") return { signIn: good ?? { state: "ended" } };
+    if (request.type === "critiqs:token") return { signIn: token === null || good === null ? { state: "ended" } : good, token };
     return null;
   }) as Send;
   const made = new WorkerSession(send, () => void asked++);

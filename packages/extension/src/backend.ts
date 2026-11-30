@@ -11,8 +11,8 @@ import type { ProjectsApi } from "./lookup.ts";
  * own interface: the project lookup and setup. Every call carries the
  * signed-in reviewer's current token.
  */
-export function convexProjects(backendUrl: string, session: TokenSession): ProjectsApi & { sync(): Promise<void> } {
-  const client = new ConvexHttpClient(backendUrl);
+export function convexProjects(backendUrl: string, session: Pick<TokenSession, "fetchAccessToken">, fetchFn?: typeof fetch): ProjectsApi & { sync(): Promise<void> } {
+  const client = new ConvexHttpClient(backendUrl, fetchFn === undefined ? undefined : { fetch: fetchFn });
   const signedIn = async () => {
     const token = await session.fetchAccessToken({ forceRefreshToken: false });
     if (token === null) throw new Error("Sign in to Critiqs again.");

@@ -46,7 +46,7 @@ function fakeRuntime(answers: Record<string, unknown> = {}): FakeRuntime {
       sent.push(message);
       const type = (message as { type: string }).type;
       if (type in answers) return answers[type];
-      if (type === "critiqs:session") return { reviewer: null };
+      if (type === "critiqs:session") return { signIn: { state: "ended" } };
       if (type === "critiqs:card") {
         const nonce = `nonce-${++cards}-${"n".repeat(20)}`;
         return { url: `chrome-extension://${ID}/signin.html#${nonce}`, nonce };
@@ -249,7 +249,7 @@ test("the page removing Critiqs's element: put back once, with a new frame that 
 });
 
 test("a click the page makes up inside Critiqs's root does nothing; the person's own does", async () => {
-  const runtime = fakeRuntime({ "critiqs:session": { reviewer: { id: "u", name: "Dana", email: "dana@example.com" } }, "critiqs:project": { kind: "none", origin: "https://acme.dev" } });
+  const runtime = fakeRuntime({ "critiqs:session": { signIn: { state: "good", reviewer: { id: "u", name: "Dana", email: "dana@example.com" }, endsAt: null } }, "critiqs:project": { kind: "none", origin: "https://acme.dev" } });
   const root = await start(runtime);
   expect(headings(root)).toEqual(["No project for this site yet"]);
   const startButton = button(root, "Start reviewing this site")!;
@@ -292,6 +292,27 @@ test("the worker saying the sign-in changed makes Critiqs ask who is signed in",
   await act(async () => void runtime.fromWorker({ type: "critiqs:session-changed" }));
   await frames();
   expect(runtime.sent.filter((message) => (message as { type: string }).type === "critiqs:session").length).toBe(before + 1);
+});
+
+test("Critiqs's own timer asks the worker who is signed in once the session's end passes, and not before, so Chrome can stop the worker", async () => {
+  const dana = { id: "dana", name: "Dana", email: "dana@example.com" };
+  const runtime = fakeRuntime({ "critiqs:session": { signIn: { state: "good", reviewer: dana, endsAt: Date.now() + 1500 } }, "critiqs:project": { kind: "none", origin: "https://acme.dev" } });
+  await start(runtime);
+  const asked = () => runtime.sent.filter((message) => (message as { type: string }).type === "critiqs:session").length;
+  const before = asked();
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 900)));
+  expect(asked()).toBe(before);
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 1300)));
+  expect(asked()).toBe(before + 1);
+});
+
+test("while the worker can't tell whether anyone is signed in, Critiqs says it can't reach its service and draws no sign-in card", async () => {
+  const runtime = fakeRuntime({ "critiqs:session": { signIn: { state: "unknown", retryAfterMs: null } } });
+  const root = await start(runtime);
+  expect(headings(root)).toContain("Critiqs can't reach its service");
+  expect(root.textContent).toContain("Trying again.");
+  expect(signInFrames(root)).toHaveLength(0);
+  expect(runtime.sent.some((message) => (message as { type: string }).type === "critiqs:card")).toBe(false);
 });
 
 test("Critiqs on the page listens to no window messages, which any page can send", async () => {
@@ -405,3 +426,41 @@ test("Critiqs's element removed by the page comes back once; removed again, it i
   await frames();
   expect(document.querySelectorAll(HOST)).toHaveLength(0);
 });
+
+test("T9.14 the page's own read of the settings meeting an answer that isn't the service's: the words, never the unavailable notice; it tries again and reads them again", async () => {
+  const dana = { id: "dana", name: "Dana", email: "dana@example.com" };
+  const project = { _id: "project-1", name: "Pilot", tags: [], createdAt: 1, reviewUrl: null, isOwner: true };
+  const runtime = fakeRuntime({
+    "critiqs:session": { signIn: { state: "good", reviewer: dana, endsAt: null } },
+    "critiqs:token": { signIn: { state: "good", reviewer: dana, endsAt: null }, token: "token" },
+    "critiqs:project": { kind: "show", project, choices: null, origin: "https://acme.dev" },
+  });
+  const inner = globalThis.fetch;
+  const reads: number[] = [];
+  const answers = [
+    () => new Response("<html><body><h1>Authorization Required</h1></body></html>", { status: 401, headers: { "Content-Type": "text/html" } }),
+    () => new Response("Unavailable", { status: 503 }),
+  ];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (!url.endsWith("/critiqs/config")) return await inner(input, init);
+    reads.push(Date.now());
+    return answers[Math.min(reads.length, answers.length) - 1]!();
+  }) as typeof fetch;
+  try {
+    const root = await start(runtime);
+    await frames(6);
+    expect(reads.length).toBe(1);
+    expect(headings(root)).toContain("Critiqs can't reach its service");
+    expect(root.textContent).not.toContain("can't reach its backend");
+    // It tries again by itself (5 s, the service having said nothing of a wait) and reads the settings again.
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 6000)));
+    await frames(6);
+    expect(reads.length).toBe(2);
+    expect(reads[1]! - reads[0]!).toBeGreaterThanOrEqual(4500);
+    expect(headings(root)).toContain("Critiqs can't reach its service");
+    expect(root.textContent).not.toContain("can't reach its backend");
+  } finally {
+    globalThis.fetch = inner;
+  }
+}, 15_000);

@@ -43,7 +43,7 @@ export function convexTransport(client: ConvexReactClient, deployment: Deploymen
   const images = recentUploads<{ projectId: string; image: Blob }>();
   const uploadImage = async (projectId: string, image: Blob) => {
     const uploadUrl = await mutation(api.captures.generateUploadUrl, { projectId: projectId as Id<"projects"> });
-    const storageId = await uploadCapture(uploadUrl, deployment.siteUrl, image, () => session.fetchAccessToken({ forceRefreshToken: false }));
+    const storageId = await uploadCapture(uploadUrl, deployment.siteUrl, image, (force) => session.fetchAccessToken({ forceRefreshToken: force === true }));
     images.set(storageId, { projectId, image });
     return storageId;
   };
@@ -283,7 +283,7 @@ function convexMockups(client: ConvexReactClient, deployment: Deployment, sessio
     const uploadUrl = await mutation(api.mockups.generateUploadUrl, { projectId: projectId as Id<"projects"> });
     // Current backends route the upload through the deployment, which takes the reviewer's token; older ones gave a storage address.
     const file = new Blob([html], { type: "text/html" });
-    const storageId = await uploadFile(uploadUrl, deployment.siteUrl, file, () => session.fetchAccessToken({ forceRefreshToken: false }), fetch, "page copy");
+    const storageId = await uploadFile(uploadUrl, deployment.siteUrl, file, (force) => session.fetchAccessToken({ forceRefreshToken: force === true }), fetch, "page copy");
     uploaded.set(storageId, html);
     return storageId;
   };

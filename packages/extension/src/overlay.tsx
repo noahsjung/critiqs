@@ -77,6 +77,9 @@ function store<T>(initial: T): Store<T> & { set(value: T): void } {
   };
 }
 
+/** Set by the build: true only in test builds (`CRITIQS_TEST=1`), so real builds leave the test hooks out entirely. */
+declare const CRITIQS_TEST_HOOKS: boolean;
+
 /** How often the overlay checks that its extension is still there; Chrome gives no event when it reloads. */
 const ALIVE_CHECK_MS = 500;
 /** A gap this long between those checks means the page was stopped, as in the back-forward cache. */
@@ -121,9 +124,14 @@ export function startOverlay(chrome: OverlayChrome, document: Document, { onEnd 
   /** Screens that take a key or token, drawn in the Critiqs window instead of on the page. */
   const secretScreens: SecretScreens = { open: openWindow };
 
+  // Test builds only: what this tab heard from the worker and whether its timer still runs, to explain a failure.
+  const heard: { at: number; type: string }[] = [];
+  let ticks = 0;
+  let lastTickAt = 0;
   const onWorker = (message: unknown, sender: MessageSender, respond: (answer: unknown) => void) => {
     // Only the worker's own messages: from this extension, and from no tab.
     if (stopped || sender.id !== chrome.runtime.id || sender.tab !== undefined || !isWorkerMessage(message)) return;
+    if (CRITIQS_TEST_HOOKS) heard.push({ at: Date.now(), type: message.type });
     if (message.type === "critiqs:present") return respond({ present: true });
     if (message.type === "critiqs:toggle") {
       running.toggle();
@@ -330,8 +338,17 @@ export function startOverlay(chrome: OverlayChrome, document: Document, { onEnd 
     return activation == null ? "" : `${activation.navigationType}|${activation.from?.key ?? ""}|${activation.entry?.key ?? ""}`;
   };
   let restored = restores();
+  if (CRITIQS_TEST_HOOKS) {
+    (globalThis as { critiqsOverlayTest?: unknown }).critiqsOverlayTest = {
+      state: () => ({ ...session.getSnapshot(), reviewer: session.getSnapshot().reviewer?.id ?? null, heard: heard.slice(-20), ticks, lastTickAt, timerRunning: alive !== null && !stopped, stopped, now: Date.now() }),
+    };
+  }
   alive = setInterval(() => {
+    ticks++;
+    lastTickAt = Date.now();
     if (extensionGone()) return leave("updated");
+    // The sign-in's end passed, or Critiqs is trying again to reach its service.
+    session.tick(Date.now());
     const now = performance.now();
     const restoredNow = restores();
     if (document.visibilityState === "hidden") away = true;

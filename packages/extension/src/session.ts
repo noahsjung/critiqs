@@ -60,6 +60,10 @@ export class ExtensionSession implements TokenSession {
   readonly #ending = new Set<string>();
   readonly #listeners = new Set<() => void>();
   #snapshot: { reviewer: Reviewer | null } = { reviewer: null };
+  /** When the session shown in the snapshot ends, however often it is renewed. */
+  #endsAt: number | null = null;
+  /** Why the last renewal gave no token while the session stands: the service's error, for `decide`. */
+  #fault: unknown = null;
   #renewing: Promise<string | null> | null = null;
   #cleaning: Promise<void> | null = null;
   #cleanAgain = false;
@@ -94,8 +98,17 @@ export class ExtensionSession implements TokenSession {
     return () => void this.#listeners.delete(listener);
   };
 
-  /** The signed-in reviewer, once `ready`. */
+  /** When the session shown ends, however often it is renewed, on this part's clock; null when signed out. */
+  get endsAt(): number | null {
+    return this.#endsAt;
+  }
+
+  /** The signed-in reviewer, once `ready`; null from the session's end, which also ends it as a revoked one ends. */
   get reviewer(): Reviewer | null {
+    if (this.#endsAt !== null && this.#endsAt <= this.now()) {
+      void this.#reload();
+      return null;
+    }
     return this.#snapshot.reviewer;
   }
 
@@ -170,6 +183,18 @@ export class ExtensionSession implements TokenSession {
     return this.#snapshot.reviewer?.name === name.trim();
   }
 
+  /**
+   * The access token, or why there is none: the sign-in ended (its own end, a sign-out, or the service refusing
+   * it), or the renewal failed for now, with the service's error for `decide` to judge.
+   */
+  async tokenFor({ force }: { force: boolean }): Promise<{ token: string } | { ended: true } | { fault: unknown }> {
+    this.#fault = null;
+    const token = await this.fetchAccessToken({ forceRefreshToken: force });
+    if (token !== null) return { token };
+    if (this.reviewer === null) return { ended: true };
+    return { fault: this.#fault ?? new Error("The renewal gave no token.") };
+  }
+
   /** The access token for Convex, renewed when asked or shortly before it expires; null once signed out. */
   fetchAccessToken = async ({ forceRefreshToken }: { forceRefreshToken: boolean }): Promise<string | null> => {
     const stored = await this.#read();
@@ -198,6 +223,7 @@ export class ExtensionSession implements TokenSession {
         await this.#endIfCurrent(current);
         return null;
       }
+      this.#fault = error;
       // Refused while this token is still the session's (the service repeats a renewal it already made):
       // the replacement can't be used, so the next renewal chooses another.
       if (error instanceof PanelSignInError && error.code === "invalid-request") {
@@ -303,8 +329,11 @@ export class ExtensionSession implements TokenSession {
       void this.#cleanUp();
       return null;
     }
-    // A session past its end can't be renewed; treat it as signed out.
-    return session.sessionEndsAt > this.now() ? session : null;
+    if (session.sessionEndsAt > this.now()) return session;
+    // A session past its end can't be renewed: it ends the way one the service ended does (`#endIfCurrent`), so every
+    // tab hears the sign-in change and shows the signed-out card, instead of keeping a reviewer it can't get a token for.
+    void this.#locked(() => this.#endIfCurrent(session));
+    return null;
   }
 
   async #reload() {
@@ -312,6 +341,7 @@ export class ExtensionSession implements TokenSession {
   }
 
   #show(session: StoredSession | null) {
+    this.#endsAt = session?.sessionEndsAt ?? null;
     const reviewer = session === null ? null : { ...session.reviewer, pictureUrl: null };
     if (JSON.stringify(reviewer) !== JSON.stringify(this.#snapshot.reviewer)) this.#snapshot = { reviewer };
     for (const listener of [...this.#listeners]) listener();

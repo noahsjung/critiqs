@@ -91,6 +91,11 @@ export function useWindowWidth(): number {
   return useSyncExternalStore(subscribeWindow, () => window.innerWidth, () => 0);
 }
 
+/** The window's height, re-rendering when it changes, for what sits at the window's bottom edge. */
+export function useWindowHeight(): number {
+  return useSyncExternalStore(subscribeWindow, () => window.innerHeight, () => 0);
+}
+
 /** The sidebar's width, re-rendering when it changes. */
 export function useSidebarWidth(): number {
   return useSyncExternalStore(subscribe, sidebarWidth, () => SIDEBAR_WIDTH);

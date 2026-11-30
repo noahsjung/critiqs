@@ -52,6 +52,28 @@ extension instead.
   access tokens by message and keeps the live connection to Critiqs itself, so
   new comments arrive while Chrome stops the worker. The worker closes
   extension storage to content scripts at every start, before anything else.
+- **When a sign-in ends, every open tab shows the sign-in card,** at a time
+  that depends on how it ended. When the session reaches its own end, within
+  seconds: each tab knows when that is and asks the worker then. Signed out on
+  this browser, the card shows at once. Ended from elsewhere (signed out on
+  another device, or ended by Critiqs), a tab shows it when it next renews its
+  token, at most the token's lifetime: 15 minutes on Critiqs Cloud. A request
+  the service refuses before then makes the tab renew at once. A comment being
+  written comes back, with C, when the same reviewer signs in again in that
+  tab, and never for anyone else; it is kept only while the page stays loaded.
+- **When Critiqs can't reach its service** (offline, the service failing or
+  limiting requests, its settings not loading, or something in the way, such as
+  a company proxy, answering instead of it), Critiqs keeps the sign-in and
+  never asks to sign in again for it. Only Critiqs's own answer that the
+  session has ended signs the person out. The page says "Critiqs can't reach
+  its service. Trying again." once it next needs the worker or the settings:
+  when it next renews its token, at most the token's lifetime, when the worker
+  has to read its settings again, or when the page draws Critiqs again (after
+  coming back from a fault, or a reload) and reads the settings itself. Until
+  then the page keeps showing what it showed, and a comment sent meanwhile
+  shows "Saving…" and saves once the service is back. While the words show,
+  the page tries again by itself: every 5 seconds, every 30 seconds after a
+  minute, or as long as a rate limit asks, at most 2 minutes.
 - **Screenshots** use `chrome.tabs.captureVisibleTab`, which Chrome allows
   after the click on the icon on that page, so frames, canvases and video show
   as on screen. Critiqs's own toolbar and windows aren't in them.

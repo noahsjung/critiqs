@@ -7,7 +7,8 @@ import { WINDOW_SESSION_CHANGED } from "./secrets-window.ts";
 import { parseWindowRequest } from "./window-protocol.ts";
 import { BACKEND_URL, isBuiltIn } from "./config.ts";
 import { PRESENT, parseOverlayRequest, SESSION_CHANGED, TOGGLE } from "./overlay-protocol.ts";
-import { type Connection, hiddenKey, openKey, overlayRouter, tabOrigin } from "./overlay-router.ts";
+import { type Connection, hiddenKey, openKey, overlayRouter, type Trace, tabOrigin } from "./overlay-router.ts";
+import { noting, type ServiceUnreachable, serviceFetch, serviceGate } from "./sign-in-state.ts";
 import { ExtensionSession } from "./session.ts";
 import { enableSite, OVERLAY_SCRIPT, restoreSites, SITES_CHANGED } from "./site-access.ts";
 
@@ -28,7 +29,7 @@ import { enableSite, OVERLAY_SCRIPT, restoreSites, SITES_CHANGED } from "./site-
  * pairs that frame with the card over two ports and answers its sign-in
  * requests only from the frame document it pinned.
  */
-export function startWorker(chrome: ChromeApi, backendUrl: string = BACKEND_URL, options: { now?: () => number } = {}) {
+export function startWorker(chrome: ChromeApi, backendUrl: string = BACKEND_URL, options: { now?: () => number; trace?: Trace; ready?: Promise<unknown> } = {}) {
   // First of all: content scripts lose access to extension storage. Chrome keeps this setting on
   // disk, across restarts of the browser too; every start asks again all the same, so nothing
   // depends on a setting made by an earlier version or lost with the profile's files.
@@ -113,21 +114,33 @@ export function startWorker(chrome: ChromeApi, backendUrl: string = BACKEND_URL,
     })();
   });
 
+  // A rate limit's wait, which every request of this worker's to the service keeps.
+  const gate = serviceGate(options.now ?? Date.now);
   // One session for this run of the worker, kept up to date with storage, so renewals asked for at
   // once share one request and every part of the extension sees the same reviewer.
   let connection: Promise<Connection> | null = null;
   const signedIn = (): Promise<Connection> =>
     (connection ??= (async () => {
       await locked;
-      const resolved: Deployment = await resolveDeployment(backendUrl);
+      // A test build's moved clock, read back after a restart, before anything reads the session by it.
+      await options.ready;
+      // Its settings, and later the project lookups, through one fetch that turns every fault on the way into
+      // "can't reach the service"; the sign-in service's own requests note a rate limit's wait.
+      let fault: ServiceUnreachable | null = null;
+      const reach = serviceFetch(undefined, (seen) => (fault = seen), gate);
+      const notes = { retryAfterMs: null as number | null };
+      // The settings reader words every failure its own way; the fault it met is what the worker knows.
+      const resolved: Deployment = await resolveDeployment(backendUrl, reach).catch((error: unknown) => {
+        throw fault ?? error;
+      });
       // A backend the extension can't use gets no calls from here either.
       const problem = backendProblem(resolved);
       if (problem !== null) throw new Error(problem);
       const { backendUrl: url, signInUrl } = resolved;
-      const client = panelSignIn(signInUrl);
+      const client = panelSignIn(signInUrl, { fetch: noting(notes, gate) });
       const session = new ExtensionSession(signInUrl, client, chrome.storage.local, chrome.storage.onChanged, undefined, undefined, options.now);
       await session.ready;
-      return { url, signInUrl, client, session };
+      return { url, signInUrl, client, session, fetch: reach, notes };
     })().catch((error) => {
       connection = null;
       throw error;
@@ -141,7 +154,10 @@ export function startWorker(chrome: ChromeApi, backendUrl: string = BACKEND_URL,
     // The Critiqs window too, which works only for the reviewer it opened with.
     void chrome.runtime.sendMessage(WINDOW_SESSION_CHANGED).catch(() => undefined);
     void chrome.tabs.query({}).then(
-      (tabs) => tabs.forEach((tab) => tab.id !== undefined && void chrome.tabs.sendMessage(tab.id, SESSION_CHANGED, { frameId: 0 }).catch(() => undefined)),
+      (tabs) => {
+        options.trace?.({ type: "session-changed", tabs: tabs.map((tab) => tab.id) });
+        tabs.forEach((tab) => tab.id !== undefined && void chrome.tabs.sendMessage(tab.id, SESSION_CHANGED, { frameId: 0 }).catch(() => undefined));
+      },
       () => undefined,
     );
   });
@@ -209,12 +225,19 @@ export function startWorker(chrome: ChromeApi, backendUrl: string = BACKEND_URL,
 /** Why Critiqs isn't added when Chrome refused to close extension storage to content scripts. */
 const UNLOCKED = "Chrome didn't let Critiqs keep its sign-in from pages in this browser.";
 
-/** Whether a change to extension storage changes what tabs show: the reviewer, a sign-out, or a site's automatic comments. */
-function tellsTabs(key: string, change: StorageChange): boolean {
+/**
+ * Whether a change to extension storage changes what tabs show: another session (a sign-in, even the same
+ * reviewer's again, or a sign-out), a new name, a sign-out mark, or a site's automatic comments. A renewal keeps the
+ * session (the same end) and the name, so it isn't told.
+ */
+export function tellsTabs(key: string, change: StorageChange): boolean {
   if (key === SITES_CHANGED || key.startsWith("signed-out:")) return true;
   if (!key.startsWith("session:")) return false;
-  const reviewer = (value: unknown) => JSON.stringify((value as { reviewer?: unknown } | undefined)?.reviewer ?? null);
-  return reviewer(change.oldValue) !== reviewer(change.newValue);
+  const session = (value: unknown) => {
+    const held = value as { reviewer?: unknown; sessionEndsAt?: unknown } | undefined;
+    return JSON.stringify([held?.reviewer ?? null, held?.sessionEndsAt ?? null]);
+  };
+  return session(change.oldValue) !== session(change.newValue);
 }
 
 /** Set by the build: true only in test builds (`CRITIQS_TEST=1`), so real builds leave the hook out entirely. */
@@ -225,13 +248,29 @@ if (chrome?.runtime?.id !== undefined) {
   if (CRITIQS_TEST_HOOKS) {
     // Automated runs that can't answer Chrome's prompts, or wait for a sign-in to expire, use test builds: they can
     // turn a granted site on directly, and move the worker's clock past the session's end, as time passing does.
-    const clock = { ahead: 0 };
+    const clock = { ahead: 0, restored: false };
     // Kept in session storage too, so a worker Chrome stopped and started again keeps the moved clock.
     const CLOCK_KEY = "test:clock-ahead";
-    void chrome.storage.session.get(CLOCK_KEY).then((items) => {
+    // What the worker told tabs about the sign-in, and each start of the worker, kept across restarts so a run can
+    // explain a sign-in card that didn't come.
+    const TRACE_KEY = "test:trace";
+    const traceLog: Record<string, unknown>[] = [];
+    let traceWrites = Promise.resolve();
+    const trace: Trace = (event) => {
+      const entry = { at: Date.now(), workerNow: Date.now() + clock.ahead, clockRestored: clock.restored, ...event };
+      traceLog.push(entry);
+      traceWrites = traceWrites.then(async () => {
+        const kept = ((await chrome.storage.session.get(TRACE_KEY))[TRACE_KEY] as unknown[] | undefined) ?? [];
+        await chrome.storage.session.set({ [TRACE_KEY]: [...kept, entry].slice(-300) });
+      }).catch(() => undefined);
+    };
+    trace({ type: "worker-start" });
+    const restored = chrome.storage.session.get(CLOCK_KEY).then((items) => {
       if (typeof items[CLOCK_KEY] === "number") clock.ahead = items[CLOCK_KEY];
-    });
-    const worker = startWorker(chrome, BACKEND_URL, { now: () => Date.now() + clock.ahead });
+      clock.restored = true;
+      trace({ type: "clock-restored", ahead: clock.ahead });
+    }, () => undefined);
+    const worker = startWorker(chrome, BACKEND_URL, { now: () => Date.now() + clock.ahead, trace, ready: restored });
     const sessionKey = (key: string) => key.startsWith("session:");
     // A new sign-in brings the clock back to now.
     chrome.storage.onChanged.addListener((changes, area) => {
@@ -245,14 +284,28 @@ if (chrome?.runtime?.id !== undefined) {
       }
     });
     const session = {
-      /** The stored session reaches its end: the worker's clock moves just past it. Nothing in local storage changes. */
-      async expire() {
+      /**
+       * The stored session reaches its end: the worker's clock moves just past it, or to `inMs` before it. Nothing in
+       * local storage changes. Tabs are told the clock moved, which they can't see: they ask the worker for the
+       * session's end again, as they learn it when Critiqs opens, and their own timers take it from there.
+       */
+      async expire({ inMs = 0 }: { inMs?: number } = {}) {
         const stored = Object.entries(await chrome.storage.local.get(null)).find(([key]) => sessionKey(key))?.[1] as { sessionEndsAt?: number } | undefined;
         if (typeof stored?.sessionEndsAt !== "number") throw new Error("Nobody is signed in.");
-        clock.ahead = stored.sessionEndsAt - Date.now() + 1;
+        clock.ahead = stored.sessionEndsAt - Date.now() + 1 - inMs;
         await chrome.storage.session.set({ [CLOCK_KEY]: clock.ahead });
+        trace({ type: "expired", ahead: clock.ahead, sessionEndsAt: stored.sessionEndsAt, inMs });
+        const tabs = await chrome.tabs.query({});
+        for (const tab of tabs) if (tab.id !== undefined) void chrome.tabs.sendMessage(tab.id, SESSION_CHANGED, { frameId: 0 }).catch(() => undefined);
       },
+      /** The worker's clock: how far it was moved, whether a restarted worker has read that back yet, and its time now. */
+      clock: () => ({ ahead: clock.ahead, restored: clock.restored, workerNow: Date.now() + clock.ahead, now: Date.now() }),
     };
-    Object.assign(globalThis, { critiqsTest: { ...worker, enableSite: (origin: string) => enableSite(chrome, origin), session } });
+    /** Everything traced since the browser session began, across restarts of the worker. */
+    const traced = async () => {
+      await traceWrites;
+      return ((await chrome.storage.session.get(TRACE_KEY))[TRACE_KEY] as unknown[] | undefined) ?? traceLog;
+    };
+    Object.assign(globalThis, { critiqsTest: { ...worker, enableSite: (origin: string) => enableSite(chrome, origin), session, trace: traced } });
   } else startWorker(chrome);
 }
