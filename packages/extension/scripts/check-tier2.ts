@@ -2466,7 +2466,13 @@ await tcase("T9.16", "A rate limit's wait is kept: the service answers 429 with 
       const limit = wait === 20 ? 30_000 : 120_000;
       const next = await waitUntil("the next request to the service", async () => toService(first.at).length > 0, limit + 10_000).then(() => toService(first.at)[0]!, () => null);
       await run.shoot(`T9.16-${wait}`, shots, open.tab.page);
-      if (next === null) throw new Error(`After a 429 with Retry-After: ${wait}, no request reached the service again within ${(limit + 10_000) / 1000} s.`);
+      if (next === null) {
+        const trace = ((await chrome.inWorker(async () => (await (globalThis as any).critiqsTest?.trace?.()) ?? []).catch(() => [])) as Record<string, any>[]).filter((event) => event.at >= first.at - 1000);
+        const tab = await open.overlay.evaluate("JSON.stringify(globalThis.critiqsOverlayTest?.state?.() ?? null)").then((answer) => answer.value, () => null);
+        const heard = proxy.heard.filter((request) => request.at >= first.at - 1000).map((request) => `${((request.at - first.at) / 1000).toFixed(1)} ${request.method} ${request.path} ${request.status}`);
+        await Bun.write(join(evidence, `T9.16-${wait}-record.json`), JSON.stringify({ first, heard, trace, tab }, null, 1));
+        throw new Error(`After a 429 with Retry-After: ${wait}, no request reached the service again within ${(limit + 10_000) / 1000} s (the proxy heard: ${heard.slice(0, 8).join("; ")}; the worker answered: ${trace.filter((event) => event.type === "critiqs:token").map((event) => `${((event.at - first.at) / 1000).toFixed(1)} ${JSON.stringify(event.answer?.signIn)}`).slice(-4).join("; ")}) (T9.16-${wait}-record.json)`);
+      }
       const gap = next.at - first.at;
       if (wait === 20 && (gap < 20_000 || gap > 30_000)) throw new Error(`After a 429 with Retry-After: 20, the worker asked the service again ${(gap / 1000).toFixed(1)} s later (${first.path} then ${next.path}).`);
       if (wait !== 20 && gap > 120_000 + 5000) throw new Error(`After a 429 with Retry-After: ${wait}, the worker waited ${(gap / 1000).toFixed(1)} s, past the 2-minute cap.`);
