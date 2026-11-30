@@ -2401,7 +2401,10 @@ await tcase("T9.14", "The same in Chrome: a proxy answers the renewal with 401 a
       const keptSession = (await storedSession(chrome, through).catch(() => null)) !== null;
       // The retry the page makes by itself while the fault lasts: it asks the worker again (the worker's trace), and
       // the worker reads its settings again (Chrome may answer that from its cache, so the proxy needn't hear it).
-      const asked = ((await chrome.inWorker(async () => (await (globalThis as any).critiqsTest?.trace?.()) ?? []).catch(() => [])) as { at: number; type: string }[]).filter((event) => event.at >= ended.at && event.type === "critiqs:token").length;
+      const askedNow = async () => ((await chrome.inWorker(async () => (await (globalThis as any).critiqsTest?.trace?.()) ?? []).catch(() => [])) as { at: number; type: string }[]).filter((event) => event.at >= ended.at && event.type === "critiqs:token").length;
+      // The page's own retry comes 5 s after the words, so it is counted a little into the fault.
+      if (fault.stopped && seen.words !== null) await waitUntil("the page asking again", async () => (await askedNow()) >= 2, 12_000).catch(() => undefined);
+      const asked = await askedNow();
       await proxy.set("up");
       const backAt = Date.now();
       const back = await waitUntil("the page back", async () => {
