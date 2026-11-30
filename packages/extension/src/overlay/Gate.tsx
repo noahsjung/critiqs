@@ -1,7 +1,8 @@
 import type { ManageableProjects, ProjectInfo } from "@critiqs/core";
-import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { AccountItem, SupplyCapture } from "../../../react/src/App.tsx";
 import { Connect } from "../../../react/src/connect.tsx";
+import { type Deployment, resolveDeployment } from "../../../react/src/deployment.ts";
 import { keptDrafts } from "../../../react/src/kept-drafts.ts";
 import { CritiqsRootContext } from "../../../react/src/root.ts";
 import { NavRow } from "../../../react/src/ui/ds.tsx";
@@ -14,6 +15,7 @@ import type { CardNonce } from "../card-protocol.ts";
 import type { Port } from "../chrome.ts";
 import type { ProjectView } from "../overlay-protocol.ts";
 import { SignInFrame, type SignInFrameHandle } from "./SignInFrame.tsx";
+import { type ServiceUnreachable, serviceFetch } from "../sign-in-state.ts";
 import { problemOf, type Send, type WorkerSession } from "./WorkerSession.ts";
 
 /** Something that changes now and then, such as whether Critiqs is hidden. */
@@ -108,15 +110,30 @@ export function Gate({ send, session, host, shadow, backend, supplyCapture, hidd
     else host.style.removeProperty("display");
   }, [hidden, host, place.name, reviewer]);
 
+  // The page's own read of the settings, by the worker's rule for the service's answers: one that isn't the service's
+  // settings (a page from something in the way, a server error, a rate limit) is "can't tell" for the tab, which says
+  // so, tries again, and connects again once it can. Critiqs's interface draws nothing meanwhile.
+  const readSettings = useCallback(
+    async (backendUrl: string): Promise<Deployment> => {
+      const seen: { fault: ServiceUnreachable | null } = { fault: null };
+      try {
+        return await resolveDeployment(backendUrl, serviceFetch(undefined, (fault) => (seen.fault = fault)));
+      } catch (error) {
+        if (seen.fault === null) throw error;
+        session.observe({ signIn: { state: "unknown", retryAfterMs: seen.fault.retryAfterMs } });
+        return await new Promise<never>(() => undefined);
+      }
+    },
+    [session],
+  );
+
   const reviewerId = reviewer?.id ?? null;
-  // Critiqs couldn't reach its service, and now can: its interface connects again, since its connection gave up on
-  // the token it couldn't get. The comment being written comes back with it.
+  // Critiqs couldn't reach its service, and now can: the project is looked up again, and its interface, drawn anew
+  // after the lookup, connects again, since its connection gave up on the token it couldn't get. The comment being
+  // written comes back with it. (Drawn once: the lookup takes the interface down until it answers.)
   const wasUnreachable = useRef(unreachable);
   useEffect(() => {
-    if (wasUnreachable.current && !unreachable && reviewer !== null) {
-      setSignIns((count) => count + 1);
-      setLookups((count) => count + 1);
-    }
+    if (wasUnreachable.current && !unreachable && reviewer !== null) setLookups((count) => count + 1);
     wasUnreachable.current = unreachable;
   }, [unreachable, reviewer]);
   useEffect(() => {
@@ -336,6 +353,7 @@ export function Gate({ send, session, host, shadow, backend, supplyCapture, hidd
             onHiddenChange={onHiddenChange}
             secretScreens={secretScreens}
             keptDrafts={drafts}
+            readSettings={readSettings}
           />
           {(unreachable || problem !== null) && !asked && !hidden && (
             <Layer>

@@ -72,7 +72,13 @@ export interface PanelPage {
 /** Critiqs's element, and the shadow root it renders in, which a closed root hides from `host.shadowRoot`. */
 type Placed = { props: CritiqsProps; host: HTMLElement; shadow: ShadowRoot };
 
-export function Connect({ props, host, shadow, ...page }: Placed & PanelPage) {
+/**
+ * Reads the backend's settings. The browser extension passes its own, which reads them by the extension's rule for
+ * its service's answers; installed, it is `resolveDeployment`.
+ */
+export type ReadSettings = (backendUrl: string) => Promise<Deployment>;
+
+export function Connect({ props, host, shadow, readSettings = resolveDeployment, ...page }: Placed & PanelPage & { readSettings?: ReadSettings }) {
   const backendUrl = props.backend ?? HOSTED_BACKEND_URL;
   const required = props.requireProjectId === true;
   // Only a required project is checked against the backend, so only its changes start a new check.
@@ -83,7 +89,7 @@ export function Connect({ props, host, shadow, ...page }: Placed & PanelPage) {
     let cancelled = false;
     setDeployment(null);
     (async () => {
-      const resolved = await resolveDeployment(backendUrl);
+      const resolved = await readSettings(backendUrl);
       // Configured through the environment: a project the backend doesn't know stays hidden from visitors.
       if (projectId !== undefined && (await checkProject(resolved, projectId)) === "missing") {
         throw new Error(`The project ${projectId} doesn't exist on the Critiqs backend at ${resolved.backendUrl}. Check this app's project ID setting and backend.`);
@@ -100,7 +106,7 @@ export function Connect({ props, host, shadow, ...page }: Placed & PanelPage) {
     return () => {
       cancelled = true;
     };
-  }, [backendUrl, required, projectId]);
+  }, [backendUrl, required, projectId, readSettings]);
 
   if (deployment === null) return null;
   if ("error" in deployment) return required ? null : <Unavailable message={deployment.error} />;
