@@ -597,7 +597,9 @@ tokens, avoiding the host's domain and third-party cookies.
   own panel origins (below) are never asked and record no site grant.
 - **Tokens.** After verification and consent, Critiqs issues a 15-minute ES256
   token with the reviewer's verified email and the allowed site. The popup
-  posts it only to that site.
+  posts it only to that site. `CRITIQS_TEST_ACCESS_TOKEN_SECONDS`, for test
+  deployments only, shortens that lifetime (30 to 900 seconds) and never
+  lengthens it; unset, tokens last 15 minutes.
 - **Refresh.** A refresh token, stored hashed, works only from the same site,
   for 30 days from its last use and never more than 90 days after sign-in. Every successful refresh replaces it atomically;
   expired or wrong-site tokens cannot refresh the session. The client
