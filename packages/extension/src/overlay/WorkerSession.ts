@@ -53,6 +53,8 @@ export const UNREACHABLE = "Critiqs can't reach its service. Trying again.";
 export const RETRY_MS = 5000;
 export const RETRY_LATER_MS = 30_000;
 const RETRY_LATER_AFTER_MS = 60_000;
+/** An ask still out after this long is counted lost, so the timer can ask again. */
+const RETRY_LOST_MS = 30_000;
 /** At most this often, the page asks the worker again once the session's end has passed. */
 const END_ASK_MS = 5000;
 
@@ -78,8 +80,8 @@ export class WorkerSession implements TokenSession {
   /** While the worker can't tell: since when, and when to ask again. */
   #unknownSince: number | null = null;
   #nextRetry = 0;
-  /** A retry still out: the timer starts no other until it is answered. */
-  #retrying = false;
+  /** A retry still out, since when: the timer starts no other until it is answered (or counted lost after 30 s). */
+  #retrying: number | null = null;
 
   constructor(
     private readonly send: Send,
@@ -141,10 +143,11 @@ export class WorkerSession implements TokenSession {
       this.#nextEndAsk = now + END_ASK_MS;
       void this.refresh();
     }
-    if (signIn === "unknown" && now >= this.#nextRetry && !this.#retrying) {
-      this.#retrying = true;
+    if (signIn === "unknown" && now >= this.#nextRetry && (this.#retrying === null || now - this.#retrying > RETRY_LOST_MS)) {
+      const started = now;
+      this.#retrying = started;
       void this.fetchAccessToken({ forceRefreshToken: false }).finally(() => {
-        this.#retrying = false;
+        if (this.#retrying === started) this.#retrying = null;
       });
     }
   }

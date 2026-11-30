@@ -160,3 +160,24 @@ test("a retry still out starts no other, however long its answer takes", async (
   made.tick(clock.at);
   expect(sent).toEqual(["critiqs:token", "critiqs:token"]);
 });
+
+test("an ask that never comes back is counted lost after 30 s, so the page asks again", async () => {
+  const sent: string[] = [];
+  const send = (async (request: { type: string }) => {
+    sent.push(request.type);
+    if (request.type === "critiqs:session") return { signIn: good() };
+    if (sent.filter((type) => type === "critiqs:token").length === 1) return { signIn: { state: "unknown", retryAfterMs: null }, token: null };
+    return await new Promise(() => undefined);
+  }) as Send;
+  const made = new WorkerSession(send, () => undefined, () => clock.at);
+  await made.refresh();
+  clock.at = 30_000_000;
+  await made.fetchAccessToken({ forceRefreshToken: false });
+  sent.length = 0;
+  made.tick(clock.at + RETRY_MS);
+  expect(sent).toEqual(["critiqs:token"]);
+  made.tick(clock.at + RETRY_MS + 20_000);
+  expect(sent).toEqual(["critiqs:token"]);
+  made.tick(clock.at + RETRY_MS + 31_000);
+  expect(sent).toEqual(["critiqs:token", "critiqs:token"]);
+});
