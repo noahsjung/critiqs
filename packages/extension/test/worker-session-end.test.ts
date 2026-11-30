@@ -181,3 +181,14 @@ test("an ask that never comes back is counted lost after 30 s, so the page asks 
   made.tick(clock.at + RETRY_MS + 31_000);
   expect(sent).toEqual(["critiqs:token", "critiqs:token"]);
 });
+
+test("a question about the sign-in the worker never answers counts as can't tell after a while, so nothing waits on it for ever", async () => {
+  const send = (async (request: { type: string }) => {
+    if (request.type === "critiqs:session") return { signIn: good() };
+    return await new Promise(() => undefined);
+  }) as Send;
+  const made = new WorkerSession(send, () => undefined, () => clock.at, 50);
+  await made.refresh();
+  expect(await made.fetchAccessToken({ forceRefreshToken: false })).toBeNull();
+  expect(made.getSnapshot()).toMatchObject({ signIn: "unknown", reviewer: { id: "dana" } });
+});

@@ -55,6 +55,8 @@ export const RETRY_LATER_MS = 30_000;
 const RETRY_LATER_AFTER_MS = 60_000;
 /** An ask still out after this long is counted lost, so the timer can ask again. */
 const RETRY_LOST_MS = 30_000;
+/** A question about the sign-in the worker hasn't answered in this long counts as unanswered (can't tell). */
+export const ASK_TIMEOUT_MS = 30_000;
 /** At most this often, the page asks the worker again once the session's end has passed. */
 const END_ASK_MS = 5000;
 
@@ -83,12 +85,18 @@ export class WorkerSession implements TokenSession {
   /** A retry still out, since when: the timer starts no other until it is answered (or counted lost after 30 s). */
   #retrying: number | null = null;
 
+  /** Asks the worker about the sign-in; an answer that doesn't come in time counts as none, so nothing waits on it for ever. */
+  #ask<T extends OverlayRequest>(request: T) {
+    return Promise.race([this.send(request), new Promise<null>((resolve) => setTimeout(() => resolve(null), this.askTimeoutMs))]);
+  }
+
   constructor(
     private readonly send: Send,
     /** Critiqs asked the reviewer to sign in, such as after the sign-in ended: the page shows the sign-in card. */
     private readonly askSignIn: () => void,
     /** This computer's clock, as the page's timer reads it. */
     private readonly now: () => number = Date.now,
+    private readonly askTimeoutMs: number = ASK_TIMEOUT_MS,
   ) {}
 
   /**
@@ -123,7 +131,7 @@ export class WorkerSession implements TokenSession {
   /** Asks the worker who is signed in. */
   async refresh(): Promise<void> {
     const asked = ++this.#asked;
-    const answer = await this.send({ type: "critiqs:session" });
+    const answer = await this.#ask({ type: "critiqs:session" });
     // Only the latest question counts: an earlier answer may be from before a sign-out.
     if (asked !== this.#asked) return;
     if (this.observe(answer) !== null) return;
@@ -201,7 +209,7 @@ export class WorkerSession implements TokenSession {
    * ended the page shows the card.
    */
   fetchAccessToken = async ({ forceRefreshToken }: { forceRefreshToken: boolean }) => {
-    const answer = await this.send({ type: "critiqs:token", force: forceRefreshToken });
+    const answer = await this.#ask({ type: "critiqs:token", force: forceRefreshToken });
     const signIn = this.observe(answer);
     if (signIn === null && answer !== null) {
       // A refusal or failure that isn't about the sign-in.
