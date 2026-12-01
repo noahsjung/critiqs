@@ -372,18 +372,33 @@ export function createPageLayer({
   const observer = new MutationObserver(bump);
   // The whole document, not today's <body>: client routers such as Astro's replace the body on navigation.
   observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, characterData: true });
-  window.addEventListener("popstate", bump);
-  window.addEventListener("hashchange", bump);
+  /**
+   * A new address is reported at once, not in the next frame, so the panel
+   * sees even a moment on another page, as a thumbnail's capture must; then
+   * again once the app has drawn it, so its context follows.
+   */
+  const addressChanged = () => {
+    if (destroyed) return;
+    if (window.location.href !== state.url) changed();
+    bump();
+  };
+  // pushState and replaceState fire no event of their own. The Navigation API reports them as they happen, and
+  // reaches the extension's content script, whose world shares no `history` methods with the page's scripts. Where
+  // a browser lacks it, they are noticed by checking.
+  const navigation = navigationApi();
+  try {
+    navigation?.addEventListener("currententrychange", addressChanged);
+  } catch {
+    // Something the page put there, after all: checking still notices its changes.
+  }
+  window.addEventListener("popstate", addressChanged);
+  window.addEventListener("hashchange", addressChanged);
   window.addEventListener("resize", bump);
   // Scrolling moves masked content without changing the page; scroll events from any element reach here while capturing.
   window.addEventListener("scroll", noteMove, true);
   window.addEventListener("resize", noteMove);
-  // pushState and replaceState fire no event, so notice URL changes by checking.
-  let href = window.location.href;
   const poll = setInterval(() => {
-    if (window.location.href === href) return;
-    href = window.location.href;
-    bump();
+    if (window.location.href !== state.url) addressChanged();
   }, 500);
 
   endpoint.emit("ready", { protocol: PAGE_PROTOCOL });
@@ -404,8 +419,13 @@ export function createPageLayer({
       clearInterval(poll);
       cancelAnimationFrame(frame);
       observer.disconnect();
-      window.removeEventListener("popstate", bump);
-      window.removeEventListener("hashchange", bump);
+      try {
+        navigation?.removeEventListener("currententrychange", addressChanged);
+      } catch {
+        // As above.
+      }
+      window.removeEventListener("popstate", addressChanged);
+      window.removeEventListener("hashchange", addressChanged);
       window.removeEventListener("resize", bump);
       window.removeEventListener("scroll", noteMove, true);
       window.removeEventListener("resize", noteMove);
@@ -534,4 +554,24 @@ function useStableHighlight(highlight: PageDisplay["highlight"]): { id: number; 
   const done = useCallback(() => setFinished(id), [id]);
   if (kept === null || finished === kept.id) return null;
   return { id: kept.id, location: kept.location, done };
+}
+
+/**
+ * The browser's Navigation API, or null. `window.navigation` can also be the page's own: a global of its app, or,
+ * where the browser has no such API, an element named `navigation` or a list of them. Only the browser's own (a
+ * `Navigation`, where the browser defines one, or else one that has a current entry and takes listeners) is used.
+ */
+function navigationApi(): EventTarget | null {
+  try {
+    const candidate = (window as { navigation?: unknown }).navigation;
+    if (typeof candidate !== "object" || candidate === null) return null;
+    const Navigation = (globalThis as { Navigation?: unknown }).Navigation;
+    if (typeof Navigation === "function") return candidate instanceof Navigation ? (candidate as EventTarget) : null;
+    const target = candidate as Partial<EventTarget>;
+    return "currentEntry" in candidate && typeof target.addEventListener === "function" && typeof target.removeEventListener === "function"
+      ? (candidate as unknown as EventTarget)
+      : null;
+  } catch {
+    return null;
+  }
 }

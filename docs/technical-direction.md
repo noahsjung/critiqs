@@ -1958,6 +1958,14 @@ Right before the capture, once it is back, and again right before saving,
 the page's address must show the approved page (its origin and path; the
 query doesn't matter) and the view still suit it; otherwise nothing is
 captured or saved, and a file already uploaded is left for upload cleanup.
+Showing another address at any moment after the request, even one the page
+leaves again at once, stops it too: the page layer reports each new address
+as it happens, through the browser's Navigation API (`currententrychange`,
+which also reaches the extension's content script), and going back or
+forward and a new fragment by their own events. Where a browser lacks the
+Navigation API, `pushState` and `replaceState` are noticed only by a check
+every 500 ms, so a round trip between two checks can go unseen there; the
+page layer never replaces the page's `history` methods.
 Nothing is said when any step fails.
 
 `projects:setThumbnail({ projectId, fileId })` takes only an upload its
