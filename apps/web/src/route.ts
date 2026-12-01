@@ -1,10 +1,12 @@
 /**
  * The app's pages: onboarding, the developer's setup page for a send's or
  * project's ID, a thread page for its page key, a review link's page for its
- * key, and a project's review links for its owners.
+ * key, a project's review links for its owners, and the signed-in person's
+ * workspace.
  */
 export type Route =
   | { page: "start" }
+  | { page: "workspace" }
   | { page: "setup"; id: string }
   | { page: "thread"; key: string }
   | { page: "review"; key: string }
@@ -18,10 +20,11 @@ export const REVIEW_KEY = /^[a-z2-7]{26}$/;
 /**
  * The page for a path. /t#<key> (and legacy /t/<key>) is a thread page, /setup/<id> a setup page,
  * /r/<key> a review link, /review-links/<project ID> a project's review links,
- * /allow-critiqs how to let review links past a firewall, and anything else
- * onboarding, at /start.
+ * /allow-critiqs how to let review links past a firewall, /workspace the
+ * person's projects, and anything else onboarding, at /start.
  */
 export function routeOf(pathname: string, search = "", hash = ""): Route {
+  if (/^\/workspace\/?$/.test(pathname)) return { page: "workspace" };
   if (/^\/allow-critiqs\/?$/.test(pathname)) {
     const params = new URLSearchParams(search);
     const projectId = params.get("project");

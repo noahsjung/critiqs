@@ -60,7 +60,7 @@ build on the shared `critiqs` package:
 | `packages/react` | The `<Critiqs />` component (toolbar, sidebar, pins, commenting, setup); its `critiqs` command runs the shared package's. |
 | `packages/vue`, `nuxt`, `svelte`, `angular`, `astro`, `solid`, `rails`, `django`, `flask` | The framework packages in the table above. |
 | `packages/extension` | The Chrome extension: Critiqs drawn on any page a reviewer opens, as an install draws it, with nothing installed in the app. Not published. |
-| `apps/web` | The Critiqs website: onboarding, setup and thread pages, review links (`/r/<key>`), and Allow Critiqs. |
+| `apps/web` | The Critiqs website: onboarding, the workspace (`/workspace`), setup and thread pages, review links (`/r/<key>`), and Allow Critiqs. |
 | `apps/review-proxy` | The review proxy that serves a prototype, or a build shared with `critiqs share`, in a review link's frame. Deployed, never published. |
 | `examples/pilot` | Small React host app for the [pilot scenarios](docs/first-release.md#pilot-scenarios). |
 | `site` | The [critiqs.app](https://critiqs.app) landing page: static HTML, CSS, and JavaScript with no build step, deployed by Vercel from `main` (pull requests get preview links). |

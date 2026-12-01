@@ -14,6 +14,7 @@ import { ReviewLinksPage } from "./ui/ReviewLinks.tsx";
 import { SetupPage } from "./ui/SetupPage.tsx";
 import { ThreadPage } from "./ui/ThreadPage.tsx";
 import { extensionLink } from "./ui/Ways.tsx";
+import { Workspace } from "./ui/Workspace.tsx";
 
 /** Critiqs Cloud's Convex deployment, or the one `VITE_CRITIQS_BACKEND` names. */
 const BACKEND = (import.meta.env.VITE_CRITIQS_BACKEND as string | undefined)?.trim() || HOSTED_BACKEND_URL;
@@ -45,7 +46,7 @@ export function App() {
         <Logo />
         {copy.appName}
       </a>
-      {account && <Account />}
+      {account && <Account workspaceLink={route.page !== "workspace"} />}
     </header>
   );
   if (deployment.status !== "ready") {
@@ -85,6 +86,8 @@ export function App() {
             <ReviewLinksPage projectId={route.projectId} />
           ) : route.page === "allow-critiqs" ? (
             <AllowCritiqsPage projectId={route.projectId} origin={route.origin} />
+          ) : route.page === "workspace" ? (
+            <Workspace extensionUrl={EXTENSION_URL} website={deployment.deployment.website ?? null} />
           ) : (
             <Onboarding />
           )}

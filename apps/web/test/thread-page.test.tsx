@@ -445,7 +445,7 @@ describe("loading a thread page's image from Convex", () => {
     const original = globalThis.fetch;
     globalThis.fetch = (async () => answer()) as unknown as typeof fetch;
     try {
-      return await convexBackend({} as never, null, { siteUrl: "https://site.example", getToken }, { createKeys: false, addressEdits: false, developerResends: false, reviewLinks: null }).loadThreadPageCapture(KEY);
+      return await convexBackend({} as never, null, { siteUrl: "https://site.example", getToken }, { createKeys: false, addressEdits: false, developerResends: false, workspace: false, reviewLinks: null }).loadThreadPageCapture(KEY);
     } finally {
       globalThis.fetch = original;
     }
@@ -460,7 +460,7 @@ describe("loading a thread page's image from Convex", () => {
       return new Response(new Uint8Array([137]), { status: 200 });
     }) as unknown as typeof fetch;
     try {
-      await convexBackend({} as never, null, { siteUrl: "https://site.example", getToken: token }, { createKeys: false, addressEdits: false, developerResends: false, reviewLinks: null }).loadThreadPageCapture(KEY);
+      await convexBackend({} as never, null, { siteUrl: "https://site.example", getToken: token }, { createKeys: false, addressEdits: false, developerResends: false, workspace: false, reviewLinks: null }).loadThreadPageCapture(KEY);
     } finally {
       globalThis.fetch = original;
     }
