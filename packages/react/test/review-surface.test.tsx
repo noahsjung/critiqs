@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { type ElementRef, type NewThread, PageLayerError, type PageMessage, type PageState, type ThreadSummary } from "@critiqs/core";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { App, type ReviewSurface } from "../src/App.tsx";
+import { type ReviewAccountItem, App, type ReviewSurface } from "../src/App.tsx";
 import { PageLink } from "../src/page-layer/link.ts";
 import { mapFrameUrl, reviewEndpoint } from "../src/page-layer/review.ts";
 import { Session } from "../src/session.ts";
@@ -65,7 +65,18 @@ function summary(id: string, width: number): ThreadSummary {
 
 /** The panel in a review page, signed out, over a scripted page layer. */
 async function reviewPanel(
-  options: { backend?: Partial<FakeBackend>; signedIn?: boolean; answers?: Parameters<typeof scriptedPage>[0]; panel?: ReviewSurface["panel"]; connections?: boolean; withoutReview?: boolean } = {},
+  options: {
+    backend?: Partial<FakeBackend>;
+    signedIn?: boolean;
+    answers?: Parameters<typeof scriptedPage>[0];
+    panel?: ReviewSurface["panel"];
+    connections?: boolean;
+    withoutReview?: boolean;
+    /** The review page's other callbacks, such as `onHiddenChange`. */
+    surface?: Pick<ReviewSurface, "onHiddenChange" | "onAccountItems">;
+    /** The review page's own root, holding the panel's host, as the website draws in a shadow root of its own; the document without it. */
+    pageRoot?: ShadowRoot;
+  } = {},
 ) {
   let shown = pageState("page-a", 1);
   const page = scriptedPage({ display: async () => shown, measure: measured, capture: async () => ({ status: "captured", image: new Blob(["png"]) }), reveal: async () => ({ status: "failed", reason: "not here", keepOccurrence: false }), ...options.answers });
@@ -96,9 +107,10 @@ async function reviewPanel(
       calls.push(`width:${width}`);
     },
     ...(options.panel === undefined ? {} : { panel: options.panel }),
+    ...options.surface,
   };
   host = document.createElement("div");
-  document.body.append(host);
+  (options.pageRoot ?? document.body).append(host);
   const shadow = host.attachShadow({ mode: "open" });
   const container = document.createElement("div");
   shadow.append(container);
@@ -225,6 +237,57 @@ test("on a narrow screen the sidebar is a sheet: shown while the page opens it, 
   const close = open.shadow.querySelector<HTMLButtonElement>('button[aria-label="Close comments"]')!;
   await act(async () => close.click());
   expect(closed).toEqual(["close"]);
+});
+
+test("the hide shortcut tells the review page Critiqs is hidden, and shown again", async () => {
+  const hidden: boolean[] = [];
+  const panel = await reviewPanel({ surface: { onHiddenChange: (value) => void hidden.push(value) } });
+  const shortcut = () => act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "\\", code: "Backslash", metaKey: true, ctrlKey: true, bubbles: true })));
+  await shortcut();
+  expect(hidden.at(-1)).toBe(true);
+  expect(panel.shadow.host instanceof HTMLElement && panel.shadow.host.style.display).toBe("none");
+  await shortcut();
+  expect(hidden.at(-1)).toBe(false);
+});
+
+test("the review page's account menu gets the toolbar's items; Project setup only once the project is read, and it opens the panel's setup", async () => {
+  let items: readonly ReviewAccountItem[] = [];
+  const signedOut = await reviewPanel({ surface: { onAccountItems: (next) => void (items = next) } });
+  expect(items.map((item) => item.id)).not.toContain("setup");
+  await signedOut.signIn();
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+  expect(items.map((item) => item.label).slice(0, 2)).toEqual(["Project setup", "Change display name…"]);
+  // Opening an item shows Critiqs first if it was hidden.
+  await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "\\", code: "Backslash", ctrlKey: true, bubbles: true })));
+  await act(async () => items.find((item) => item.id === "setup")!.open());
+  expect((signedOut.shadow.host as HTMLElement).style.display).toBe("");
+  expect(signedOut.shadow.querySelector("aside.sidebar")!.textContent).toContain("Project setup");
+});
+
+test("an open menu of the review page's own gets Escape before the panel, in Comment mode too", async () => {
+  const website = document.body.appendChild(document.createElement("div"));
+  const pageRoot = website.attachShadow({ mode: "open" });
+  const panel = await reviewPanel({ pageRoot });
+  await panel.pick();
+  // The review page's menu listens as the panel's menus do: on the window, in the capture phase, opened after the panel.
+  const heard: string[] = [];
+  const listen = (event: KeyboardEvent) => void heard.push(event.key);
+  window.addEventListener("keydown", listen, true);
+  const menu = pageRoot.appendChild(Object.assign(document.createElement("div"), { className: "menu" }));
+  const escape = () => act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  try {
+    await escape();
+    expect(heard).toEqual(["Escape"]);
+    expect(panel.shadow.querySelector('form[aria-label="New comment"]')).not.toBeNull();
+    // With the menu closed, Escape is the panel's again: it cancels the new comment and reaches nothing else.
+    menu.remove();
+    await escape();
+    expect(heard).toEqual(["Escape"]);
+    expect(panel.shadow.querySelector('form[aria-label="New comment"]')).toBeNull();
+  } finally {
+    window.removeEventListener("keydown", listen, true);
+    website.remove();
+  }
 });
 
 test("with the sheet down, a comment's composer has the window's whole width", async () => {

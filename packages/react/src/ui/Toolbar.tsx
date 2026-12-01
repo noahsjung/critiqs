@@ -9,6 +9,18 @@ import { CollapseIcon, CommentIcon, CursorIcon, GripIcon, LogoIcon, MockupIcon, 
 
 export type Mode = "browse" | "comment" | "mockup";
 
+/** The account menu's items before Sign out, in its order, and what each says. A review link's page draws its own menu from these (`ReviewSurface.onAccountItems`). */
+export const ACCOUNT_ITEMS = {
+  setup: "Project setup",
+  rename: "Change display name…",
+  "your-ai": "Your AI…",
+  "your-trackers": "Your trackers…",
+  organization: "Organization…",
+  billing: "Plan and billing…",
+  notifications: "Email notifications…",
+} as const;
+export type AccountItemId = keyof typeof ACCOUNT_ITEMS;
+
 interface ToolbarProps {
   mode: Mode;
   onMode: (mode: Mode) => void;
@@ -237,7 +249,7 @@ export function Toolbar(props: ToolbarProps) {
                   props.onSetup();
                 }}
               >
-                Project setup
+                {ACCOUNT_ITEMS.setup}
               </MenuItem>
             )}
             <MenuItem
@@ -246,7 +258,7 @@ export function Toolbar(props: ToolbarProps) {
                 props.onRename();
               }}
             >
-              Change display name…
+              {ACCOUNT_ITEMS.rename}
             </MenuItem>
             {props.onYourAi !== null && (
               <MenuItem
@@ -255,7 +267,7 @@ export function Toolbar(props: ToolbarProps) {
                   props.onYourAi?.();
                 }}
               >
-                Your AI…
+                {ACCOUNT_ITEMS["your-ai"]}
               </MenuItem>
             )}
             {props.onYourTrackers !== null && (
@@ -265,7 +277,7 @@ export function Toolbar(props: ToolbarProps) {
                   props.onYourTrackers?.();
                 }}
               >
-                Your trackers…
+                {ACCOUNT_ITEMS["your-trackers"]}
               </MenuItem>
             )}
             {props.onOrganization !== null && (
@@ -275,7 +287,7 @@ export function Toolbar(props: ToolbarProps) {
                   props.onOrganization?.();
                 }}
               >
-                Organization…
+                {ACCOUNT_ITEMS.organization}
               </MenuItem>
             )}
             {props.onBilling !== null && (
@@ -285,7 +297,7 @@ export function Toolbar(props: ToolbarProps) {
                   props.onBilling?.();
                 }}
               >
-                Plan and billing…
+                {ACCOUNT_ITEMS.billing}
               </MenuItem>
             )}
             {props.onNotifications !== null && (
@@ -295,7 +307,7 @@ export function Toolbar(props: ToolbarProps) {
                   props.onNotifications?.();
                 }}
               >
-                Email notifications…
+                {ACCOUNT_ITEMS.notifications}
               </MenuItem>
             )}
             {(props.accountItems ?? []).map((item) => (

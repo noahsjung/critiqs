@@ -331,6 +331,6 @@ export async function copyText(text: string | Promise<string>, shadow: ShadowRoo
  * Whether a Critiqs menu, dialog, or confirmation is open and shown; one in a
  * hidden panel, such as the list behind an open thread, doesn't count.
  */
-export function openLayer(root: ShadowRoot | null): boolean {
+export function openLayer(root: ParentNode | null): boolean {
   return [...(root?.querySelectorAll(".menu, [role='dialog'], [role='alertdialog']") ?? [])].some((layer) => layer.closest("[hidden]") === null);
 }

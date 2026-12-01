@@ -1,14 +1,15 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { PanelSignIn } from "@critiqs/core";
 import { act, type ReactNode } from "react";
-import type { ReviewLinkSummary, ReviewOpen } from "../src/backend.ts";
+import type { Auth, ReviewLinkSummary, ReviewOpen } from "../src/backend.ts";
 import type { PanelOptions } from "../src/shared.ts";
+import { Account } from "../src/ui/parts.tsx";
 import { ReviewLinksPage } from "../src/ui/ReviewLinks.tsx";
 import { type ReviewHost, ReviewHostContext, ReviewPage } from "../src/ui/ReviewPage.tsx";
 import { EXTENSION_GUIDE, extensionLink } from "../src/ui/Ways.tsx";
 import { headerRules, readHostConfig, rewriteFor } from "../../../site-src/host-rules.ts";
 import { reviewHeadersFor, reviewPageHeaders } from "../vite.config.ts";
-import { button, click, fakeAuth, fakeBackend, render, settle, text } from "./render.tsx";
+import { button, click, fakeAuth, fakeBackend, reload, render, settle, text } from "./render.tsx";
 
 // The review page's smaller promises: what someone signed out is told, Copy
 // and Share, the address bar, the narrow layout, the notice for a page that
@@ -250,5 +251,129 @@ describe("the website's host sends the review pages' headers", () => {
       expect(headerRules(host, path).get("referrer-policy")?.value).toBe("strict-origin-when-cross-origin");
       expect(headerRules(host, path).has("content-security-policy")).toBe(false);
     }
+  });
+});
+
+describe("the review bar's account and Projects", () => {
+  const wide = () => {
+    window.matchMedia = ((query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} })) as never;
+  };
+  const narrow = () => {
+    window.matchMedia = ((query: string) => ({ matches: query.includes("max-width"), media: query, addEventListener() {}, removeEventListener() {} })) as never;
+  };
+  async function openSignedIn(host: ReviewHost, auth: Auth = fakeAuth()) {
+    const container = await render(page(host), { backend: fakeBackend({ openReviewLink: async () => ready() }), auth });
+    await settle();
+    await settle();
+    return container;
+  }
+  const menuItems = (container: Element) => [...container.querySelectorAll('[role="menu"] [role="menuitem"]')].map((item) => item.textContent?.trim());
+
+  test("hiding Critiqs with its shortcut gives the frame the sidebar's width; showing it again puts the sidebar back", async () => {
+    wide();
+    const { host, surface } = fakeHost();
+    const container = await openSignedIn(host);
+    const layout = container.querySelector<HTMLElement>(".review")!;
+    const beside = layout.style.right;
+    expect(beside).not.toBe("0px");
+    await act(async () => surface().onHiddenChange!(true));
+    expect(layout.style.right).toBe("0px");
+    expect(layout.classList.contains("panel-hidden")).toBe(true);
+    // The bar stays.
+    expect(container.querySelector(".review-bar")).not.toBeNull();
+    await act(async () => surface().onHiddenChange!(false));
+    expect(layout.style.right).toBe(beside);
+    expect(layout.classList.contains("panel-hidden")).toBe(false);
+  });
+
+  test("on a narrow screen, hiding Critiqs puts its sheet down and leaves no button to open it until it's shown", async () => {
+    narrow();
+    const { host, surface } = fakeHost();
+    const container = await openSignedIn(host);
+    await click(button(container, "Comments"));
+    expect(surface().panel).toMatchObject({ layout: "sheet", open: true });
+    await act(async () => surface().onHiddenChange!(true));
+    expect(surface().panel).toMatchObject({ layout: "sheet", open: false });
+    expect(container.querySelector(".review-comments") === null).toBe(true);
+    await act(async () => surface().onHiddenChange!(false));
+    expect(container.querySelector(".review-comments")).not.toBeNull();
+  });
+
+  test("Projects at the bar's left goes to /projects in this tab; on a narrow screen it is the arrow alone, named", async () => {
+    wide();
+    const { host } = fakeHost();
+    const container = await openSignedIn(host);
+    const back = container.querySelector<HTMLAnchorElement>(".review-bar a.review-back")!;
+    expect(back.getAttribute("href")).toBe("/projects");
+    expect(back.getAttribute("target")).toBeNull();
+    expect(text(back)).toBe("Projects");
+    expect(container.querySelector(".review-bar")!.firstElementChild).toBe(back);
+    await act(async () => container.remove());
+    narrow();
+    const { host: narrowHost } = fakeHost();
+    const phone = await reload(page(narrowHost), { backend: fakeBackend({ openReviewLink: async () => ready() }), auth: fakeAuth() });
+    await settle();
+    await settle();
+    const arrow = phone.querySelector<HTMLAnchorElement>("a.review-back")!;
+    expect(arrow.getAttribute("aria-label")).toBe("Projects");
+    expect(text(arrow)).toBe("");
+    expect(phone.querySelector(".review-bar")!.firstElementChild).toBe(arrow);
+  });
+
+  test("signed out, there is no Projects to go back to", async () => {
+    const { host } = fakeHost();
+    const container = await openReview(host);
+    expect(container.querySelector("a.review-back") === null).toBe(true);
+    expect(button(container, "Sign in")).toBeDefined();
+  });
+
+  test("the account menu: name and email, the panel's items, Sign out last; Sign out signs out", async () => {
+    wide();
+    const signedOut: string[] = [];
+    const opened: string[] = [];
+    const { host, surface } = fakeHost();
+    const container = await openSignedIn(host, { ...fakeAuth(), signOut: async () => void signedOut.push("out") });
+    await click(button(container, "Signed in as Sam Lee"));
+    const menu = container.querySelector('[role="menu"]')!;
+    expect([menu.querySelector(".identity .name")?.textContent, menu.querySelector(".identity .email")?.textContent]).toEqual(["Sam Lee", "sam@acme.com"]);
+    // Until the panel says what it offers, Sign out alone.
+    expect(menuItems(container)).toEqual(["Sign out"]);
+    await click(button(container, "Signed in as Sam Lee"));
+    await act(async () =>
+      surface().onAccountItems!([
+        { id: "setup", label: "Project setup", open: () => void opened.push("setup") },
+        { id: "rename", label: "Change display name…", open: () => void opened.push("rename") },
+      ]),
+    );
+    await click(button(container, "Signed in as Sam Lee"));
+    expect(menuItems(container)).toEqual(["Project setup", "Change display name…", "Sign out"]);
+    await click(button(container, "Project setup"));
+    expect(opened).toEqual(["setup"]);
+    expect(container.querySelector('[role="menu"]') === null).toBe(true);
+    await click(button(container, "Signed in as Sam Lee"));
+    await click(button(container, "Sign out"));
+    expect(signedOut).toEqual(["out"]);
+  });
+
+  test("on a narrow screen, Project setup brings the sheet up to show it", async () => {
+    narrow();
+    const { host, surface } = fakeHost();
+    const container = await openSignedIn(host);
+    await act(async () => surface().onAccountItems!([{ id: "setup", label: "Project setup", open: () => undefined }]));
+    await click(button(container, "Signed in as Sam Lee"));
+    await click(button(container, "Project setup"));
+    expect(surface().panel).toMatchObject({ layout: "sheet", open: true });
+  });
+
+  test("the website's top bar has the same account menu, without Project setup: there is no project there", async () => {
+    const signedOut: string[] = [];
+    const container = await render(<Account />, { auth: { ...fakeAuth(), signOut: async () => void signedOut.push("out") } });
+    expect(text(container)).not.toContain("Sign out");
+    await click(button(container, "Signed in as Sam Lee"));
+    const menu = container.querySelector('[role="menu"]')!;
+    expect([menu.querySelector(".identity .name")?.textContent, menu.querySelector(".identity .email")?.textContent]).toEqual(["Sam Lee", "sam@acme.com"]);
+    expect(menuItems(container)).toEqual(["Sign out"]);
+    await click(button(container, "Sign out"));
+    expect(signedOut).toEqual(["out"]);
   });
 });

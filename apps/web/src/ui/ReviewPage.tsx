@@ -7,8 +7,9 @@ import { newCreateKey } from "../flow.ts";
 import { framesOnlyFrom, ownFramePolicy } from "../frame-policy.ts";
 import { REVIEW_KEY } from "../route.ts";
 import type { Deployment, MountedPanel, PanelMount, TokenSession } from "../shared.ts";
-import { ChevronDownIcon, keepThreadWindowsBelow, Menu, MenuItem, useMenu, useSidebarWidth } from "../shared.ts";
+import { BackIcon, ChevronDownIcon, keepThreadWindowsBelow, Menu, MenuItem, useMenu, useSidebarWidth } from "../shared.ts";
 import { type RequestKeys, requestKeys, reviewPageSites, type SiteChoice, siteReviewUrl } from "../workspace.ts";
+import { AccountMenu, type AccountMenuItem } from "./parts.tsx";
 import { Logo } from "./Preview.tsx";
 import { ReviewSignIn } from "./ReviewSignIn.tsx";
 
@@ -344,6 +345,14 @@ function ReviewCanvas({
   const narrow = useNarrow();
   // On a narrow screen the panel is a sheet, closed until the reviewer opens it from the bar.
   const [sheetOpen, setSheetOpen] = useState(false);
+  // Critiqs hidden with its shortcut: the frame takes the sidebar's space, and a sheet goes down.
+  const [panelHidden, setPanelHidden] = useState(false);
+  const onHiddenChange = useCallback((hidden: boolean) => {
+    setPanelHidden(hidden);
+    if (hidden) setSheetOpen(false);
+  }, []);
+  // The panel's own account menu items, which it says it can open; the bar's account menu shows them above Sign out.
+  const [accountItems, setAccountItems] = useState<readonly AccountMenuItem[]>([]);
   const bar = useRef<HTMLElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const panelBox = useRef<HTMLDivElement>(null);
@@ -480,8 +489,10 @@ function ReviewCanvas({
       ensureReviewer,
       onThreadOpened,
       panel: narrow ? { layout: "sheet" as const, open: sheetOpen, onClose: () => setSheetOpen(false) } : { layout: "side" as const },
+      onHiddenChange,
+      onAccountItems: setAccountItems,
     }),
-    [entry.origin, source.origin, onState, chooseMode, ensureReviewer, onThreadOpened, narrow, sheetOpen],
+    [entry.origin, source.origin, onState, chooseMode, ensureReviewer, onThreadOpened, narrow, sheetOpen, onHiddenChange],
   );
 
   // Critiqs's panel, for this lease's frame.
@@ -652,14 +663,23 @@ function ReviewCanvas({
   const account = (
     <span className="review-account">
       {auth.reviewer !== null ? (
-        <>
-          <span className="account-email" title={auth.reviewer.email}>{auth.reviewer.name}</span>
-          <button type="button" className="quiet" onClick={() => void signOut()}>{copy.review.signOut}</button>
-        </>
+        <AccountMenu
+          reviewer={auth.reviewer}
+          // Project setup shows in the sidebar: on a narrow screen its sheet comes up for it.
+          items={narrow ? accountItems.map((item) => (item.id === "setup" ? { ...item, open: () => { setSheetOpen(true); item.open(); } } : item)) : accountItems}
+          onSignOut={signOut}
+        />
       ) : (
         <button type="button" className="quiet" onClick={() => void ensureReviewer()}>{copy.review.signIn.button}</button>
       )}
     </span>
+  );
+  // Back to the person's projects; signed out there are none to go back to.
+  const back = auth.reviewer === null ? null : (
+    <a className="review-back" href="/projects" aria-label={narrow ? copy.review.projects : undefined}>
+      <BackIcon />
+      {!narrow && <span>{copy.review.projects}</span>}
+    </a>
   );
   const brand = (
     <a className="brand" href="https://critiqs.app/" target="_blank" rel="noreferrer noopener">
@@ -669,16 +689,19 @@ function ReviewCanvas({
   );
 
   return (
-    <div className={narrow ? "review narrow" : "review"} style={{ right: narrow ? 0 : sideWidth }}>
+    <div className={["review", narrow && "narrow", panelHidden && "panel-hidden"].filter(Boolean).join(" ")} style={{ right: narrow || panelHidden ? 0 : sideWidth }}>
       <header ref={bar} className="review-bar">
         {narrow ? (
           <>
+            {back}
             {brand}
             {modes}
-            {/* The sheet shows the project in Browse and its comments in Comment, as the panel's own title says. */}
-            <button type="button" className="btn small review-comments" aria-expanded={sheetOpen} onClick={() => setSheetOpen((open) => !open)}>
-              {sheetOpen ? copy.review.hideComments : mode === "browse" ? copy.review.project : copy.review.comments}
-            </button>
+            {/* The sheet shows the project in Browse and its comments in Comment, as the panel's own title says. Hidden, there is no sheet to open. */}
+            {!panelHidden && (
+              <button type="button" className="btn small review-comments" aria-expanded={sheetOpen} onClick={() => setSheetOpen((open) => !open)}>
+                {sheetOpen ? copy.review.hideComments : mode === "browse" ? copy.review.project : copy.review.comments}
+              </button>
+            )}
             <span className="review-break" aria-hidden="true" />
             {source_}
             {widths}
@@ -687,6 +710,7 @@ function ReviewCanvas({
           </>
         ) : (
           <>
+            {back}
             {brand}
             {source_}
             {modes}

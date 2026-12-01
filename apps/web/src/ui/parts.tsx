@@ -3,7 +3,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useAuth, useBackend } from "../backend.ts";
 import { copyText } from "../clipboard.ts";
 import { copy } from "../copy.ts";
-import type { QueryState } from "../shared.ts";
+import { Avatar, Menu, MenuItem, type QueryState, type Reviewer, useMenu } from "../shared.ts";
 
 // Pieces every page of the website's app is built from. The look follows
 // the landing page (site/styles.css): Geist, near-black buttons, one blue.
@@ -214,7 +214,7 @@ export function SignInButton({ label = copy.signIn.button }: { label?: string })
   );
 }
 
-/** Who is signed in, with Sign out, for the top bar; with `projectsLink`, a link to their projects first. */
+/** Who is signed in, as an account menu, for the top bar; with `projectsLink`, a link to their projects first. */
 export function Account({ projectsLink = false }: { projectsLink?: boolean }) {
   const auth = useAuth();
   if (auth.reviewer === null || !auth.ready) return null;
@@ -225,13 +225,59 @@ export function Account({ projectsLink = false }: { projectsLink?: boolean }) {
           {copy.workspace.nav}
         </a>
       )}
-      <span className="account-email" title={copy.signIn.signedInAs(auth.reviewer.email)}>
-        {auth.reviewer.email}
-      </span>
-      <button type="button" className="quiet" onClick={() => void auth.signOut()}>
-        {copy.signIn.signOut}
-      </button>
+      <AccountMenu reviewer={auth.reviewer} onSignOut={() => auth.signOut()} />
     </div>
+  );
+}
+
+/** An item the account menu offers above Sign out, such as the panel's own (`AccountItem` in packages/react). */
+export interface AccountMenuItem {
+  id: string;
+  label: string;
+  open(): void;
+}
+
+/**
+ * The account button (avatar and name) and its menu, as the panel's toolbar
+ * has them: name and email at the top, then `items`, then Sign out last.
+ */
+export function AccountMenu({ reviewer, items = [], onSignOut }: { reviewer: Reviewer; items?: readonly AccountMenuItem[]; onSignOut: () => unknown }) {
+  const menu = useMenu();
+  return (
+    <>
+      <button type="button" className="account-button" aria-label={copy.signIn.account(reviewer.name)} aria-haspopup="menu" aria-expanded={menu.open} onClick={menu.toggle}>
+        <Avatar name={reviewer.name} imageUrl={reviewer.pictureUrl} />
+        <span className="account-name" aria-hidden="true">{reviewer.name}</span>
+      </button>
+      {menu.open && (
+        <Menu anchor={menu.anchor!} onClose={menu.close}>
+          <div className="identity">
+            <div className="name">{reviewer.name}</div>
+            <div className="email">{reviewer.email}</div>
+          </div>
+          <hr />
+          {items.map((item) => (
+            <MenuItem
+              key={item.id}
+              onSelect={() => {
+                menu.close();
+                item.open();
+              }}
+            >
+              {item.label}
+            </MenuItem>
+          ))}
+          <MenuItem
+            onSelect={() => {
+              menu.close();
+              void onSignOut();
+            }}
+          >
+            {copy.signIn.signOut}
+          </MenuItem>
+        </Menu>
+      )}
+    </>
   );
 }
 

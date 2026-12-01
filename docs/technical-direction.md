@@ -1383,6 +1383,31 @@ the site's name, **Choose a site** switches to another of the project's sites
 at the same path (see [Sites](#sites)); on a phone it follows the name's last
 line, so the name keeps its width.
 
+- **Back to Projects.** Signed in, the bar starts with **Projects** and a back
+  arrow, a link to `/projects` in the same tab; below 960 pixels it is the
+  arrow alone, named Projects. Signed out there is no Projects page to go
+  back to, so it isn't shown.
+- **The account menu.** Signed in, the account is one button (avatar and
+  name) whose menu mirrors the panel toolbar's: name and email, then the
+  panel's items, then **Sign out** last. The panel has no toolbar here, so it
+  reports the items it can open now through `ReviewSurface.onAccountItems`
+  (Project setup once the project is read, Change display name, Your AI, Your
+  trackers, Organization, Plan and billing, Email notifications, each where
+  the toolbar would offer it), and choosing one opens it in the panel,
+  showing Critiqs first if it was hidden; Project setup brings a narrow
+  screen's sheet up. The bar's menus open above the panel, as the review
+  page's own dialogs do, so a narrow screen's sheet covers none of their
+  items, and an open one gets Escape before the panel's shortcuts, in Comment
+  mode too (the panel counts the review page's open menus and dialogs, in
+  its host's root, as its own), giving focus back to its button. The
+  website's other pages have the same account button with name, email and
+  Sign out only: they have no project and no panel.
+- **Hiding Critiqs.** Ctrl or Cmd with `\` hides the panel as anywhere else;
+  the panel says so (`ReviewSurface.onHiddenChange`) and the frame takes the
+  sidebar's width until it is shown again. On a narrow screen the sheet goes
+  down and the bar's Comments button waits for Critiqs to come back. The bar
+  stays.
+
 - **Sign-in at the first comment.** Someone signed out picks and writes as
   anyone else does; posting asks for an email code inside the page
   (`panelSignIn`, then `Session.acceptPanelSignIn`, so the website keeps one

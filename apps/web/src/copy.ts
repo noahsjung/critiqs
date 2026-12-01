@@ -31,6 +31,8 @@ export const copy = {
     waiting: "Finish signing in in the other window.",
     tryAgain: "Try again",
     signedInAs: (email: string) => `Signed in as ${email}.`,
+    /** The account button's name for screen readers, as the panel's toolbar says it. */
+    account: (name: string) => `Signed in as ${name}`,
     signOut: "Sign out",
     next: "Next, you'll sign in with your email.",
   },
@@ -357,6 +359,8 @@ export const copy = {
     shownAt: (width: number) => `Shown at ${width} px, the width this comment was left at.`,
     backToWidth: (label: string) => `Back to ${label}`,
     chooseSite: "Choose a site",
+    /** The back control at the review bar's left, to the person's projects. */
+    projects: "Projects",
     noSiteLink: "That site has no review link you can open now.",
     siteFailed: "That site's review link couldn't be opened. Try again.",
     share: "Share",
@@ -382,7 +386,6 @@ export const copy = {
       failed: "Sign-in failed. Try again.",
       button: "Sign in",
     },
-    signOut: "Sign out",
     opening: "Opening the prototype…",
     unavailableTitle: "This review link isn't available",
     unavailable: "It may have been removed, or it's limited to people in the project's organization. Ask whoever shared it for a new link.",
