@@ -150,6 +150,14 @@ export type ProjectLookup =
   /** Nothing the person can reach lists this origin. */
   | { status: "none" };
 
+/**
+ * What the website's lookup for a pasted link found (`projects:findForSite`):
+ * as `ProjectLookup`, for every form of the link's site, and those forms
+ * (`https://acme.com` and `https://www.acme.com`, or the origin alone), so the
+ * website matches its projects' review addresses as the server does.
+ */
+export type SiteLookup = ProjectLookup & { forms: string[] };
+
 /** Most projects `projects:manageable` (`manageableProjects`) returns. */
 export const MAX_MANAGEABLE_PROJECTS = 200;
 
@@ -183,6 +191,11 @@ export interface ProjectAddressEntry {
   name: string | null;
   hidden: boolean;
   site: boolean;
+  /**
+   * For a `site`, every origin of the site it is on, its own first, as `ProjectSite.forms` says, so a hidden site's
+   * entries group as the server does. Absent for other addresses and from backends before it.
+   */
+  forms?: string[];
 }
 
 export interface ManageableProjects {

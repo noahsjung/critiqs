@@ -1,38 +1,52 @@
-import type { ProjectAddressEntry, ProjectSite } from "@critiqs/core";
+import { type ProjectAddressEntry, type ProjectSite, type SiteForms, type SiteKey, siteKeyIn, siteKeyOf } from "@critiqs/core";
 import type { ReviewLinkSummary } from "./backend.ts";
 import { originOf } from "./workspace.ts";
 
 // A project's Sites page as data: one row per site, with what its owners set
-// for it and the review links that open it. No React here; the page
-// (ui/Sites.tsx) draws these.
+// for it, whether Critiqs is installed there, and its review links, which
+// Remove revokes. Which addresses are one site (a `www.` host and the bare
+// host, unless the bare host is a public suffix) is the server's to say: each
+// site and each site entry on the address list carries its `forms`, and rows
+// group by those (`siteKeyIn`); an origin none covers, as on a backend from
+// before `forms`, is a site of its own. Every change to the site is made on
+// each of its entries. No React here; the page (ui/Sites.tsx) draws these.
 
 /** One of a project's sites, as its Sites page lists it. */
 export interface SiteRow {
+  /** Which site it is (`siteKeyIn` over the project's sites and entries). */
+  key: SiteKey;
+  /** The form it opens at: the review address's for the default site, else the first form listed. */
   origin: string;
-  /** The owners' name for it, or null to show its host. */
+  /** Every origin the site covers, `origin` first: the server's `forms`, with any form the list or a link names. */
+  forms: string[];
+  /** Its other forms (`www.` or not) that the address list or a review link names, mentioned under it. */
+  otherForms: string[];
+  /** The owners' name for it, the first one given on any of its entries, or null to show its host. */
   name: string | null;
-  /** The review address's origin: reviews open here first. */
+  /** The review address's site: reviews open here first. */
   primary: boolean;
-  /** Its owners left it out of Open review. */
+  /** Its owners left it out of Open site: an entry of it is hidden. */
   hidden: boolean;
+  /** Critiqs loaded there within the last 30 days (`ProjectSite.installed`); false where `projects:sites` doesn't list it, as for a hidden site. */
+  installed: boolean;
   /**
-   * The site as the project's address list stores it, which naming, hiding and
-   * removing it name; null when it isn't on the list: the review address's
-   * origin alone, or a link's origin taken off the list.
+   * The site's entries on the project's address list, one per form, which
+   * naming, hiding and removing it change; empty when it isn't on the list:
+   * the review address's origin alone, or a link's origin taken off the list.
    */
-  entry: string | null;
-  /** The project's open live review links for this origin, newest first. */
+  entries: string[];
+  /** The project's open live review links on any form of this site, newest first. */
   links: ReviewLinkSummary[];
 }
 
 /**
  * A project's sites for its owners: the default (primary) site first, then
  * each site on the address list in list order, hidden ones included, then
- * the origin of any live link that is on neither. `sites` and `entries` are
- * null on a backend without sites, which lists only its links' origins.
- * `projects:sites` leaves hidden sites out, so the address list
- * (`projects:addressEntries`) says which are hidden, and which hidden one is
- * the review address's.
+ * the site of any live link that is on neither, once per site. `sites` and
+ * `entries` are null on a backend without sites, which lists only its links'
+ * origins. `projects:sites` leaves hidden sites out, so the address list
+ * (`projects:addressEntries`) says which are hidden, which forms each one
+ * covers, and whether the review address's site is one of them.
  */
 export function siteRows({
   sites,
@@ -45,61 +59,54 @@ export function siteRows({
   links: readonly ReviewLinkSummary[];
   reviewUrl: string | null;
 }): SiteRow[] {
-  const listed = new Map<string, ProjectAddressEntry>();
-  for (const entry of entries ?? []) {
+  const listed = (entries ?? []).flatMap((entry) => {
     const origin = entry.site ? originOf(entry.address) : null;
-    if (origin !== null && !listed.has(origin)) listed.set(origin, entry);
-  }
+    return origin === null ? [] : [{ origin, entry }];
+  });
+  // What the server says each site covers: the sites it lists, and the entries of hidden ones it doesn't.
+  const known: SiteForms[] = [...(sites ?? []), ...listed.flatMap(({ origin, entry }) => (entry.forms === undefined ? [] : [{ origin, forms: entry.forms }]))];
+  const keyOf = (origin: string) => siteKeyIn(origin, known);
   const reviewOrigin = originOf(reviewUrl);
-  const primary = sites?.find((site) => site.primary)?.origin ?? (reviewOrigin !== null && listed.get(reviewOrigin)?.hidden === true ? reviewOrigin : null);
-  const rows = new Map<string, SiteRow>();
-  const add = (origin: string) => {
-    if (rows.has(origin)) return;
-    const entry = listed.get(origin);
-    const name = entry?.name ?? sites?.find((site) => site.origin === origin)?.name ?? null;
-    rows.set(origin, { origin, name, primary: origin === primary, hidden: entry?.hidden ?? false, entry: entry?.address ?? null, links: [] });
+  const reviewKey = reviewOrigin === null ? null : keyOf(reviewOrigin);
+  const listedPrimary = sites?.find((site) => site.primary)?.origin ?? null;
+  // A hidden default site isn't in `projects:sites`: its entry on the list says it is the review address's.
+  const primary = listedPrimary ?? (reviewKey !== null && listed.some((item) => keyOf(item.origin) === reviewKey && item.entry.hidden) ? reviewOrigin : null);
+  const rows = new Map<SiteKey, SiteRow>();
+  const add = (origin: string, entry?: ProjectAddressEntry): SiteRow | null => {
+    const key = keyOf(origin);
+    if (key === null) return null;
+    let row = rows.get(key);
+    if (row === undefined) {
+      const installed = sites?.some((site) => site.installed === true && keyOf(site.origin) === key) ?? false;
+      const covers = known.find((site) => keyOf(site.origin) === key)?.forms ?? [];
+      const forms = [origin, ...covers.filter((form) => form !== origin)];
+      row = { key, origin, forms, otherForms: [], name: null, primary: origin === primary, hidden: false, installed, entries: [], links: [] };
+      rows.set(key, row);
+    } else if (origin !== row.origin && !row.otherForms.includes(origin)) {
+      row.otherForms.push(origin);
+      if (!row.forms.includes(origin)) row.forms.push(origin);
+    }
+    if (entry !== undefined) {
+      if (!row.entries.includes(entry.address)) row.entries.push(entry.address);
+      row.name ??= entry.name;
+      row.hidden ||= entry.hidden;
+    }
+    return row;
   };
   if (primary !== null) add(primary);
-  for (const origin of listed.keys()) add(origin);
-  for (const site of sites ?? []) add(site.origin);
-  const live = links.filter((link) => link.build === null).sort((a, b) => b.createdAt - a.createdAt);
-  for (const link of live) {
-    add(link.origin);
-    rows.get(link.origin)!.links.push(link);
+  for (const { origin, entry } of listed) add(origin, entry);
+  for (const site of sites ?? []) {
+    const row = add(site.origin);
+    if (row !== null) row.name ??= site.name;
   }
+  const live = links.filter((link) => link.build === null).sort((a, b) => b.createdAt - a.createdAt);
+  for (const link of live) add(link.origin)?.links.push(link);
   return [...rows.values()];
 }
 
-/** What a row says about its newest link when it isn't simply serving, in words; null when it is, or there is none. */
-export type SiteStatus = "checking" | "blocked" | "paused" | "unlisted" | null;
-
-/**
- * A row's link status: `unlisted` when it has links but isn't on the address
- * list, so the proxy serves none of them (known only where the backend
- * lists `entries`); otherwise its newest link's, when that is still being
- * checked, blocked, or paused at its daily limit.
- */
-export function siteStatus(row: SiteRow, entriesKnown: boolean): SiteStatus {
-  const newest = row.links[0];
-  if (newest === undefined) return null;
-  if (entriesKnown && row.entry === null) return "unlisted";
-  if (newest.status === "blocked") return "blocked";
-  if (newest.status === "checking") return "checking";
-  return newest.paused ? "paused" : null;
-}
-
-/**
- * Where a site opens: the review address itself on its own origin, else the
- * site's root. A path belongs to its own origin: another site may not have
- * it, so Make default never carries it there. Make default saves this as the
- * review address; Copy review link opens it.
- */
-export function siteAddress(origin: string, reviewUrl: string | null): URL {
-  try {
-    const review = reviewUrl === null ? null : new URL(reviewUrl);
-    if (review !== null && review.origin === origin) return review;
-  } catch {
-    // An unreadable review address opens the site at its root.
-  }
-  return new URL("/", origin);
+/** The project's site that `address` is on already, in any form the server says it covers, or null: Add site adds each site once. */
+export function existingSite(rows: readonly SiteRow[], address: string): SiteRow | null {
+  const origin = originOf(address);
+  const exact = origin === null ? null : siteKeyOf(origin);
+  return exact === null ? null : (rows.find((row) => row.forms.includes(exact)) ?? null);
 }

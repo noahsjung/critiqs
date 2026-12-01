@@ -3,6 +3,7 @@ export * from "./anchor.ts";
 export * from "./read-state.ts";
 export * from "./sidebar.ts";
 export * from "./sites.ts";
+export * from "./public-suffix.ts";
 export * from "./export.ts";
 export * from "./export-pages.ts";
 export * from "./markdown-text.ts";

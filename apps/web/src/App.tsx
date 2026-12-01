@@ -88,7 +88,7 @@ export function App() {
           ) : route.page === "allow-critiqs" ? (
             <AllowCritiqsPage projectId={route.projectId} origin={route.origin} />
           ) : route.page === "projects" ? (
-            <Workspace extensionUrl={EXTENSION_URL} website={deployment.deployment.website ?? null} />
+            <Workspace website={deployment.deployment.website ?? null} />
           ) : (
             <Onboarding />
           )}

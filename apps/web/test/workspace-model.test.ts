@@ -15,12 +15,14 @@ import {
   type ReviewLinkAccess,
   reviewPageSites,
   reviewUrlFor,
-  rowReview,
+  rowSites,
+  siteAddress,
   siteReviewUrl,
 } from "../src/workspace.ts";
 
 // The workspace page's domain without the page: what a pasted link is, which
-// projects it belongs to, which review link opens it, and the paste flow.
+// projects it belongs to, where a project's sites open live, the Add flow,
+// and the review links the review page still opens.
 
 const kindOf = (text: string) => parseReviewTarget(text)?.kind ?? null;
 
@@ -55,6 +57,22 @@ test("matching projects: same origin, then the backend's lookup, each once, in t
   expect(matchingProjects(url, projects, { status: "found", project: { ...project("a", null), tags: [], createdAt: 0 } }).map((p) => p._id)).toEqual(["a", "b", "d"]);
   // Another scheme or port is another origin.
   expect(matchingProjects(new URL("http://acme.com/"), projects, { status: "none" })).toEqual([]);
+});
+
+test("a pasted link matches a review address by exact origin: whether another form is the same site is the server's to say", () => {
+  const projects = [project("www", "https://www.acme.com/billing"), project("local", "http://localhost:3000/"), project("suffix", "https://github.io/")];
+  expect(matchingProjects(new URL("https://acme.com/cart"), projects, { status: "none" })).toEqual([]);
+  expect(matchingProjects(new URL("https://www.acme.com/cart"), projects, { status: "none" }).map((p) => p._id)).toEqual(["www"]);
+  expect(matchingProjects(new URL("http://localhost:5173/"), projects, { status: "none" })).toEqual([]);
+  expect(matchingProjects(new URL("https://www.github.io/"), projects, { status: "none" })).toEqual([]);
+});
+
+test("a host's final dot, case, and default port are the same origin when a paste is matched, on either side", () => {
+  const forms = ["https://acme.com", "https://www.acme.com"];
+  const projects = [project("dotted", "https://www.acme.com./billing"), project("upper", "https://ACME.com:443/")];
+  expect(matchingProjects(new URL("https://acme.com/billing"), projects, { status: "none", forms }).map((p) => p._id)).toEqual(["dotted", "upper"]);
+  expect(matchingProjects(new URL("https://acme.com./billing"), projects, { status: "none" }).map((p) => p._id)).toEqual(["upper"]);
+  expect(matchingProjects(new URL("https://WWW.acme.com./"), projects, { status: "none" }).map((p) => p._id)).toEqual(["dotted"]);
 });
 
 function link(overrides: Partial<ReviewLinkSummary>): ReviewLinkSummary {
@@ -150,7 +168,7 @@ test("with no usable link for the origin, a new one is made for the pasted addre
 });
 
 const org = (id: string, home = false): OrganizationSummary => ({ id, name: id.toUpperCase(), role: "admin", home }) as OrganizationSummary;
-const live: PasteContext = { organizations: [org("o1", true)], liveLinks: true };
+const live: PasteContext = { organizations: [org("o1", true)] };
 const target = parseReviewTarget("https://acme.com/")!;
 const finding: PasteState = { step: "finding", target };
 
@@ -163,21 +181,19 @@ test("the paste flow: an invalid link says so; a valid one is looked up", () => 
 
 test("no match creates in the only organization, or asks which of several, defaulting to home", () => {
   expect(pasteReducer(finding, { type: "matched", matches: [], ask: false }, live)).toEqual({ step: "creating", target, organizationId: "o1" });
-  const two = { organizations: [org("o1"), org("o2", true)], liveLinks: true };
+  const two = { organizations: [org("o1"), org("o2", true)] };
   const asked = pasteReducer(finding, { type: "matched", matches: [], ask: false }, two);
   expect(asked).toEqual({ step: "organization", target, organizationId: "o2" });
   const changed = pasteReducer(asked, { type: "organization", organizationId: "o1" }, two);
   expect(pasteReducer(changed, { type: "create" }, two)).toEqual({ step: "creating", target, organizationId: "o1" });
 });
 
-test("one match opens it for an owner; anyone else, or an address a link can't take, is sent elsewhere", () => {
-  const owned = project("p1", "https://acme.com/");
-  expect(pasteReducer(finding, { type: "matched", matches: [owned], ask: false }, live)).toEqual({ step: "opening", target, project: owned });
-  const member = project("p2", "https://acme.com/", false);
-  expect(pasteReducer(finding, { type: "matched", matches: [member], ask: false }, live)).toMatchObject({ step: "elsewhere", reason: "not-owner" });
-  expect(pasteReducer(finding, { type: "matched", matches: [owned], ask: false }, { ...live, liveLinks: false })).toMatchObject({ step: "elsewhere", reason: "no-live" });
+test("one match opens its setup page, for owners and members alike, whatever its address", () => {
+  for (const match of [project("p1", "https://acme.com/"), project("p2", "https://acme.com/", false)]) {
+    expect(pasteReducer(finding, { type: "matched", matches: [match], ask: false }, live)).toEqual({ step: "opening", target, project: match });
+  }
   const local = { step: "finding", target: parseReviewTarget("localhost:3000")! } as const;
-  expect(pasteReducer(local, { type: "matched", matches: [owned], ask: false }, live)).toMatchObject({ step: "elsewhere", reason: "local", project: owned });
+  expect(pasteReducer(local, { type: "matched", matches: [project("p1", null)], ask: false }, live)).toMatchObject({ step: "opening" });
 });
 
 test("several matches ask which; New project goes on to create", () => {
@@ -214,10 +230,21 @@ test("request keys: a retry reuses its key; a success drops only its own key, ne
   expect(await run("create", async (key) => key)).toBe("k4");
 });
 
-const site = (origin: string, overrides: Partial<ProjectSite> = {}): ProjectSite => ({ origin, name: null, primary: false, linked: false, ...overrides });
-const SITES = [site("https://acme.com", { name: "Production", primary: true, linked: true }), site("https://qa.acme.com", { name: "QA" }), site("https://admin.acme.com", { linked: true })];
-/** A row's Open review as people read it: what the button opens, then each site in the menu. */
-const readRow = (review: ReturnType<typeof rowReview>) => [review.button?.href ?? null, ...review.menu.map((choice) => `${choice.name}${choice.primary ? " (default)" : ""} ${choice.url.href}`)];
+/** A site as the server lists it where no public suffix is involved: its forms are its origin, then its other form, `www.` or not. */
+const site = (origin: string, overrides: Partial<ProjectSite> = {}): ProjectSite => ({
+  origin,
+  forms: [origin, origin.includes("://www.") ? origin.replace("://www.", "://") : origin.replace("://", "://www.")],
+  name: null,
+  primary: false,
+  linked: false,
+  ...overrides,
+});
+const SITES = [site("https://acme.com", { name: "Production", primary: true, linked: true, installed: true }), site("https://qa.acme.com", { name: "QA" }), site("https://admin.acme.com", { linked: true })];
+/** A row's Open site as people read it: what the button opens, then each site in the menu, with ✓ where Critiqs is installed. */
+const readRow = (live: ReturnType<typeof rowSites>) => [
+  live.button === null ? null : `${live.button.url.href}${live.button.installed ? " ✓" : ""}`,
+  ...live.menu.map((choice) => `${choice.name}${choice.primary ? " (default)" : ""} ${choice.url.href}${choice.installed ? " ✓" : ""}`),
+];
 
 test("sites a person can open: every site for owners, only those with a link served to them for anyone else", () => {
   expect(openableSites(SITES, { _id: "p1", isOwner: true }).map((choice) => choice.origin)).toEqual(["https://acme.com", "https://qa.acme.com", "https://admin.acme.com"]);
@@ -225,72 +252,108 @@ test("sites a person can open: every site for owners, only those with a link ser
   expect(openableSites(null, { _id: "p1", isOwner: true })).toEqual([]);
 });
 
-test("a row's Open review: the button opens the primary site, else the first left; the menu lists each site at its path, primary first", () => {
+test("a row's Open site: the button opens the primary site, else the first; the menu lists every site, the default at the review address, others at their root", () => {
   const owner = project("p1", "https://acme.com/app?tab=1");
-  expect(readRow(rowReview(owner, SITES))).toEqual([
-    "https://acme.com/app?tab=1",
-    "Production (default) https://acme.com/app?tab=1",
-    "QA https://qa.acme.com/app",
-    "admin.acme.com https://admin.acme.com/app",
-  ]);
-  // No sites known, or only the one the button opens: the button alone, as before sites.
-  expect(readRow(rowReview(owner, null))).toEqual(["https://acme.com/app?tab=1"]);
-  expect(readRow(rowReview(owner, [SITES[0]!]))).toEqual(["https://acme.com/app?tab=1"]);
-  // Owners who hid the review address's site: the button opens the first site left, as Hide from Open review says.
-  expect(readRow(rowReview(owner, [SITES[1]!, SITES[2]!]))).toEqual(["https://qa.acme.com/app", "QA https://qa.acme.com/app", "admin.acme.com https://admin.acme.com/app"]);
-  expect(readRow(rowReview(owner, [SITES[1]!]))).toEqual(["https://qa.acme.com/app"]);
-  // A project with no address yet, or a local one, still opens its sites: the primary first, each at the address's path.
-  expect(readRow(rowReview(project("p2", null), SITES))).toEqual([
-    "https://acme.com/",
-    "Production (default) https://acme.com/",
+  expect(readRow(rowSites(owner, SITES))).toEqual([
+    "https://acme.com/app?tab=1 ✓",
+    "Production (default) https://acme.com/app?tab=1 ✓",
     "QA https://qa.acme.com/",
     "admin.acme.com https://admin.acme.com/",
   ]);
-  expect(readRow(rowReview(project("p3", "http://localhost:3000/app"), [SITES[1]!]))).toEqual(["https://qa.acme.com/app"]);
-  // With no site to open, the button opens the review address, which says why it can't open here.
-  expect(readRow(rowReview(project("p3", "http://localhost:3000/app"), []))).toEqual(["http://localhost:3000/app"]);
+  // No sites known: the review address itself, which no site says is installed.
+  expect(readRow(rowSites(owner, null))).toEqual(["https://acme.com/app?tab=1"]);
+  // One site: the button alone.
+  expect(readRow(rowSites(owner, [SITES[0]!]))).toEqual(["https://acme.com/app?tab=1 ✓"]);
+  // Owners who hid the review address's site: the button opens the first site left.
+  expect(readRow(rowSites(owner, [SITES[1]!, SITES[2]!]))).toEqual(["https://qa.acme.com/", "QA https://qa.acme.com/", "admin.acme.com https://admin.acme.com/"]);
+  // Every site hidden: nothing opens, never the hidden review address.
+  expect(readRow(rowSites(owner, []))).toEqual([null]);
+  // A project with no address yet, or a local one, still opens its sites at their root.
+  expect(readRow(rowSites(project("p2", null), SITES))[0]).toBe("https://acme.com/ ✓");
+  expect(readRow(rowSites(project("p3", "http://localhost:3000/app"), [SITES[1]!]))).toEqual(["https://qa.acme.com/"]);
+  // With no site, a review address that can be no site opens live (a local or plain http one); with neither, nothing.
+  expect(readRow(rowSites(project("p3", "http://localhost:3000/app"), []))).toEqual(["http://localhost:3000/app"]);
+  expect(readRow(rowSites(project("p5", "http://acme.com/app"), []))).toEqual(["http://acme.com/app"]);
+  expect(readRow(rowSites(project("p4", null), []))).toEqual([null]);
+  // A backend that lists no sites hides none: the review address opens.
+  expect(readRow(rowSites(owner, null))).toEqual(["https://acme.com/app?tab=1"]);
 });
 
-test("a member's row opens the first site a link is served to them on, with the others they can open in the menu", () => {
-  const member = project("p1", "https://acme.com/", false);
-  expect(readRow(rowReview(member, SITES))).toEqual(["https://acme.com/", "Production (default) https://acme.com/", "admin.acme.com https://admin.acme.com/"]);
-  expect(readRow(rowReview(member, [SITES[1]!, SITES[2]!]))).toEqual(["https://admin.acme.com/"]);
-  // No sites, or none served to them: no button, as before sites.
-  expect(readRow(rowReview(member, null))).toEqual([null]);
-  expect(readRow(rowReview(member, [SITES[1]!]))).toEqual([null]);
+test("the review address's site in its other form, www. or not, opens at the review address's page, where the server says they are one site", () => {
+  const owner = project("p1", "https://www.acme.com/app?tab=1#top");
+  expect(readRow(rowSites(owner, [SITES[0]!, SITES[1]!]))).toEqual(["https://acme.com/app?tab=1#top ✓", "Production (default) https://acme.com/app?tab=1#top ✓", "QA https://qa.acme.com/"]);
+  // A backend from before forms says nothing of it: the site opens at its root.
+  const { forms: _, ...older } = SITES[0]!;
+  expect(readRow(rowSites(owner, [older]))).toEqual(["https://acme.com/ ✓"]);
 });
 
-test("the review page offers the sites the person can open at the path shown, with the current one first when the list leaves it out", () => {
+test("the review page lists the site it is on once, by the form its link is on, under the owners' name", () => {
+  const sites = [site("https://www.acme.com", { name: "Production", primary: true, linked: true }), site("https://qa.acme.com", { linked: true })];
+  for (const isOwner of [true, false]) {
+    const choices = reviewPageSites(sites, { _id: "p1", isOwner }, "https://acme.com", "/cart");
+    expect(choices.map((choice) => [choice.origin, choice.name, choice.primary, choice.url.href])).toEqual([
+      ["https://acme.com", "Production", true, "https://acme.com/cart"],
+      ["https://qa.acme.com", "qa.acme.com", false, "https://qa.acme.com/cart"],
+    ]);
+  }
+  // A one-site project on the other form has nothing to switch to.
+  expect(reviewPageSites(sites.slice(0, 1), { _id: "p1", isOwner: false }, "https://acme.com", "/").map((choice) => choice.name)).toEqual(["Production"]);
+  // www. before a public suffix is another site, as the server's forms say, so it is listed as well.
+  expect(reviewPageSites([site("https://github.io", { linked: true, forms: ["https://github.io"] })], { _id: "p1", isOwner: false }, "https://www.github.io", "/").map((choice) => choice.origin)).toEqual([
+    "https://www.github.io",
+    "https://github.io",
+  ]);
+});
+
+test("the review page lists each site once, whatever the backend sends", () => {
   const owner = { _id: "p1", isOwner: true };
-  const names = (choices: ReturnType<typeof reviewPageSites>) => choices.map((choice) => `${choice.name} ${choice.url.href}`);
-  expect(names(reviewPageSites(SITES, owner, "https://qa.acme.com", "/pricing"))).toEqual(["Production https://acme.com/pricing", "QA https://qa.acme.com/pricing", "admin.acme.com https://admin.acme.com/pricing"]);
-  expect(names(reviewPageSites([SITES[1]!], owner, "https://acme.com", "/"))).toEqual(["acme.com https://acme.com/", "QA https://qa.acme.com/"]);
-  // Nothing to switch to: one choice.
-  expect(reviewPageSites(null, owner, "https://acme.com", "/")).toHaveLength(1);
-  expect(reviewPageSites([SITES[1]!], { _id: "p1", isOwner: false }, "https://acme.com", "/")).toHaveLength(1);
+  // A backend from before forms lists both forms of a site: each is a site of its own, the link's selected once.
+  const older = [
+    { origin: "https://www.acme.com", name: null, primary: true, linked: true },
+    { origin: "https://acme.com", name: null, primary: false, linked: true },
+  ];
+  const choices = reviewPageSites(older, owner, "https://acme.com", "/");
+  expect(choices.map((choice) => choice.origin)).toEqual(["https://www.acme.com", "https://acme.com"]);
+  expect(choices.filter((choice) => choice.origin === "https://acme.com")).toHaveLength(1);
+  // The same origin twice, or two sites whose forms say they are one, is listed once.
+  expect(reviewPageSites([older[1]!, older[1]!], owner, "https://acme.com", "/").map((choice) => choice.origin)).toEqual(["https://acme.com"]);
+  expect(reviewPageSites([site("https://www.acme.com", { primary: true }), site("https://acme.com")], owner, "https://acme.com", "/").map((choice) => [choice.origin, choice.primary])).toEqual([
+    ["https://acme.com", true],
+  ]);
 });
 
-test("opening a site: owners get its link or a new one; anyone else only the link served to them, never making one", async () => {
-  const { calls, access } = links([link({ linkId: "qa", origin: "https://qa.acme.com", startPath: "/" })]);
-  const served: string[] = [];
-  const backend = { ...access, siteReviewLink: async (projectId: string, origin: string, path: string) => (served.push(`${projectId} ${origin} ${path}`), origin === "https://qa.acme.com" ? "https://critiqs.app/r/served#/pricing" : null) };
-  expect(await siteReviewUrl(backend, { _id: "p1", isOwner: true }, new URL("https://qa.acme.com/pricing"), "rk")).toBe("https://critiqs.app/r/key-of-qa#/pricing");
-  expect(await siteReviewUrl(backend, { _id: "p1", isOwner: true }, new URL("https://admin.acme.com/"), "rk")).toBe("https://critiqs.app/r/newkey");
-  expect(calls).toEqual(["list p1", "copy qa", "list p1", "create p1 https://admin.acme.com/ rk"]);
-  expect(served).toEqual([]);
-
-  calls.length = 0;
-  expect(await siteReviewUrl(backend, { _id: "p1", isOwner: false }, new URL("https://qa.acme.com/pricing"), "rk")).toBe("https://critiqs.app/r/served#/pricing");
-  expect(await siteReviewUrl(backend, { _id: "p1", isOwner: false }, new URL("https://admin.acme.com/"), "rk")).toBeNull();
-  expect(served).toEqual(["p1 https://qa.acme.com /pricing", "p1 https://admin.acme.com /"]);
-  expect(calls).toEqual([]);
+test("members open every site too: no review link decides which", () => {
+  const member = project("p1", "https://acme.com/", false);
+  expect(readRow(rowSites(member, SITES))).toEqual(readRow(rowSites(project("p1", "https://acme.com/"), SITES)));
+  expect(readRow(rowSites(member, null))).toEqual(["https://acme.com/"]);
 });
 
-test("a site opens at the review address's path even when that path starts with //, never on another host", () => {
-  const owner = project("p1", "http://localhost:3000//settings");
-  expect(readRow(rowReview(owner, [site("https://qa.example.com", { name: "QA" })]))).toEqual(["https://qa.example.com//settings"]);
+test("a site opens at the review address on its own origin, its page on the site's other form, else its root, never on another host", () => {
+  expect(siteAddress(site("https://shop.acme.com"), "https://shop.acme.com/cart?x=1").href).toBe("https://shop.acme.com/cart?x=1");
+  expect(siteAddress(site("https://www.shop.acme.com"), "https://shop.acme.com/cart?x=1").href).toBe("https://www.shop.acme.com/cart?x=1");
+  // Without the server's forms, the other form is another site.
+  expect(siteAddress({ origin: "https://www.shop.acme.com" }, "https://shop.acme.com/cart?x=1").href).toBe("https://www.shop.acme.com/");
+  expect(siteAddress(site("https://qa.acme.com"), "https://shop.acme.com/cart?x=1").href).toBe("https://qa.acme.com/");
+  expect(siteAddress(site("https://qa.acme.com"), "http://localhost:3000/cart").href).toBe("https://qa.acme.com/");
+  expect(siteAddress(site("https://qa.acme.com"), null).href).toBe("https://qa.acme.com/");
+  expect(siteAddress(site("https://qa.acme.com"), "not an address").href).toBe("https://qa.acme.com/");
+  expect(siteAddress(site("https://qa.acme.com"), "https://shop.acme.com//evil.example/x").href).toBe("https://qa.acme.com/");
+  expect(siteAddress(site("https://acme.com"), "https://www.acme.com//evil.example/x").href).toBe("https://acme.com//evil.example/x");
+  // A review address written with its host's final dot is still on its own site, and its other form's.
+  expect(siteAddress(site("https://www.acme.com"), "https://www.acme.com./billing?q=1#cart").href).toBe("https://www.acme.com./billing?q=1#cart");
+  expect(siteAddress(site("https://acme.com"), "https://WWW.acme.com./billing?q=1#cart").href).toBe("https://acme.com/billing?q=1#cart");
   expect(reviewPageSites([site("https://qa.example.com")], { _id: "p1", isOwner: true }, "https://acme.com", "//evil.example/x").map((choice) => choice.url.href)).toEqual([
     "https://acme.com//evil.example/x",
     "https://qa.example.com//evil.example/x",
   ]);
+});
+
+test("a chooser from a failed lookup (unchecked) offers only the workspace's projects: New does nothing", () => {
+  const target = parseReviewTarget("https://acme.com/")!;
+  const finding: PasteState = { step: "finding", target };
+  const matches = [project("p1", "https://acme.com/"), project("p2", "https://acme.com/x")];
+  const choosing = pasteReducer(finding, { type: "matched", matches, ask: false, unchecked: true }, { organizations: [] });
+  expect(choosing).toEqual({ step: "choose", target, matches, unchecked: true });
+  expect(pasteReducer(choosing, { type: "new" }, { organizations: [] })).toBe(choosing);
+  expect(pasteReducer(choosing, { type: "pick", project: matches[0]! }, { organizations: [] })).toEqual({ step: "opening", target, project: matches[0]! });
 });

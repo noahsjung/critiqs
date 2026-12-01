@@ -59,16 +59,26 @@ export interface Workspace {
 /**
  * A place the project can be opened in Critiqs's review page (`projects:sites`): its review address's origin, or an
  * exact public https origin on its address list. Local and private addresses, plain http, and patterns are never sites.
+ * A host with `www.` and the bare host are one site, listed once, unless the bare host is a public suffix (`github.io`):
+ * the server decides, and says so in `forms`.
  */
 export interface ProjectSite {
   /** An exact origin: https, default port, public host (the rule `parseLiveAddress` applies to review links). */
   origin: string;
+  /**
+   * Every origin this site covers, `origin` first: its `www.` and bare forms when the server takes them as one site,
+   * else `origin` alone. Clients group addresses by these (`siteKeyIn`), never by a rule of their own. Absent from
+   * backends before it, where a site is its origin alone.
+   */
+  forms?: string[];
   /** The owners' name for it, or null (show the host). */
   name: string | null;
   /** The review address's origin: what "Open review" opens first. At most one site has it, listed first. */
   primary: boolean;
   /** An active review link for this origin exists that the viewer may get (`reviewLinks:forSite` would answer). */
   linked: boolean;
+  /** Critiqs is installed there: installed Critiqs reported loading on the site within the last 30 days. Absent from backends before installs per site. */
+  installed?: boolean;
 }
 
 /** One project's comments as the workspace counts them (`projects:activity`), over its most recently active threads. */
@@ -452,9 +462,12 @@ export type ThreadPageDetail = ThreadDetailPage & {
    * Where the thread was left: the saved page and its logical screen, for
    * **Open in prototype**, and whether it was left with Critiqs installed or
    * with the browser extension (absent on threads from before that was
-   * recorded, which were left with an install, and from older backends).
+   * recorded, which were left with an install, and from older backends), and
+   * whether Critiqs is installed on the site it was left on: it loaded there
+   * within the last 30 days, as `ProjectSite.installed` says (absent from
+   * older backends).
    */
-  prototype: { pageUrl: string; screen: string; madeWith?: "install" | "extension" };
+  prototype: { pageUrl: string; screen: string; madeWith?: "install" | "extension"; installed?: boolean };
 };
 
 /** A whole thread page, as the self-hosted server returns it: every page of its discussion, with reactions. */

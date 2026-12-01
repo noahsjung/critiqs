@@ -16,6 +16,7 @@ import type {
   ProjectSetup,
   ProjectSite,
   Role,
+  SiteLookup,
   StackId,
   TeamSize,
   ThreadPageDetail,
@@ -148,8 +149,13 @@ export interface Backend {
   setReviewUrl(projectId: string, reviewUrl: string): Promise<void>;
   /** A project's open and unread threads; null, or a backend without `workspace`, skips it. */
   useProjectActivity(projectId: string | null): QueryState<ProjectActivity>;
-  /** The projects whose address lists hold `origin`, among those the person can reach, read once. */
-  findProjectsForOrigin(origin: string): Promise<ProjectLookup>;
+  /**
+   * The projects whose address lists hold `origin`, among those the person can
+   * reach, read once. A backend with `siteLookup` (`projects:findForSite`) also
+   * finds those listing the site's other form (`www.` or not, by its rule) and
+   * gives the site's `forms`; an older one matches the exact origin only.
+   */
+  findProjectsForOrigin(origin: string): Promise<ProjectLookup | SiteLookup>;
   /** The deployment's upgrade page, as the plan rows' Upgrade opens it; null when it names none. */
   useUpgradeUrl(enabled: boolean): QueryState<string | null>;
   /** An organization's plan, what each plan includes, and their prices; null where the deployment takes no payment. Null skips it. */
@@ -296,11 +302,14 @@ export function failureCode(error: unknown): string {
 export type InviteAnswer = { status: "invited"; email?: "pending" | "not-sent" } | { status: "member" } | { status: "pending" };
 
 /** What a backend reports it can do, beyond what every backend the website works with does. */
-export type BackendFeatures = Pick<Backend, "createKeys" | "addressEdits" | "developerResends" | "workspace" | "sites" | "thumbnails" | "reviewLinks">;
+export type BackendFeatures = Pick<Backend, "createKeys" | "addressEdits" | "developerResends" | "workspace" | "sites" | "thumbnails" | "reviewLinks"> & {
+  /** The backend finds a pasted link's projects by every form of its site (`projects:findForSite`). */
+  siteLookup: boolean;
+};
 
 /**
  * The deployment at `given`, as critiqs-react's `resolveDeployment` finds
- * it, and what it can do: `createKeys`, `addressEdits`, `developerResends`, `workspace`, `sites`, `thumbnails`, and `reviewLinks` in the same
+ * it, and what it can do: `createKeys`, `addressEdits`, `developerResends`, `workspace`, `sites`, `siteLookup`, `thumbnails`, and `reviewLinks` in the same
  * reading of its `/critiqs/config`, so a backend that reports one is never
  * treated as one that doesn't. Backends that don't say get neither, so an
  * older one is never sent a call or an argument it refuses.
@@ -322,6 +331,7 @@ export async function resolveBackend(given: string, fetchFn: typeof fetch = fetc
     developerResends: config?.developerResends === true,
     workspace: config?.workspace === true,
     sites: config?.sites === true,
+    siteLookup: config?.siteLookup === true,
     thumbnails: config?.thumbnails === true,
     reviewLinks: reviewLinksOf(config?.reviewLinks),
   };
@@ -412,7 +422,7 @@ export function convexBackend(client: ConvexReactClient, componentBackend: strin
     setReviewUrl: async (projectId, reviewUrl) => {
       await client.mutation(api.projects.setReviewUrl, { projectId: projectId as Id<"projects">, reviewUrl });
     },
-    findProjectsForOrigin: (origin) => client.query(api.projects.findForOrigin, { origin }),
+    findProjectsForOrigin: (origin) => (features.siteLookup ? client.query(api.projects.findForSite, { origin }) : client.query(api.projects.findForOrigin, { origin })),
     useUpgradeUrl: (enabled) => {
       // The deployment's upgrade page comes with plan usage, as on the plan rows in Critiqs; a person's own usage needs no project.
       const day = useUtcDay();

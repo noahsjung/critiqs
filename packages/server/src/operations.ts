@@ -31,6 +31,8 @@ import {
   validReviewUrl,
 } from "@critiqs/core";
 import { fail } from "./errors.ts";
+import { installedOn, siteLoads } from "./installs.ts";
+import { siteOf } from "./site-key.ts";
 import { planFor, requireRoom, usageDay, usageSummary, useQuota } from "./limits.ts";
 import { checkThreadMockup } from "./mockups.ts";
 import { acceptInvites, canOpenThreadPage, canReview, homeOrganization, ORGANIZATION_ONLY, projectAccess, projectQuota, projectRole } from "./organizations.ts";
@@ -929,7 +931,13 @@ export async function getThreadPage(
   return {
     ...(await threadDetail(store, user, project, thread, request)),
     project: { name: project.name, reviewUrl: project.reviewUrl ?? null, connectedAt: project.connectedAt ?? null },
-    prototype: { pageUrl: thread.anchor.evidence.url, screen: thread.anchor.screen, ...(thread.madeWith === undefined ? {} : { madeWith: thread.madeWith }) },
+    prototype: {
+      pageUrl: thread.anchor.evidence.url,
+      screen: thread.anchor.screen,
+      ...(thread.madeWith === undefined ? {} : { madeWith: thread.madeWith }),
+      // Decided for the thread's own site: an install on another of the project's sites says nothing about this one.
+      installed: installedOn(siteLoads(project), siteOf(thread.anchor.evidence.url), Date.now()),
+    },
   };
 }
 

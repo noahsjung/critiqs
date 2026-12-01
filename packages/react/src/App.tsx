@@ -5,6 +5,7 @@ import {
   buildLink,
   DEFAULT_FILTERS,
   isOtherSite,
+  siteKeyIn,
   type Occurrence,
   type PageDisplay,
   type PageEvents,
@@ -14,7 +15,6 @@ import {
   type SearchScope,
   threadPageLink,
   type SidebarFilters,
-  siteKeyOf,
   type Target,
   type TargetLocation,
   type TicketBadge,
@@ -387,8 +387,6 @@ function PanelApp({
 
   const pageState = useSyncExternalStore(page.subscribe, page.getState);
   const { context } = pageState;
-  // Where the page is; comments left on other sites stay out of the way.
-  const currentSite = siteKeyOf(pageState.url);
   const signedIn = reviewer !== null && isAuthenticated;
   useThumbnailCapture({ request: signedIn ? (review?.captureThumbnail ?? null) : null, page, transport, projectId });
   // A review link's project is known once its reviewer signs in; it never needs setting up.
@@ -421,7 +419,13 @@ function PanelApp({
   // The owners' names for the project's sites, which head the comments left on other sites.
   const sitesQuery = transport.useSites(signedIn && projectQuery.status === "ready" ? projectId : null);
   const sites = sitesQuery.status === "ready" ? sitesQuery.data : null;
-  const siteNames = useMemo(() => new Map((sites ?? []).flatMap((site) => (site.name === null ? [] : [[site.origin, site.name] as const]))), [sites]);
+  // Which site an address is on, for pins, the sidebar's groups and its other sites alike: its exact origin, or the site
+  // the project's sites say covers it (`siteKeyIn`), so `www.` and the bare host are one only where the server says so.
+  const siteOf = useCallback((pageUrl: string) => siteKeyIn(pageUrl, sites), [sites]);
+  // Where the page is; comments left on other sites stay out of the way.
+  const currentSite = siteOf(pageState.url);
+  // By site key, as comments are grouped.
+  const siteNames = useMemo(() => new Map((sites ?? []).flatMap((site) => (site.name === null ? [] : [[siteKeyIn(site.origin, sites) ?? site.origin, site.name] as const]))), [sites]);
 
   // Mockup threads belong to Mockup mode's panel only; backends leave them out of the list too.
   const pageSummaries = useMemo(() => summaries.filter((summary) => summary.mockup === undefined), [summaries]);
@@ -1179,10 +1183,10 @@ function PanelApp({
         const open = summary._id === selected?.threadId;
         if (filters.status !== "all" && summary.status !== filters.status && !open) return [];
         // A comment left on another site was about that site's page, even where this page has the same element.
-        if (isOtherSite(siteKeyOf(summary.anchor.evidence.url), currentSite) && !open) return [];
+        if (isOtherSite(siteOf(summary.anchor.evidence.url), currentSite) && !open) return [];
         return [{ threadId: summary._id, authorName: summary.preview?.authorName ?? "Unknown", unread: summary.unread, resolved: summary.status === "resolved", tickets: pinTickets(summary.tickets) }];
       }),
-    [pageSummaries, filters.status, selected?.threadId, currentSite],
+    [pageSummaries, filters.status, selected?.threadId, siteOf, currentSite],
   );
   const watch = useMemo(() => pageSummaries.map((summary) => ({ threadId: summary._id, location: locationOf(summary) })), [pageSummaries]);
 
@@ -1471,6 +1475,7 @@ function PanelApp({
             threads={threads}
             currentScreen={context.screen}
             currentSite={currentSite}
+            siteOf={siteOf}
             siteNames={siteNames}
             filters={filters}
             defaultFilters={DEFAULT_FILTERS}

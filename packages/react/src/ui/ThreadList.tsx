@@ -5,7 +5,6 @@ import {
   type SidebarFilters,
   type SidebarThread,
   type SiteKey,
-  siteKeyOf,
   siteLabel,
   tagKey,
   type ThreadPlacement,
@@ -36,6 +35,7 @@ export function ThreadList({
   threads,
   currentScreen,
   currentSite,
+  siteOf,
   siteNames,
   filters,
   defaultFilters,
@@ -54,7 +54,9 @@ export function ThreadList({
   currentScreen: string;
   /** The page's site; null when its address can't be read, so every thread counts as this site. */
   currentSite: SiteKey | null;
-  /** The owners' names for the project's sites, by origin; a site without one shows its host. */
+  /** Which site a thread's saved address is on, as the pins decide it (`siteKeyIn` over the project's sites). */
+  siteOf: (pageUrl: string) => SiteKey | null;
+  /** The owners' names for the project's sites, by site key (`siteOf`); a site without one shows its host. */
   siteNames: ReadonlyMap<string, string>;
   filters: SidebarFilters;
   defaultFilters: SidebarFilters;
@@ -83,9 +85,9 @@ export function ThreadList({
         lastActivityAt: thread.summary.lastMessageAt,
         unread: thread.summary.unread,
         hasTicket: (thread.summary.tickets?.length ?? 0) > 0,
-        site: siteKeyOf(thread.summary.anchor.evidence.url),
+        site: siteOf(thread.summary.anchor.evidence.url),
       })),
-    [threads],
+    [threads, siteOf],
   );
   const view = useMemo(
     () => ({ currentScreen, currentSite, isLive: (id: string) => byId.get(id)?.located?.status === "found" }),

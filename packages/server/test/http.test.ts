@@ -178,18 +178,18 @@ test("serves a project's sites and its owners' names for them, none linked, sinc
   const projectId = (await dana.api("createProject", { name: "Pilot", reviewUrl: "https://app.acme.com/home" })).body.value;
   await dana.api("setProjectAddresses", { projectId, addresses: ["https://qa.acme.com", "http://localhost:5173"] });
   expect((await dana.api("updateProjectAddress", { projectId, address: "https://qa.acme.com", name: "QA", hidden: false })).body).toEqual({
-    value: { address: "https://qa.acme.com", name: "QA", hidden: false, site: true },
+    value: { address: "https://qa.acme.com", name: "QA", hidden: false, site: true, forms: ["https://qa.acme.com", "https://www.qa.acme.com"] },
   });
   expect((await dana.api("updateProjectAddress", { projectId, address: "https://qa.acme.com", name: 7, hidden: false })).body.error?.code).toBe("invalid");
   expect((await dana.api("updateProjectAddress", { projectId, address: "https://qa.acme.com", name: "QA" })).body.error?.code).toBe("invalid");
   expect((await dana.api("projectAddressEntries", { projectId })).body.value).toEqual([
-    { address: "https://qa.acme.com", name: "QA", hidden: false, site: true },
+    { address: "https://qa.acme.com", name: "QA", hidden: false, site: true, forms: ["https://qa.acme.com", "https://www.qa.acme.com"] },
     { address: "http://localhost:5173", name: null, hidden: false, site: false },
   ]);
   expect((await dana.api("projectSites", { projectId })).body).toEqual({
     value: [
-      { origin: "https://app.acme.com", name: null, primary: true, linked: false },
-      { origin: "https://qa.acme.com", name: "QA", primary: false, linked: false },
+      { origin: "https://app.acme.com", forms: ["https://app.acme.com", "https://www.app.acme.com"], name: null, primary: true, linked: false, installed: false },
+      { origin: "https://qa.acme.com", forms: ["https://qa.acme.com", "https://www.qa.acme.com"], name: "QA", primary: false, linked: false, installed: false },
     ],
   });
   const lee = await signIn(handler, sent, "lee@example.com", "Lee");

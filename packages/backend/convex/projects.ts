@@ -2,6 +2,7 @@ import { shortenProjectName } from "@critiqs/core";
 import {
   addProjectAddress,
   findProjectsForOrigin,
+  findProjectsForSite,
   getProjectActivity,
   getProjectAddressEntries,
   getProjectAddresses,
@@ -260,4 +261,13 @@ export const recordOpened = mutation({
 export const findForOrigin = query({
   args: { origin: v.string() },
   handler: async (ctx, args) => run(async () => findProjectsForOrigin(convexStore(ctx), await identityOf(ctx), args)),
+});
+
+/**
+ * The website's lookup for a pasted link: as `findForOrigin`, with every form
+ * of the link's site (`www.` or not, by the server's rule), and those forms.
+ */
+export const findForSite = query({
+  args: { origin: v.string() },
+  handler: async (ctx, args) => run(async () => findProjectsForSite(convexStore(ctx), await identityOf(ctx), args)),
 });

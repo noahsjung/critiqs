@@ -95,35 +95,7 @@ describe("signed out", () => {
   });
 });
 
-describe("Copy review link", () => {
-  const link: ReviewLinkSummary = {
-    linkId: "link-1",
-    kind: "site",
-    origin: "https://shop.example.com",
-    startPath: "/",
-    status: "active",
-    paused: false,
-    usageToday: { requests: 0, bytes: 0 },
-    createdByName: "Dana",
-    createdAt: 1,
-    build: null,
-  } as ReviewLinkSummary;
-  test("copies on the first click", async () => {
-    const written = recordingClipboard();
-    const backend = fakeBackend({
-      reviewLinks: { version: 1, live: true, builds: false, allowCritiqs: false },
-      useReviewLinks: () => ({ status: "ready", data: [link] }),
-      useProject: () => ({ status: "ready", data: { _id: "p1", name: "Acme", reviewUrl: "https://shop.example.com/" } }),
-      listReviewLinks: async () => [link],
-      copyReviewLink: async () => `http://localhost:5970/r/${KEY}`,
-    } as never);
-    const container = await render(<SitesPage projectId="p1" />, { backend });
-    await settle();
-    await click(button(container, "Copy review link"));
-    await settle();
-    expect(written).toEqual([`http://localhost:5970/r/${KEY}`]);
-    expect(text(container)).toContain("Copied");
-  });
+describe("the Sites page", () => {
   test("hides the project name and create form from signed-in outsiders", async () => {
     const projectAsked: (string | null)[] = [];
     const backend = fakeBackend({

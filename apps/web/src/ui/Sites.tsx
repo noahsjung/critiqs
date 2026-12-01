@@ -3,21 +3,22 @@ import { failureMessage, type ReviewLinkSummary, useAuth, useBackend } from "../
 import { copyPending } from "../clipboard.ts";
 import { copy } from "../copy.ts";
 import { newCreateKey } from "../flow.ts";
-import { BackIcon, Dialog, DialogHeader, Menu, MenuItem, MoreIcon, useMenu } from "../shared.ts";
-import { type SiteRow, type SiteStatus, siteAddress, siteRows, siteStatus } from "../sites.ts";
-import { originOf, type RequestKeys, requestKeys, reviewUrlFor, siteName } from "../workspace.ts";
+import { BackIcon, CritiqsRequestError, Dialog, DialogHeader, Menu, MenuItem, MoreIcon, useMenu } from "../shared.ts";
+import { existingSite, type SiteRow, siteRows } from "../sites.ts";
+import { originOf, type RequestKeys, requestKeys, siteAddress, siteName } from "../workspace.ts";
+import { type OpenSite, useOpenSite } from "./OpenSite.tsx";
 import { CopyButton, Heading, SignInButton } from "./parts.tsx";
 import { ShareBuildPanel } from "./Ways.tsx";
 import { useInertBehind } from "./Workspace.tsx";
 
 // A project's Sites page, at /sites/<project ID> (and /review-links/<project
 // ID>, its first address), for the people who manage it: the places the
-// project runs, one of them the default, each with its review link. Owners add
-// a site (its review link and its name), copy its review link, rename it, make
-// it the default, hide it from Open review, or remove it. Sharing a build sits
-// below, folded away, with the builds already shared. The backend allows each
-// of these only to the project's owners and never returns a link's key in a
-// list; Copy review link asks for one key each time.
+// project runs, one of them the default, each marked Installed where Critiqs
+// loaded lately. Owners open a site live, add one (its review link, which
+// puts it on the address list, and its name), rename it, make it the
+// default, hide it from Open site, or remove it. Sharing a build sits below,
+// folded away, with the builds already shared. The backend allows each of
+// these only to the project's owners.
 
 export function SitesPage({ projectId }: { projectId: string }) {
   const auth = useAuth();
@@ -44,8 +45,6 @@ function BackLink() {
 
 /** What a site's row asks of the page: each change, made for the project, throwing when it fails. */
 interface SiteActions {
-  /** The site's review link, one key: its link for the site, or a new one. */
-  copyLink(row: SiteRow): Promise<string>;
   rename(row: SiteRow, name: string): Promise<void>;
   setHidden(row: SiteRow, hidden: boolean): Promise<void>;
   makeDefault(row: SiteRow): Promise<void>;
@@ -67,6 +66,8 @@ function Sites({ projectId }: { projectId: string }) {
   keys.current ??= requestKeys(newCreateKey);
   const requestKey = keys.current;
   const live = backend.reviewLinks?.live === true;
+  // Everyone on this page owns the project, so the setup dialog offers installing.
+  const opener = useOpenSite(projectId, true);
 
   if (!offered) return <Header lead={copy.sites.notOffered} />;
   if (links.status === "error") return <Header lead={links.message} />;
@@ -83,29 +84,31 @@ function Sites({ projectId }: { projectId: string }) {
   const reviewUrl = project.data.reviewUrl;
   const rows = siteRows({ sites: sites.data, entries: entries.data, links: links.data, reviewUrl });
   const builds = links.data.filter((link) => link.build !== null);
-  const entriesKnown = entries.data !== null;
 
-  /** A site's entry on the address list, adding it there when only the review address names it, so it can be named or hidden. */
-  const listed = async (row: SiteRow): Promise<string> => {
-    if (row.entry !== null) return row.entry;
+  /** A site's entries on the address list, one per form, adding its own form there when only the review address names it, so it can be named or hidden. */
+  const listed = async (row: SiteRow): Promise<string[]> => {
+    if (row.entries.length > 0) return row.entries;
     await backend.addProjectAddress(projectId, row.origin);
-    return row.origin;
+    return [row.origin];
+  };
+  /** Names the site and sets whether it is hidden, on every entry of it, so each form says the same. */
+  const update = async (row: SiteRow, name: string | null, hidden: boolean) => {
+    for (const entry of await listed(row)) await backend.updateAddress(projectId, entry, name, hidden);
   };
   const actions: SiteActions = {
-    copyLink: (row) => requestKey(`link ${row.origin}`, (key) => reviewUrlFor(backend, projectId, siteAddress(row.origin, reviewUrl), key)),
-    rename: async (row, name) => backend.updateAddress(projectId, await listed(row), name, row.hidden),
-    setHidden: async (row, hidden) => backend.updateAddress(projectId, await listed(row), row.name, hidden),
+    rename: async (row, name) => update(row, name, row.hidden),
+    setHidden: async (row, hidden) => update(row, row.name, hidden),
     makeDefault: async (row) => {
       // The old default stays a site: until it is on the address list, it is one only as the review address.
       const current = rows.find((other) => other.primary);
       if (current !== undefined) await listed(current);
-      // Reviews open on the default, so Open review offers it again.
-      if (row.hidden) await backend.updateAddress(projectId, await listed(row), row.name, false);
-      await backend.setReviewUrl(projectId, siteAddress(row.origin, reviewUrl).href);
+      // Reviews open on the default, so Open site offers it again.
+      if (row.hidden) await update(row, row.name, false);
+      await backend.setReviewUrl(projectId, siteAddress(row, reviewUrl).href);
     },
     remove: async (row) => {
       for (const link of row.links) await backend.revokeReviewLink(link.linkId);
-      if (row.entry !== null) await backend.removeProjectAddress(projectId, row.entry);
+      for (const entry of row.entries) await backend.removeProjectAddress(projectId, entry);
     },
   };
   /**
@@ -115,6 +118,12 @@ function Sites({ projectId }: { projectId: string }) {
    * doesn't fail the add: the notice says so, and Rename can try again.
    */
   const add = async (address: string, name: string) => {
+    // One site, once: `www.` and the bare host are the same site where the server says so.
+    const existing = existingSite(rows, address);
+    if (existing !== null) {
+      const origin = originOf(address)!;
+      throw new CritiqsRequestError("invalid", copy.sites.alreadyHere(new URL(origin).host, siteName(existing), origin !== existing.origin && !existing.otherForms.includes(origin)));
+    }
     const origin = originOf(address);
     const host = origin === null ? address : new URL(origin).host;
     let created = false;
@@ -141,13 +150,14 @@ function Sites({ projectId }: { projectId: string }) {
       ) : (
         <ul className="site-list">
           {rows.map((row) => (
-            <SiteItem key={row.origin} row={row} reviewUrl={reviewUrl} status={siteStatus(row, entriesKnown)} manageable={backend.sites && (row.entry !== null || row.primary)} live={live} actions={actions} />
+            <SiteItem key={row.key} row={row} reviewUrl={reviewUrl} manageable={backend.sites && (row.entries.length > 0 || row.primary)} opener={opener} actions={actions} />
           ))}
         </ul>
       )}
       <p className="note sites-notice" role="status">
         {notice}
       </p>
+      {opener.dialog}
       {(backend.reviewLinks?.builds === true || builds.length > 0) && (
         <details className="share-build">
           <summary>
@@ -187,50 +197,29 @@ function Header({ project, lead = copy.sites.lead, onAdd }: { project?: string; 
   );
 }
 
-/** What a site's row is doing: a copy or a change in flight, a copy's result, or a failure. */
-type RowState =
-  | { status: "idle" }
-  | { status: "busy"; action: "copy" | "change" }
-  | { status: "copied" }
-  /** The browser refused the clipboard: the link, selected in a field, to copy by hand. */
-  | { status: "copy-refused"; url: string }
-  | { status: "failed"; message: string };
+/** What a site's row is doing: a change in flight, or a failure. */
+type RowState = { status: "idle" } | { status: "busy" } | { status: "failed"; message: string };
 
 /**
- * One site: its name (else host) with Default on the primary one, its
- * address, Hidden when its owners hid it, its link's status in words when it
- * isn't serving, Copy review link, and More. `manageable`: the site can be
- * renamed, hidden, and made the default (a backend with sites, and a site on
- * the address list or the review address's).
+ * One site: its name (else host) with Default on the primary one and
+ * Installed where Critiqs loaded lately, its address, Hidden when its owners
+ * hid it, Open (the site live, in a new tab, asking first where Critiqs isn't
+ * installed), and More. `manageable`: the site can be renamed, hidden, and
+ * made the default (a backend with sites, and a site on the address list or
+ * the review address's).
  */
-function SiteItem({ row, reviewUrl, status, manageable, live, actions }: { row: SiteRow; reviewUrl: string | null; status: SiteStatus; manageable: boolean; live: boolean; actions: SiteActions }) {
+function SiteItem({ row, reviewUrl, manageable, opener, actions }: { row: SiteRow; reviewUrl: string | null; manageable: boolean; opener: OpenSite; actions: SiteActions }) {
   const [state, setState] = useState<RowState>({ status: "idle" });
   const [renaming, setRenaming] = useState(false);
   const more = useRef<HTMLButtonElement>(null);
-  const refusedField = useRef<HTMLInputElement>(null);
   const name = siteName(row);
   const busy = state.status === "busy";
-  useEffect(() => {
-    if (state.status === "copy-refused") refusedField.current?.select();
-    if (state.status !== "copied") return;
-    const timer = setTimeout(() => setState({ status: "idle" }), 2000);
-    return () => clearTimeout(timer);
-  }, [state.status]);
 
   const change = async (run: () => Promise<void>) => {
-    setState({ status: "busy", action: "change" });
+    setState({ status: "busy" });
     try {
       await run();
       setState({ status: "idle" });
-    } catch (failure) {
-      setState({ status: "failed", message: failureMessage(failure, copy.sites.failed) });
-    }
-  };
-  const copyLink = async () => {
-    setState({ status: "busy", action: "copy" });
-    try {
-      const result = await copyPending(actions.copyLink(row));
-      setState(result.copied ? { status: "copied" } : { status: "copy-refused", url: result.text });
     } catch (failure) {
       setState({ status: "failed", message: failureMessage(failure, copy.sites.failed) });
     }
@@ -253,33 +242,24 @@ function SiteItem({ row, reviewUrl, status, manageable, live, actions }: { row: 
         ]
       : []),
   ];
-  // A link that isn't on the address list doesn't open; anywhere else, Copy finds the site's link or makes one where links can be made.
-  const copyable = status !== "unlisted" && (live || row.links.length > 0);
   const address = row.primary && reviewUrl !== null ? reviewUrl : row.origin;
-  const details = [address, row.hidden ? copy.sites.hidden : null, status === null ? null : copy.sites.status[status]].filter((part) => part !== null);
+  const details = [address, row.otherForms.length > 0 ? copy.sites.alsoAt(row.otherForms.map((form) => new URL(form).host)) : null, row.hidden ? copy.sites.hidden : null].filter((part) => part !== null);
   return (
     <li className="site-row">
       <div className="site-row-text">
         <span className="site-row-name">
           <strong>{name}</strong>
           {row.primary && <span className="site-default">{copy.sites.default}</span>}
+          {row.installed && <span className="site-default site-installed">{copy.sites.installed}</span>}
         </span>
         <span className="note">{details.join(" · ")}</span>
       </div>
       <div className="site-row-actions">
-        {copyable && (
-          <button type="button" className={state.status === "copied" ? "btn small copied" : "btn small"} disabled={busy} onClick={() => void copyLink()}>
-            <span aria-live="polite">{state.status === "busy" && state.action === "copy" ? copy.sites.copying : state.status === "copied" ? copy.sites.copied : copy.sites.copy}</span>
-          </button>
-        )}
+        <a className="btn small" aria-label={copy.sites.openSite(name)} {...opener.link({ url: siteAddress(row, reviewUrl), installed: row.installed })}>
+          {copy.sites.open}
+        </a>
         <SiteMenu ref={more} site={name} actions={items} disabled={busy} />
       </div>
-      {state.status === "copy-refused" && (
-        <div className="copy-fallback" role="alert">
-          <span className="note">{copy.selectBelowToCopy}</span>
-          <input ref={refusedField} className="field" readOnly value={state.url} aria-label={copy.sites.copy} onFocus={(event) => event.currentTarget.select()} />
-        </div>
-      )}
       {state.status === "failed" && (
         <p className="error site-row-error" role="alert">
           {state.message}
@@ -304,7 +284,7 @@ function SiteItem({ row, reviewUrl, status, manageable, live, actions }: { row: 
 /** One item of a site's More menu. */
 type MenuAction = { label: string; danger?: boolean; run: () => void };
 
-/** A site's More (⋯) menu: everything besides copying its review link. */
+/** A site's More (⋯) menu: everything besides opening it. */
 function SiteMenu({ ref, site, actions, disabled }: { ref: Ref<HTMLButtonElement>; site: string; actions: readonly MenuAction[]; disabled: boolean }) {
   const menu = useMenu();
   if (actions.length === 0) return null;
@@ -470,7 +450,7 @@ function BuildRow({ link }: { link: ReviewLinkSummary }) {
       <div className="review-link-text">
         <strong>{copy.sites.build(build.fileCount, build.bytes, build.expiresAt)}</strong>
         <span className="note">
-          {[copy.sites.linkStatus[link.status] ?? link.status, link.paused ? copy.sites.status.paused : null, copy.sites.usage(link.usageToday.requests), copy.sites.createdBy(link.createdByName)].filter(Boolean).join(" · ")}
+          {[copy.sites.linkStatus[link.status] ?? link.status, link.paused ? copy.sites.paused : null, copy.sites.usage(link.usageToday.requests), copy.sites.createdBy(link.createdByName)].filter(Boolean).join(" · ")}
         </span>
         {error !== null && <span className="error">{error}</span>}
       </div>

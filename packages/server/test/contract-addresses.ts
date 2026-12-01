@@ -7,6 +7,7 @@ import * as projectAddresses from "../src/project-addresses.ts";
 import {
   addProjectAddress,
   findProjectsForOrigin,
+  findProjectsForSite,
   getProjectAddresses,
   listManageableProjects,
   MAX_LOOKUP_CHOICES,
@@ -260,6 +261,47 @@ export function defineAddressContract(name: string, fresh: () => ContractBackend
       await store.memberships.delete((await store.memberships.find(organizationId, kimId))!._id);
     });
     expect(await lookup(backend, kim, "https://shared.example.com")).toEqual(unlisted);
+  });
+
+  test(`${name}: a pasted link's lookup finds a project listing its site's other form, by the server's rule, with the same access`, async () => {
+    const backend = fresh();
+    const site = (who: Identity | null, origin: string) => backend.run((store) => findProjectsForSite(store, who, { origin }));
+    const named = async (who: Identity, origin: string) => {
+      const result = await site(who, origin);
+      const names = result.status === "found" ? [result.project.name] : result.status === "choose" ? result.projects.map((project) => project.name) : [];
+      return { status: result.status, names, forms: result.forms };
+    };
+    const www = await create(backend, dana, "WWW");
+    const bare = await create(backend, dana, "Bare");
+    const pages = await create(backend, dana, "Pages");
+    await setList(backend, dana, www, ["https://www.acme.com"]);
+    await setList(backend, dana, bare, ["https://beta.dev"]);
+    await setList(backend, dana, pages, ["https://www.github.io", "https://*.acme.dev"]);
+
+    expect(await named(dana, "https://acme.com")).toEqual({ status: "found", names: ["WWW"], forms: ["https://acme.com", "https://www.acme.com"] });
+    expect(await named(dana, "HTTPS://WWW.Beta.dev:443")).toEqual({ status: "found", names: ["Bare"], forms: ["https://www.beta.dev", "https://beta.dev"] });
+    expect(await named(dana, "https://www.acme.com")).toEqual({ status: "found", names: ["WWW"], forms: ["https://www.acme.com", "https://acme.com"] });
+    // Under a public suffix, www. is a site of its own: github.io finds nothing listed as www.github.io.
+    expect(await named(dana, "https://github.io")).toEqual({ status: "none", names: [], forms: ["https://github.io"] });
+    expect(await named(dana, "https://www.github.io")).toEqual({ status: "found", names: ["Pages"], forms: ["https://www.github.io", "https://www.www.github.io"] });
+    // A pattern matches the pasted origin only, never its other form.
+    expect(await named(dana, "https://www.acme.dev")).toEqual({ status: "found", names: ["Pages"], forms: ["https://www.acme.dev", "https://acme.dev"] });
+    expect(await named(dana, "https://acme.dev")).toEqual({ status: "none", names: [], forms: ["https://acme.dev", "https://www.acme.dev"] });
+    // Projects listing both forms of one site are one site's projects: the person chooses.
+    await setList(backend, dana, bare, ["https://acme.com"]);
+    expect(await named(dana, "https://www.acme.com")).toMatchObject({ status: "choose", names: ["Bare", "WWW"] });
+    // A local address has one form, and always asks.
+    await setList(backend, dana, bare, ["http://localhost:5173"]);
+    expect(await named(dana, "http://localhost:5173")).toEqual({ status: "choose", names: ["Bare"], forms: ["http://localhost:5173"] });
+
+    // The extension's lookup stays exact.
+    expect(await lookup(backend, dana, "https://acme.com")).toEqual({ status: "none" });
+    // Someone outside the organization finds nothing, as for an origin no project lists; members find it.
+    expect(await named(lee, "https://acme.com")).toEqual({ status: "none", names: [], forms: ["https://acme.com", "https://www.acme.com"] });
+    await join(backend, lee, www, "member");
+    expect(await named(lee, "https://acme.com")).toEqual({ status: "found", names: ["WWW"], forms: ["https://acme.com", "https://www.acme.com"] });
+    await expect(site(null, "https://acme.com")).rejects.toMatchObject({ code: "unauthenticated" });
+    expect(await site(dana, "not an origin")).toEqual({ status: "none", forms: [] });
   });
 
   test(`${name}: the lookup requires sign-in`, async () => {

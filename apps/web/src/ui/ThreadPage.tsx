@@ -1,14 +1,15 @@
-import { buildLink, hostOf, isHostWithin, isThreadPageKey, type MentionView, removeLink, reviewLink, type TicketLinkView, TRACKERS, webAddress } from "@critiqs/core";
+import { buildLink, hostOf, isHostWithin, isThreadPageKey, type MentionView, removeLink, siteKeyOf, type TicketLinkView, TRACKERS, webAddress } from "@critiqs/core";
 import { type FormEvent, type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { type Backend, failureCode, failureMessage, type ThreadPageData, useAuth, useBackend } from "../backend.ts";
 import { copy } from "../copy.ts";
 import { activeMention, Avatar, fullTime, MessageBody, mentionsInText, type QueryState, relativeTime, tagDisplay } from "../shared.ts";
+import { useOpenSite } from "./OpenSite.tsx";
 import { CheckIcon, CopyButton, CopyIcon, Heading, SignInButton } from "./parts.tsx";
 import { EXTENSION_GUIDE } from "./Ways.tsx";
 
 /**
  * A thread page at /t#<key> (with legacy /t/<key> support): one thread's capture, discussion, and reply box,
- * with Open in prototype, for people signed in who may open it. A link can be
+ * with Open on <host>, for people signed in who may open it. A link can be
  * forwarded to anyone, so everyone else sees one answer that never says
  * whether the thread exists.
  */
@@ -74,26 +75,20 @@ export function ThreadPageView({ state, pageKey, email, onSignOut }: { state: Qu
 }
 
 /**
- * Where Open in prototype goes: the page the comment was left on, at the
- * project's review address, with the Critiqs link that opens the thread there
- * once Critiqs is installed. A saved page address that can't be read opens
- * the review address itself, as email links do. Null without a usable review
- * address.
+ * Where the comment opens again: `live`, the page it was left on (its saved
+ * address) with the Critiqs link that opens the thread there, for a public
+ * http(s) address; `local`, an address on someone's own computer or private
+ * network, which no link from here can open; `build`, a shared build, which
+ * only its review link opens; `unknown`, an address that can't be read.
  */
-export function prototypeLink(reviewUrl: string | null, pageUrl: string, threadId: string): string | null {
-  if (reviewUrl === null) return null;
-  let base: URL;
-  try {
-    base = new URL(reviewUrl);
-  } catch {
-    return null;
-  }
-  if (base.protocol !== "https:" && base.protocol !== "http:") return null;
-  try {
-    return buildLink(base.origin, pageUrl, { threadId, messageId: null });
-  } catch {
-    return reviewLink(base.toString(), { threadId, messageId: null });
-  }
+export type ThreadPlace = { kind: "live"; href: string } | { kind: "local" } | { kind: "build" } | { kind: "unknown" };
+
+export function threadPlace(pageUrl: string, threadId: string): ThreadPlace {
+  const site = siteKeyOf(pageUrl);
+  if (site === null) return { kind: "unknown" };
+  if (site === "local") return { kind: "local" };
+  if (site === "builds" || isSharedBuild(pageUrl)) return { kind: "build" };
+  return { kind: "live", href: buildLink(new URL(pageUrl).origin, pageUrl, { threadId, messageId: null }) };
 }
 
 /**
@@ -138,13 +133,18 @@ function Thread({ thread, pageKey }: { thread: ThreadPageData; pageKey: string }
     return () => void (document.title = copy.appName);
   }, []);
   // A comment on a shared build opens that build, through its review link, never the project's live address.
-  const onBuild = isSharedBuild(thread.prototype.pageUrl);
-  const target = onBuild ? null : prototypeLink(thread.project.reviewUrl, thread.prototype.pageUrl, thread._id);
+  const place = threadPlace(thread.prototype.pageUrl, thread._id);
+  const onBuild = place.kind === "build";
   const ownLink = `${window.location.origin}/t#${pageKey}`;
   const extension = extensionWay(thread.project.connectedAt, thread.prototype.madeWith);
-  // The project's review link for the address the comment was left on: the prototype in a frame, with nothing installed.
-  const reviewLink = useBackend().useThreadReviewLink(pageKey);
+  const backend = useBackend();
+  // A shared build opens only through its review link; a live site opens itself.
+  const reviewLink = backend.useThreadReviewLink(onBuild ? pageKey : null);
   const reviewUrl = reviewLink.status === "ready" ? reviewLink.data : null;
+  // Whether this person may install Critiqs on the site; whether it is installed there is the thread's own site's, from the backend.
+  const project = backend.useProject(place.kind === "live" ? thread.projectId : null);
+  const opener = useOpenSite(thread.projectId, project.status === "ready" && project.data.isOwner);
+  const live = place.kind === "live" ? { url: new URL(place.href), installed: thread.prototype.installed === true } : null;
 
   return (
     <article className="thread-page">
@@ -158,16 +158,16 @@ function Thread({ thread, pageKey }: { thread: ThreadPageData; pageKey: string }
           }
         />
         <div className="thread-actions">
-          {target !== null && (
-            <a className="btn" href={target} target="_blank" rel="noopener noreferrer">
+          {live !== null && (
+            <a className="btn" {...opener.link(live)}>
               <OpenIcon />
-              {copy.threadPage.openInPrototype}
+              {copy.threadPage.openOn(live.url.host)}
             </a>
           )}
           {reviewUrl !== null && (
             <a className="btn" href={reviewUrl} target="_blank" rel="noopener noreferrer">
               <OpenIcon />
-              {target === null ? copy.threadPage.openInPrototype : copy.threadPage.openInReviewLink}
+              {copy.threadPage.openInPrototype}
             </a>
           )}
           <CopyButton text={ownLink} label={copy.threadPage.copyLink} copiedLabel={copy.threadPage.linkCopied} className="btn">
@@ -176,14 +176,17 @@ function Thread({ thread, pageKey }: { thread: ThreadPageData; pageKey: string }
           </CopyButton>
         </div>
         <p className="note">
-          {target !== null
-            ? copy.threadPage.opensAt(shownAddress(removeLink(target)))
+          {live !== null
+            ? copy.threadPage.opensAt(shownAddress(removeLink(live.url.href)))
             : reviewUrl !== null
               ? copy.threadPage.opensInReviewLink
               : onBuild
                 ? copy.threadPage.sharedBuildEnded
-                : copy.threadPage.noAddress(shownAddress(thread.prototype.pageUrl))}
+                : place.kind === "local"
+                  ? copy.threadPage.leftLocal(shownAddress(thread.prototype.pageUrl))
+                  : copy.threadPage.noAddress(shownAddress(thread.prototype.pageUrl))}
         </p>
+        {opener.dialog}
         {extension !== null && (
           <div className="extension-way">
             <strong>{extension === "not-installed" ? copy.threadPage.extensionTitle : copy.threadPage.extensionMadeWith}</strong>

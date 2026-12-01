@@ -138,6 +138,8 @@ export default defineSchema({
     connectedOrigin: v.optional(v.string()),
     /** A picture of its landing page (`projects:setThumbnail`): an attached capture file, and when it was saved. */
     thumbnail: v.optional(v.object({ fileId: captureFileValidator, capturedAt: v.number() })),
+    /** When Critiqs last loaded on each of its sites (`projects:reportConnected`), one entry per site key. */
+    installs: v.optional(v.array(v.object({ site: v.string(), at: v.number() }))),
   })
     .index("by_creator", ["createdBy"])
     .index("by_creator_organization", ["createdBy", "organizationId"])

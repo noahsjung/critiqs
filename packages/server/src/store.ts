@@ -78,6 +78,14 @@ export interface ProjectRecord {
   connectedOrigin?: string;
   /** A picture of its landing page (`setProjectThumbnail`): the stored image and when it was saved; absent before the first. */
   thumbnail?: { fileId: string; capturedAt: number };
+  /** When Critiqs last loaded on each of its sites (`reportConnected`), one entry per site; absent until the first, or once its owners clear Connected. */
+  installs?: SiteInstall[];
+}
+
+/** That Critiqs loaded on one of a project's sites: the site (`siteOf` its origin, so `www.` and the bare host are one) and when. */
+export interface SiteInstall {
+  site: string;
+  at: number;
 }
 
 /**
@@ -794,6 +802,8 @@ export type PersonalAiSettingsChanges = Partial<Pick<PersonalAiSettingsRecord, "
 export type ProjectChanges = Partial<Pick<ProjectRecord, "reviewUrl" | "organizationId" | "reviewAccess" | "tags" | "thumbnail">> & {
   /** Sets `connectedAt` and `connectedOrigin` together; null clears both. */
   connection?: { at: number; origin: string | null } | null;
+  /** Replaces `installs`; null clears it. */
+  installs?: SiteInstall[] | null;
 };
 export type DeliveryChanges = Partial<
   Pick<DeliveryRecord, "status" | "attempts" | "dueAt" | "claimToken" | "leaseUntil" | "message" | "payload" | "finishedAt" | "reason">

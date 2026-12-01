@@ -1,0 +1,9 @@
+---
+"critiqs": patch
+"critiqs-react": patch
+"critiqs-django": patch
+"critiqs-flask": patch
+"critiqs-rails": patch
+---
+
+A site's address with `www.` and without it is now one site: comments left on `www.acme.com` and `acme.com` group together in the panel under the owners' name for either. `www.` before a public suffix, such as `www.github.io`, stays a site of its own. The server decides: `projects:sites` and `projects:addressEntries` give each site's `forms`, every origin it covers, and the panel and the website group by those, so with an older backend, or for someone who gets no sites, each origin stays its own site. Installed Critiqs's load report now also records when Critiqs loaded on each of the project's sites, and `projects:sites` says which sites have Critiqs installed (`installed`, loaded within the last 30 days); the self-hosted server's SQLite database moves to schema version 24 on start. The Connected record and its origin work as before, and a project connected before this version counts as installed on its Connected origin's site for the same 30 days, also after another site's first load. A site's name and whether it is hidden come from either form on the address list, and a review link on either form counts for the site. The thread page's data says whether Critiqs is installed on the site the thread was left on (`prototype.installed`). On the website, a project's **Open site** opens its site live instead of a review link, asking first where Critiqs isn't installed, and never opens a site its owners hid; a thread's **Open on <host>** opens the page it was left on; Add makes the project and opens its setup page, unless one of the person's projects is already on the pasted link's site, in either form (`projects:findForSite`, reported as `siteLookup` in `/critiqs/config`), and creates nothing when that lookup fails; onboarding no longer offers review links.

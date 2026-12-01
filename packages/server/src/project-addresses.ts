@@ -1,5 +1,6 @@
 import {
   type AddressNote,
+  isPublicSuffix,
   type ManageableProjects,
   MAX_MANAGEABLE_PROJECTS,
   MAX_PROJECT_ADDRESSES,
@@ -9,11 +10,12 @@ import {
   patternMatches,
   type ProjectAddressEntry,
   type ProjectLookup,
+  type SiteLookup,
 } from "@critiqs/core";
 import { fail } from "./errors.ts";
-import { isPublicSuffix } from "./public-suffix.ts";
 import { currentReviewer, projectInfo, requireProject, requireUser } from "./operations.ts";
 import { adoptProject, canReview, projectAccess } from "./organizations.ts";
+import { siteForms } from "./site-key.ts";
 import { type SiteOptions, siteOrigin } from "./sites.ts";
 import type { Identity, ProjectAddressRecord, ProjectRecord, Store } from "./store.ts";
 
@@ -29,8 +31,9 @@ const MAX_ORGANIZATIONS_SEARCHED = 100;
 /**
  * Addresses read for one key in one organization: few for an exact origin,
  * where the first matches are enough; more for a pattern key, which many
- * projects' patterns may share. With the limits above, one lookup reads at
- * most about 20,000 addresses, under Convex's 32,000 documents a transaction.
+ * projects' patterns may share. With the limits above, one lookup (two exact
+ * forms of a site and a pattern key) reads at most about 20,000 addresses,
+ * under Convex's 32,000 documents a transaction.
  */
 const MAX_EXACT_ROWS = 50;
 const MAX_PATTERN_ROWS = 100;
@@ -268,7 +271,8 @@ export async function getProjectAddresses(store: Store, identity: Identity | nul
 /**
  * A project's address list as its owners set it up (`projects:addressEntries`):
  * each address with the name they gave it, whether Open review leaves it out,
- * and whether it is a site that can have either (`siteOrigin`).
+ * whether it is a site that can have either (`siteOrigin`), and, for a site,
+ * every origin of the site it is on (`siteForms`), as `projects:sites` says.
  */
 export async function getProjectAddressEntries(
   store: Store,
@@ -283,7 +287,8 @@ export async function getProjectAddressEntries(
 }
 
 function entryOf(row: ProjectAddressRecord, refusedHosts: readonly string[] = []): ProjectAddressEntry {
-  return { address: row.address, name: row.name ?? null, hidden: row.hidden === true, site: siteOrigin(row.address, refusedHosts) !== null };
+  const origin = siteOrigin(row.address, refusedHosts);
+  return { address: row.address, name: row.name ?? null, hidden: row.hidden === true, site: origin !== null, ...(origin === null ? {} : { forms: siteForms(origin) }) };
 }
 
 /**
@@ -335,8 +340,27 @@ export async function recordProjectOpened(store: Store, identity: Identity | nul
  * computer.
  */
 export async function findProjectsForOrigin(store: Store, identity: Identity | null, args: { origin: string }): Promise<ProjectLookup> {
-  const { user } = await currentReviewer(store, identity);
   const keys = originLookupKeys(args.origin);
+  return await lookupProjects(store, identity, keys, keys === null ? [] : [keys.origin]);
+}
+
+/**
+ * The website's lookup for a pasted link (`projects:findForSite`): as
+ * `findProjectsForOrigin`, with every form of the origin's site (`siteForms`:
+ * `acme.com` and `www.acme.com`, never `github.io` for `www.github.io`) listed
+ * exactly counting as the origin itself, and those forms in `forms` so the
+ * website matches its projects' review addresses the same way. Patterns match
+ * the origin itself only.
+ */
+export async function findProjectsForSite(store: Store, identity: Identity | null, args: { origin: string }): Promise<SiteLookup> {
+  const keys = originLookupKeys(args.origin);
+  const forms = keys === null ? [] : siteForms(keys.origin).flatMap((form) => originLookupKeys(form)?.origin ?? []);
+  return { ...(await lookupProjects(store, identity, keys, forms)), forms };
+}
+
+/** The projects listing one of `forms` exactly, or else matching `keys.origin` by a pattern, that the person can reach. */
+async function lookupProjects(store: Store, identity: Identity | null, keys: OriginKeys | null, forms: readonly string[]): Promise<ProjectLookup> {
+  const { user } = await currentReviewer(store, identity);
   // Someone with no record yet belongs to no organization.
   if (user === null || keys === null) return { status: "none" };
 
@@ -344,12 +368,12 @@ export async function findProjectsForOrigin(store: Store, identity: Identity | n
   const patterns = new Map<string, ProjectAddressRecord>();
   const collect = (rows: ProjectAddressRecord[]) => {
     for (const row of rows) {
-      const match = listedMatch(row, keys);
+      const match = forms.includes(row.key) ? "exact" : listedMatch(row, keys);
       if (match === "exact") exact.set(row.projectId, row);
       else if (match === "pattern") patterns.set(row.projectId, row);
     }
   };
-  const searchKeys: [string, number][] = [[keys.origin, MAX_EXACT_ROWS]];
+  const searchKeys: [string, number][] = forms.map((form) => [form, MAX_EXACT_ROWS]);
   if (keys.patternKey !== null) searchKeys.push([keys.patternKey, MAX_PATTERN_ROWS]);
   // Whether a read stopped at its limit, so a match may be missing and one match can't be trusted to be the only one.
   let partial = false;
