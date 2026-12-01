@@ -239,8 +239,11 @@ test("picks up pre-existing Jira rows without privacyNextReportAt, profileUpdate
   await signIn(t, lee, "557058:lee");
 
   const existing = (await t.run((ctx) => ctx.db.query("trackerAccounts").collect()))[0]!;
+  // Connected a day ago: a report never tells Atlassian of a time later than its own.
+  const connectedAt = existing.connectedAt - 24 * 60 * 60_000;
   await t.run((ctx) =>
     ctx.db.patch(existing._id, {
+      connectedAt,
       profileUpdatedAt: undefined,
       privacyAccountKey: undefined,
       privacyNextReportAt: undefined,
@@ -250,7 +253,7 @@ test("picks up pre-existing Jira rows without privacyNextReportAt, profileUpdate
 
   const result = await t.action(internal.trackers.reportJiraPrivacy, {});
   expect(result).toEqual({ status: "ok", reported: 1, updated: 0, erased: 0, advanced: 1, hasMore: false });
-  expect(jira.privacy.reports[0]![0]!.updatedAt).toBe(new Date(existing.connectedAt).toISOString());
+  expect(jira.privacy.reports[0]![0]!.updatedAt).toBe(new Date(connectedAt).toISOString());
   const updated = (await t.run((ctx) => ctx.db.query("trackerAccounts").collect()))[0]!;
   expect(updated.privacyAccountKey).toBe("557058:lee");
 });

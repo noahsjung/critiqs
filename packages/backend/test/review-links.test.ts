@@ -348,14 +348,16 @@ test("AT-19: a lease renews only with its own secret, for its own viewer, and ne
   setSystemTime(start + 4 * 60_000);
   expect(await f.lee.mutation(api.reviewLinks.renew, leeLease)).toEqual({ kind: "renewed", expiresAt: start + 4 * 60_000 + REVIEW_LEASE_MS });
   // Renewed every few minutes, a lease still ends at its deadline.
+  // Its deadline counts from when the backend made it, which can be a millisecond after the test's clock read.
+  const deadline = member.entry.expiresAt - REVIEW_LEASE_MS + REVIEW_LEASE_MAX_MS;
   let now = start;
-  while (now + 5 * 60_000 < start + REVIEW_LEASE_MAX_MS) {
+  while (now + 5 * 60_000 < deadline) {
     now += 5 * 60_000;
     setSystemTime(now);
     const renewed = await f.lee.mutation(api.reviewLinks.renew, leeLease);
-    expect(renewed).toEqual({ kind: "renewed", expiresAt: Math.min(now + REVIEW_LEASE_MS, member.entry.expiresAt - REVIEW_LEASE_MS + REVIEW_LEASE_MAX_MS) });
+    expect(renewed).toEqual({ kind: "renewed", expiresAt: Math.min(now + REVIEW_LEASE_MS, deadline) });
   }
-  setSystemTime(start + REVIEW_LEASE_MAX_MS);
+  setSystemTime(deadline);
   expect(await f.lee.mutation(api.reviewLinks.renew, leeLease)).toEqual({ kind: "ended" });
   expect(await resolve(f.t, member.label)).toEqual(NOT_FOUND);
   // The anonymous lease, never renewed, ended ten minutes in.
@@ -541,12 +543,12 @@ test("a link mints at most 60 leases an hour", async () => {
 test("cleanup removes ended leases with their frame hosts", async () => {
   const f = await fixture();
   const { key } = await f.link();
-  await lease(f.anonymous, key);
+  const ended = await lease(f.anonymous, key);
   const kept = await lease(f.lee, key);
-  const start = Date.now();
-  setSystemTime(start + 6 * 60_000);
+  setSystemTime(Date.now() + 6 * 60_000);
   await f.lee.mutation(api.reviewLinks.renew, { leaseId: kept.entry.leaseId, renewalSecret: kept.entry.renewalSecret });
-  setSystemTime(start + REVIEW_LEASE_MS + 1);
+  // Just after the unrenewed lease ends, by the time the backend gave it.
+  setSystemTime(ended.entry.expiresAt + 1);
   expect(await f.t.mutation(internal.reviewLinks.cleanUp, {})).toEqual({ leases: 1, usage: 0 });
   expect(await f.t.run(async (ctx) => [(await ctx.db.query("reviewLeases").collect()).length, (await ctx.db.query("reviewFrameHosts").collect()).length])).toEqual([1, 1]);
 });

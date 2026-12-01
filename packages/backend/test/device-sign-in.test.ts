@@ -296,13 +296,13 @@ test("an access approval says what it allows and for how long, then keeps the co
   expect(granted.status).toBe(200);
   expect(granted.body.refreshToken).toBeString();
   expect(granted.body.reviewer).toEqual({ name: "Dana", email: "dana@example.com" });
-  const days = (granted.body.sessionEndsAt - Date.now()) / 86_400_000;
-  expect(days).toBeGreaterThan(89.9);
-  expect(days).toBeLessThanOrEqual(90);
   // One session, owned by the sign-in service itself and stored only as a hash; still no site grant.
   const [grants, sessions] = await t.run(async (ctx) => [await ctx.db.query("siteGrants").collect(), await ctx.db.query("sessions").collect()]);
   expect(grants).toEqual([]);
   expect(sessions).toHaveLength(1);
+  // It ends 90 days after the approval made it, which was just now.
+  expect(granted.body.sessionEndsAt - sessions[0]!.createdAt).toBe(90 * 86_400_000);
+  expect(Math.abs(sessions[0]!.createdAt - Date.now())).toBeLessThan(60_000);
   expect(sessions[0]).toMatchObject({ origin: LOCAL, profile: { name: "Dana", email: "dana@example.com" } });
   expect(JSON.stringify(sessions)).not.toContain(granted.body.refreshToken);
   // Used once, like setup's.

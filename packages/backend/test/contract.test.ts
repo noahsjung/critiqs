@@ -37,7 +37,6 @@ function convexBackend(plans?: Record<string, Plan>): ContractBackend {
   };
   let uploader: Promise<{ projectId: Id<"projects">; uploadedBy: Id<"users"> }> | undefined;
   return {
-    recordsContentType: false,
     run: (operation) => withEnv(() => t.run((ctx) => operation(convexStore(ctx)))),
     saveFile: (contentType, content = 64) =>
       withEnv(async () => {
