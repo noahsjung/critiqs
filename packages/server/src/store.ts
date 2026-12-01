@@ -832,6 +832,12 @@ export type TicketLinkChanges = Partial<Pick<TicketLinkRecord, "externalId" | "k
 };
 export type TicketSettingsChanges = Partial<Pick<TicketSettingsRecord, "templatesOn" | "templates" | "resolveWhenDone" | "defaults" | "updatedBy" | "updatedAt">>;
 
+/**
+ * The order a project's threads are listed in: oldest first (the default), or `newest`, newest created first. Both are
+ * by creation, which never changes, so a reply or a new thread never moves a thread across a page's cursor.
+ */
+export type ThreadOrder = "oldest" | "newest";
+
 export interface Store {
   /** The ID if `raw` is a well-formed ID for that table in this backend, else null. */
   normalizeId(
@@ -933,8 +939,11 @@ export interface Store {
     get(id: string): Promise<ThreadRecord | null>;
     insert(thread: New<ThreadRecord>): Promise<string>;
     patch(id: string, changes: ThreadChanges): Promise<void>;
-    /** A project's threads that are not deleted and not about a mockup, oldest first. */
-    listVisible(projectId: string, request: PageRequest): Promise<PageResult<ThreadRecord>>;
+    /**
+     * A project's threads that are not deleted and not about a mockup: oldest
+     * created first, or with `order: "newest"` newest created first.
+     */
+    listVisible(projectId: string, request: PageRequest, order?: ThreadOrder): Promise<PageResult<ThreadRecord>>;
     /** The thread whose image is this file, if any. */
     byCaptureFile(fileId: string): Promise<ThreadRecord | null>;
     /** The thread whose page key this is, if any. */

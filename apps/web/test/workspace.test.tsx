@@ -84,7 +84,15 @@ test("/projects is the Projects page, /workspace still opens it, and every other
   expect(routeOf("/projects/")).toEqual({ page: "projects" });
   expect(routeOf("/workspace")).toEqual({ page: "projects" });
   expect(routeOf("/workspace/")).toEqual({ page: "projects" });
-  expect(routeOf("/projects/more")).toEqual({ page: "start" });
+  expect(routeOf("/projects/p1")).toEqual({ page: "project", projectId: "p1" });
+  expect(routeOf("/projects/p1/")).toEqual({ page: "project", projectId: "p1" });
+  expect(routeOf("/projects/p1/mockups/m1")).toEqual({ page: "mockup", projectId: "p1", mockupId: "m1" });
+  expect(routeOf("/projects/p1/mockups/m1/")).toEqual({ page: "mockup", projectId: "p1", mockupId: "m1" });
+  expect(routeOf("/projects/p1/more")).toEqual({ page: "start" });
+  expect(routeOf("/projects/p1/mockups")).toEqual({ page: "start" });
+  expect(routeOf("/projects/p1/mockups/m1/more")).toEqual({ page: "start" });
+  expect(routeOf("/projects/%E0%A4%A")).toEqual({ page: "start" });
+  expect(routeOf("/projects/p1/mockups/%E0%A4%A")).toEqual({ page: "start" });
   expect(routeOf("/workspace/more")).toEqual({ page: "start" });
   expect(routeOf("/start")).toEqual({ page: "start" });
   expect(routeOf("/r/abcdefghijklmnopqrstuvwxyz")).toEqual({ page: "review", key: "abcdefghijklmnopqrstuvwxyz" });
@@ -540,16 +548,21 @@ const sitesBackend = (isOwner: boolean, sites = SITES) =>
     projectSites: { p1: sites },
   });
 
-test("Open site opens the default site live in a new tab with no referrer; its hit area is the row's, and nothing interactive sits inside another", async () => {
+test("the project's name opens its insights page, with the row's hit area; Open site opens the default site live in a new tab with no referrer; nothing interactive sits inside another", async () => {
   const backend = sitesBackend(true);
   const page = await render(<Workspace />, { backend });
   const row = page.querySelector(".workspace-row")!;
   expect([...row.querySelectorAll("button, a")].map((control) => [control.getAttribute("aria-label"), control.textContent])).toEqual([
+    [null, "Checkout"],
     ["Open Checkout's site", "Open site"],
     ["Choose a site for Checkout", ""],
     ["More actions for Checkout", ""],
   ]);
   expect(row.querySelector("button button, button a, a button, a a")).toBeNull();
+  const name = row.querySelector<HTMLAnchorElement>("a.row-link")!;
+  expect([name.textContent, name.getAttribute("href"), name.target]).toEqual(["Checkout", "/projects/p1", ""]);
+  // Only the name's link stretches over the row; Open site and the menus sit above it.
+  expect(row.querySelectorAll(".row-link")).toHaveLength(1);
   const open = opener(row)!;
   expect([open.getAttribute("href"), open.target, open.rel]).toEqual(["https://acme.com/app?tab=1", "_blank", "noopener noreferrer"]);
   // Critiqs is installed there: the link opens at once, with no dialog and no review link.
@@ -933,7 +946,7 @@ test("an image the browser can't read asks for another; only a failed upload say
   // The website's own Convex backend, with a browser that can't decode the bytes picked (a truncated PNG, or HTML named .png).
   const sent: string[] = [];
   const client = { mutation: async (ref: unknown) => void sent.push(getFunctionName(ref as never)) };
-  const convex = convexBackend(client as never, null, { siteUrl: "https://backend.convex.site", getToken: async () => "token" }, { createKeys: false, addressEdits: false, developerResends: false, workspace: true, sites: false, siteLookup: false, thumbnails: true, customThumbnails: true, reviewLinks: null });
+  const convex = convexBackend(client as never, null, { siteUrl: "https://backend.convex.site", getToken: async () => "token" }, { createKeys: false, addressEdits: false, developerResends: false, workspace: true, sites: false, siteLookup: false, thumbnails: true, customThumbnails: true, mockups: false, insights: false, reviewLinks: null });
   let upload: "convex" | "fails" = "convex";
   const backend = customProject({
     chooseThumbnail: async (projectId, image) => {

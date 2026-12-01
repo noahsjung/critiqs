@@ -489,7 +489,13 @@ the website (`apps/web`) shows it at `/t/<key>` for Convex.
   being replied in or edited (`threadId`, to backends reporting
   `threadMentions`), so two people outside the team in one thread are offered
   each other. The browser tab's title names
-  no project, since browsers keep titles in history.
+  no project, since browsers keep titles in history. **Resolve**, or
+  **Reopen** once resolved, changes the thread's status (`threads:setStatus`)
+  as the panel does, for anyone who may review the project; the page shows the
+  new status when the live page does, and a refusal says so beside the
+  button. A mockup thread links to its mockup's page (**Open its mockup**,
+  see [A project's insights](#a-projects-insights)) for the people who get the
+  project's sites; anyone else sees no link.
 - **Open on <host>** (first **Open in prototype**). It opens the page the thread was left on,
   its saved address (`evidence.url`), with `?critiqs=<threadId>` so installed
   Critiqs opens the thread there (`threadPlace`), in a new tab without a
@@ -1734,10 +1740,12 @@ thumbnail, 120 by 75 px in a row and the tile's width in a tile, its top
 showing: its saved picture (see [Project thumbnails](#project-thumbnails)), or, before
 the first or when it can't be read, its name's first letter on a neutral box. A
 project's **Open site** opens its default site live, in a new tab with no
-referrer, and its hit area covers the row or tile; where the project has more
+referrer; where the project has more
 than one site, a chevron beside it lists every site (see [Sites](#sites)). Every
 member of the project's Projects list opens every site; no review link is
-involved. Its **More** menu holds Manage sites, for owners. Every item of both
+involved. The project's name links to its insights page (`/projects/<id>`,
+see [A project's insights](#a-projects-insights)), and that link's hit area
+covers the row or tile, with Open site, its chevron and More above it. Its **More** menu holds Manage sites and **Change thumbnail…** (see [Project thumbnails](#project-thumbnails)), for owners. Every item of both
 menus starts with an icon. On a backend without `workspace` the page lists the
 person's own projects (`projects:listMine`), without counts.
 
@@ -1754,6 +1762,150 @@ anyway**. `useExtensionPresence()` asks the extension (see "Whether this
 browser has the extension"); on Critiqs Cloud it says `absent` until the store
 listing ships that answer and the website's build names the store's ID, so
 until then everyone without an install sees the dialog.
+
+### A project's insights
+
+**Built:** the page where people review what was left on a project, at
+`/projects/<project ID>` on the website (`apps/web/src/ui/ProjectPage.tsx`,
+its rules in `apps/web/src/insights.ts`). Browsing and commenting happen on
+the live site (Open site); this page is for reading back. A project's row or
+tile on the Projects page opens it.
+
+- **Who.** The people who see the project on the Projects page: its owners
+  and its organization's members, the people `projects:sites` answers.
+  Everyone else, signed in, and an ID that is no project, get one page, "This
+  project isn't available", that never names the project. On a backend
+  without `sites`, the project as `projects:get` gives it decides: its owners
+  (`isOwner`) and the members of its organization (`organization`, given only
+  to them); reading the project is no answer, since anyone signed in may read
+  a project anyone may review. Signed out, it asks to sign in. A page that
+  fails to load says so with **Try again**, which reads it again.
+- **Header.** **‹ Projects**, the project's name, its sites on one line (the
+  default and those with Critiqs installed marked), **Open site** as the
+  page's one primary action (the Projects page's split button and setup
+  dialog), and More with **Manage sites** and **Project setup** for owners.
+- **Comments.** `threads:list` newest first (`order: "newest"`), by
+  creation, a page of 20 at a time: only the pages shown are subscribed, and
+  **Show more** reads the next. Creation never changes, so a reply or a new
+  comment while someone pages never moves a comment across a page's cursor:
+  none is skipped or listed twice. (Newest activity first would let a reply
+  lift an unread comment above the cursor, out of every page.) Mockup threads are left out,
+  as in the panel. A summary line counts only rows that show: with a status
+  other than **All**, a site or a search, how many show of those read ("1
+  shown of 20 loaded", or "of 20" once every comment is read); without,
+  how many are read ("20 shown so far") until every comment is, then open
+  and resolved counts. Then the last activity and the order ("newest
+  first"). **Open** / **Resolved** / **All**,
+  a site filter once comments were left on more than one site (each thread's
+  `evidence.url` through `siteKeyIn`, so a site's forms the server lists are
+  one site, named with `siteLabel` and the owners' names), and a search through each comment's first message, author, page,
+  site and tags look through the comments read so far; when none match and
+  more remain, the page says **Show more** looks further. A chosen site that
+  is no longer offered (its comments went, or only one site is left) stops
+  filtering, so no filter is ever in effect without showing. A list that
+  fails to load says so with **Try again**; it never shows as empty or
+  shorter. When a later page fails, the rows read before it stay and the
+  failure with **Try again** takes **Show more**'s place. **Try again**
+  keeps the person's place (the chosen status, site and search, and the
+  pages shown) and reads only the failed page again: `useFirstPages`
+  (`apps/web/src/pages.ts`) leaves that page out for one render so Convex
+  subscribes it afresh, while the pages before it stay subscribed. A backend without `insights` lists oldest first only, so the
+  website reads it whole and orders it newest created first. Each row shows the comment's
+  screenshot (`/capture?threadId=`, read with the person's sign-in; a plain
+  box when it has none), first message, author, page path, site, replies,
+  last activity and status. Its text opens the thread page: the page asks
+  for the thread's page key (`threads:pageKey`, as the panel's **Copy link**
+  does) and goes to `/t#<key>`. With no comments it says "No comments yet.
+  Open the site and press C to comment."
+- **Mockups.** Where `/critiqs/config` reports `mockups`: `mockups:listPage`
+  across all screens (scope `{ all: true }`), newest created first (the page
+  says "newest first"), a page of 20 at a time with **Show more**, and **Try
+  again** when it fails, as for comments. Creation never changes, so a mockup
+  changed or made while someone pages is never skipped or repeated; by last
+  activity (`listedAt`, which the Mockup panel's screens still use) a change
+  would lift a mockup not yet read above the page's cursor.
+  Each row shows its title, author, page, site, how many comments its page
+  lists (its own threads and the comments added to it, `threadCount +
+  linkedThreadCount`) and when it last changed, and opens its mockup's page
+  with a full page load. A backend without `insights` has no scope for every
+  screen and doesn't say what was added to a mockup: the website reads it whole as
+  every screen but one named exactly `"\u0000"` (`scope: { otherThan:
+  "\u0000" }`), so on such a backend a mockup whose screen is named exactly
+  `"\u0000"` is left out, the rows are ordered by last activity, and the
+  row counts only the mockup's own ("1 mockup comment").
+- **A mockup's page,** `/projects/<project ID>/mockups/<mockup ID>`
+  (`apps/web/src/ui/MockupPage.tsx`), for the same people (a mockup of
+  another project answers as none): the page copy closest to the window's
+  width with the latest version's changes (`renderSnapshot`, `editsAt`,
+  `headVersion` from `packages/react`), **Original** for the copy as taken, a
+  width picker when there are several copies, its comments (its mockup
+  thread, then the comments added to it for Critiqs AI, both from
+  `mockups:get`'s `threads` and `linkedThreads`, so the page reads no other
+  comments), and **Open on <host>**: the project's site the copy was taken
+  on (else the review address's origin) at its page, with `?critiqs=<its
+  thread>`, through the same setup dialog. A copy taken on a shared build
+  (`https://<id>.build.invalid`) never opens the project's live site at the
+  build's path: it offers **Open the shared build**, the build's review link
+  at its page (`reviewLinks:forSite`) for those who may be given it. When the
+  backend answers that there is none for them (no link, or a not-found or
+  forbidden refusal) a line says only the build's review link opens it; when
+  the link can't be read (offline, a backend error) the page says so with
+  **Try again**, never that the build ended. On a backend
+  without `insights`, the comments added to it are found among the project's
+  comments, read whole; while they load or when they fail the page says so
+  (with **Try again**), never listing its own as if that were all. The copy
+  is read through `/mockup/snapshot` with the
+  person's sign-in and drawn at its own width, scaled to the column, scrolling
+  inside its frame.
+- **Other people's HTML on the website's origin.** The copy shows only in an
+  `<iframe sandbox="allow-same-origin">` (set before the copy arrives, never
+  `allow-scripts`, `allow-forms`, `allow-popups` or `allow-top-navigation`),
+  after `cleanPageCopy`, as in Mockup mode. Its links, buttons and forms do
+  nothing: clicks, submissions and drags are stopped once the copy's document
+  is in the frame, and until then the frame takes no pointer. The page has
+  its own Content-Security-Policy, which a `srcdoc` frame inherits:
+  `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'
+  http: https:; img-src 'self' http: https: data: blob:; font-src 'self'
+  http: https: data:; connect-src 'self' http: https: ws: wss:; base-uri
+  'self' http: https:; object-src 'none'; form-action 'none';
+  frame-ancestors 'none'`. Images, fonts and styles (and the copy's `base`)
+  may come from any web address, as a copy's do; connections from any, since
+  the build names the backend; scripts, frames and everything else only from
+  the website. `mockupPagePolicy` in `apps/web/vite.config.ts` writes it, the
+  dev and preview servers send it on that path alone (`MOCKUP_PATH`, which
+  matches every path `routeOf` shows a mockup at), and `site/vercel.json`
+  sends the same, checked equal by `test/project-page.test.tsx`. Vite's dev
+  server also allows inline scripts there for its React refresh preamble, so
+  in development only the sandbox and the cleaning keep the copy's scripts
+  from running. Links to a mockup's page are full page loads, so it always
+  has its policy. A copy takes the referrer policy of the page showing it,
+  the app's `strict-origin` (the frame's `referrerpolicy` attribute doesn't
+  cover a `srcdoc` copy), and cleaning removes whatever in the copy sets its
+  own, so its requests carry at most the website's origin, never the
+  mockup's address. By design, a copy's images, fonts and styles still load
+  from the hosts it names, as the page it was taken from did, so whoever
+  controls those hosts (the copy's author can choose them) can learn each
+  viewer's IP address and when they looked. Checked in Chrome against a copy that
+  tries scripts, handlers, `javascript:` links, a form post, `_top` and
+  `_blank` links, a meta refresh, frames, plugins and another base: nothing
+  ran, navigated, posted or opened, and each layer alone (the policy in an
+  unsandboxed `srcdoc` frame, the sandbox under a policy that allows inline
+  scripts) refused it.
+- **Backend.** No new functions: `threads:list`, `threads:pageKey`,
+  `threads:setStatus`, `mockups:listPage`, `mockups:get`,
+  `reviewLinks:forSite`, `/capture` and `/mockup/snapshot`, each with its own
+  access check. Added for this page, reported as `insights` in
+  `/critiqs/config`: `order: "newest"` on `threads:list` (Convex's
+  `by_project` index descending, in `_creationTime` order; SQLite's `seq`
+  descending; the same in both by the shared contract test, which replies to
+  and adds comments between pages; the self-hosted server's `threads` call
+  takes the same `order`), `scope: { all: true }` on
+  `mockups:listPage` (newest created first: the mockups' `by_project` index
+  descending, leaving out those without a thread; a Convex test changes and
+  adds mockups between pages), `linkedThreadCount` on mockup summaries and
+  `linkedThreads` on `mockups:get` (Convex; SQLite has no mockups). The
+  website reads `mockups` and `insights` from `/critiqs/config`, and an older
+  backend is never sent an argument it refuses.
 
 ### Project thumbnails
 

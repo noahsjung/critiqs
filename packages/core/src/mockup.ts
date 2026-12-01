@@ -102,6 +102,12 @@ export interface MockupSummary {
   createdByName: string;
   versionCount: number;
   threadCount: number;
+  /**
+   * The comments added to it as instructions that still exist, besides its own
+   * threads: its page lists `threadCount + linkedThreadCount` comments. Absent
+   * from backends before it.
+   */
+  linkedThreadCount?: number;
   /** Each page copy's ID and width, oldest first. */
   snapshots: Pick<MockupSnapshotInfo, "_id" | "width">[];
   /**
@@ -114,7 +120,8 @@ export interface MockupSummary {
 /**
  * Which mockups one list page reads: one screen's, or every other screen's.
  * The Mockup panel reads this page's and the other pages' separately, so each
- * can load more on its own.
+ * can load more on its own. (`mockups:listPage` also takes `{ all: true }`,
+ * every screen's newest created first, for the website's insights page.)
  */
 export type MockupListScope = { screen: string } | { otherThan: string };
 
@@ -122,6 +129,12 @@ export type MockupDetail = Omit<MockupSummary, "snapshots"> & {
   snapshots: MockupSnapshotInfo[];
   /** Existing threads added to the mockup as instructions. */
   linkedThreadIds: string[];
+  /**
+   * Those threads, as lists show them, leaving out the mockup's own: the
+   * comments its page lists after its own threads. Absent from backends
+   * before it.
+   */
+  linkedThreads?: ThreadSummary[];
   /** Oldest first. */
   versions: MockupVersionView[];
 };

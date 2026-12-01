@@ -1,5 +1,5 @@
 import { afterEach } from "bun:test";
-import type { BillingStatus, DeveloperSendSummary, DeveloperSetup, OrganizationSummary, ProjectActivity, ProjectAddressEntry, ProjectInfo, ProjectSetup, ProjectSite, Workspace } from "@critiqs/core";
+import type { BillingStatus, DeveloperSendSummary, DeveloperSetup, MockupDetail, MockupSummary, OrganizationSummary, ProjectActivity, ProjectAddressEntry, ProjectInfo, ProjectSetup, ProjectSite, ThreadSummary, Workspace } from "@critiqs/core";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { type Auth, AuthContext, type Backend, BackendContext, type ThreadPageData } from "../src/backend.ts";
@@ -59,6 +59,12 @@ export function fakeAuth(email: string | null = "sam@acme.com", id = "r1"): Auth
   };
 }
 
+/** The first `count` of a list, whole pages of 20 as the backend reads them, as `useThreads` and `useMockups` give them. */
+function firstOf<T>(items: T[], count: number) {
+  const shown = Math.ceil(count / 20) * 20;
+  return { items: items.slice(0, shown), complete: items.length <= shown, loadingMore: false, failed: null };
+}
+
 export interface FakeBackend extends Backend {
   calls: { name: string; args: unknown[] }[];
 }
@@ -78,7 +84,12 @@ const loading = { status: "loading" } as const;
  * With `sites`, each project's sites (`projectSites`, by project ID; none
  * listed reads as null, as for someone outside the project's organization)
  * and each project's address list (`addressEntries`, by project ID; none
- * listed reads as empty).
+ * listed reads as empty). Each project's comments (`threads`, by project
+ * ID; none listed is loading), newest created first, a page of 20 at a time
+ * as a backend with `insights` (the default) gives them; with `mockups`, each project's mockups
+ * (`mockupList`, by project ID; none listed reads as empty), each mockup
+ * (`mockupDetail`, by mockup ID; none listed is loading), and their page
+ * copies (`mockupCopies`, by snapshot ID; none listed fails to load).
  */
 export function fakeBackend(
   overrides: Partial<Backend> & {
@@ -98,6 +109,10 @@ export function fakeBackend(
     activity?: Record<string, QueryState<ProjectActivity>>;
     projectSites?: Record<string, ProjectSite[] | null>;
     addressEntries?: Record<string, ProjectAddressEntry[]>;
+    threads?: Record<string, QueryState<ThreadSummary[]>>;
+    mockupList?: Record<string, QueryState<MockupSummary[]>>;
+    mockupDetail?: Record<string, QueryState<MockupDetail>>;
+    mockupCopies?: Record<string, string>;
   } = {},
 ): FakeBackend {
   const calls: FakeBackend["calls"] = [];
@@ -119,6 +134,8 @@ export function fakeBackend(
     customThumbnails: overrides.customThumbnails ?? false,
     chooseThumbnail: record("chooseThumbnail", overrides.chooseThumbnail ?? (async () => {})),
     resetThumbnail: record("resetThumbnail", overrides.resetThumbnail ?? (async () => {})),
+    mockups: overrides.mockups ?? false,
+    insights: overrides.insights ?? true,
     loadThumbnail: record("loadThumbnail", overrides.loadThumbnail ?? (async () => new Blob([new Uint8Array([255, 216])], { type: "image/jpeg" }))),
     checkAddress: record("checkAddress", overrides.checkAddress ?? (async () => ({ kind: "public", stack: null }) as const)),
     saveAboutYou: record("saveAboutYou", overrides.saveAboutYou ?? (async () => {})),
@@ -135,6 +152,30 @@ export function fakeBackend(
       if (overrides.workspace === true) return overrides.workspaceState ?? loading;
       return { status: "ready", data: { projects: (overrides.mine ?? []).map((project) => ({ ...project, lastActivityAt: null })), complete: true } };
     },
+    useThreads: (projectId, count, attempt) => {
+      if (projectId === null) return loading;
+      calls.push({ name: "useThreads", args: [projectId, count, attempt] });
+      const state = overrides.threads?.[projectId] ?? loading;
+      return state.status === "ready" ? { status: "ready", data: firstOf([...state.data].sort((a, b) => b.createdAt - a.createdAt), count) } : state;
+    },
+    loadThreadCapture: record("loadThreadCapture", overrides.loadThreadCapture ?? (async () => null)),
+    threadPageKey: record("threadPageKey", overrides.threadPageKey ?? (async (threadId: string) => `key-${threadId}`)),
+    setThreadStatus: record("setThreadStatus", overrides.setThreadStatus ?? (async () => {})),
+    useMockups: (projectId, count) => {
+      if (projectId === null) return loading;
+      const state = overrides.mockups !== true ? { status: "ready" as const, data: [] } : (overrides.mockupList?.[projectId] ?? { status: "ready" as const, data: [] });
+      return state.status === "ready" ? { status: "ready", data: firstOf(state.data, count) } : state;
+    },
+    useMockup: (mockupId) => (mockupId === null || overrides.mockups !== true ? loading : (overrides.mockupDetail?.[mockupId] ?? loading)),
+    loadMockupCopy: record(
+      "loadMockupCopy",
+      overrides.loadMockupCopy ??
+        (async (snapshotId: string) => {
+          const html = overrides.mockupCopies?.[snapshotId];
+          if (html === undefined) throw new Error("The page copy couldn't be loaded (404).");
+          return html;
+        }),
+    ),
     useProjectActivity: (projectId) => (projectId === null || overrides.workspace !== true ? loading : (overrides.activity?.[projectId] ?? loading)),
     useSites: (projectId) => (projectId === null ? loading : { status: "ready", data: overrides.sites === true ? (overrides.projectSites?.[projectId] ?? null) : null }),
     siteReviewLink: record("siteReviewLink", overrides.siteReviewLink ?? (async () => null)),

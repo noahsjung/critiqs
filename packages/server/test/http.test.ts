@@ -356,6 +356,27 @@ test("runs Critiqs's operations for signed-in reviewers, and only from this site
   expect(plainForm.status).toBe(403);
 });
 
+test("lists a project's threads newest created first with `order: \"newest\"`, as Convex's `threads:list` takes it, and refuses any other order", async () => {
+  const { handler, sent } = await server();
+  const dana = await signIn(handler, sent, "dana@example.com", "Dana");
+  const projectId = (await dana.api("createProject", { name: "Pilot" })).body.value;
+  const ids: string[] = [];
+  for (const body of ["First", "Second", "Third"]) {
+    ids.push((await dana.api("createThread", { projectId, anchor, body, tags: [], capture: { status: "failed", failureReason: "Blocked" } })).body.value);
+  }
+  // A reply moves nothing: the order is by creation.
+  await dana.api("reply", { threadId: ids[0], body: "Still small", revision: null });
+  const listed = async (args: Record<string, unknown>) => {
+    const result = await dana.api("threads", { projectId, ...args });
+    return [result.status, result.status === 200 ? result.body.value.map((thread: { _id: string }) => thread._id) : result.body.error?.message];
+  };
+  expect(await listed({ order: "newest" })).toEqual([200, [...ids].reverse()]);
+  expect(await listed({})).toEqual([200, ids]);
+  expect(await listed({ order: "recent" })).toEqual([400, 'args.order must be "newest".']);
+  // This server has no mockups (`mockups:listPage`, `mockups:get`), so it has no mockup arguments to accept.
+  expect((await dana.api("mockupsListPage", { projectId, scope: { all: true } })).status).toBe(404);
+});
+
 test("stores uploaded images and serves them after the same checks as the thread", async () => {
   const { handler, sent } = await server();
   const dana = await signIn(handler, sent, "dana@example.com", "Dana");

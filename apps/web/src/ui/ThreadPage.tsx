@@ -5,6 +5,7 @@ import { copy } from "../copy.ts";
 import { activeMention, Avatar, fullTime, MessageBody, mentionsInText, type QueryState, relativeTime, tagDisplay } from "../shared.ts";
 import { useOpenSite } from "./OpenSite.tsx";
 import { CheckIcon, CopyButton, CopyIcon, Heading, SignInButton } from "./parts.tsx";
+import { mockupPageUrl } from "./ProjectPage.tsx";
 import { EXTENSION_GUIDE } from "./Ways.tsx";
 
 /**
@@ -143,6 +144,9 @@ function Thread({ thread, pageKey }: { thread: ThreadPageData; pageKey: string }
   const reviewUrl = reviewLink.status === "ready" ? reviewLink.data : null;
   // Whether this person may install Critiqs on the site; whether it is installed there is the thread's own site's, from the backend.
   const project = backend.useProject(place.kind === "live" ? thread.projectId : null);
+  // Whether this person sees the project's pages: its sites answer only its team.
+  const sites = backend.useSites(thread.mockup === undefined ? null : thread.projectId);
+  const mockupUrl = thread.mockup !== undefined && sites.status === "ready" && sites.data !== null ? mockupPageUrl(thread.projectId, thread.mockup.mockupId) : null;
   const opener = useOpenSite(thread.projectId, project.status === "ready" && project.data.isOwner);
   const live = place.kind === "live" ? { url: new URL(place.href), installed: thread.prototype.installed === true } : null;
 
@@ -170,6 +174,12 @@ function Thread({ thread, pageKey }: { thread: ThreadPageData; pageKey: string }
               {copy.threadPage.openInPrototype}
             </a>
           )}
+          {mockupUrl !== null && (
+            <a className="btn" href={mockupUrl}>
+              {copy.threadPage.openMockup}
+            </a>
+          )}
+          <ResolveButton threadId={thread._id} status={thread.status} />
           <CopyButton text={ownLink} label={copy.threadPage.copyLink} copiedLabel={copy.threadPage.linkCopied} className="btn">
             <CopyIcon />
             <CheckIcon />
@@ -243,6 +253,42 @@ function Thread({ thread, pageKey }: { thread: ThreadPageData; pageKey: string }
         <ReplyBox threadId={thread._id} people={threadPeople(thread.messages)} />
       </section>
     </article>
+  );
+}
+
+/**
+ * Resolve, or Reopen once resolved (`threads:setStatus`), as in the panel:
+ * anyone who may review the project may. The page shows the new status when
+ * the live page does; a refusal says so beside the button.
+ */
+function ResolveButton({ threadId, status }: { threadId: string; status: "open" | "resolved" }) {
+  const backend = useBackend();
+  const [changing, setChanging] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const next = status === "open" ? "resolved" : "open";
+  const change = async () => {
+    if (changing) return;
+    setChanging(true);
+    setError(null);
+    try {
+      await backend.setThreadStatus(threadId, next);
+    } catch (failure) {
+      setError(failureMessage(failure, copy.threadPage.statusFailed));
+    } finally {
+      setChanging(false);
+    }
+  };
+  return (
+    <>
+      <button type="button" className="btn" aria-disabled={changing} onClick={changing ? undefined : () => void change()}>
+        {changing ? (next === "resolved" ? copy.threadPage.resolving : copy.threadPage.reopening) : next === "resolved" ? copy.threadPage.resolve : copy.threadPage.reopen}
+      </button>
+      {error !== null && (
+        <p className="error thread-status-error" role="alert">
+          {error}
+        </p>
+      )}
+    </>
   );
 }
 

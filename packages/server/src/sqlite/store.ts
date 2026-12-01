@@ -954,6 +954,34 @@ function sqliteStore(sql: SqlDriver, options: SqliteOptions): Store {
     };
   }
 
+  /**
+   * A page of a project's threads, newest created first: by `seq`, which never changes, so replies and new threads
+   * while paging never move a thread across a cursor. The cursor is the last thread's `seq`.
+   */
+  function newestPage(projectId: string, request: PageRequest): PageResult<ThreadRecord> {
+    const cursor = request.cursor === null || request.cursor === "" ? null : request.cursor;
+    let after = "";
+    let afterParams: SqlValue[] = [];
+    if (cursor !== null) {
+      const seq = Number(cursor);
+      if (!/^\d+$/.test(cursor) || !Number.isSafeInteger(seq)) throw new Error("Invalid page cursor.");
+      after = " AND seq < ?";
+      afterParams = [seq];
+    }
+    const rows = sql.all<ThreadRow>(`SELECT * FROM threads WHERE project_id = ? AND status != 'deleted'${after} ORDER BY seq DESC LIMIT ?`, [
+      projectId,
+      ...afterParams,
+      request.numItems + 1,
+    ]);
+    const shown = rows.slice(0, request.numItems);
+    const last = shown.at(-1);
+    return {
+      page: shown.map(thread),
+      isDone: rows.length <= request.numItems,
+      continueCursor: last === undefined ? (cursor ?? "") : String(last.seq),
+    };
+  }
+
   const user = (row: UserRow): UserRecord => ({
     _id: row.id,
     tokenIdentifier: row.token,
@@ -1570,13 +1598,10 @@ function sqliteStore(sql: SqlDriver, options: SqliteOptions): Store {
           followers_ready: changes.followersReady === undefined ? undefined : changes.followersReady ? 1 : 0,
           page_key: changes.pageKey,
         }),
-      listVisible: async (projectId, request) =>
-        page<ThreadRow, ThreadRecord>(
-          "SELECT * FROM threads WHERE project_id = ? AND status != 'deleted'",
-          [projectId],
-          request,
-          thread,
-        ),
+      listVisible: async (projectId, request, order = "oldest") =>
+        order === "newest"
+          ? newestPage(projectId, request)
+          : page<ThreadRow, ThreadRecord>("SELECT * FROM threads WHERE project_id = ? AND status != 'deleted'", [projectId], request, thread),
       byCaptureFile: async (fileId) => {
         const row = sql.get<ThreadRow>("SELECT * FROM threads WHERE capture_file = ? LIMIT 1", [fileId]);
         return row === undefined ? null : thread(row);

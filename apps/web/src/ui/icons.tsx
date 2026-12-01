@@ -30,3 +30,7 @@ export const ExternalIcon = () => (
 export const ImageIcon = () => (
   <svg {...base} aria-hidden="true"><rect x="2.25" y="3" width="11.5" height="10" rx="1.5" /><circle cx="6" cy="6.5" r="1.1" /><path d="M2.5 11.5l3.2-3 2.3 2.1 2.2-2.1 3.3 3" /></svg>
 );
+/** Code to install: a project's setup page. */
+export const CodeIcon = () => (
+  <svg {...base} aria-hidden="true"><path d="M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5" /></svg>
+);

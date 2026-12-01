@@ -507,6 +507,8 @@ export default defineSchema({
     /** Bytes of changes stored across its versions, kept within what one request can read. */
     editBytes: v.number(),
   })
+    /** In `_creationTime` order, which never changes: the insights page pages every screen's mockups by it. */
+    .index("by_project", ["projectId"])
     .index("by_project_updated", ["projectId", "updatedAt"])
     .index("by_project_screen_updated", ["projectId", "source.screen", "updatedAt"])
     .index("by_project_listed", ["projectId", "listedAt"])

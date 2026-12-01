@@ -162,6 +162,40 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
     expect(new Set(messages.map((message) => message._id)).size).toBe(45);
   });
 
+  test(`${name}: threads list newest created first with order "newest": replies and new threads while paging never skip or repeat one that was there`, async () => {
+    const backend = fresh();
+    const { projectId, threadId: first } = await projectWithThread(backend);
+    const ids = [first];
+    for (let i = 1; i < 7; i++) {
+      setSystemTime(new Date(Date.now() + 1_000));
+      ids.push(await backend.run((store) => ops.createThread(store, dana, { projectId, anchor, body: `Thread ${i}`, tags: [], capture: failed })));
+    }
+    await backend.run((store) => ops.removeThread(store, dana, { threadId: ids[3]! }));
+    const existing = ids.filter((id) => id !== ids[3]);
+    const listed: string[] = [];
+    const sizes: number[] = [];
+    let cursor: string | null = null;
+    for (;;) {
+      const result = await backend.run((store) => ops.listThreads(store, dana, { projectId, order: "newest" }, { numItems: 2, cursor }));
+      listed.push(...result.page.map((thread) => thread._id));
+      sizes.push(result.page.length);
+      if (result.isDone) break;
+      expect(result.continueCursor).not.toBe(cursor);
+      cursor = result.continueCursor;
+      // Between pages: a reply to the oldest thread not listed yet, which makes it the newest activity, and a new thread.
+      setSystemTime(new Date(Date.now() + 1_000));
+      const waiting = existing.find((id) => !listed.includes(id))!;
+      await backend.run((store) => ops.reply(store, lee, { threadId: waiting, body: "Still wrong", revision: null }));
+      await backend.run((store) => ops.createThread(store, dana, { projectId, anchor, body: "Arrived while paging", tags: [], capture: failed }));
+    }
+    expect(new Set(listed).size).toBe(listed.length);
+    expect(listed.filter((id) => existing.includes(id))).toEqual([...existing].reverse());
+    expect(sizes.slice(0, 2)).toEqual([2, 2]);
+    // Without an order, oldest first, as before; the threads added while paging come last.
+    const oldest = (await backend.run((store) => ops.listThreads(store, dana, { projectId }, page))).page.map((thread) => thread._id);
+    expect(oldest.slice(0, existing.length)).toEqual(existing);
+  });
+
   test(`${name}: page sizes are bounded`, async () => {
     const backend = fresh();
     const { projectId } = await projectWithThread(backend);

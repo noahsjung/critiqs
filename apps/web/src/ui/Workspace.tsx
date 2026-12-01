@@ -391,10 +391,10 @@ function PasteForm({ projects, organizations, ready, website, requestKey, field 
 }
 
 /** One item of a row's menus, with its icon: an action, or a link (`newTab` opens it in a new tab with no referrer). */
-type RowAction = { label: string; icon: ReactNode; detail?: string } & ({ run: () => void } | { href: string; newTab?: boolean });
+export type RowAction = { label: string; icon: ReactNode; detail?: string } & ({ run: () => void } | { href: string; newTab?: boolean });
 
 /** A button that opens a menu of a row's actions: More (⋯), or Open review's list of sites. Nothing shows without actions. */
-function RowMenu({
+export function RowMenu({
   label,
   className,
   actions,
@@ -652,32 +652,21 @@ function groupByOrganization(projects: readonly WorkspaceProject[], organization
   return [...groups.values(), none].filter((group) => group.projects.length > 0);
 }
 
-/**
- * One project: its name, address, open and unread comments, and last
- * activity, which show once they load. Open site opens its primary site live
- * in a new tab (`rowSites`), and its hit area covers the whole row; where the
- * project has more than one site, the chevron beside it lists them all. A
- * site without Critiqs installed, in a browser without the extension, asks
- * first (`useOpenSite`). More holds Manage sites and Change thumbnail, for
- * its owners.
- */
 const NO_SITES: ReturnType<typeof rowSites> = { button: null, menu: [] };
 
+/**
+ * One project: its name, address, open and unread comments, and last
+ * activity, which show once they load. Its name links to the project's
+ * insights page (`/projects/<id>`), and that link's hit area covers the whole
+ * row or tile. Open site opens its primary site live in a new tab; where the
+ * project has more than one site, the chevron beside it lists them all
+ * (`OpenSiteSplit`). More holds Manage sites and Change thumbnail, for its
+ * owners.
+ */
 function ProjectRow({ project }: { project: WorkspaceProject }) {
   const backend = useBackend();
   const activity = backend.useProjectActivity(project._id);
-  const sites = backend.useSites(project._id);
-  // Until the sites load, nothing opens: the review address may be a site its owners hid.
-  const live = sites.status === "ready" ? rowSites(project, sites.data) : NO_SITES;
-  const opener = useOpenSite(project._id, project.isOwner);
   const host = hostOf(project.reviewUrl);
-
-  const sitesToOpen: RowAction[] = live.menu.map((site) => ({
-    label: copy.workspace.openOn(site.name),
-    icon: <GlobeIcon />,
-    detail: site.primary ? copy.workspace.defaultSite : undefined,
-    run: () => opener.open(site),
-  }));
   const more = useRef<HTMLButtonElement>(null);
   const [changingThumbnail, setChangingThumbnail] = useState(false);
   const actions: RowAction[] = [
@@ -693,7 +682,9 @@ function ProjectRow({ project }: { project: WorkspaceProject }) {
     <li className="workspace-row">
       <ProjectThumbnail name={project.name} image={image} />
       <div className="workspace-row-text">
-        <strong className="workspace-row-name">{project.name}</strong>
+        <a className="workspace-row-name row-link" href={projectPageUrl(project._id)}>
+          {project.name}
+        </a>
         <span className="note">
           {details.join(" · ")}
           {backend.workspace && (
@@ -705,22 +696,54 @@ function ProjectRow({ project }: { project: WorkspaceProject }) {
         </span>
       </div>
       <div className="workspace-row-actions">
-        {live.button !== null && (
-          <span className={`workspace-open${sitesToOpen.length > 0 ? " split" : ""}`}>
-            <a className="btn small workspace-row-open" aria-label={copy.workspace.openSiteOf(project.name)} {...opener.link(live.button)}>
-              {copy.workspace.openSite}
-            </a>
-            <RowMenu label={copy.workspace.chooseSite(project.name)} className="btn small workspace-open-sites" actions={sitesToOpen} disabled={false}>
-              <ChevronDownIcon />
-            </RowMenu>
-          </span>
-        )}
+        <OpenSiteSplit project={project} />
         <RowMenu label={copy.workspace.more(project.name)} className="icon-btn workspace-row-more" actions={actions} disabled={false} buttonRef={more}>
           <MoreIcon />
         </RowMenu>
       </div>
-      {opener.dialog}
       {changingThumbnail && <ThumbnailDialog project={project} image={image} returnFocus={more.current} onClose={() => setChangingThumbnail(false)} />}
     </li>
+  );
+}
+
+/** A project's insights page: its comments and mockups. */
+export function projectPageUrl(projectId: string): string {
+  return `/projects/${encodeURIComponent(projectId)}`;
+}
+
+/**
+ * A project's **Open site**: opens its primary site live in a new tab
+ * (`rowSites`), and where the project has more than one site, the chevron
+ * beside it lists them all. A site without Critiqs installed, in a browser
+ * without the extension, asks first (`useOpenSite`). Nothing shows for a
+ * project with no site to open. `primary`: the page's one primary action, at
+ * full size, as on the project's insights page; else a row's small button.
+ */
+export function OpenSiteSplit({ project, primary = false }: { project: Pick<WorkspaceProject, "_id" | "name" | "reviewUrl" | "isOwner">; primary?: boolean }) {
+  const backend = useBackend();
+  const sites = backend.useSites(project._id);
+  // Until the sites load, nothing opens: the review address may be a site its owners hid.
+  const live = sites.status === "ready" ? rowSites(project, sites.data) : NO_SITES;
+  const opener = useOpenSite(project._id, project.isOwner);
+  if (live.button === null) return null;
+  const sitesToOpen: RowAction[] = live.menu.map((site) => ({
+    label: copy.workspace.openOn(site.name),
+    icon: <GlobeIcon />,
+    detail: site.primary ? copy.workspace.defaultSite : undefined,
+    run: () => opener.open(site),
+  }));
+  const size = primary ? "btn primary" : "btn small";
+  return (
+    <>
+      <span className={`workspace-open${sitesToOpen.length > 0 ? " split" : ""}`}>
+        <a className={`${size} workspace-row-open`} aria-label={copy.workspace.openSiteOf(project.name)} {...opener.link(live.button)}>
+          {copy.workspace.openSite}
+        </a>
+        <RowMenu label={copy.workspace.chooseSite(project.name)} className={`${size} workspace-open-sites`} actions={sitesToOpen} disabled={false}>
+          <ChevronDownIcon />
+        </RowMenu>
+      </span>
+      {opener.dialog}
+    </>
   );
 }

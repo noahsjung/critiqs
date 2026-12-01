@@ -120,7 +120,7 @@ async function load(Socket: unknown) {
   globalThis.WebSocket = Socket as typeof WebSocket;
   const container = document.body.appendChild(document.createElement("div"));
   root = createRoot(container);
-  await act(async () => root!.render(<Connected deployment={deployment} features={{ createKeys: false, addressEdits: false, developerResends: false, workspace: false, sites: false, siteLookup: false, thumbnails: false, customThumbnails: false, reviewLinks: null }}><p>Page</p></Connected>));
+  await act(async () => root!.render(<Connected deployment={deployment} features={{ createKeys: false, addressEdits: false, developerResends: false, workspace: false, sites: false, siteLookup: false, thumbnails: false, customThumbnails: false, mockups: false, insights: false, reviewLinks: null }}><p>Page</p></Connected>));
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 150));
   });
