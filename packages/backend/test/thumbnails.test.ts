@@ -2,6 +2,7 @@ import { afterEach, expect, setSystemTime, test } from "bun:test";
 import { THUMBNAIL_RULES } from "@critiqs/core";
 import { api } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
+import { thumbnailVersion } from "@critiqs/server";
 import { jpegFile } from "@critiqs/server/test-images";
 import { anchor, reviewer, setup, upload } from "./harness";
 
@@ -43,7 +44,7 @@ test("a member's uploaded screenshot becomes the project's thumbnail, served thr
   await f.lee.mutation(api.projects.setThumbnail, { projectId: f.projectId, fileId });
 
   const thumbnail = (await f.thumbnailOf())!;
-  expect(thumbnail).toEqual({ url: `https://test.convex.site/capture?thumbnail=${f.projectId}&at=${Date.now()}`, capturedAt: Date.now() });
+  expect(thumbnail).toEqual({ url: `https://test.convex.site/capture?thumbnail=${f.projectId}&v=${await thumbnailVersion(fileId)}`, capturedAt: Date.now(), source: "auto" });
   // The address names the project, never the stored file, and grants nothing without a sign-in that may read the project.
   expect(thumbnail.url).not.toContain(fileId);
   const path = new URL(thumbnail.url).pathname + new URL(thumbnail.url).search;
@@ -115,9 +116,70 @@ test("an image larger than a thumbnail may be is refused", async () => {
   expect(await f.thumbnailOf()).toBeNull();
 });
 
+test("an owner's custom thumbnail is served through the protected capture route with a capture's headers; resetting deletes its file", async () => {
+  const f = await fixture();
+  await f.lee.mutation(api.projects.setThumbnail, { projectId: f.projectId, fileId: await f.jpeg(f.lee, jpegFile(1280, 801)) });
+  // A member may not choose one, even with their own upload; the owner may, within the hour automatic ones wait.
+  await expect(f.lee.mutation(api.projects.setThumbnail, { projectId: f.projectId, fileId: await f.jpeg(f.lee), source: "custom" })).rejects.toThrow("Only the project's owners");
+  const custom = await f.jpeg(f.dana, jpegFile(1280, 900));
+  await f.dana.mutation(api.projects.setThumbnail, { projectId: f.projectId, fileId: custom, source: "custom" });
+
+  const thumbnail = (await f.thumbnailOf())!;
+  expect(thumbnail.source).toBe("custom");
+  const path = new URL(thumbnail.url).pathname + new URL(thumbnail.url).search;
+  const served = await f.dana.fetch(path);
+  expect(served.status).toBe(200);
+  expect(new Uint8Array(await served.arrayBuffer())).toEqual(jpegFile(1280, 900));
+  expect(served.headers.get("Content-Type")).toBe("image/jpeg");
+  expect(served.headers.get("X-Content-Type-Options")).toBe("nosniff");
+  expect(served.headers.get("Content-Security-Policy")).toBe("default-src 'none'; sandbox");
+  expect(served.headers.get("Cache-Control")).toBe("private, no-store");
+  expect((await f.t.fetch(path)).status).toBe(401);
+  expect((await f.riley.fetch(path)).status).toBe(403);
+
+  // A day later, the panel's capture is refused; the custom image stays.
+  setSystemTime(new Date(Date.now() + 2 * THUMBNAIL_RULES.staleMs));
+  await expect(f.lee.mutation(api.projects.setThumbnail, { projectId: f.projectId, fileId: await f.jpeg(f.lee) })).rejects.toThrow("owners chose its thumbnail");
+  expect(await f.served(path)).toEqual(jpegFile(1280, 900));
+
+  await expect(f.lee.mutation(api.projects.resetThumbnail, { projectId: f.projectId })).rejects.toThrow("Only the project's owners");
+  await f.dana.mutation(api.projects.resetThumbnail, { projectId: f.projectId });
+  expect(await f.thumbnailOf()).toBeNull();
+  expect(await f.t.run((ctx) => ctx.db.system.get(custom))).toBeNull();
+  expect((await f.dana.fetch(path)).status).toBe(404);
+});
+
+test("each new thumbnail gets a new address, even one saved in the same millisecond, and the new address serves it", async () => {
+  const f = await fixture();
+  const first = await f.jpeg(f.dana, jpegFile(1280, 800));
+  await f.dana.mutation(api.projects.setThumbnail, { projectId: f.projectId, fileId: first, source: "custom" });
+  const before = (await f.thumbnailOf())!;
+  const second = await f.jpeg(f.dana, jpegFile(1280, 900));
+  await f.dana.mutation(api.projects.setThumbnail, { projectId: f.projectId, fileId: second, source: "custom" });
+  const after = (await f.thumbnailOf())!;
+  expect(after.capturedAt).toBe(before.capturedAt);
+  expect(after.url).not.toBe(before.url);
+  expect(after.url).not.toContain(second);
+  expect(await f.served(new URL(after.url).pathname + new URL(after.url).search)).toEqual(jpegFile(1280, 900));
+});
+
+test("an SVG, or HTML declared as an image, never becomes a custom thumbnail", async () => {
+  const f = await fixture();
+  const svg = "<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>";
+  // The upload route stores no SVG at all.
+  await expect(upload(f.dana, f.projectId, svg, { type: "image/svg+xml" })).rejects.toThrow();
+  // Bytes that claim to be a PNG or JPEG are stored, and the thumbnail reads what they are.
+  for (const [body, type] of [[svg, "image/png"], ["<html><script>alert(1)</script></html>", "image/jpeg"]] as const) {
+    const fileId = await upload(f.dana, f.projectId, body, { type });
+    await expect(f.dana.mutation(api.projects.setThumbnail, { projectId: f.projectId, fileId, source: "custom" })).rejects.toThrow("must be a PNG or JPEG image");
+  }
+  expect(await f.thumbnailOf()).toBeNull();
+});
+
 test("the deployment reports thumbnails", async () => {
   process.env.CRITIQS_AUTH_ISSUER = "https://auth.example";
   const t = setup();
   const config = await (await t.fetch("/critiqs/config")).json();
   expect(config.thumbnails).toBe(true);
+  expect(config.customThumbnails).toBe(true);
 });

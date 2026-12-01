@@ -2,8 +2,8 @@ import { afterEach, expect, setSystemTime, test } from "bun:test";
 import { THUMBNAIL_RULES } from "@critiqs/core";
 import * as ops from "../src/operations.ts";
 import type { Identity } from "../src/store.ts";
-import { authorizedThumbnail, setProjectThumbnail } from "../src/thumbnails.ts";
-import { listWorkspace } from "../src/workspace.ts";
+import { authorizedThumbnail, resetProjectThumbnail, setProjectThumbnail } from "../src/thumbnails.ts";
+import { listWorkspace, thumbnailVersion } from "../src/workspace.ts";
 import { anchor, type ContractBackend, reviewer } from "./contract.ts";
 import { jpegFile, pngFile } from "./images.ts";
 
@@ -20,9 +20,13 @@ export function defineThumbnailsContract(name: string, fresh: () => ContractBack
 
   afterEach(() => setSystemTime());
 
-  const thumbnailUrl = (projectId: string, capturedAt: number) => `https://backend.example/capture?thumbnail=${projectId}&at=${capturedAt}`;
+  const thumbnailUrl = (projectId: string, version: string) => `https://backend.example/capture?thumbnail=${projectId}&v=${version}`;
   const save = (backend: ContractBackend, who: Identity, projectId: string, fileId: string) =>
     backend.run((store) => setProjectThumbnail(store, who, { projectId, fileId }));
+  const choose = (backend: ContractBackend, who: Identity, projectId: string, fileId: string) =>
+    backend.run((store) => setProjectThumbnail(store, who, { projectId, fileId, source: "custom" }));
+  const reset = (backend: ContractBackend, who: Identity, projectId: string) => backend.run((store) => resetProjectThumbnail(store, who, { projectId }));
+  const current = (backend: ContractBackend, projectId: string) => backend.run((store) => authorizedThumbnail(store, dana, { projectId }));
   const listed = async (backend: ContractBackend, who: Identity, projectId: string, withThumbnails = true) =>
     (await backend.run((store) => listWorkspace(store, who, withThumbnails ? { thumbnailUrl } : {}))).projects.find((project) => project._id === projectId);
   async function project(backend: ContractBackend) {
@@ -51,8 +55,10 @@ export function defineThumbnailsContract(name: string, fresh: () => ContractBack
     const first = await backend.saveFile("image/jpeg", jpegFile());
     await save(backend, lee, projectId, first);
     const capturedAt = Date.now();
-    expect((await listed(backend, dana, projectId))!.thumbnail).toEqual({ url: thumbnailUrl(projectId, capturedAt), capturedAt });
-    expect((await listed(backend, lee, projectId))!.thumbnail).toEqual({ url: thumbnailUrl(projectId, capturedAt), capturedAt });
+    const url = thumbnailUrl(projectId, await thumbnailVersion(first));
+    expect((await listed(backend, dana, projectId))!.thumbnail).toEqual({ url, capturedAt, source: "auto" });
+    expect((await listed(backend, lee, projectId))!.thumbnail).toEqual({ url, capturedAt, source: "auto" });
+    expect(url).not.toContain(first);
     // Its owners and organization members get its image through the capture route; the file ID never leaves the backend otherwise.
     expect(await backend.run((store) => authorizedThumbnail(store, dana, { projectId }))).toBe(first);
     expect(await backend.run((store) => authorizedThumbnail(store, lee, { projectId }))).toBe(first);
@@ -139,5 +145,103 @@ export function defineThumbnailsContract(name: string, fresh: () => ContractBack
     const stale = await backend.saveFile("image/jpeg", jpegFile());
     setSystemTime(new Date(Date.now() + ops.UPLOAD_MINUTES * 60_000 + 1));
     await expect(save(backend, dana, other, stale)).rejects.toThrow("Upload the image again");
+  });
+
+  test(`${name}: owners choose a custom thumbnail, which replaces the automatic one at once and stops automatic ones until they reset it`, async () => {
+    const backend = fresh();
+    setSystemTime(new Date("2026-11-29T12:00:00Z"));
+    const projectId = await project(backend);
+    const auto = await backend.saveFile("image/jpeg", jpegFile());
+    await save(backend, lee, projectId, auto);
+
+    // Organization members take automatic ones but don't choose; reviewers of a project open to anyone do neither.
+    await backend.run((store) => ops.createThread(store, riley, { projectId, anchor, body: "Hi", tags: [], capture: { status: "failed", failureReason: "Blocked" } }));
+    await expect(choose(backend, lee, projectId, await backend.saveFile("image/png", pngFile()))).rejects.toMatchObject({ code: "forbidden" });
+    await expect(choose(backend, riley, projectId, await backend.saveFile("image/png", pngFile()))).rejects.toMatchObject({ code: "forbidden" });
+    await expect(reset(backend, lee, projectId)).rejects.toMatchObject({ code: "forbidden" });
+    await expect(reset(backend, riley, projectId)).rejects.toMatchObject({ code: "forbidden" });
+    expect(await current(backend, projectId)).toBe(auto);
+
+    // Within the hour automatic ones wait: a custom one doesn't, and deletes the automatic one's file.
+    setSystemTime(new Date(Date.now() + 60_000));
+    const custom = await backend.saveFile("image/png", pngFile());
+    await choose(backend, dana, projectId, custom);
+    expect(await current(backend, projectId)).toBe(custom);
+    expect(await backend.readFile(auto)).toBeNull();
+    expect((await listed(backend, lee, projectId))!.thumbnail).toEqual({ url: thumbnailUrl(projectId, await thumbnailVersion(custom)), capturedAt: Date.now(), source: "custom" });
+
+    // However old it gets, no automatic capture replaces it, from a member or an owner.
+    setSystemTime(new Date(Date.now() + 30 * THUMBNAIL_RULES.staleMs));
+    const capture = await backend.saveFile("image/jpeg", jpegFile());
+    await expect(save(backend, lee, projectId, capture)).rejects.toThrow("owners chose its thumbnail");
+    await expect(save(backend, dana, projectId, capture)).rejects.toThrow("owners chose its thumbnail");
+    expect(await current(backend, projectId)).toBe(custom);
+    expect(await backend.readFile(custom)).not.toBeNull();
+
+    // Resetting deletes the custom one; an automatic one is taken again at once.
+    await reset(backend, dana, projectId);
+    expect((await listed(backend, dana, projectId))!.thumbnail).toBeNull();
+    expect(await backend.readFile(custom)).toBeNull();
+    await save(backend, lee, projectId, capture);
+    expect((await listed(backend, dana, projectId))!.thumbnail?.source).toBe("auto");
+    // Resetting an automatic thumbnail, or none, changes nothing.
+    await reset(backend, dana, projectId);
+    expect(await current(backend, projectId)).toBe(capture);
+    expect(await backend.readFile(capture)).not.toBeNull();
+
+    // Custom ones chosen one after another in the same millisecond each get a new address, so an open Projects page loads the last.
+    const first = await backend.saveFile("image/png", pngFile());
+    await choose(backend, dana, projectId, first);
+    const before = (await listed(backend, lee, projectId))!.thumbnail!;
+    const replacement = await backend.saveFile("image/png", pngFile());
+    await choose(backend, dana, projectId, replacement);
+    const after = (await listed(backend, lee, projectId))!.thumbnail!;
+    expect(after).toEqual({ url: thumbnailUrl(projectId, await thumbnailVersion(replacement)), capturedAt: before.capturedAt, source: "custom" });
+    expect(after.url).not.toBe(before.url);
+  });
+
+  test(`${name}: a custom thumbnail passes the same image checks: no SVG, GIF, WebP or HTML, nothing over 1280 by 4096 pixels or 500 KB`, async () => {
+    const backend = fresh();
+    setSystemTime(new Date("2026-11-29T12:00:00Z"));
+    const projectId = await project(backend);
+    const refused = async (type: string, content: Uint8Array<ArrayBuffer>, message: string) =>
+      await expect(choose(backend, dana, projectId, await backend.saveFile(type, content))).rejects.toThrow(message);
+    const text = (value: string) => new TextEncoder().encode(value);
+    await refused("image/svg+xml", text("<svg xmlns='http://www.w3.org/2000/svg' onload='alert(1)'/>"), "must be a PNG or JPEG image");
+    await refused("image/png", text("<svg xmlns='http://www.w3.org/2000/svg'/>"), "must be a PNG or JPEG image");
+    await refused("image/jpeg", text("<html><script>alert(1)</script></html>"), "must be a PNG or JPEG image");
+    await refused("image/png", text("GIF89a\x01\x00\x01\x00"), "must be a PNG or JPEG image");
+    await refused("image/webp", text("RIFF\x24\x00\x00\x00WEBPVP8 "), "must be a PNG or JPEG image");
+    await refused("image/jpeg", jpegFile(THUMBNAIL_RULES.maxWidth + 1, 800), "limited to 1280 by 4096 pixels");
+    await refused("image/png", pngFile(1280, THUMBNAIL_RULES.maxHeight + 1), "limited to 1280 by 4096 pixels");
+    await refused("image/jpeg", jpegFile(1280, 800, THUMBNAIL_RULES.maxBytes + 1), "limited to 500 KB");
+    if (backend.recordsContentType !== false) {
+      // Served as the type its upload declared, which must be what it is.
+      for (const type of ["image/svg+xml", "image/gif", "image/webp", "text/html"]) await refused(type, jpegFile(), "must be a PNG or JPEG image");
+    }
+    await expect(choose(backend, dana, projectId, "not-a-file")).rejects.toThrow("not found");
+    const captured = await backend.saveFile("image/png", pngFile());
+    await backend.run((store) => ops.createThread(store, dana, { projectId, anchor, body: "Look", tags: [], capture: { status: "captured", fileId: captured } }));
+    await expect(choose(backend, dana, projectId, captured)).rejects.toThrow("already belongs to a thread");
+    const stale = await backend.saveFile("image/jpeg", jpegFile());
+    setSystemTime(new Date(Date.now() + ops.UPLOAD_MINUTES * 60_000 + 1));
+    await expect(choose(backend, dana, projectId, stale)).rejects.toThrow("Upload the image again");
+    expect((await listed(backend, dana, projectId))!.thumbnail).toBeNull();
+  });
+
+  test(`${name}: owners choose at most ${THUMBNAIL_RULES.customPerWindow} custom thumbnails per project an hour; refused images don't count`, async () => {
+    const backend = fresh();
+    setSystemTime(new Date("2026-11-29T12:00:00Z"));
+    const projectId = await project(backend);
+    await expect(choose(backend, dana, projectId, await backend.saveFile("image/jpeg", new TextEncoder().encode("not a picture")))).rejects.toThrow("must be a PNG or JPEG image");
+    for (let index = 0; index < THUMBNAIL_RULES.customPerWindow; index += 1) await choose(backend, dana, projectId, await backend.saveFile("image/jpeg", jpegFile()));
+    const kept = await current(backend, projectId);
+    const late = await backend.saveFile("image/jpeg", jpegFile());
+    await expect(choose(backend, dana, projectId, late)).rejects.toMatchObject({ code: "limit" });
+    expect(await current(backend, projectId)).toBe(kept);
+    setSystemTime(new Date(Date.now() + THUMBNAIL_RULES.customWindowMs));
+    await choose(backend, dana, projectId, await backend.saveFile("image/jpeg", jpegFile()));
+    expect(await current(backend, projectId)).not.toBe(kept);
+    expect(await backend.readFile(kept!)).toBeNull();
   });
 }

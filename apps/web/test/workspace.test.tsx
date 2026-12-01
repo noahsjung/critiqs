@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { OrganizationSummary, ProjectInfo, ProjectSite, WorkspaceProject } from "@critiqs/core";
-import type { NewProject } from "../src/backend.ts";
+import { getFunctionName } from "convex/server";
+import { convexBackend, type NewProject } from "../src/backend.ts";
 import { readHostConfig, rewriteFor } from "../../../site-src/host-rules.ts";
 import { routeOf } from "../src/route.ts";
 import { Workspace } from "../src/ui/Workspace.tsx";
@@ -804,4 +805,231 @@ test("an image that can't be read, or a backend without thumbnails, leaves the l
     ["SPAN", "D"],
   ]);
   expect(backend.calls.filter((call) => call.name === "loadThumbnail")).toHaveLength(1);
+});
+
+/** Picks `file` in the open Change thumbnail dialog's file picker, as the browser reports a choice. */
+async function pickFile(page: Element, file: File) {
+  const input = page.querySelector<HTMLInputElement>("[role='dialog'] input[type='file']")!;
+  Object.defineProperty(input, "files", { configurable: true, value: [file] });
+  await act(async () => input.dispatchEvent(new Event("change", { bubbles: true })));
+  await settle();
+}
+const dialogOf = (page: Element) => page.querySelector("[role='dialog']");
+async function openChangeThumbnail(page: Element) {
+  await click(moreButton(page.querySelector(".workspace-row")!));
+  await click([...page.querySelectorAll(".menu .menu-item")].find((item) => text(item) === "Change thumbnail…"));
+}
+
+test("More offers Change thumbnail… to owners, on a backend that takes custom thumbnails", async () => {
+  const projects = [project("p1", { name: "Checkout" }), project("p2", { name: "Partner site", isOwner: false })];
+  const custom = workspaceBackend({ thumbnails: true, customThumbnails: true, workspaceState: { status: "ready", data: { projects, complete: true } } });
+  const page = await render(<Workspace />, { backend: custom });
+  const rows = [...page.querySelectorAll(".workspace-row")];
+  expect(await moreItems(rows[0]!)).toEqual(["Manage sites", "Change thumbnail…"]);
+  // A member's row has no More at all.
+  expect(moreButton(rows[1]!)).toBeUndefined();
+
+  const older = workspaceBackend({ thumbnails: true, workspaceState: { status: "ready", data: { projects, complete: true } } });
+  const before = await render(<Workspace />, { backend: older });
+  expect(await moreItems(before.querySelector(".workspace-row")!)).toEqual(["Manage sites"]);
+});
+
+test("Change thumbnail shows the current picture; Upload image picks a PNG, JPEG, or WebP, saves it, and gives focus back to More", async () => {
+  const backend = workspaceBackend({
+    thumbnails: true,
+    customThumbnails: true,
+    workspaceState: { status: "ready", data: { projects: [project("p1", { name: "Checkout", thumbnail: null })], complete: true } },
+  });
+  const page = await render(<Workspace />, { backend });
+  await openChangeThumbnail(page);
+  const dialog = dialogOf(page)!;
+  expect(dialog.getAttribute("aria-label")).toBe("Change thumbnail");
+  // No thumbnail yet: the letter, named as the project's thumbnail; only Upload image, the one primary action.
+  const preview = dialog.querySelector(".thumbnail-preview .workspace-thumb")!;
+  expect([preview.getAttribute("role"), preview.getAttribute("aria-label"), preview.textContent]).toEqual(["img", "Checkout's thumbnail", "C"]);
+  expect(text(dialog.querySelector(".thumbnail-lead")!)).toBe("Critiqs takes a picture of the site's landing page. Upload an image to use instead.");
+  expect([...dialog.querySelectorAll(".ds-actions button")].map((choice) => [text(choice), choice.className])).toEqual([["Upload image", "btn primary"]]);
+  // The picker takes only what the browser can draw: no SVG or GIF.
+  const input = dialog.querySelector<HTMLInputElement>("input[type='file']")!;
+  expect(input.accept).toBe("image/png,image/jpeg,image/webp");
+  let opened = 0;
+  input.click = () => {
+    opened += 1;
+  };
+  await click(button(dialog, "Upload image"));
+  expect(opened).toBe(1);
+
+  // A file the picker shouldn't have let through is refused before anything is sent.
+  await pickFile(page, new File(["<svg xmlns='http://www.w3.org/2000/svg'/>"], "logo.svg", { type: "image/svg+xml" }));
+  expect(text(dialog.querySelector("[role='alert']")!)).toBe("Choose a PNG, JPEG, or WebP image.");
+  const huge = new File(["x"], "huge.png", { type: "image/png" });
+  Object.defineProperty(huge, "size", { value: 20 * 1024 * 1024 + 1 });
+  await pickFile(page, huge);
+  expect(text(dialog.querySelector("[role='alert']")!)).toBe("Choose an image under 20 MB.");
+  expect(backend.calls.filter((call) => call.name === "chooseThumbnail")).toEqual([]);
+
+  const picture = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "shot.webp", { type: "image/webp" });
+  await pickFile(page, picture);
+  expect(backend.calls.filter((call) => call.name === "chooseThumbnail").map((call) => call.args)).toEqual([["p1", picture]]);
+  expect(dialogOf(page)).toBeNull();
+  expect(document.activeElement).toBe(moreButton(page.querySelector(".workspace-row")!)!);
+});
+
+test("a custom thumbnail offers Use automatic, which removes it; a failure says why and keeps the dialog open", async () => {
+  let refuse = true;
+  const backend = workspaceBackend({
+    thumbnails: true,
+    customThumbnails: true,
+    resetThumbnail: async () => {
+      if (refuse) throw new Error("offline");
+    },
+    chooseThumbnail: async () => {
+      throw Object.assign(new Error("[CONVEX] Uncaught CritiqsError: This project's thumbnail has changed a lot in the last hour. Try again later."), {
+        data: { code: "limit", message: "This project's thumbnail has changed a lot in the last hour. Try again later." },
+      });
+    },
+    workspaceState: {
+      status: "ready",
+      data: { projects: [project("p1", { name: "Checkout", thumbnail: { url: "https://backend.convex.site/capture?thumbnail=p1&at=5", capturedAt: 5, source: "custom" } })], complete: true },
+    },
+  });
+  const page = await render(<Workspace />, { backend });
+  await settle();
+  await openChangeThumbnail(page);
+  const dialog = dialogOf(page)!;
+  expect(dialog.querySelector<HTMLImageElement>(".thumbnail-preview img")?.alt).toBe("Checkout's thumbnail");
+  expect(text(dialog.querySelector(".thumbnail-lead")!)).toBe("This project uses an uploaded image until you switch back.");
+  expect([...dialog.querySelectorAll(".ds-actions button")].map((choice) => [text(choice), choice.className])).toEqual([
+    ["Use automatic", "btn"],
+    ["Upload image", "btn primary"],
+  ]);
+
+  // The backend's own reason shows; nothing else changes.
+  await pickFile(page, new File(["png"], "shot.png", { type: "image/png" }));
+  expect(text(dialog.querySelector("[role='alert']")!)).toBe("This project's thumbnail has changed a lot in the last hour. Try again later.");
+
+  await click(button(dialog, "Use automatic"));
+  await settle();
+  expect(text(dialogOf(page)!.querySelector("[role='alert']")!)).toBe("The thumbnail couldn't be changed. Try again.");
+  refuse = false;
+  await click(button(dialogOf(page)!, "Use automatic"));
+  await settle();
+  expect(backend.calls.filter((call) => call.name === "resetThumbnail").map((call) => call.args)).toEqual([["p1"], ["p1"]]);
+  expect(dialogOf(page)).toBeNull();
+});
+
+const customProject = (overrides: Parameters<typeof fakeBackend>[0] = {}) =>
+  workspaceBackend({
+    thumbnails: true,
+    customThumbnails: true,
+    workspaceState: {
+      status: "ready",
+      data: { projects: [project("p1", { name: "Checkout", thumbnail: { url: "https://backend.convex.site/capture?thumbnail=p1&at=5", capturedAt: 5, source: "custom" } })], complete: true },
+    },
+    ...overrides,
+  });
+
+test("an image the browser can't read asks for another; only a failed upload says to try again", async () => {
+  // The website's own Convex backend, with a browser that can't decode the bytes picked (a truncated PNG, or HTML named .png).
+  const sent: string[] = [];
+  const client = { mutation: async (ref: unknown) => void sent.push(getFunctionName(ref as never)) };
+  const convex = convexBackend(client as never, null, { siteUrl: "https://backend.convex.site", getToken: async () => "token" }, { createKeys: false, addressEdits: false, developerResends: false, workspace: true, sites: false, siteLookup: false, thumbnails: true, customThumbnails: true, reviewLinks: null });
+  let upload: "convex" | "fails" = "convex";
+  const backend = customProject({
+    chooseThumbnail: async (projectId, image) => {
+      if (upload === "fails") throw new Error("The screenshot could not be uploaded.");
+      await convex.chooseThumbnail(projectId, image);
+    },
+  });
+  const globals = globalThis as Record<string, unknown>;
+  const saved = globals.createImageBitmap;
+  globals.createImageBitmap = async () => {
+    throw new DOMException("The source image could not be decoded.", "InvalidStateError");
+  };
+  try {
+    const page = await render(<Workspace />, { backend });
+    await openChangeThumbnail(page);
+    await pickFile(page, new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "cut-off.png", { type: "image/png" }));
+    expect(text(dialogOf(page)!.querySelector("[role='alert']")!)).toBe("This image couldn't be read. Choose another image.");
+    expect(sent).toEqual([]);
+
+    upload = "fails";
+    await pickFile(page, new File(["png"], "shot.png", { type: "image/png" }));
+    expect(text(dialogOf(page)!.querySelector("[role='alert']")!)).toBe("The image couldn't be uploaded. Try again.");
+  } finally {
+    globals.createImageBitmap = saved;
+  }
+});
+
+test("a reset that ends after its dialog was closed leaves a Change thumbnail opened since alone", async () => {
+  const finish: (() => void)[] = [];
+  const backend = customProject({ resetThumbnail: () => new Promise<void>((resolve) => finish.push(resolve)) });
+  const page = await render(<Workspace />, { backend });
+  await settle();
+  await openChangeThumbnail(page);
+  await click(button(dialogOf(page)!, "Use automatic"));
+  await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+  expect(dialogOf(page)).toBeNull();
+
+  await openChangeThumbnail(page);
+  await act(async () => finish[0]!());
+  await settle();
+  // The second dialog is still open, and still offers its own choices.
+  expect(dialogOf(page)).not.toBeNull();
+  expect(button(dialogOf(page)!, "Use automatic")?.getAttribute("aria-disabled")).toBeNull();
+});
+
+test("while an action runs focus stays on its button, which does nothing; after a failure focus is back in the dialog", async () => {
+  const fail: ((error: Error) => void)[] = [];
+  const backend = customProject({ chooseThumbnail: () => new Promise<void>((_, reject) => fail.push(reject)) });
+  const page = await render(<Workspace />, { backend });
+  await settle();
+  await openChangeThumbnail(page);
+  const dialog = dialogOf(page)!;
+  const upload = button(dialog, "Upload image")!;
+  let opened = 0;
+  dialog.querySelector<HTMLInputElement>("input[type='file']")!.click = () => {
+    opened += 1;
+  };
+  upload.focus();
+  await pickFile(page, new File(["png"], "shot.png", { type: "image/png" }));
+
+  // Busy: the pressed button keeps focus and says so; neither button starts anything.
+  expect(document.activeElement).toBe(upload);
+  expect(text(upload)).toBe("Uploading…");
+  expect([upload.disabled, upload.getAttribute("aria-disabled"), upload.getAttribute("aria-busy")]).toEqual([false, "true", "true"]);
+  expect(button(dialog, "Use automatic")!.getAttribute("aria-disabled")).toBe("true");
+  await click(upload);
+  await click(button(dialog, "Use automatic"));
+  expect(opened).toBe(0);
+  expect(backend.calls.filter((call) => call.name === "resetThumbnail")).toEqual([]);
+
+  // Focus left the dialog meanwhile (the browser's file picker gives it to the page): the failure brings it back.
+  upload.blur();
+  await act(async () => fail[0]!(new Error("offline")));
+  await settle();
+  expect(text(dialog.querySelector("[role='alert']")!)).toBe("The image couldn't be uploaded. Try again.");
+  expect(document.activeElement).toBe(button(dialog, "Upload image")!);
+  expect(button(dialog, "Upload image")!.getAttribute("aria-disabled")).toBeNull();
+});
+
+test("a failed reset after a second click beside the busy button puts focus back on Use automatic, so Enter retries", async () => {
+  const fail: ((error: Error) => void)[] = [];
+  const backend = customProject({ resetThumbnail: () => new Promise<void>((_, reject) => fail.push(reject)) });
+  const page = await render(<Workspace />, { backend });
+  await settle();
+  await openChangeThumbnail(page);
+  const dialog = dialogOf(page)!;
+  const reset = button(dialog, "Use automatic")!;
+  reset.focus();
+  await click(reset);
+  // The second click of a double click lands on the dialog itself, which takes focus.
+  const surface = dialog as HTMLElement;
+  surface.focus();
+  expect(document.activeElement).not.toBe(reset);
+  await act(async () => fail[0]!(new Error("offline")));
+  await settle();
+  expect(text(dialog.querySelector("[role='alert']")!)).toBe("The thumbnail couldn't be changed. Try again.");
+  expect(document.activeElement).toBe(button(dialog, "Use automatic")!);
+  expect(backend.calls.filter((call) => call.name === "resetThumbnail").length).toBe(1);
 });

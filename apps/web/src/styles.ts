@@ -106,7 +106,11 @@ export const APP_STYLES = `
   transition: background-color 300ms var(--ease), border-color 300ms var(--ease), transform 500ms var(--ease); }
 .btn:hover { border-color: var(--line-strong); background: var(--surface-2); }
 .btn:active { transform: scale(0.98); }
-.btn:disabled { opacity: 0.45; cursor: default; transform: none; }
+.btn:disabled, .btn[aria-disabled="true"] { opacity: 0.45; cursor: default; transform: none; }
+/* Busy but still focusable, so focus stays where it was: clicks reach it (and do nothing), with no hover or press. */
+.btn[aria-disabled="true"]:hover { border-color: var(--line); background: var(--surface); }
+.btn.primary[aria-disabled="true"]:hover { border-color: var(--text); background: var(--text); }
+.btn[aria-disabled="true"]:active { transform: none; }
 .btn.primary { border-color: var(--text); background: var(--text); color: #fff; }
 .btn.primary:hover { border-color: #2b2b2b; background: #2b2b2b; }
 .btn.large { height: 48px; padding: 0 22px; border-radius: 10px; font-size: 15px; }
@@ -388,6 +392,11 @@ a.menu-item { box-sizing: border-box; color: var(--text); text-decoration: none;
 .open-site-lead { margin: 0 0 var(--space-4); color: var(--muted); }
 .open-site-actions { flex-wrap: wrap; }
 .open-site-anyway { display: block; width: fit-content; margin: var(--space-3) 0 0 auto; font-size: 13px; }
+/* Change thumbnail: the current picture at the tile's shape, one line of help, then Use automatic and Upload image. */
+.thumbnail-preview { display: block; margin: 0 0 var(--space-3); }
+.thumbnail-preview .workspace-thumb { width: 100%; height: auto; aspect-ratio: 16 / 10; border-radius: var(--radius-m); font-size: 32px; }
+.thumbnail-lead { margin: 0 0 var(--space-4); color: var(--muted); }
+.thumbnail-dialog .error { margin: 0 0 var(--space-3); }
 
 /* A review link's page: its bar and the prototype's frame on the left, Critiqs's panel (fixed, drawn by the panel) on the right. */
 .review { position: fixed; top: 0; bottom: 0; left: 0; display: flex; flex-direction: column; min-width: 0;

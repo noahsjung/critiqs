@@ -1826,7 +1826,9 @@ from the stored bytes. Files uploaded before routes recorded it can't become
 thumbnails, which only ever take a fresh upload anyway.
 `projects:workspace` reports each project's `thumbnail` as
 `{ url, capturedAt }` or null; the `url` is the capture route
-(`/capture?thumbnail=<projectId>&at=<capturedAt>`), which serves the image
+(`/capture?thumbnail=<projectId>&v=<version>`, where `version` is
+`thumbnailVersion`, a digest of the stored file's ID, so it changes whenever
+the file does, even within a millisecond), which serves the image
 only to the project's owners and organization members (`authorizedThumbnail`,
 the rule `projects:sites` uses), never to every reviewer of a project open to
 anyone, with the same headers as a thread's image, and names no storage key.
@@ -1840,9 +1842,76 @@ transport offers `projectThumbnail` and `setThumbnail` only when the
 deployment reports `thumbnails` (`Deployment.thumbnails`), and a workspace
 whose projects leave the `thumbnail` field out counts as keeping none, so an
 older backend is never sent a capture. The self-hosted server stores
-thumbnails (SQLite migration 23) and shares the rules, but serves neither
+thumbnails (SQLite migrations 23 and 25) and shares the rules, but serves neither
 the workspace nor `projects:setThumbnail` yet. Thumbnails don't count toward
 a plan's screenshot storage.
+
+**Custom thumbnails (built):** a project's owners can replace the picture
+with an image of their own. Each saved thumbnail records its `source`, `auto`
+(the panel's capture) or `custom`; thumbnails saved before custom ones have
+none and count as `auto`. `projects:workspace` reports it with the thumbnail
+(`{ url, capturedAt, source }`).
+
+- `projects:setThumbnail({ projectId, fileId, source: "custom" })` is for the
+  project's owners only (`projectAccess` `manage`; organization members still
+  take automatic ones but don't choose). It takes the same upload and runs
+  the same checks on the image's bytes as an automatic one (a PNG or JPEG by
+  its header, of the type it is served as, at most 1280 by 4096 px and 500
+  KB, fresh, used by nothing else; an SVG, GIF, WebP, or HTML file is refused
+  whatever its upload declared, and the upload route refuses SVG outright).
+  It skips the hourly rule, replaces any thumbnail at once, and deletes the
+  previous file. Its own limit is 10 per project an hour
+  (`thumbnail-custom:<projectId>` in `rateLimits`), counted only once an
+  image has passed the checks.
+- While the thumbnail is custom, an automatic `setThumbnail` is refused
+  (`invalid`, "This project's owners chose its thumbnail."), whoever sends it
+  and however old the custom one is. The panel never sends one:
+  `thumbnailStale` counts a custom thumbnail as fresh, so both
+  `useLiveThumbnail` and the read right before the capture stop. An older
+  panel that doesn't know `source` may still capture once the custom one is a
+  day old; the backend refuses it and the panel drops the failure quietly,
+  leaving its upload for upload cleanup.
+- `projects:resetThumbnail({ projectId })`, for owners, removes a custom
+  thumbnail and deletes its file; the next owner or member who opens the
+  landing page takes an automatic one (no hourly wait, since none is saved).
+  An automatic thumbnail, or none, is left as it is.
+- The image is served as every thumbnail is: through `/capture?thumbnail=`,
+  to owners and organization members only, with a capture's headers
+  (`nosniff`, `default-src 'none'; sandbox`, `private, no-store`).
+
+On the website, a project row's or tile's More menu offers **Change
+thumbnail…** to the project's owners when `/critiqs/config` reports
+`customThumbnails` (only alongside `thumbnails`). The dialog shows the
+current picture (named "<project>'s thumbnail" for screen readers), one line
+of help, **Upload image** (the primary action; it opens the browser's file
+picker, which accepts PNG, JPEG, and WebP), and, while the thumbnail is
+custom, **Use automatic**. A picked file of another type or over 20 MB is
+refused in words before anything is sent; otherwise the browser scales it
+with the panel's `scaleThumbnail` (at most 1280 by 4096 px, a JPEG of at most
+500 KB; when no quality fits, it draws the picture smaller, keeping its
+shape, until one does, so any image the browser can draw gives a thumbnail;
+one it can't decode, such as a cut-off PNG or HTML named `.png`, says "This
+image couldn't be read. Choose another image." and sends nothing), uploads it through
+`captures:generateUploadUrl` and the upload route with the person's sign-in
+(`uploadCapture`), and saves it with `source: "custom"`. Either action closes
+the dialog once saved and gives focus back to More; a failure shows the
+backend's reason (or, for a failed upload, "The image couldn't be uploaded.
+Try again.") and keeps the dialog open. While either runs, both buttons stay
+focusable but do nothing (`aria-disabled`, and `aria-busy` on the one
+running), so focus never drops out of the dialog; after a failure, focus that
+left the dialog, as for the browser's file picker, goes back to the button
+that started it. Closing the dialog meanwhile doesn't stop the action, but
+when it ends it touches nothing, not even a Change thumbnail opened since. The
+row's picture changes with the workspace, whose `v` changes with each new
+thumbnail.
+
+The backend checks a custom thumbnail's header and size (type, width and
+height, bytes), not whether the whole image decodes; it has no image decoder
+and adds none. The website always re-encodes the picked image in the
+browser, so what it uploads decodes. An owner who uploads a damaged file by
+hand, outside the website, can still save it; it then shows as the project's
+first letter, for that project only, until they choose another image or Use
+automatic.
 
 ## Private R2 screenshot storage
 

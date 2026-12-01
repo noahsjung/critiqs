@@ -209,6 +209,7 @@ http.route({
         sites: true,
         siteLookup: true,
         thumbnails: true,
+        customThumbnails: true,
         ...(reviewLinksCapability() === null ? {} : { reviewLinks: reviewLinksCapability() }),
         ...tickets(),
       },

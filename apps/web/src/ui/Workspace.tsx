@@ -18,9 +18,10 @@ import {
   type ReviewTarget,
   rowSites,
 } from "../workspace.ts";
-import { GlobeIcon, RowsIcon, SettingsIcon, TilesIcon } from "./icons.tsx";
+import { GlobeIcon, ImageIcon, RowsIcon, SettingsIcon, TilesIcon } from "./icons.tsx";
 import { useOpenSite } from "./OpenSite.tsx";
 import { Heading, SignInButton } from "./parts.tsx";
+import { ThumbnailDialog } from "./ThumbnailDialog.tsx";
 import { projectSetupUrl } from "./Ways.tsx";
 
 // The signed-in person's Projects page, at /projects (and /workspace): Add a
@@ -393,12 +394,27 @@ function PasteForm({ projects, organizations, ready, website, requestKey, field 
 type RowAction = { label: string; icon: ReactNode; detail?: string } & ({ run: () => void } | { href: string; newTab?: boolean });
 
 /** A button that opens a menu of a row's actions: More (⋯), or Open review's list of sites. Nothing shows without actions. */
-function RowMenu({ label, className, actions, disabled, children }: { label: string; className: string; actions: readonly RowAction[]; disabled: boolean; children: ReactNode }) {
+function RowMenu({
+  label,
+  className,
+  actions,
+  disabled,
+  buttonRef,
+  children,
+}: {
+  label: string;
+  className: string;
+  actions: readonly RowAction[];
+  disabled: boolean;
+  /** The menu's button, where a dialog one of its items opened gives focus back. */
+  buttonRef?: RefObject<HTMLButtonElement | null>;
+  children: ReactNode;
+}) {
   const menu = useMenu();
   if (actions.length === 0) return null;
   return (
     <>
-      <button type="button" className={className} aria-label={label} aria-haspopup="menu" aria-expanded={menu.open} disabled={disabled} onClick={menu.toggle}>
+      <button ref={buttonRef} type="button" className={className} aria-label={label} aria-haspopup="menu" aria-expanded={menu.open} disabled={disabled} onClick={menu.toggle}>
         {children}
       </button>
       {menu.open && (
@@ -492,14 +508,14 @@ function LayoutSwitch({ layout, onChange }: { layout: Layout; onChange: (layout:
 /**
  * A project's picture: its saved screenshot (`image`) when there is one the
  * browser can show, else its name's first letter on a neutral box.
- * Decorative: the name is beside it.
+ * Decorative beside the name; with `label`, a picture by that name.
  */
-function ProjectThumbnail({ name, image = null }: { name: string; image?: string | null }) {
+export function ProjectThumbnail({ name, image = null, label }: { name: string; image?: string | null; label?: string }) {
   // The image that failed to decode, if any: the letter shows in its place.
   const [broken, setBroken] = useState<string | null>(null);
-  if (image !== null && image !== broken) return <img className="workspace-thumb" src={image} alt="" loading="lazy" onError={() => setBroken(image)} />;
+  if (image !== null && image !== broken) return <img className="workspace-thumb" src={image} alt={label ?? ""} loading="lazy" onError={() => setBroken(image)} />;
   return (
-    <span className="workspace-thumb" aria-hidden="true">
+    <span className="workspace-thumb" {...(label === undefined ? { "aria-hidden": true } : { role: "img", "aria-label": label })}>
       {Array.from(name.trim())[0]?.toLocaleUpperCase() ?? ""}
     </span>
   );
@@ -642,7 +658,8 @@ function groupByOrganization(projects: readonly WorkspaceProject[], organization
  * in a new tab (`rowSites`), and its hit area covers the whole row; where the
  * project has more than one site, the chevron beside it lists them all. A
  * site without Critiqs installed, in a browser without the extension, asks
- * first (`useOpenSite`). More holds Manage sites, for its owners.
+ * first (`useOpenSite`). More holds Manage sites and Change thumbnail, for
+ * its owners.
  */
 const NO_SITES: ReturnType<typeof rowSites> = { button: null, menu: [] };
 
@@ -661,7 +678,12 @@ function ProjectRow({ project }: { project: WorkspaceProject }) {
     detail: site.primary ? copy.workspace.defaultSite : undefined,
     run: () => opener.open(site),
   }));
-  const actions: RowAction[] = project.isOwner && backend.reviewLinks !== null ? [{ label: copy.workspace.manage, icon: <SettingsIcon />, href: `/sites/${encodeURIComponent(project._id)}` }] : [];
+  const more = useRef<HTMLButtonElement>(null);
+  const [changingThumbnail, setChangingThumbnail] = useState(false);
+  const actions: RowAction[] = [
+    ...(project.isOwner && backend.reviewLinks !== null ? [{ label: copy.workspace.manage, icon: <SettingsIcon />, href: `/sites/${encodeURIComponent(project._id)}` }] : []),
+    ...(project.isOwner && backend.customThumbnails ? [{ label: copy.workspace.changeThumbnail, icon: <ImageIcon />, run: () => setChangingThumbnail(true) }] : []),
+  ];
 
   const image = useThumbnailImage(project.thumbnail?.url ?? null);
   const details = [host ?? copy.workspace.noAddress];
@@ -693,11 +715,12 @@ function ProjectRow({ project }: { project: WorkspaceProject }) {
             </RowMenu>
           </span>
         )}
-        <RowMenu label={copy.workspace.more(project.name)} className="icon-btn workspace-row-more" actions={actions} disabled={false}>
+        <RowMenu label={copy.workspace.more(project.name)} className="icon-btn workspace-row-more" actions={actions} disabled={false} buttonRef={more}>
           <MoreIcon />
         </RowMenu>
       </div>
       {opener.dialog}
+      {changingThumbnail && <ThumbnailDialog project={project} image={image} returnFocus={more.current} onClose={() => setChangingThumbnail(false)} />}
     </li>
   );
 }
