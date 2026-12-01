@@ -1469,8 +1469,8 @@ line, so the name keeps its width.
 - **When the link ends.** The page watches its lease: a link removed, paused
   or closed to the viewer ends the session on the page as soon as it
   happens, while the proxy stops serving it within five seconds.
-- **Headers.** Whatever serves the website sends, for `/r/*` and
-  `/review-links/*`: `Content-Security-Policy: frame-ancestors 'none';
+- **Headers.** Whatever serves the website sends, for `/r/*`, `/sites/*`
+  and `/review-links/*`: `Content-Security-Policy: frame-ancestors 'none';
   frame-src <lease hosts>`, `Referrer-Policy: no-referrer` and
   `X-Robots-Tag: noindex, nofollow`. `apps/web/vite.config.ts` sets them for
   `vite` and `vite preview` (with `CRITIQS_REVIEW_FRAMES` such as
@@ -1484,8 +1484,9 @@ line, so the name keeps its width.
   the operator, unless some policy allows frames only from host sources that
   name the lease's origin (`apps/web/src/frame-policy.ts`). The page also
   refuses to show inside another site's frame.
-- **Owners** create, copy, open and remove a project's links at
-  `/review-links/<project ID>`.
+- **Owners** create, copy and remove a project's links on its Sites page,
+  `/sites/<project ID>` (see [Sites](#sites)); `/review-links/<project ID>`,
+  its first address, opens the same page.
 
 ### Shared builds
 
@@ -1526,7 +1527,7 @@ the web, so it needs no reputation provider.
   `https://<publicId>.build.invalid/<path>`, which never resolves and never
   contains the link's key or a frame host.
 - **Expiry and deletion.** A build is served for 7 days (`--expires`, 1 to
-  30). `critiqs share delete <id or link>`, Remove on the review-links page,
+  30). `critiqs share delete <id or link>`, Remove on the Sites page,
   or expiry stop it at once; cleanup then removes its stored files. Its
   comments stay in the project.
 
@@ -1631,7 +1632,7 @@ the first or when it can't be read, its name's first letter on a neutral box. A
 project's **Open review** button opens its review on the default site, and its
 hit area covers the row or tile; where the person can open more than one site,
 a chevron beside it lists every site (see [Sites](#sites)). Its **More** menu
-holds the rest: Copy review link and Manage review links for owners, and
+holds the rest: Copy review link and Manage sites for owners, and
 **Open site outside Critiqs**, the default site's address in a new tab with no
 referrer. Every item of both menus starts with an icon. On a backend without `workspace` the page lists the
 person's own projects (`projects:listMine`), without counts.
@@ -2403,6 +2404,41 @@ build has none) and opens the chosen site at the page shown, in the same tab;
 the current site leads the list even when its owners hid it, and an answer
 that arrives after the page has gone opens nothing. A backend without
 `sites` keeps one review for owners' rows to open and none for members'.
+
+**Built:** each project's **Sites** page on the website, at
+`/sites/<project ID>` (`/review-links/<project ID>`, its first address,
+opens it too; `apps/web/src/sites.ts` decides the rows, `ui/Sites.tsx`
+draws them), for its owners, linked as **Manage sites** from each row's
+**More** menu on the Projects page. Under a back link to Projects, it lists
+one row per site: the default (primary) site first, marked **Default**, then
+each site on the address list in list order, including those hidden from
+Open review, which say so, since `projects:sites` leaves hidden sites out
+and `projects:addressEntries` says which are hidden; then the origin of any
+open live link that is on neither. Each row shows the site's name, else its
+host, and its address (the review address itself for the default), and its
+newest live link's status in words only when it isn't serving: being
+checked, blocked, paused for the day, or off the address list. **Copy review
+link** copies one key, the site's link or a new one at the review address
+on its own origin, else at the site's root (`reviewUrlFor`). **More** holds **Rename** and **Hide from Open
+review** / **Show in Open review** (`projects:updateAddress`), **Make
+default**, and **Remove**, the last two only on other sites. Make default
+saves the site's root as the review address (`projects:setReviewUrl`): a
+path belongs to its own origin, and another site may not have it. It first adds the old default's origin to the
+address list when only the review address named it, so it stays a site, and
+shows the new default in Open review if it was hidden. Remove asks first,
+saying comments left on the site stay, then revokes the site's live links
+and takes it off the address list (`projects:removeAddress`). Naming or
+hiding a default that isn't on the list adds it there first. **Add site**,
+the page's one primary action, asks for an address and an optional name,
+creates the address's review link (`reviewLinks:createLive`, which adds its
+origin to the list) and names it. The add keeps one request key until both
+are done, so a retry after a lost answer or a failed name returns the link
+the first try made. A name that fails after the link exists doesn't fail the
+add: the dialog closes and says the site was added without its name, which
+Rename can save. Shared builds are folded below, under
+**Share a build instead**, with the command and the builds already shared.
+Members and anyone else get the review-links query's refusal and never the
+project's name or sites; someone signed out is asked to sign in.
 
 ## Locating a comment
 

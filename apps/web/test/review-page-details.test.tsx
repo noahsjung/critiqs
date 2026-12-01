@@ -4,7 +4,7 @@ import { act, type ReactNode } from "react";
 import type { Auth, ReviewLinkSummary, ReviewOpen } from "../src/backend.ts";
 import type { PanelOptions } from "../src/shared.ts";
 import { Account } from "../src/ui/parts.tsx";
-import { ReviewLinksPage } from "../src/ui/ReviewLinks.tsx";
+import { SitesPage } from "../src/ui/Sites.tsx";
 import { type ReviewHost, ReviewHostContext, ReviewPage } from "../src/ui/ReviewPage.tsx";
 import { EXTENSION_GUIDE, extensionLink } from "../src/ui/Ways.tsx";
 import { headerRules, readHostConfig, rewriteFor } from "../../../site-src/host-rules.ts";
@@ -94,9 +94,10 @@ describe("signed out", () => {
   });
 });
 
-describe("Copy link", () => {
+describe("Copy review link", () => {
   const link: ReviewLinkSummary = {
     linkId: "link-1",
+    kind: "site",
     origin: "https://shop.example.com",
     startPath: "/",
     status: "active",
@@ -112,11 +113,12 @@ describe("Copy link", () => {
       reviewLinks: { version: 1, live: true, builds: false, allowCritiqs: false },
       useReviewLinks: () => ({ status: "ready", data: [link] }),
       useProject: () => ({ status: "ready", data: { _id: "p1", name: "Acme", reviewUrl: "https://shop.example.com/" } }),
+      listReviewLinks: async () => [link],
       copyReviewLink: async () => `http://localhost:5970/r/${KEY}`,
     } as never);
-    const container = await render(<ReviewLinksPage projectId="p1" />, { backend });
+    const container = await render(<SitesPage projectId="p1" />, { backend });
     await settle();
-    await click(button(container, "Copy link"));
+    await click(button(container, "Copy review link"));
     await settle();
     expect(written).toEqual([`http://localhost:5970/r/${KEY}`]);
     expect(text(container)).toContain("Copied");
@@ -133,7 +135,7 @@ describe("Copy link", () => {
           : { status: "ready", data: { _id: "p1", name: "Secret Prototype", reviewUrl: "https://shop.example.com/" } };
       },
     } as never);
-    const container = await render(<ReviewLinksPage projectId="p1" />, { backend });
+    const container = await render(<SitesPage projectId="p1" />, { backend });
     await settle();
     expect(projectAsked.every((id) => id === null)).toBe(true);
     expect(text(container)).not.toContain("Secret Prototype");
@@ -288,11 +290,11 @@ test("without a store listing, Get the extension goes to how to build and load i
 describe("the website's host sends the review pages' headers", () => {
   // The app is served from the landing site's host, on its origin: site/vercel.json is the one host file.
   const host = readHostConfig();
-  test("the dev server covers /r/ and /review-links/, nothing else", () => {
-    for (const path of [`/r/${KEY}`, "/review-links/p1"]) expect(reviewHeadersFor(path, undefined)).toEqual(reviewPageHeaders(undefined));
+  test("the dev server covers /r/, /review-links/ and /sites/, nothing else", () => {
+    for (const path of [`/r/${KEY}`, "/review-links/p1", "/sites/p1"]) expect(reviewHeadersFor(path, undefined)).toEqual(reviewPageHeaders(undefined));
     for (const path of ["/start", "/t/abc", "/setup/p1"]) expect(reviewHeadersFor(path, undefined)).toBeNull();
   });
-  for (const path of [`/r/${KEY}`, "/review-links/p1"]) {
+  for (const path of [`/r/${KEY}`, "/review-links/p1", "/sites/p1"]) {
     test(`site/vercel.json serves ${path} from the app with the same headers, frames from the review proxy only, each set by one rule`, () => {
       expect(rewriteFor(host, path)).toBe("/app");
       const sent = headerRules(host, path);
@@ -304,7 +306,7 @@ describe("the website's host sends the review pages' headers", () => {
     });
   }
   test("the rest of the site keeps its own referrer rule", () => {
-    for (const path of ["/", "/start", "/t/abc", "/docs/install", "/r", "/review-linksx/p1"]) {
+    for (const path of ["/", "/start", "/t/abc", "/docs/install", "/r", "/review-linksx/p1", "/sites", "/sitesx/p1"]) {
       expect(headerRules(host, path).get("referrer-policy")?.value).toBe("strict-origin-when-cross-origin");
       expect(headerRules(host, path).has("content-security-policy")).toBe(false);
     }

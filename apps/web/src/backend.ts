@@ -10,6 +10,7 @@ import type {
   OnboardingAnswers,
   OrganizationSummary,
   ProjectActivity,
+  ProjectAddressEntry,
   ProjectInfo,
   ProjectLookup,
   ProjectSetup,
@@ -132,6 +133,19 @@ export interface Backend {
   useSites(projectId: string | null): QueryState<ProjectSite[] | null>;
   /** The review link that opens one of a project's sites at `path`, read once; null when none serves the person, and from a backend without `sites`. */
   siteReviewLink(projectId: string, origin: string, path: string): Promise<string | null>;
+  /**
+   * A project's address list as its owners set it up (`projects:addressEntries`),
+   * live: each address with its name, whether it is hidden from Open review,
+   * and whether it is a site. Owners only; null from a backend without
+   * `sites`. Null skips it.
+   */
+  useAddressEntries(projectId: string | null): QueryState<ProjectAddressEntry[] | null>;
+  /** Names a site on the address list and sets whether Open review leaves it out (`projects:updateAddress`); owners only, with `sites`. */
+  updateAddress(projectId: string, address: string, name: string | null, hidden: boolean): Promise<void>;
+  /** Removes one address from the project's list (`projects:removeAddress`); returns the list. Owners only, with `addressEdits`. */
+  removeProjectAddress(projectId: string, address: string): Promise<string[]>;
+  /** Sets the project's review address (`projects:setReviewUrl`), whose origin is its default site; owners only. */
+  setReviewUrl(projectId: string, reviewUrl: string): Promise<void>;
   /** A project's open and unread threads; null, or a backend without `workspace`, skips it. */
   useProjectActivity(projectId: string | null): QueryState<ProjectActivity>;
   /** The projects whose address lists hold `origin`, among those the person can reach, read once. */
@@ -387,6 +401,17 @@ export function convexBackend(client: ConvexReactClient, componentBackend: strin
       return features.sites ? sites : { status: "ready", data: null };
     },
     siteReviewLink: async (projectId, origin, path) => (features.sites ? await client.query(api.reviewLinks.forSite, { projectId, origin, path }) : null),
+    useAddressEntries: (projectId) => {
+      const entries = useQueryState(api.projects.addressEntries, projectId === null || !features.sites ? "skip" : { projectId: projectId as Id<"projects"> });
+      return features.sites ? entries : { status: "ready", data: null };
+    },
+    updateAddress: async (projectId, address, name, hidden) => {
+      await client.mutation(api.projects.updateAddress, { projectId: projectId as Id<"projects">, address, name, hidden });
+    },
+    removeProjectAddress: (projectId, address) => client.mutation(api.projects.removeAddress, { projectId: projectId as Id<"projects">, address }),
+    setReviewUrl: async (projectId, reviewUrl) => {
+      await client.mutation(api.projects.setReviewUrl, { projectId: projectId as Id<"projects">, reviewUrl });
+    },
     findProjectsForOrigin: (origin) => client.query(api.projects.findForOrigin, { origin }),
     useUpgradeUrl: (enabled) => {
       // The deployment's upgrade page comes with plan usage, as on the plan rows in Critiqs; a person's own usage needs no project.

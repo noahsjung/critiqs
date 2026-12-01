@@ -1,5 +1,5 @@
 import { afterEach } from "bun:test";
-import type { BillingStatus, DeveloperSendSummary, DeveloperSetup, OrganizationSummary, ProjectActivity, ProjectInfo, ProjectSetup, ProjectSite, Workspace } from "@critiqs/core";
+import type { BillingStatus, DeveloperSendSummary, DeveloperSetup, OrganizationSummary, ProjectActivity, ProjectAddressEntry, ProjectInfo, ProjectSetup, ProjectSite, Workspace } from "@critiqs/core";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { type Auth, AuthContext, type Backend, BackendContext, type ThreadPageData } from "../src/backend.ts";
@@ -76,7 +76,9 @@ const loading = { status: "loading" } as const;
  * (`workspaceState`) and each project's `activity`; without it, the
  * workspace is the person's own projects (`mine`), with no activity.
  * With `sites`, each project's sites (`projectSites`, by project ID; none
- * listed reads as null, as for someone outside the project's organization).
+ * listed reads as null, as for someone outside the project's organization)
+ * and each project's address list (`addressEntries`, by project ID; none
+ * listed reads as empty).
  */
 export function fakeBackend(
   overrides: Partial<Backend> & {
@@ -95,6 +97,7 @@ export function fakeBackend(
     workspaceState?: QueryState<Workspace>;
     activity?: Record<string, QueryState<ProjectActivity>>;
     projectSites?: Record<string, ProjectSite[] | null>;
+    addressEntries?: Record<string, ProjectAddressEntry[]>;
   } = {},
 ): FakeBackend {
   const calls: FakeBackend["calls"] = [];
@@ -122,7 +125,7 @@ export function fakeBackend(
     sendDeveloperSetup: record("sendDeveloperSetup", overrides.sendDeveloperSetup ?? (async (_projectId: string, emails: string[]) => emails.map((email) => ({ email, status: "sent" as const, sendId: "s1", invite: "none" as const })))),
     projectSetup: record("projectSetup", overrides.projectSetup ?? (async (projectId: string) => ({ projectId, projectName: "Old prototype", address: null, stack: null, installCommands: null }))),
     useOrganizations: () => overrides.organizationsState ?? { status: "ready", data: overrides.organizations ?? [] },
-    useProject: (projectId) => (projectId === null ? loading : (overrides.projectState ?? (overrides.project === undefined ? loading : { status: "ready", data: overrides.project }))),
+    useProject: overrides.useProject ?? ((projectId) => (projectId === null ? loading : (overrides.projectState ?? (overrides.project === undefined ? loading : { status: "ready", data: overrides.project })))),
     useMyProjects: (enabled) => (enabled ? { status: "ready", data: overrides.mine ?? [] } : loading),
     useWorkspace: (enabled) => {
       if (!enabled) return loading;
@@ -132,6 +135,10 @@ export function fakeBackend(
     useProjectActivity: (projectId) => (projectId === null || overrides.workspace !== true ? loading : (overrides.activity?.[projectId] ?? loading)),
     useSites: (projectId) => (projectId === null ? loading : { status: "ready", data: overrides.sites === true ? (overrides.projectSites?.[projectId] ?? null) : null }),
     siteReviewLink: record("siteReviewLink", overrides.siteReviewLink ?? (async () => null)),
+    useAddressEntries: (projectId) => (projectId === null ? loading : { status: "ready", data: overrides.sites === true ? (overrides.addressEntries?.[projectId] ?? []) : null }),
+    updateAddress: record("updateAddress", overrides.updateAddress ?? (async () => {})),
+    removeProjectAddress: record("removeProjectAddress", overrides.removeProjectAddress ?? (async () => [])),
+    setReviewUrl: record("setReviewUrl", overrides.setReviewUrl ?? (async () => {})),
     findProjectsForOrigin: record("findProjectsForOrigin", overrides.findProjectsForOrigin ?? (async () => ({ status: "none" }) as const)),
     useUpgradeUrl: (enabled) => (enabled ? { status: "ready", data: overrides.upgradeUrl ?? null } : loading),
     useBillingStatus: (organizationId) => (organizationId === null ? loading : (overrides.billing ?? { status: "ready", data: null })),

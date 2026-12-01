@@ -15,7 +15,7 @@ comments and last activity.
 - `projects`: each row (or tile) shows a thumbnail (the saved picture from the review page, `thumbnail.url` read with the sign-in; the name's first letter before one exists), name, host, "3 open · 1 unread"
   (or "No open comments"), and last activity ("No comments yet" alone before the first comment). The name
   opens the review on the primary site, with the whole row as its hit area. **More** (`More actions for
-  <project>`) lists Open on each site where there are several, Copy review link and Manage review links for
+  <project>`) lists Open on each site where there are several, Copy review link and Manage sites for
   owners, and Open prototype. Search, an organization filter for someone in several, and **Rows** / **Tiles**,
   remembered in the browser.
 
@@ -32,7 +32,7 @@ comments and last activity.
    review**, wait for the address to become `/r/<key>` and the review page to show `example.com`. The evidence
    records `/r/<key>`, never the key.
 3. **workspace-project-row**: at `/projects`, the new project's row shows `example`, `example.com` and "No
-   comments yet", and its More menu offers Copy review link, Manage review links and Open prototype.
+   comments yet", and its More menu offers Copy review link, Manage sites and Open prototype.
 
 ## Gotchas
 

@@ -472,13 +472,14 @@ export function listableOrigin(address: string | null): string | null {
 /**
  * "Share a build": the command that uploads the prototype's built output and
  * prints a review link (`critiqs share`), for a prototype with no address
- * people can reach. Shown only where the deployment offers shared builds.
+ * people can reach. Shown only where the deployment offers shared builds;
+ * `titled: false` leaves out its heading where a disclosure already names it.
  */
-export function ShareBuildPanel({ projectId }: { projectId: string }) {
+export function ShareBuildPanel({ projectId, titled = true }: { projectId: string; titled?: boolean }) {
   const { componentBackend } = useBackend();
   return (
     <>
-      <h2>{copy.shareBuild.title}</h2>
+      {titled && <h2>{copy.shareBuild.title}</h2>}
       <p className="lead">{copy.shareBuild.lead}</p>
       <p className="note">{copy.shareBuild.step}</p>
       <Command commands={[copy.shareBuild.command(projectId, componentBackend)]} />

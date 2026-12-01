@@ -438,7 +438,26 @@ a.menu-item { box-sizing: border-box; color: var(--text); text-decoration: none;
 .review-link-row { display: flex; align-items: center; gap: 16px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .review-link-text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .review-link-actions { display: flex; gap: 8px; flex: none; }
-.review-links-create { display: flex; gap: 8px; }
+/* A project's Sites page: the back link, the title with Add site, then one row per site, and sharing a build folded below. */
+.sites-back { align-self: flex-start; margin: -8px 0 4px -2px; text-decoration: none; }
+.sites-back svg { width: 16px; height: 16px; }
+.sites-header { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: var(--space-3) var(--space-4); }
+.site-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+.site-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-4); padding: var(--space-3) var(--space-2); border-bottom: 1px solid var(--line); }
+.site-row-text { display: flex; flex-direction: column; gap: 2px; flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
+.site-row-name { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
+.site-default { padding: 0 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 12px; line-height: 20px; font-weight: 500; }
+.site-row-actions { display: flex; align-items: center; gap: var(--space-2); flex: none; margin-left: auto; }
+.site-row-more svg { width: 16px; height: 16px; }
+.site-row-error, .site-row .copy-fallback { flex-basis: 100%; margin: 0; }
+.sites-notice:empty { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.share-build summary { cursor: pointer; font-weight: 600; }
+.share-build summary .note { font-weight: 400; }
+.share-build > .stacked { margin-top: var(--space-4); }
+.site-form { display: flex; flex-direction: column; gap: var(--space-3); padding-top: var(--space-1); }
+.site-field { display: flex; flex-direction: column; gap: 6px; }
+.site-field label { font-size: 13px; line-height: 18px; font-weight: 500; }
+.site-field .hint { color: var(--muted); font-weight: 400; }
 .share-build, .allow-explainer { margin-top: 32px; padding-top: 24px; border-top: 1px solid var(--line); }
 .share-build h2, .allow-setup h2, .allow-explainer h2 { font-size: 18px; line-height: 26px; font-weight: 600; margin: 8px 0 0; }
 .allow-explainer ol, .allow-rule-notes { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }

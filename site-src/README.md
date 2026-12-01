@@ -112,7 +112,7 @@ updated: 2026-12-02
 
 `updated` is optional and shown under the title. The build refuses a slug
 that `site/vercel.json` rewrites to the website app (`start`, `setup`, `t`,
-`r`, `review-links`, `allow-critiqs`), since the host serves a file before a
+`r`, `review-links`, `sites`, `allow-critiqs`), since the host serves a file before a
 rewrite, and the slugs `index`, `404`, `docs`, `blog`, `app`, `media`, and
 `skills`.
 
@@ -144,7 +144,7 @@ and spaces turned into hyphens.
 The landing page's **Get started** goes to `/start`, the website app's
 onboarding (`apps/web`), on the same origin as the landing page. Setup links
 (`/setup/<id>`), thread pages (`/t/<key>`), review links (`/r/<key>`), a
-project's review links (`/review-links/<id>`) and Allow Critiqs
+project's Sites page (`/sites/<id>`, first at `/review-links/<id>`) and Allow Critiqs
 (`/allow-critiqs`) are served there too, because a backend with
 `CRITIQS_WEB_URL=https://critiqs.app` links to them.
 
@@ -156,7 +156,7 @@ nothing. Files still win over rewrites, so
 every other page is the static site as before. `site/app/` is built at deploy
 time and not committed. It is the website's only host file.
 
-For `/r/*` and `/review-links/*` it also sends the headers the review page
+For `/r/*`, `/sites/*` and `/review-links/*` it also sends the headers the review page
 needs (`docs/technical-direction.md`, "The review page"):
 `Content-Security-Policy: frame-ancestors 'none'; frame-src https://*.critiqs-review.net`,
 `Referrer-Policy: no-referrer` and `X-Robots-Tag: noindex, nofollow`. The
