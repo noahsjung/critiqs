@@ -1,3 +1,4 @@
+import { isOtherSite, type SiteKey } from "./sites.ts";
 import { tagKey } from "./tags.ts";
 import type { ThreadPlacement, ThreadStatus } from "./types.ts";
 
@@ -11,6 +12,17 @@ export interface SidebarThread {
   unread: boolean;
   /** Whether the thread links to a ticket; absent where the backend has no tickets. */
   hasTicket?: boolean;
+  /** Where it was left (`siteKeyOf` its saved address); null when that can't be read, which counts as the current site. */
+  site: SiteKey | null;
+}
+
+/** Where the reviewer is. */
+export interface SidebarView {
+  currentScreen: string;
+  /** The page's site; null when the panel can't read the page's address, so every thread counts as this site. */
+  currentSite: SiteKey | null;
+  /** Whether a thread's target is located in the active view. */
+  isLive: (threadId: string) => boolean;
 }
 
 export interface SidebarFilters {
@@ -38,23 +50,19 @@ export const DEFAULT_FILTERS: SidebarFilters = {
   screens: "all",
 };
 
-const GROUP_ORDER: ThreadPlacement[] = ["current-view", "other-view", "other-screen"];
+const GROUP_ORDER: ThreadPlacement[] = ["current-view", "other-view", "other-screen", "other-site"];
 
 /**
  * Groups visible threads by where they sit relative to the reviewer's current
  * view, newest activity first. Groups follow the app's view; they are not
- * statuses. `isLive` reports whether a thread's target is located in the active view.
+ * statuses. Threads left on another site come last, whatever their screen.
  * Deleted threads never appear.
  */
-export function groupThreads(
-  threads: SidebarThread[],
-  view: { currentScreen: string; isLive: (threadId: string) => boolean },
-  filters: SidebarFilters = DEFAULT_FILTERS,
-): SidebarGroup[] {
+export function groupThreads(threads: SidebarThread[], view: SidebarView, filters: SidebarFilters = DEFAULT_FILTERS): SidebarGroup[] {
   const groups = new Map<ThreadPlacement, SidebarThread[]>();
   for (const thread of threads) {
-    if (!matchesFilters(thread, filters, view.currentScreen)) continue;
     const placement = placementOf(thread, view);
+    if (!matchesFilters(thread, placement, filters)) continue;
     groups.set(placement, [...(groups.get(placement) ?? []), thread]);
   }
   return GROUP_ORDER.flatMap((placement) => {
@@ -64,15 +72,14 @@ export function groupThreads(
   });
 }
 
-function placementOf(
-  thread: SidebarThread,
-  view: { currentScreen: string; isLive: (threadId: string) => boolean },
-): ThreadPlacement {
+function placementOf(thread: SidebarThread, view: SidebarView): ThreadPlacement {
+  // Another site's screens aren't this page's, so the site decides first.
+  if (isOtherSite(thread.site, view.currentSite)) return "other-site";
   if (thread.screen !== view.currentScreen) return "other-screen";
   return view.isLive(thread.id) ? "current-view" : "other-view";
 }
 
-function matchesFilters(thread: SidebarThread, filters: SidebarFilters, currentScreen: string): boolean {
+function matchesFilters(thread: SidebarThread, placement: ThreadPlacement, filters: SidebarFilters): boolean {
   if (thread.status === "deleted") return false;
   if (filters.status !== "all" && thread.status !== filters.status) return false;
   if (filters.unreadOnly && !thread.unread) return false;
@@ -81,7 +88,7 @@ function matchesFilters(thread: SidebarThread, filters: SidebarFilters, currentS
     const wanted = new Set(filters.tags.map(tagKey));
     if (!thread.tags.some((tag) => wanted.has(tagKey(tag)))) return false;
   }
-  if (filters.screens === "current" && thread.screen !== currentScreen) return false;
+  if (filters.screens === "current" && placement !== "current-view" && placement !== "other-view") return false;
   return true;
 }
 

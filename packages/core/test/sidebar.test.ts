@@ -1,8 +1,8 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { DEFAULT_FILTERS, groupThreads, type SidebarThread } from "../src/sidebar.ts";
 
 function thread(overrides: Partial<SidebarThread> & { id: string }): SidebarThread {
-  return { status: "open", screen: "user-details", tags: [], lastActivityAt: 0, unread: false, ...overrides };
+  return { status: "open", screen: "user-details", tags: [], lastActivityAt: 0, unread: false, site: null, ...overrides };
 }
 
 const threads = [
@@ -13,7 +13,7 @@ const threads = [
   thread({ id: "deleted", status: "deleted" }),
   thread({ id: "elsewhere", screen: "settings", unread: true, tags: ["Bug"] }),
 ];
-const view = { currentScreen: "user-details", isLive: (id: string) => id.startsWith("live") };
+const view = { currentScreen: "user-details", currentSite: null, isLive: (id: string) => id.startsWith("live") };
 
 function ids(groups: ReturnType<typeof groupThreads>) {
   return groups.map((group) => [group.placement, group.threads.map((t) => t.id)]);
@@ -59,4 +59,48 @@ test("Has ticket shows only threads linked to a ticket, with the other filters",
   ]);
   // Off, every thread shows, with or without tickets.
   expect(ids(groupThreads(linked, view, { ...DEFAULT_FILTERS, hasTicket: false }))[0]![1]).toEqual(["live-ticket", "live-plain"]);
+});
+
+describe("sites", () => {
+  const QA = "https://qa.acme.com" as const;
+  const PROD = "https://acme.com" as const;
+  const onSites = [
+    thread({ id: "live-here", site: QA, lastActivityAt: 1 }),
+    thread({ id: "live-prod", site: PROD, lastActivityAt: 5 }),
+    thread({ id: "prod-other-screen", site: PROD, screen: "settings", lastActivityAt: 6 }),
+    thread({ id: "local", site: "local", lastActivityAt: 4, unread: true }),
+    thread({ id: "unreadable", site: null, lastActivityAt: 2 }),
+    thread({ id: "prod-resolved", site: PROD, status: "resolved", lastActivityAt: 7 }),
+  ];
+
+  test("threads left on another site come last, whatever their screen or view, newest first", () => {
+    expect(ids(groupThreads(onSites, { ...view, currentSite: QA }))).toEqual([
+      ["current-view", ["live-here"]],
+      ["other-view", ["unreadable"]],
+      ["other-site", ["prod-other-screen", "live-prod", "local"]],
+    ]);
+  });
+
+  test("a thread whose address can't be read counts as this site", () => {
+    const groups = groupThreads([thread({ id: "live-unreadable", site: null })], { ...view, currentSite: PROD });
+    expect(ids(groups)).toEqual([["current-view", ["live-unreadable"]]]);
+  });
+
+  test("a page whose address can't be read groups every thread as before", () => {
+    expect(ids(groupThreads(onSites, view))).toEqual([
+      ["current-view", ["live-prod", "live-here"]],
+      ["other-view", ["local", "unreadable"]],
+      ["other-screen", ["prod-other-screen"]],
+    ]);
+  });
+
+  test("filters apply to other sites' threads, and This screen leaves them out", () => {
+    const here = { ...view, currentSite: QA };
+    expect(ids(groupThreads(onSites, here, { ...DEFAULT_FILTERS, status: "resolved" }))).toEqual([["other-site", ["prod-resolved"]]]);
+    expect(ids(groupThreads(onSites, here, { ...DEFAULT_FILTERS, unreadOnly: true }))).toEqual([["other-site", ["local"]]]);
+    expect(ids(groupThreads(onSites, here, { ...DEFAULT_FILTERS, screens: "current" }))).toEqual([
+      ["current-view", ["live-here"]],
+      ["other-view", ["unreadable"]],
+    ]);
+  });
 });

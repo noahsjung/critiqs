@@ -1,5 +1,16 @@
-import { expandTagFilter, groupThreads, type ProjectTags, type SidebarFilters, type SidebarThread, tagKey, type ThreadPlacement } from "@critiqs/core";
-import { useMemo } from "react";
+import {
+  expandTagFilter,
+  groupThreads,
+  type ProjectTags,
+  type SidebarFilters,
+  type SidebarThread,
+  type SiteKey,
+  siteKeyOf,
+  siteLabel,
+  tagKey,
+  type ThreadPlacement,
+} from "@critiqs/core";
+import { type ReactNode, useMemo, useState } from "react";
 import { describeTargetState, type LiveThread, targetState } from "../model.ts";
 import { Avatar, Menu, MenuItem, useMenu } from "./common.tsx";
 import { TicketBadges } from "./Tickets.tsx";
@@ -11,6 +22,7 @@ const GROUP_TITLES: Record<ThreadPlacement, string> = {
   "current-view": "In this view",
   "other-view": "Other views on this screen",
   "other-screen": "Other screens",
+  "other-site": "Other sites",
 };
 
 export const NO_FILTERS: SidebarFilters = { status: "all", unreadOnly: false, tags: [], groups: [], screens: "all" };
@@ -23,6 +35,7 @@ export function groupMembers(tags: ProjectTags | null, groupId: string): string[
 export function ThreadList({
   threads,
   currentScreen,
+  currentSite,
   filters,
   defaultFilters,
   onFilters,
@@ -38,6 +51,8 @@ export function ThreadList({
 }: {
   threads: LiveThread[];
   currentScreen: string;
+  /** The page's site; null when its address can't be read, so every thread counts as this site. */
+  currentSite: SiteKey | null;
   filters: SidebarFilters;
   defaultFilters: SidebarFilters;
   onFilters: (filters: SidebarFilters) => void;
@@ -65,12 +80,13 @@ export function ThreadList({
         lastActivityAt: thread.summary.lastMessageAt,
         unread: thread.summary.unread,
         hasTicket: (thread.summary.tickets?.length ?? 0) > 0,
+        site: siteKeyOf(thread.summary.anchor.evidence.url),
       })),
     [threads],
   );
   const view = useMemo(
-    () => ({ currentScreen, isLive: (id: string) => byId.get(id)?.located?.status === "found" }),
-    [byId, currentScreen],
+    () => ({ currentScreen, currentSite, isLive: (id: string) => byId.get(id)?.located?.status === "found" }),
+    [byId, currentScreen, currentSite],
   );
   // A group filter shows threads with any of its tags, each thread once.
   const groups = groupThreads(sidebarThreads, view, expandTagFilter(filters, (groupId) => groupMembers(tags, groupId)));
@@ -90,10 +106,9 @@ export function ThreadList({
           commenting={commenting}
         />
       ) : (
-        groups.map((group) => (
-          <section key={group.placement} aria-label={GROUP_TITLES[group.placement]}>
-            <div className="group-title">{GROUP_TITLES[group.placement]}</div>
-            {group.threads.map((entry) => (
+        groups.map((group) => {
+          const entries = (list: SidebarThread[]) =>
+            list.map((entry) => (
               <Entry
                 key={entry.id}
                 thread={byId.get(entry.id)!}
@@ -104,11 +119,47 @@ export function ThreadList({
                 onSelect={() => onSelect(entry.id)}
                 onTag={onTag}
               />
-            ))}
-          </section>
-        ))
+            ));
+          if (group.placement === "other-site") return <OtherSites key={group.placement} threads={group.threads} entries={entries} />;
+          return (
+            <section key={group.placement} aria-label={GROUP_TITLES[group.placement]}>
+              <div className="group-title">{GROUP_TITLES[group.placement]}</div>
+              {entries(group.threads)}
+            </section>
+          );
+        })
       )}
     </>
+  );
+}
+
+/**
+ * Threads left on other sites, collapsed behind one button until asked for,
+ * then under each site's name. Threads arrive newest first, so each site's
+ * stay that way and the site with the newest comment comes first.
+ */
+function OtherSites({ threads, entries }: { threads: SidebarThread[]; entries: (threads: SidebarThread[]) => ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const bySite = new Map<SiteKey, SidebarThread[]>();
+  for (const thread of threads) {
+    // `groupThreads` puts only threads with a known site here.
+    const site = thread.site!;
+    bySite.set(site, [...(bySite.get(site) ?? []), thread]);
+  }
+  return (
+    <section aria-label={GROUP_TITLES["other-site"]}>
+      <div className="group-title">{GROUP_TITLES["other-site"]}</div>
+      <button type="button" className="link-btn other-sites-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {open ? "Hide other sites" : `${threads.length} on other sites`}
+      </button>
+      {open &&
+        [...bySite].map(([site, siteThreads]) => (
+          <section key={site} aria-label={siteLabel(site)}>
+            <div className="site-title">{siteLabel(site)}</div>
+            {entries(siteThreads)}
+          </section>
+        ))}
+    </section>
   );
 }
 

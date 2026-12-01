@@ -4,6 +4,7 @@ import {
   type NewCapture,
   buildLink,
   DEFAULT_FILTERS,
+  isOtherSite,
   type Occurrence,
   type PageDisplay,
   type PageEvents,
@@ -13,6 +14,7 @@ import {
   type SearchScope,
   threadPageLink,
   type SidebarFilters,
+  siteKeyOf,
   type Target,
   type TargetLocation,
   type TicketBadge,
@@ -342,6 +344,8 @@ function PanelApp({
 
   const pageState = useSyncExternalStore(page.subscribe, page.getState);
   const { context } = pageState;
+  // Where the page is; comments left on other sites stay out of the way.
+  const currentSite = siteKeyOf(pageState.url);
   const signedIn = reviewer !== null && isAuthenticated;
   // A review link's project is known once its reviewer signs in; it never needs setting up.
   const needsSetup = projectId === null && review === undefined;
@@ -1098,9 +1102,11 @@ function PanelApp({
         // The open thread keeps its pin, such as a resolved thread opened from a link or search.
         const open = summary._id === selected?.threadId;
         if (filters.status !== "all" && summary.status !== filters.status && !open) return [];
+        // A comment left on another site was about that site's page, even where this page has the same element.
+        if (isOtherSite(siteKeyOf(summary.anchor.evidence.url), currentSite) && !open) return [];
         return [{ threadId: summary._id, authorName: summary.preview?.authorName ?? "Unknown", unread: summary.unread, resolved: summary.status === "resolved", tickets: pinTickets(summary.tickets) }];
       }),
-    [pageSummaries, filters.status, selected?.threadId],
+    [pageSummaries, filters.status, selected?.threadId, currentSite],
   );
   const watch = useMemo(() => pageSummaries.map((summary) => ({ threadId: summary._id, location: locationOf(summary) })), [pageSummaries]);
 
@@ -1387,6 +1393,7 @@ function PanelApp({
             onTag={filterByTag}
             threads={threads}
             currentScreen={context.screen}
+            currentSite={currentSite}
             filters={filters}
             defaultFilters={DEFAULT_FILTERS}
             onFilters={setFilters}

@@ -1,4 +1,8 @@
+import { BUILD_ORIGIN_SUFFIX, isBuildOrigin } from "@critiqs/core";
 import { fail } from "./errors.ts";
+
+// Shared builds' saved addresses are decided in `@critiqs/core` (sites.ts), where the panel groups them too.
+export { BUILD_ORIGIN_SUFFIX, isBuildOrigin };
 
 // Shared builds (`critiqs share <folder>`): the rules the backend checks every
 // upload against, and how the review proxy finds the file a frame asks for.
@@ -176,15 +180,6 @@ export function buildDays(days: number | undefined): number {
 // ---------------------------------------------------------------------------
 // The build's address in saved evidence
 
-/**
- * Where a shared build's pages are said to be, in threads, exports and
- * anything else that keeps a page's address: `https://<publicId>.build.invalid`.
- * `.invalid` never resolves (RFC 2606), so the address names the build
- * without being one anybody can open, and it never carries the review link's
- * key or a frame host.
- */
-export const BUILD_ORIGIN_SUFFIX = ".build.invalid";
-
 /** A fresh public ID for a build: `b` and 20 base32 characters (100 random bits). */
 export function newBuildPublicId(): string {
   const alphabet = "abcdefghijklmnopqrstuvwxyz234567";
@@ -194,11 +189,6 @@ export function newBuildPublicId(): string {
 /** The origin a build's pages are said to be at. */
 export function buildOrigin(publicId: string): string {
   return `https://${publicId}${BUILD_ORIGIN_SUFFIX}`;
-}
-
-/** Whether an origin is a shared build's (`https://<publicId>.build.invalid`). */
-export function isBuildOrigin(origin: string): boolean {
-  return /^https:\/\/b[a-z2-7]{20}\.build\.invalid$/.test(origin);
 }
 
 // ---------------------------------------------------------------------------

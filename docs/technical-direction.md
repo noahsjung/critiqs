@@ -2207,6 +2207,31 @@ small thread window beside the pin, showing the whole discussion and a reply box
 - **Narrow screens.** On phones the window becomes a panel from the bottom of the
   screen, above the thread list, and stays usable with the on-screen keyboard.
 
+## Sites
+
+**Agreed:** one project can run in several places at once, such as on a
+developer's computer, a QA deployment, and production. A project holds the
+comments; sites are where you look at them. A comment's site is the origin of
+the address it was left at (`siteKeyOf` in `packages/core/src/sites.ts`),
+except that every address on one computer or private network (`isPrivateHost`)
+is one site, **Local**, whatever its port, and every shared build
+(`https://<publicId>.build.invalid`, a new address for each `critiqs share`)
+is one site, **Shared builds**. A host written with its final dot is the same
+site as without it.
+
+**Built:** the comments panel. It reads the page's site from the page
+layer's address: the tab's own address with installed Critiqs and the
+extension, and the prototype's address on the review page. Threads left on
+another site come last in their own group, decided before screen, under
+**Other sites**, collapsed behind one button ("3 on other sites"); opened, they
+are listed under each site's host, newest activity first. Filters still apply
+to them, and **This screen** leaves them out. Their pins stay off the page
+unless the thread is open, since a comment about another site's page can match
+an element here that isn't the one it meant. A thread whose saved address can't
+be read counts as this site, and a panel that can't read its page's address
+groups and pins every thread as before. Search, and the counts in the toolbar
+and the workspace, still cover the whole project.
+
 ## Locating a comment
 
 An anchor records:

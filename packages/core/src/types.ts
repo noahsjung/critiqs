@@ -64,7 +64,7 @@ export interface Evidence {
 export type TargetLocation = Pick<Anchor, "screen" | "viewState" | "target" | "scope">;
 
 /** Where a thread sits relative to the reviewer's current view (sidebar groups). */
-export type ThreadPlacement = "current-view" | "other-view" | "other-screen";
+export type ThreadPlacement = "current-view" | "other-view" | "other-screen" | "other-site";
 
 /** Result of trying to locate a target in the live page. */
 export type LocateResult =
