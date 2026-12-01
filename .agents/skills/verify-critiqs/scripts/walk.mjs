@@ -137,12 +137,12 @@ async function onboarding(context) {
   return step("onboarding-project-created", page, async () => {
     await page.getByRole("button", { name: /I will/ }).click();
     await page.getByText("Add Critiqs to your prototype").waitFor({ timeout: 30_000 });
-    const projectId = (await textOf(page)).match(/npx critiqs-react init (\w+)/)?.[1];
-    if (!projectId) throw new Error("the setup screen shows no `npx critiqs-react init <project ID>` command");
+    const projectId = (await textOf(page)).match(/npx critiqs init (\w+)/)?.[1];
+    if (!projectId) throw new Error("the setup screen shows no `npx critiqs init <project ID>` command");
     const project = convexData("projects").find((row) => row._id === projectId);
     if (!project) throw new Error(`the command names project ${projectId}, which isn't saved`);
     if (!JSON.stringify(project).includes(`prototype-${run}.example`)) throw new Error(`project ${projectId} doesn't carry this run's address`);
-    return { command: `npx critiqs-react init ${projectId}`, projectSaved: projectId };
+    return { command: `npx critiqs init ${projectId}`, projectSaved: projectId };
   });
 }
 
