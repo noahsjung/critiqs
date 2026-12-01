@@ -3,9 +3,10 @@ import {
   canReview,
   countWithinAll,
   fail,
-  inProjectOrganization,
+  mayGetReviewLinks,
   operations,
   projectAccess,
+  type ProjectRecord,
   type Store,
   utcDay,
   deriveLinkKey,
@@ -86,6 +87,17 @@ export function reviewSetup(): ReviewSetup | null {
 
 export function backendAddresses(): string[] {
   return [process.env.CONVEX_SITE_URL, process.env.CONVEX_CLOUD_URL].filter((value): value is string => !!value);
+}
+
+/**
+ * Critiqs's own hosts, which no review link or site may be on (`parseLiveAddress`): the proxy, the website, and the
+ * backend, each as soon as it is configured, so the website is never a site even while review links are off.
+ */
+export function refusedHosts(setup: ReviewSetup | null = reviewSetup()): string[] {
+  const proxy = setup?.proxy ?? parseProxyAddress(process.env.CRITIQS_REVIEW_PROXY_URL);
+  const website = setup?.website ?? threadPageWebsite();
+  const own = [proxy?.hostname, website === null ? undefined : new URL(website).hostname].filter((host): host is string => host !== undefined);
+  return [...own, ...backendAddresses().map((value) => new URL(value).hostname)];
 }
 
 function isLocalhostName(hostname: string): boolean {
@@ -321,7 +333,7 @@ export const createLive = mutation({
         }
       }
 
-      const refused = [setup.proxy.hostname, new URL(setup.website).hostname, ...backendAddresses().map((value) => new URL(value).hostname)];
+      const refused = refusedHosts(setup);
       const address = parseLiveAddress(args.address, refused);
       const assetOrigins: string[] = [];
       for (const input of args.assetOrigins ?? []) {
@@ -653,12 +665,8 @@ export const forThreadPage = query({
       if (setup === null) return null;
       const store = convexStore(ctx);
       const { user, thread, project } = await operations.threadPageSubject(store, await identityOf(ctx), args.key);
-      // Only to people who could already have the link: the project's owners and its organization's members.
-      // Anyone else who may open the thread page (in a project open to anyone, someone who only commented)
-      // would get a key the owners never gave them, and with it the site's Allow Critiqs allowance.
-      if (user === null) return null;
-      const record = project as unknown as Parameters<typeof projectAccess>[1];
-      if ((await projectAccess(store, record, user._id)) !== "manage" && !(await inProjectOrganization(store, record, user._id))) return null;
+      // Only to people who could already have the link (`mayGetReviewLinks`), never to someone who only commented.
+      if (user === null || !(await mayGetReviewLinks(store, project as unknown as ProjectRecord, user._id))) return null;
       let page: URL;
       try {
         page = new URL(thread.anchor.evidence.url);
@@ -680,6 +688,51 @@ export const forThreadPage = query({
         return `${setup.website}/r/${key}${path !== null && path !== "/" ? `#${path}` : ""}`;
       }
       return null;
+    }),
+});
+
+/** The project's active links served to `userId` now (`serving`), newest first. */
+async function servedLinks(ctx: QueryCtx, store: Store, project: Doc<"projects">, userId: string, now: number): Promise<Doc<"reviewLinks">[]> {
+  const links = await ctx.db
+    .query("reviewLinks")
+    .withIndex("by_project_status", (q) => q.eq("projectId", project._id).eq("status", "active"))
+    .take(REVIEW_LINK_LIMITS.activePerProject * 2);
+  const served: Doc<"reviewLinks">[] = [];
+  for (const link of links.sort((a, b) => b.createdAt - a.createdAt)) {
+    if ((await serving(ctx, store, link, project, userId, now)) === "ok") served.push(link);
+  }
+  return served;
+}
+
+/** The origins with a link served to `userId` now, for `linked` on `projects:sites`. */
+export async function linkedOrigins(ctx: QueryCtx, store: Store, project: ProjectRecord, userId: string): Promise<Set<string>> {
+  return new Set((await servedLinks(ctx, store, project as unknown as Doc<"projects">, userId, Date.now())).map((link) => link.origin));
+}
+
+/**
+ * The review link that opens one of the project's sites (`projects:sites`) at
+ * `path`, for the people who may be given its links (`mayGetReviewLinks`): the
+ * newest link for exactly `origin` still served to them, at the path after
+ * `#` as the review page shows it (`shownPathOf`). One key per call. Null when
+ * there is none; its owners then create one (`createLive`).
+ */
+export const forSite = query({
+  args: { projectId: v.string(), origin: v.string(), path: v.string() },
+  handler: async (ctx, args): Promise<string | null> =>
+    run(async () => {
+      const setup = reviewSetup();
+      if (setup === null) return null;
+      const store = convexStore(ctx);
+      const { user } = await operations.currentReviewer(store, await identityOf(ctx));
+      const project = await operations.requireProject(store, user, args.projectId);
+      if (user === null || !(await mayGetReviewLinks(store, project, user._id))) return null;
+      const links = await servedLinks(ctx, store, project as unknown as Doc<"projects">, user._id, Date.now());
+      const link = links.find((candidate) => candidate.origin === args.origin);
+      const key = link === undefined ? null : await linkKey(ctx, link);
+      if (key === null) return null;
+      // Always the asked-for path, `/` included: without one the review page opens the link's own start, which may be another page.
+      const path = shownPathOf(args.path);
+      return `${setup.website}/r/${key}${path !== null ? `#${path}` : ""}`;
     }),
 });
 

@@ -3,14 +3,17 @@ import {
   addProjectAddress,
   findProjectsForOrigin,
   getProjectActivity,
+  getProjectAddressEntries,
   getProjectAddresses,
   getProjectAddressNotes,
   listManageableProjects,
+  listProjectSites,
   listWorkspace,
   operations,
   recordProjectOpened,
   removeProjectAddress,
   setProjectAddresses,
+  updateProjectAddress,
 } from "@critiqs/server";
 import { paginationOptsValidator } from "convex/server";
 import { v } from "convex/values";
@@ -18,6 +21,7 @@ import type { Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import { internalMutation, mutation, query } from "./_generated/server";
 import { convexStore, identityOf, run } from "./lib/store";
+import { linkedOrigins, refusedHosts } from "./reviewLinks";
 import { projectAnswersArgs } from "./lib/validators";
 
 export { DEFAULT_TAGS } from "@critiqs/server";
@@ -172,6 +176,37 @@ export const addresses = query({
 export const addressNotes = query({
   args: { projectId: v.id("projects") },
   handler: async (ctx, args) => run(async () => getProjectAddressNotes(convexStore(ctx), await identityOf(ctx), args)),
+});
+
+/** The project's address list as its owners set it up: each address with its name, whether it is hidden, and whether it is a site. */
+export const addressEntries = query({
+  args: { projectId: v.id("projects") },
+  handler: async (ctx, args) => run(async () => getProjectAddressEntries(convexStore(ctx), await identityOf(ctx), args, { refusedHosts: refusedHosts() })),
+});
+
+/** Names a site on the project's address list and sets whether Open review leaves it out; only its owners may. */
+export const updateAddress = mutation({
+  args: { projectId: v.id("projects"), address: v.string(), name: v.union(v.string(), v.null()), hidden: v.boolean() },
+  handler: async (ctx, args) => run(async () => updateProjectAddress(convexStore(ctx), await identityOf(ctx), args, { refusedHosts: refusedHosts() })),
+});
+
+/**
+ * The project's sites, where it can be opened in the review page, for its
+ * owners and its organization's members; null for anyone else who may review
+ * it. `linked` says a review link for the site is served to them
+ * (`reviewLinks:forSite`). An ID that isn't a project's answers as a project
+ * that doesn't exist.
+ */
+export const sites = query({
+  args: { projectId: v.string() },
+  handler: async (ctx, args) =>
+    run(async () => {
+      const store = convexStore(ctx);
+      return await listProjectSites(store, await identityOf(ctx), args, {
+        refusedHosts: refusedHosts(),
+        linkedOrigins: (project, userId) => linkedOrigins(ctx, store, project, userId),
+      });
+    }),
 });
 
 /**

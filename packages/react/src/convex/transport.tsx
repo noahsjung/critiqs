@@ -121,6 +121,15 @@ export function convexTransport(client: ConvexReactClient, deployment: Deploymen
     useProjectAddressNotes: (projectId) => useQueryState(api.projects.addressNotes, projectId === null ? "skip" : { projectId: projectId as Id<"projects"> }),
     addProjectAddress: ({ projectId, address }) => mutation(api.projects.addAddress, { projectId: projectId as Id<"projects">, address }),
     removeProjectAddress: ({ projectId, address }) => mutation(api.projects.removeAddress, { projectId: projectId as Id<"projects">, address }),
+    useProjectAddressEntries: (projectId) =>
+      useQueryState(api.projects.addressEntries, projectId === null || deployment.sites !== true ? "skip" : { projectId: projectId as Id<"projects"> }),
+    updateProjectAddress: ({ projectId, ...entry }) => mutation(api.projects.updateAddress, { projectId: projectId as Id<"projects">, ...entry }),
+    useSites: (projectId) => {
+      const sites = useQueryState(api.projects.sites, projectId === null || deployment.sites !== true ? "skip" : { projectId });
+      return deployment.sites === true ? sites : { status: "ready", data: null };
+    },
+    siteReviewLink: async (projectId, origin, path) =>
+      deployment.sites === true ? await client.query(api.reviewLinks.forSite, { projectId, origin, path }) : null,
     setOverageCap: ({ organizationId, cap }) =>
       change(mutation(api.organizations.setOverageCap, { organizationId: organizationId as Id<"organizations">, cap })),
     uploadImage,

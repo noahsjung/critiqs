@@ -18,6 +18,7 @@
     "./contract-onboarding": "./test/contract-onboarding.ts",
     "./contract-addresses": "./test/contract-addresses.ts",
     "./contract-workspace": "./test/contract-workspace.ts",
+    "./contract-sites": "./test/contract-sites.ts",
     "./contract-tickets": "./test/contract-tickets.ts",
     "./contract-ticket-links": "./test/contract-ticket-links.ts",
     "./contract-ticket-drafts": "./test/contract-ticket-drafts.ts",

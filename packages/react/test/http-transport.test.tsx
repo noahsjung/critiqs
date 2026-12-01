@@ -247,3 +247,32 @@ test("project usage asks for aiCredits only from a server that reports the overa
     { projectId: "p1", day, aiCredits: true },
   ]);
 });
+
+test("sites are asked for only from a server that reports them; it serves no review links, so none opens one", async () => {
+  const asked: string[] = [];
+  const sites = [{ origin: "https://app.acme.com", name: "Production", primary: true, linked: false }];
+  const fetchFn = async (url: string) => {
+    if (url.endsWith("/changes")) return Response.json({ version: 1 });
+    if (url.endsWith("/me")) return Response.json({ reviewer: { id: "u1", name: "Dana", email: "d@example.com", pictureUrl: null } });
+    asked.push(url.slice(url.lastIndexOf("/") + 1));
+    return Response.json({ value: url.endsWith("/api/projectSites") ? sites : [] });
+  };
+  const shown: unknown[] = [];
+  function Sites({ transport }: { transport: CritiqsTransport }) {
+    const state = transport.useSites("p1");
+    transport.useProjectAddressEntries("p1");
+    shown.push(state.status === "ready" ? state.data : state.status);
+    return null;
+  }
+  for (const reported of [false, true]) {
+    const current = { ...deployment, sites: reported };
+    const transport = httpTransport(current, new CookieSession(current.backendUrl, "email", fetchFn), fetchFn);
+    const root = createRoot(document.createElement("div"));
+    await act(async () => root.render(<Sites transport={transport} />));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(shown.at(-1)).toEqual(reported ? sites : null);
+    expect(await transport.siteReviewLink("p1", "https://app.acme.com", "/")).toBeNull();
+    await act(async () => root.unmount());
+  }
+  expect([...new Set(asked)].sort()).toEqual(["projectAddressEntries", "projectSites"]);
+});

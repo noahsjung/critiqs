@@ -84,12 +84,15 @@ import {
   addProjectAddress,
   findProjectsForOrigin,
   getProjectAddresses,
+  getProjectAddressEntries,
   getProjectAddressNotes,
   listManageableProjects,
   recordProjectOpened,
   removeProjectAddress,
   setProjectAddresses,
+  updateProjectAddress,
 } from "../project-addresses.ts";
+import { listProjectSites } from "../sites.ts";
 import {
   CODE_MINUTES,
   cleanCode,
@@ -467,6 +470,8 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     developerSends: (args) => (s, id) => listDeveloperSends(s, id, args),
     projectAddresses: (args) => (s, id) => getProjectAddresses(s, id, args),
     projectAddressNotes: (args) => (s, id) => getProjectAddressNotes(s, id, args),
+    projectAddressEntries: (args) => (s, id) => getProjectAddressEntries(s, id, args),
+    projectSites: (args) => (s, id) => listProjectSites(s, id, args),
     findProjectsForOrigin: (args) => (s, id) => findProjectsForOrigin(s, id, args),
     manageableProjects: () => (s, id) => listManageableProjects(s, id),
   };
@@ -480,6 +485,7 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     setProjectAddresses: (args) => (s, id) => setProjectAddresses(s, id, args),
     addProjectAddress: (args) => (s, id) => addProjectAddress(s, id, args),
     removeProjectAddress: (args) => (s, id) => removeProjectAddress(s, id, args),
+    updateProjectAddress: (args) => (s, id) => updateProjectAddress(s, id, args),
     recordProjectOpened: (args) => (s, id) => recordProjectOpened(s, id, args),
     setOverageCap: (args) => (s, id) => setOverageCap(s, id, args),
     createThread: (args) => (s, id) =>
@@ -1199,6 +1205,8 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
       // `threadMadeWith`: `createThread` takes `madeWith: "extension"` from the extension's panel, and thread pages say
       // how a thread was left (`prototype.madeWith` on `threadPage`).
       // `threadMentions`: `participants` takes the `threadId` being replied in and offers whom a mention is accepted for there.
+      // `sites`: a project's sites, for its owners and its organization's members (`projectSites`; this server has no
+      // review links, so none is `linked`), and its owners name or hide each one (`projectAddressEntries`, `updateProjectAddress`).
       return json({
         protocol: PROTOCOL,
         transport: "http",
@@ -1224,6 +1232,7 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
         developerResends: true,
         threadMadeWith: true,
         threadMentions: true,
+        sites: true,
       });
     }
     if (path === "/critiqs/connected" && request.method === "POST") return await connected(request);

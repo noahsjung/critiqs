@@ -2,7 +2,7 @@ import type { ProjectInfo } from "@critiqs/core";
 import { expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { TransportContext } from "../src/transport.ts";
+import { CritiqsRequestError, TransportContext } from "../src/transport.ts";
 import { Setup } from "../src/ui/Setup.tsx";
 import { type FakeBackend, fakeTransport } from "./fake-transport.tsx";
 
@@ -16,7 +16,7 @@ const owned: ProjectInfo = { _id: "project", name: "Pilot", tags: [], createdAt:
 
 async function renderSetup(
   backend: Partial<FakeBackend>,
-  { addressEdits = true, addressNotes = true, project = owned }: { addressEdits?: boolean; addressNotes?: boolean; project?: ProjectInfo } = {},
+  { addressEdits = true, addressNotes = true, sites = false, project = owned }: { addressEdits?: boolean; addressNotes?: boolean; sites?: boolean; project?: ProjectInfo } = {},
 ) {
   const host = document.createElement("div");
   document.body.append(host);
@@ -34,6 +34,7 @@ async function renderSetup(
             signedIn
             addressEdits={addressEdits}
             addressNotes={addressNotes}
+            sites={sites}
             onSignIn={() => {}}
             configuredProjectId="project"
             browserProjectId={null}
@@ -141,5 +142,167 @@ test("a pattern listed before a rule refused it is shown as matching no site, wi
 test("the field's example is a pattern the list accepts", async () => {
   const view = await renderSetup({ addresses: [] });
   expect(view.input()?.placeholder).toBe("https://*-acme.vercel.app");
+  await view.done();
+});
+
+/** The Name field and the Hide box under one address in the list. */
+function siteFields(view: Awaited<ReturnType<typeof renderSetup>>, address: string) {
+  const row = Array.from(view.section()?.querySelectorAll("li") ?? []).find((item) => item.querySelector("code")?.textContent === address)!;
+  const name = () => {
+    const label = Array.from(row.querySelectorAll("label")).find((entry) => entry.textContent === "Name");
+    return label === undefined ? null : row.querySelector<HTMLInputElement>(`#${CSS.escape(label.htmlFor)}`);
+  };
+  const hide = () =>
+    Array.from(row.querySelectorAll("label")).find((entry) => entry.textContent?.trim() === "Hide from Open review")?.querySelector<HTMLInputElement>("input") ?? null;
+  return {
+    name,
+    hide,
+    type: async (value: string) =>
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name()!, value);
+        name()!.dispatchEvent(new Event("input", { bubbles: true }));
+      }),
+    leave: async () => await act(async () => name()!.dispatchEvent(new FocusEvent("focusout", { bubbles: true }))),
+    enter: async () => await act(async () => name()!.form!.requestSubmit()),
+  };
+}
+
+test("with sites, an owner names a public https address and hides it from Open review; each saves at once", async () => {
+  const view = await renderSetup(
+    {
+      addresses: ["https://pilot.example", "http://localhost:5173"],
+      addressEntries: [
+        { address: "https://pilot.example", name: null, hidden: false, site: true },
+        { address: "http://localhost:5173", name: null, hidden: false, site: false },
+      ],
+    },
+    { sites: true },
+  );
+  const pilot = siteFields(view, "https://pilot.example");
+  expect(pilot.name()?.placeholder).toBe("Production");
+  // Local addresses are never sites, so they get neither.
+  expect(siteFields(view, "http://localhost:5173").name()).toBeNull();
+  expect(siteFields(view, "http://localhost:5173").hide()).toBeNull();
+
+  await pilot.type("  Production ");
+  await pilot.leave();
+  expect(view.calls.filter((call) => call.name === "updateProjectAddress")).toEqual([
+    { name: "updateProjectAddress", args: { projectId: "project", address: "https://pilot.example", name: "Production", hidden: false } },
+  ]);
+  expect(view.notes).toEqual(["https://pilot.example named Production"]);
+  expect(pilot.name()?.value).toBe("Production");
+  // Leaving the field again without a change saves nothing.
+  await pilot.leave();
+  expect(view.calls.filter((call) => call.name === "updateProjectAddress")).toHaveLength(1);
+
+  await view.click(pilot.hide()!);
+  expect(view.calls.at(-1)).toEqual({ name: "updateProjectAddress", args: { projectId: "project", address: "https://pilot.example", name: "Production", hidden: true } });
+  expect(pilot.hide()?.checked).toBe(true);
+
+  // Enter saves too, and an empty name clears it.
+  await pilot.type("");
+  await pilot.enter();
+  expect(view.calls.at(-1)).toEqual({ name: "updateProjectAddress", args: { projectId: "project", address: "https://pilot.example", name: null, hidden: true } });
+  expect(view.notes.at(-1)).toBe("https://pilot.example name removed");
+  await view.done();
+});
+
+test("a refused name says why and puts the saved name back", async () => {
+  const view = await renderSetup(
+    {
+      addresses: ["https://pilot.example"],
+      addressEntries: [{ address: "https://pilot.example", name: "Production", hidden: false, site: true }],
+      updateAddress: async () => {
+        throw new CritiqsRequestError("invalid", "A site's name can have at most 60 characters.");
+      },
+    },
+    { sites: true },
+  );
+  const pilot = siteFields(view, "https://pilot.example");
+  expect(pilot.name()?.value).toBe("Production");
+  await pilot.type("x".repeat(61));
+  await pilot.enter();
+  expect(view.section()?.querySelector("[role='alert']")?.textContent).toBe("A site's name can have at most 60 characters.");
+  expect(pilot.name()?.value).toBe("Production");
+  expect(pilot.name()?.getAttribute("aria-invalid")).toBe("true");
+  await view.done();
+});
+
+test("without sites on the backend, addresses have no name or Hide", async () => {
+  const view = await renderSetup({ addresses: ["https://pilot.example"] });
+  expect(siteFields(view, "https://pilot.example").name()).toBeNull();
+  expect(siteFields(view, "https://pilot.example").hide()).toBeNull();
+  expect(view.section()?.textContent).not.toContain("Hide from Open review");
+  await view.done();
+});
+
+test("typing a name and then ticking Hide saves both, and the tick stays", async () => {
+  const address = "https://pilot.example";
+  const sent: unknown[] = [];
+  const releases: (() => void)[] = [];
+  const view = await renderSetup(
+    {
+      addresses: [address],
+      addressEntries: [{ address, name: null, hidden: false, site: true }],
+      updateAddress: async (args) => {
+        sent.push(args);
+        await new Promise<void>((resolve) => releases.push(resolve));
+        return { address: args.address, name: args.name, hidden: args.hidden, site: true };
+      },
+    },
+    { sites: true },
+  );
+  const pilot = siteFields(view, address);
+  await pilot.type("Production");
+  // A click on the box: the field loses focus first, which saves the name, then the box changes while that save runs.
+  await pilot.leave();
+  await view.click(pilot.hide()!);
+  expect(pilot.hide()?.checked).toBe(true);
+  for (let index = 0; index < 4; index++) await act(async () => releases.shift()?.());
+  expect(sent).toEqual([
+    { projectId: "project", address, name: "Production", hidden: false },
+    { projectId: "project", address, name: "Production", hidden: true },
+  ]);
+  expect(pilot.hide()?.checked).toBe(true);
+  expect(pilot.name()?.value).toBe("Production");
+  await view.done();
+});
+
+test("another owner's change while one owner types keeps the typed name", async () => {
+  const address = "https://pilot.example";
+  const view = await renderSetup({ addresses: [address], addressEntries: [{ address, name: "Old", hidden: false, site: true }] }, { sites: true });
+  const pilot = siteFields(view, address);
+  await pilot.type("New name");
+  view.data.addressEntries = [{ address, name: "Old", hidden: true, site: true }];
+  await view.render();
+  expect(pilot.hide()?.checked).toBe(true);
+  expect(pilot.name()?.value).toBe("New name");
+  await pilot.leave();
+  expect(view.calls.filter((call) => call.name === "updateProjectAddress").at(-1)?.args).toEqual({ projectId: "project", address, name: "New name", hidden: true });
+  await view.done();
+});
+
+test("a reply to an older name save never clears a newer draft, even one with the same text", async () => {
+  const address = "https://pilot.example";
+  const releases: (() => void)[] = [];
+  const view = await renderSetup(
+    {
+      addresses: [address],
+      addressEntries: [{ address, name: "Old", hidden: false, site: true }],
+      updateAddress: async (args) => {
+        await new Promise<void>((resolve) => releases.push(resolve));
+        return { address: args.address, name: args.name, hidden: args.hidden, site: true };
+      },
+    },
+    { sites: true },
+  );
+  const pilot = siteFields(view, address);
+  await pilot.type("QA");
+  await pilot.enter();
+  await pilot.type("Preview");
+  await pilot.enter();
+  await pilot.type("QA");
+  for (let index = 0; index < 4; index++) await act(async () => releases.shift()?.());
+  expect(pilot.name()?.value).toBe("QA");
   await view.done();
 });

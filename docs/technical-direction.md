@@ -2232,6 +2232,35 @@ be read counts as this site, and a panel that can't read its page's address
 groups and pins every thread as before. Search, and the counts in the toolbar
 and the workspace, still cover the whole project.
 
+**Built:** which sites a project can be opened at.
+`projects:sites` lists them: the review address's origin first, as `primary`,
+then each exact origin on the address list that a live review link may serve
+(`parseLiveAddress`: `https:` on the default port, a public host, not
+Critiqs's own: its proxy, website, and backend, each once configured, even
+while review links are off), in list order, once each, at most 21. Local and private
+addresses, plain `http:`, other ports, and patterns are never sites. Each site
+carries its owners' `name` (or null, to show the host) and `linked`: whether
+the project has an active review link for that origin still served to the
+viewer. Only the project's owners and its organization's members get sites,
+the same people `reviewLinks:forThreadPage` answers (`mayGetReviewLinks`);
+anyone else who may review the project gets null, and someone who may not is
+refused like any project read. `reviewLinks:forSite` returns one key per
+call: the newest served link for exactly that origin, at the given path after
+`#` (`shownPathOf`), `/` included so the link's own start never replaces it,
+or null. Neither returns a list of keys.
+
+Address-list rows carry an optional `name` (trimmed, at most 60 characters;
+empty clears it; no control characters) and `hidden`. Replacing, adding to, or shortening the list
+keeps both for addresses that stay. `projects:updateAddress` sets them for a
+site already on the list, for owners only; `projects:addressEntries` lists
+each address with them and whether it is a site. `projects:addresses` is
+unchanged for older callers. A hidden address is left out of `projects:sites`,
+even when it is the review address's origin. Project setup in the panel shows
+a Name field and "Hide from Open review" under each site in the address list.
+`/critiqs/config` reports `sites` on Convex and on the self-hosted server
+(`projectSites`, `projectAddressEntries`, `updateProjectAddress`, schema
+version 22), which has no review links, so its sites are never `linked`.
+
 ## Locating a comment
 
 An anchor records:

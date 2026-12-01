@@ -14,6 +14,8 @@ import { isPrivateReviewAddress } from "./review-address.ts";
 export const MAX_PROJECT_ADDRESSES = 20;
 /** Longest address a project may list, as typed and once normalized. */
 export const MAX_PROJECT_ADDRESS_LENGTH = 200;
+/** Longest name a project's owners may give a site on its address list, once trimmed. */
+export const MAX_SITE_NAME_LENGTH = 60;
 
 /** An address as a project lists it, normalized, and what the lookup matches it by. */
 export interface ProjectAddress {
@@ -170,6 +172,17 @@ export const MAX_ACTIVITY_THREADS = 100;
 export interface AddressNote {
   address: string;
   note: string;
+}
+
+/**
+ * One address in a project's list as its owners set it up (`projects:addressEntries`): the name they gave it and
+ * whether Open review leaves it out. Only a `site` (an exact public https origin, `ProjectSite`) can have either.
+ */
+export interface ProjectAddressEntry {
+  address: string;
+  name: string | null;
+  hidden: boolean;
+  site: boolean;
 }
 
 export interface ManageableProjects {

@@ -93,6 +93,10 @@ export interface ProjectAddressRecord {
   key: string;
   /** Its place in the list, from 0. */
   position: number;
+  /** The name its owners gave it, trimmed (`MAX_SITE_NAME_LENGTH`); absent when they gave none. Only a site has one. */
+  name?: string;
+  /** Its owners left it out of Open review (`projects:sites`); absent means shown. */
+  hidden?: boolean;
 }
 
 /**
@@ -883,6 +887,8 @@ export interface Store {
     /** A project's addresses in list order; at most `limit`. */
     forProject(projectId: string, limit: number): Promise<ProjectAddressRecord[]>;
     insert(address: New<ProjectAddressRecord>): Promise<string>;
+    /** Sets an address's name (null clears it) and whether it is hidden. */
+    patch(id: string, changes: { name: string | null; hidden: boolean }): Promise<void>;
     delete(id: string): Promise<void>;
     /** Addresses with this key in an organization's projects; at most `limit`. */
     inOrganization(organizationId: string, key: string, limit: number): Promise<ProjectAddressRecord[]>;

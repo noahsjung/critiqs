@@ -47,7 +47,7 @@ import type { SqlDriver, SqlValue } from "./driver.ts";
 // transaction, and operations on one database run one at a time.
 
 /** Schema version this code writes. Each migration below moves one version forward. */
-export const SCHEMA_VERSION = 21;
+export const SCHEMA_VERSION = 22;
 
 /** A migration: SQL, or a step that needs code, such as reading hashtags from existing messages. */
 type Migration = string | ((sql: SqlDriver) => void);
@@ -559,6 +559,11 @@ export const MIGRATIONS: Migration[] = [
   // How each thread was left: with an install or with the browser extension; null on threads from before.
   `
   ALTER TABLE threads ADD COLUMN made_with TEXT;
+  `,
+  // Sites: the name owners give an address on a project's list, and whether Open review leaves it out.
+  `
+  ALTER TABLE project_addresses ADD COLUMN name TEXT;
+  ALTER TABLE project_addresses ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
   `,
 ];
 
@@ -1115,6 +1120,8 @@ function sqliteStore(sql: SqlDriver, options: SqliteOptions): Store {
     address: row.address,
     key: row.key,
     position: row.position,
+    ...(row.name === null ? {} : { name: row.name }),
+    ...(row.hidden === 1 ? { hidden: true } : {}),
   });
   const openedProject = (row: OpenedProjectRow): OpenedProjectRecord => ({
     _id: row.id,
@@ -1446,16 +1453,19 @@ function sqliteStore(sql: SqlDriver, options: SqliteOptions): Store {
         sql.all<ProjectAddressRow>("SELECT * FROM project_addresses WHERE project_id = ? ORDER BY position, seq LIMIT ?", [projectId, limit]).map(projectAddress),
       insert: async (record) => {
         const id = newId("projectAddresses");
-        sql.run("INSERT INTO project_addresses (id, project_id, organization_id, address, key, position) VALUES (?, ?, ?, ?, ?, ?)", [
+        sql.run("INSERT INTO project_addresses (id, project_id, organization_id, address, key, position, name, hidden) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [
           id,
           record.projectId,
           record.organizationId,
           record.address,
           record.key,
           record.position,
+          record.name ?? null,
+          record.hidden === true ? 1 : 0,
         ]);
         return id;
       },
+      patch: async (id, changes) => sql.run("UPDATE project_addresses SET name = ?, hidden = ? WHERE id = ?", [changes.name, changes.hidden ? 1 : 0, id]),
       delete: async (id) => sql.run("DELETE FROM project_addresses WHERE id = ?", [id]),
       inOrganization: async (organizationId, key, limit) =>
         sql
@@ -2184,6 +2194,8 @@ interface ProjectAddressRow {
   address: string;
   key: string;
   position: number;
+  name: string | null;
+  hidden: number;
 }
 interface ProjectCreationRow {
   user_id: string;

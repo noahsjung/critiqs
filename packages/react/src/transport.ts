@@ -1,5 +1,7 @@
 import type {
   AddressNote,
+  ProjectAddressEntry,
+  ProjectSite,
   ReviewAccess,
   AiChoiceView,
   BillingChange,
@@ -160,6 +162,22 @@ export interface CritiqsTransport {
   addProjectAddress(args: { projectId: string; address: string }): Promise<string[]>;
   /** Removes one address from the project's list, for its owners; returns the list. On backends that report `addressEdits`. */
   removeProjectAddress(args: { projectId: string; address: string }): Promise<string[]>;
+  /** The project's address list with each site's name and whether Open review leaves it out, for its owners; on backends that report `sites`. */
+  useProjectAddressEntries(projectId: string | null): QueryState<ProjectAddressEntry[]>;
+  /** Names a site on the project's address list (null clears it) and sets whether Open review leaves it out, for its owners; on backends that report `sites`. */
+  updateProjectAddress(args: { projectId: string; address: string; name: string | null; hidden: boolean }): Promise<ProjectAddressEntry>;
+  /**
+   * The project's sites, where it can be opened in the review page: for its
+   * owners and its organization's members; null for anyone else, and on
+   * backends that don't report `sites`.
+   */
+  useSites(projectId: string | null): QueryState<ProjectSite[] | null>;
+  /**
+   * The review link that opens one of the project's sites at `path`, for
+   * those who get its sites; null when no link serves it, and on backends that
+   * don't report `sites` or serve no review links.
+   */
+  siteReviewLink(projectId: string, origin: string, path: string): Promise<string | null>;
   /** Sets how many Critiqs AI credits past the plan's an organization may use each month, null for no cap, or `default` for the plan's; for its admins, on backends whose configuration reports `overageCap`. */
   setOverageCap(args: { organizationId: string; cap: number | null | "default" }): Promise<void>;
   /** Uploads an image for a new thread or a supplied screenshot; returns its file ID. */

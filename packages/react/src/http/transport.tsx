@@ -1,4 +1,4 @@
-import { type ExportPage, loadExport, type PageRequest } from "@critiqs/core";
+import { type ExportPage, loadExport, type PageRequest, type ProjectSite } from "@critiqs/core";
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { creditsArg, type Deployment, madeWithArg, mentionThreadArg } from "../deployment.ts";
 import { useUtcDay } from "../hooks.ts";
@@ -148,6 +148,14 @@ export function httpTransport(deployment: Deployment, session: CookieSession, fe
     useProjectAddressNotes: (projectId) => useQuery("projectAddressNotes", projectId === null ? "skip" : { projectId }),
     addProjectAddress: (args) => change("addProjectAddress", args),
     removeProjectAddress: (args) => change("removeProjectAddress", args),
+    useProjectAddressEntries: (projectId) => useQuery("projectAddressEntries", projectId === null || deployment.sites !== true ? "skip" : { projectId }),
+    updateProjectAddress: (args) => change("updateProjectAddress", args),
+    useSites: (projectId) => {
+      const sites = useQuery<ProjectSite[] | null>("projectSites", projectId === null || deployment.sites !== true ? "skip" : { projectId });
+      return deployment.sites === true ? sites : { status: "ready", data: null };
+    },
+    // This server serves no review links.
+    siteReviewLink: async () => null,
     setOverageCap: (args) => change("setOverageCap", args),
     uploadImage: async (projectId, image) => {
       const response = await fetchFn(`${base}/upload?projectId=${encodeURIComponent(projectId)}`, {

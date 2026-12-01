@@ -345,6 +345,8 @@ button.hashtag { cursor: pointer; }
 .address-rows code { min-width: 0; overflow-wrap: anywhere; font-size: 12px; }
 .address-rows li.inert code { color: var(--muted); text-decoration: line-through; }
 .address-rows .address-note { flex-basis: 100%; padding-bottom: 6px; color: var(--warning-text); }
+.address-rows .site-fields { flex-basis: 100%; display: flex; flex-direction: column; gap: var(--space-1); padding-bottom: var(--space-2); font-size: var(--text-s); }
+.address-rows .site-fields input[type="text"] { height: 28px; }
 .setup-details { display: flex; flex-direction: column; gap: var(--space-2); }
 .step.done .row.between { column-gap: var(--space-3); }
 .plan-usage-rows { display: flex; flex-direction: column; }

@@ -1200,6 +1200,7 @@ function PanelApp({
             organizations={organizationMembers}
             addressEdits={deployment.addressEdits === true}
             addressNotes={deployment.addressNotes === true}
+            sites={deployment.sites === true}
             onSignIn={signIn}
             configuredProjectId={configuredProject}
             browserProjectId={browserProject}

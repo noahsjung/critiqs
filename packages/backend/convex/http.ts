@@ -170,6 +170,9 @@ http.route({
       // done (`ticketStatus:settings`, `ticketStatus:setResolveWhenDone`).
       // `workspace`: the signed-in person's projects across their organizations, newest activity first
       // (`projects:workspace`), and each one's open and unread threads (`projects:activity`).
+      // `sites`: a project's sites for its owners and its organization's members (`projects:sites`), the review link
+      // that opens one (`reviewLinks:forSite`), and its owners name or hide each one (`projects:addressEntries`,
+      // `projects:updateAddress`).
       {
         signInUrl: signInUrl(),
         protocol: 5,
@@ -201,6 +204,7 @@ http.route({
         threadMadeWith: true,
         threadMentions: true,
         workspace: true,
+        sites: true,
         ...(reviewLinksCapability() === null ? {} : { reviewLinks: reviewLinksCapability() }),
         ...tickets(),
       },

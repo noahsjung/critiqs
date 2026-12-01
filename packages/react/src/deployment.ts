@@ -70,6 +70,8 @@ export interface Deployment {
   threadMentions?: boolean;
   /** The backend serves review links (`reviewLinks.live`), which a project's owners manage on `website`. */
   reviewLinks?: boolean;
+  /** The backend lists a project's sites (`useSites`), which its owners name and hide on its address list; absent from backends before them. */
+  sites?: boolean;
   /** The trackers people can connect in Your trackers, and how each connects; null or absent where the backend offers no tickets. */
   tickets?: TicketsConfig | null;
 }
@@ -98,6 +100,7 @@ interface ServiceConfig {
   threadMadeWith?: boolean;
   threadMentions?: boolean;
   reviewLinks?: unknown;
+  sites?: boolean;
   tickets?: unknown;
 }
 
@@ -157,6 +160,7 @@ async function readConfig(siteUrl: string, fetchFn: typeof fetch, unreachable: s
     threadMadeWith: config.threadMadeWith === true,
     threadMentions: config.threadMentions === true,
     reviewLinks: typeof config.reviewLinks === "object" && config.reviewLinks !== null && (config.reviewLinks as { live?: unknown }).live === true,
+    sites: config.sites === true,
     tickets: ticketsOf(config.tickets),
   };
 }
@@ -212,7 +216,7 @@ export async function resolveDeployment(given: string, fetchFn: typeof fetch = f
     );
     if (!signIn.current) throw new Error(`Critiqs's sign-in service at ${backend.signInUrl} isn't ready for this version of Critiqs yet.`);
   }
-  return { backendUrl, siteUrl, signInUrl: backend.signInUrl, transport: backend.transport, signIn: backend.signIn, mockups: backend.mockups, personalAi: backend.personalAi, modelLists: backend.modelLists, organizations: backend.organizations, organizationMembers: backend.organizationMembers, overageCap: backend.overageCap, billing: backend.billing, addressLists: backend.addressLists, addressEdits: backend.addressEdits, addressNotes: backend.addressNotes, createKeys: backend.createKeys, presetTags: backend.presetTags, connections: backend.connections, threadMadeWith: backend.threadMadeWith, threadMentions: backend.threadMentions, reviewLinks: backend.reviewLinks, tickets: backend.tickets, ...(backend.website === undefined ? {} : { website: backend.website }) };
+  return { backendUrl, siteUrl, signInUrl: backend.signInUrl, transport: backend.transport, signIn: backend.signIn, mockups: backend.mockups, personalAi: backend.personalAi, modelLists: backend.modelLists, organizations: backend.organizations, organizationMembers: backend.organizationMembers, overageCap: backend.overageCap, billing: backend.billing, addressLists: backend.addressLists, addressEdits: backend.addressEdits, addressNotes: backend.addressNotes, createKeys: backend.createKeys, presetTags: backend.presetTags, connections: backend.connections, threadMadeWith: backend.threadMadeWith, threadMentions: backend.threadMentions, reviewLinks: backend.reviewLinks, sites: backend.sites, tickets: backend.tickets, ...(backend.website === undefined ? {} : { website: backend.website }) };
 }
 
 /** The thread mention suggestions are for, only for backends that take it (`threadMentions`); older ones offer the project's. */
