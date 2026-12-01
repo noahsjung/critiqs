@@ -27,3 +27,6 @@ export { useSidebarWidth } from "../../../packages/react/src/ui/sidebar-width.ts
 export type PanelMount = () => Promise<(container: Element, options: import("../../../packages/react/src/page-layer/mount.tsx").PanelOptions) => import("../../../packages/react/src/page-layer/mount.tsx").MountedPanel>;
 export const loadPanel: PanelMount = async () => (await import("../../../packages/react/src/page-layer/mount.tsx")).mountPanel;
 export { keepThreadWindowsBelow } from "../../../packages/react/src/ui/ThreadWindow.tsx";
+// A mockup's page: its page copy shown with a version's changes, as Mockup mode shows it.
+export { renderSnapshot } from "../../../packages/react/src/mockup/render.ts";
+export { closestCopy, editsAt, headVersion } from "../../../packages/react/src/mockup/state.ts";

@@ -25,16 +25,58 @@ export function reviewHeadersFor(url: string | undefined, frames: string | undef
   return REVIEW_PATHS.some((prefix) => url?.startsWith(prefix)) ? reviewPageHeaders(frames) : null;
 }
 
+/**
+ * A mockup's page, /projects/<project ID>/mockups/<mockup ID> (`routeOf` in
+ * src/route.ts), with or without a trailing slash or a query: the one page
+ * that shows other people's HTML, a mockup's page copy, on the website's own
+ * origin.
+ */
+export const MOCKUP_PATH = /^\/projects\/[^/?#]+\/mockups\/[^/?#]+\/?(?:[?#]|$)/;
+
+/**
+ * The mockup page's Content-Security-Policy. The page copy shows in a
+ * `srcdoc` frame, which takes this policy too, sandboxed without scripts
+ * (ui/MockupPage.tsx). Scripts come only from the website itself (`dev`, the
+ * Vite dev server, also runs its inline React refresh preamble); the copy's
+ * images, fonts and styles from any web address, with its base address there;
+ * the app's backend is any web address, as the build names it; no plugins, no
+ * form posts, no framing by anyone; anything else only from the website.
+ */
+export function mockupPagePolicy(dev = false): string {
+  const web = "http: https:";
+  return [
+    "default-src 'self'",
+    `script-src 'self'${dev ? " 'unsafe-inline'" : ""}`,
+    `style-src 'self' 'unsafe-inline' ${web}`,
+    `img-src 'self' ${web} data: blob:`,
+    `font-src 'self' ${web} data:`,
+    `connect-src 'self' ${web} ws: wss:`,
+    `base-uri 'self' ${web}`,
+    "object-src 'none'",
+    "form-action 'none'",
+    "frame-ancestors 'none'",
+  ].join("; ");
+}
+
+/** The headers for a request's path when it is a mockup's page, or null. */
+export function mockupHeadersFor(url: string | undefined, dev = false): Record<string, string> | null {
+  return url !== undefined && MOCKUP_PATH.test(url) ? { "Content-Security-Policy": mockupPagePolicy(dev) } : null;
+}
+
+type Server = { middlewares: { use(handler: (req: { url?: string }, res: { setHeader(name: string, value: string): void }, next: () => void) => void): unknown } };
+
 function reviewHeaders(): Plugin {
   const frames = process.env.CRITIQS_REVIEW_FRAMES;
   // Returns nothing: a function returned from these hooks would run after Vite's own middleware.
-  const apply = (server: { middlewares: { use(handler: (req: { url?: string }, res: { setHeader(name: string, value: string): void }, next: () => void) => void): unknown } }): void => {
-    server.middlewares.use((req, res, next) => {
-      for (const [name, value] of Object.entries(reviewHeadersFor(req.url, frames) ?? {})) res.setHeader(name, value);
-      next();
-    });
-  };
-  return { name: "critiqs-review-headers", configureServer: apply, configurePreviewServer: apply };
+  const apply =
+    (dev: boolean) =>
+    (server: Server): void => {
+      server.middlewares.use((req, res, next) => {
+        for (const [name, value] of Object.entries(reviewHeadersFor(req.url, frames) ?? mockupHeadersFor(req.url, dev) ?? {})) res.setHeader(name, value);
+        next();
+      });
+    };
+  return { name: "critiqs-review-headers", configureServer: apply(true), configurePreviewServer: apply(false) };
 }
 
 // Every path serves index.html, so /start and /setup/<id> both load the app.

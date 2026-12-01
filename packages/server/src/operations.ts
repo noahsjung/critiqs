@@ -52,7 +52,7 @@ import {
   checkMentionReach,
 } from "./notify.ts";
 import { lastKnownStatus } from "./tickets/current.ts";
-import type { Identity, ProjectOnboarding, ProjectRecord, StoredCapture, StoredMention, Store, ThreadRecord, TicketLinkRecord, UserRecord } from "./store.ts";
+import type { Identity, ProjectOnboarding, ProjectRecord, StoredCapture, StoredMention, Store, ThreadOrder, ThreadRecord, TicketLinkRecord, UserRecord } from "./store.ts";
 import {
   explicitTags,
   messageHashtags,
@@ -534,16 +534,16 @@ export async function createThread(
   return threadId;
 }
 
-/** Threads the reviewer may see, with their personal unread state. Filtering and grouping happen in @critiqs/core. */
+/** Threads the reviewer may see, with their personal unread state: oldest first, or newest created first with `order: "newest"`. Filtering and grouping happen in @critiqs/core. */
 export async function listThreads(
   store: Store,
   identity: Identity | null,
-  args: { projectId: string },
+  args: { projectId: string; order?: ThreadOrder },
   request: PageRequest,
 ): Promise<Page<ThreadSummary>> {
   const { user } = await currentReviewer(store, identity);
   const project = await requireProject(store, user, args.projectId);
-  const result = await store.threads.listVisible(project._id, boundedPage(request));
+  const result = await store.threads.listVisible(project._id, boundedPage(request), args.order);
   const lastKnown = lastKnownStatus(store);
   const page = await Promise.all(result.page.map((thread) => threadSummary(store, user, thread, lastKnown)));
   return { page, isDone: result.isDone, continueCursor: result.continueCursor };

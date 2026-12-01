@@ -84,20 +84,26 @@ export const list = query({
 });
 
 /**
- * One page of a project's mockups with threads, most recently active first,
- * each with its threads as `list` returns them: one screen's, or every other
- * screen's. Mockups are listed once their thread exists (`listedAt`), so a
- * page never holds mockups without one.
+ * One page of a project's mockups with threads, each with its threads as
+ * `list` returns them: one screen's or every other screen's, most recently
+ * active first (the Mockup panel), or every screen's, newest created first
+ * (`all`, the website's insights page). Mockups are listed once their thread
+ * exists (`listedAt`), so a page never holds mockups without one.
  *
- * Other screens' pages read the project's index and leave the screen out with
- * a filter inside `paginate`, which reads past the screen's own mockups until
- * the page is full. Each read is small, but a screen with many thousands of
- * mockups makes other screens' pages slower, up to Convex's read limit.
+ * `all` pages by creation, which never changes, so a mockup edited or added
+ * while someone pages never moves one across a page's cursor; by `listedAt`,
+ * an edit would lift a mockup not yet read above the cursor, and it would be
+ * skipped. The panel's screens keep `listedAt`: it reloads from the top.
+ *
+ * Other screens' pages, and every screen's, read the project's index and leave
+ * out the screen or the mockups without a thread with a filter inside
+ * `paginate`, which reads past them until the page is full. Each read is small,
+ * but many thousands of them make the page slower, up to Convex's read limit.
  */
 export const listPage = query({
   args: {
     projectId: v.id("projects"),
-    scope: v.union(v.object({ screen: v.string() }), v.object({ otherThan: v.string() })),
+    scope: v.union(v.object({ screen: v.string() }), v.object({ otherThan: v.string() }), v.object({ all: v.literal(true) })),
     paginationOpts: paginationOptsValidator,
   },
   handler: async (ctx, { scope, paginationOpts, ...args }): Promise<PaginationResult<MockupSummary>> =>
@@ -106,9 +112,12 @@ export const listPage = query({
       operations.boundedPage(paginationOpts);
       const mockups = ctx.db.query("mockups");
       // Mockups without `listedAt` sort first in an index; `gt` leaves them out.
+      const listed = mockups.withIndex("by_project_listed", (q) => q.eq("projectId", projectId).gt("listedAt", 0));
       const page = await ("screen" in scope
         ? mockups.withIndex("by_project_screen_listed", (q) => q.eq("projectId", projectId).eq("source.screen", scope.screen).gt("listedAt", 0))
-        : mockups.withIndex("by_project_listed", (q) => q.eq("projectId", projectId).gt("listedAt", 0)).filter((q) => q.neq(q.field("source.screen"), scope.otherThan))
+        : "otherThan" in scope
+          ? listed.filter((q) => q.neq(q.field("source.screen"), scope.otherThan))
+          : mockups.withIndex("by_project", (q) => q.eq("projectId", projectId)).filter((q) => q.neq(q.field("listedAt"), undefined))
       )
         .order("desc")
         .paginate(paginationOpts);
@@ -146,6 +155,7 @@ export const get = query({
         const thread = await ctx.db.get(link.threadId);
         if (thread !== null && thread.status !== "deleted") linkedThreadIds.push(thread._id);
       }
+      const linked = await linkedThreadsOf(ctx, mockup._id);
       const versions = await ctx.db
         .query("mockupVersions")
         .withIndex("by_mockup_number", (q) => q.eq("mockupId", mockup._id))
@@ -162,6 +172,7 @@ export const get = query({
           })),
         ),
         linkedThreadIds,
+        linkedThreads: await Promise.all(linked.map((thread) => operations.threadSummary(store, user, threadRecord(thread)))),
         versions: await Promise.all(
           versions.map(async (version) => ({
             number: version.number,
@@ -647,6 +658,7 @@ async function summary(ctx: QueryCtx, store: Store, user: UserRecord | null, moc
     createdByName: (await ctx.db.get(mockup.createdBy))?.name ?? "Unknown",
     versionCount: mockup.headVersion,
     threadCount: threads.length,
+    linkedThreadCount: (await linkedThreadsOf(ctx, mockup._id)).length,
     snapshots: (await snapshotsOf(ctx, mockup._id)).map((snapshot) => ({ _id: snapshot._id, width: snapshot.width })),
     threads: await Promise.all(threads.map((thread) => operations.threadSummary(store, user, threadRecord(thread)))),
   };
@@ -672,6 +684,17 @@ async function linksOf(ctx: QueryCtx, mockupId: Id<"mockups">) {
     .query("mockupLinks")
     .withIndex("by_mockup", (q) => q.eq("mockupId", mockupId))
     .take(MOCKUP_RULES.links);
+}
+
+/** The threads added to a mockup as instructions that aren't deleted, each once, leaving out the mockup's own threads, in the order they were added. */
+async function linkedThreadsOf(ctx: QueryCtx, mockupId: Id<"mockups">): Promise<Doc<"threads">[]> {
+  const threads: Doc<"threads">[] = [];
+  for (const link of await linksOf(ctx, mockupId)) {
+    const thread = await ctx.db.get(link.threadId);
+    if (thread === null || thread.status === "deleted" || thread.mockup?.mockupId === mockupId || threads.some((one) => one._id === thread._id)) continue;
+    threads.push(thread);
+  }
+  return threads;
 }
 
 /** A mockup's threads that aren't deleted, oldest first. */

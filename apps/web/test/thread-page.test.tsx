@@ -431,6 +431,36 @@ describe("the thread page", () => {
     expect(page.querySelector<HTMLTextAreaElement>(".copy-fallback textarea")?.value).toBe(`https://critiqs.app/t#${KEY}`);
   });
 
+  test("Resolve resolves an open comment and Reopen reopens a resolved one, as in the panel; a refusal says so", async () => {
+    const backend = fakeBackend({ threadPageState: ready(THREAD) });
+    const page = await render(<ThreadPage pageKey={KEY} />, { backend });
+    await click(button(page, "Resolve"));
+    expect(backend.calls.filter((call) => call.name === "setThreadStatus").map((call) => call.args)).toEqual([[THREAD_ID, "resolved"]]);
+    const resolved = fakeBackend({ threadPageState: ready({ ...THREAD, status: "resolved", statusChangedByName: "Dana Park", statusChangedAt: now }) });
+    const again = await render(<ThreadPage pageKey={KEY} />, { backend: resolved });
+    expect(button(again, "Resolve")).toBeUndefined();
+    await click(button(again, "Reopen"));
+    expect(resolved.calls.filter((call) => call.name === "setThreadStatus").map((call) => call.args)).toEqual([[THREAD_ID, "open"]]);
+    const refusing = fakeBackend({ threadPageState: ready(THREAD), setThreadStatus: async () => Promise.reject(new Error("offline")) });
+    const refused = await render(<ThreadPage pageKey={KEY} />, { backend: refusing });
+    await click(button(refused, "Resolve"));
+    await settle();
+    expect(refused.querySelector(".thread-status-error")?.textContent).toBe("The comment's status couldn't be changed. Try again.");
+    expect(button(refused, "Resolve")).toBeDefined();
+  });
+
+  test("a mockup thread links to its mockup's page, for the project's team only", async () => {
+    const mockupThread: ThreadPageData = { ...THREAD, mockup: { mockupId: "m1", snapshotId: null, node: null } };
+    const team = await render(<ThreadPage pageKey={KEY} />, {
+      backend: fakeBackend({ threadPageState: ready(mockupThread), sites: true, projectSites: { [THREAD.projectId]: [] } }),
+    });
+    expect([...team.querySelectorAll<HTMLAnchorElement>(".thread-actions a")].find((link) => link.textContent === "Open its mockup")?.getAttribute("href")).toBe(`/projects/${THREAD.projectId}/mockups/m1`);
+    const outsider = await render(<ThreadPage pageKey={KEY} />, { backend: fakeBackend({ threadPageState: ready(mockupThread), sites: true }) });
+    expect(text(outsider)).not.toContain("Open its mockup");
+    const plain = await render(<ThreadPage pageKey={KEY} />, { backend: fakeBackend({ threadPageState: ready(THREAD), sites: true, projectSites: { [THREAD.projectId]: [] } }) });
+    expect(text(plain)).not.toContain("Open its mockup");
+  });
+
   test("a thread resolved while someone types leaves them in the reply box", async () => {
     const backend = fakeBackend({ threadPageState: ready(THREAD) });
     const page = await render(<ThreadPage pageKey={KEY} />, { backend });
@@ -497,7 +527,7 @@ describe("loading a thread page's image from Convex", () => {
     const original = globalThis.fetch;
     globalThis.fetch = (async () => answer()) as unknown as typeof fetch;
     try {
-      return await convexBackend({} as never, null, { siteUrl: "https://site.example", getToken }, { createKeys: false, addressEdits: false, developerResends: false, workspace: false, sites: false, siteLookup: false, thumbnails: false, customThumbnails: false, reviewLinks: null }).loadThreadPageCapture(KEY);
+      return await convexBackend({} as never, null, { siteUrl: "https://site.example", getToken }, { createKeys: false, addressEdits: false, developerResends: false, workspace: false, sites: false, siteLookup: false, thumbnails: false, customThumbnails: false, mockups: false, insights: false, reviewLinks: null }).loadThreadPageCapture(KEY);
     } finally {
       globalThis.fetch = original;
     }
@@ -512,7 +542,7 @@ describe("loading a thread page's image from Convex", () => {
       return new Response(new Uint8Array([137]), { status: 200 });
     }) as unknown as typeof fetch;
     try {
-      await convexBackend({} as never, null, { siteUrl: "https://site.example", getToken: token }, { createKeys: false, addressEdits: false, developerResends: false, workspace: false, sites: false, siteLookup: false, thumbnails: false, customThumbnails: false, reviewLinks: null }).loadThreadPageCapture(KEY);
+      await convexBackend({} as never, null, { siteUrl: "https://site.example", getToken: token }, { createKeys: false, addressEdits: false, developerResends: false, workspace: false, sites: false, siteLookup: false, thumbnails: false, customThumbnails: false, mockups: false, insights: false, reviewLinks: null }).loadThreadPageCapture(KEY);
     } finally {
       globalThis.fetch = original;
     }

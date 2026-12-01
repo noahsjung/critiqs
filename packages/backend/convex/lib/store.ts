@@ -292,11 +292,14 @@ export function convexStore(ctx: QueryCtx | MutationCtx): Store {
       },
       insert: async (thread) => await writer().insert("threads", threadDoc(thread)),
       patch: async (id, changes) => await writer().patch(id as Id<"threads">, threadDoc(defined(changes))),
-      listVisible: async (projectId, request) =>
+      listVisible: async (projectId, request, order = "oldest") =>
         page(
+          // By creation either way (`by_project` is in `_creationTime` order), which never changes, so a reply or a new
+          // thread never moves a thread across a page's cursor.
           await db
             .query("threads")
             .withIndex("by_project", (q) => q.eq("projectId", projectId as Id<"projects">))
+            .order(order === "newest" ? "desc" : "asc")
             .filter((q) => q.and(q.neq(q.field("status"), "deleted"), q.eq(q.field("mockup"), undefined)))
             .paginate(bounded(request)),
           threadRecord,

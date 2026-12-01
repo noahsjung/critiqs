@@ -47,6 +47,14 @@
     {
       "source": "/workspace",
       "destination": "/app"
+    },
+    {
+      "source": "/projects/:id",
+      "destination": "/app"
+    },
+    {
+      "source": "/projects/:id/mockups/:mockupId",
+      "destination": "/app"
     }
   ],
   "headers": [
@@ -120,6 +128,15 @@
         {
           "key": "X-Robots-Tag",
           "value": "noindex, nofollow"
+        }
+      ]
+    },
+    {
+      "source": "/projects/:id/mockups/:mockupId",
+      "headers": [
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' http: https:; img-src 'self' http: https: data: blob:; font-src 'self' http: https: data:; connect-src 'self' http: https: ws: wss:; base-uri 'self' http: https:; object-src 'none'; form-action 'none'; frame-ancestors 'none'"
         }
       ]
     },

@@ -6,9 +6,11 @@ import { clearFlowOnSignOut, sessionStore } from "./flow.ts";
 import { routeOf } from "./route.ts";
 import { convexClient, type Deployment, HOSTED_BACKEND_URL, loadPanel, Session } from "./shared.ts";
 import { AllowCritiqsPage } from "./ui/AllowCritiqs.tsx";
+import { MockupPage } from "./ui/MockupPage.tsx";
 import { Onboarding } from "./ui/Onboarding.tsx";
 import { Account } from "./ui/parts.tsx";
 import { Logo } from "./ui/Preview.tsx";
+import { ProjectPage } from "./ui/ProjectPage.tsx";
 import { ReviewHostContext, ReviewPage } from "./ui/ReviewPage.tsx";
 import { SitesPage } from "./ui/Sites.tsx";
 import { SetupPage } from "./ui/SetupPage.tsx";
@@ -89,6 +91,10 @@ export function App() {
             <AllowCritiqsPage projectId={route.projectId} origin={route.origin} />
           ) : route.page === "projects" ? (
             <Workspace website={deployment.deployment.website ?? null} />
+          ) : route.page === "project" ? (
+            <ProjectPage projectId={route.projectId} />
+          ) : route.page === "mockup" ? (
+            <MockupPage projectId={route.projectId} mockupId={route.mockupId} />
           ) : (
             <Onboarding />
           )}

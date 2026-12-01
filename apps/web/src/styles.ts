@@ -361,15 +361,20 @@ a.ticket-chip:hover { border-color: var(--line-strong); background: var(--surfac
 .workspace-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border-top: 1px solid var(--line); }
 .workspace-row { position: relative; display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-4); padding: var(--space-3) var(--space-2); border-bottom: 1px solid var(--line); }
 .workspace-row-text { display: flex; flex-direction: column; gap: 2px; flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
-.workspace-row-name { font-weight: 600; }
+.workspace-row-name { font-weight: 600; color: var(--text); text-decoration: none; }
+/* A row that opens a page: its link's hit area stretches over the whole row (the row is the positioned parent), with the row's own controls above it. */
+.row-link::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius-m); }
+.row-link:focus-visible { outline: none; }
+.row-link:focus-visible::after { outline: 2px solid var(--accent); outline-offset: -2px; }
+.workspace-row:has(.row-link:hover) { background: var(--surface-2); }
 /* A project's picture: its first letter on a neutral box until it has a screenshot. */
 .workspace-thumb { box-sizing: border-box; display: grid; place-items: center; flex: none; width: 120px; height: 75px; border: 1px solid var(--line); border-radius: var(--radius-s);
   background: var(--surface-2); color: var(--muted); font-size: 24px; font-weight: 600; object-fit: cover; object-position: top; }
 /* Tiles: a grid of cards, each a thumbnail above the name and details, with Open site and More under them. */
 .workspace-list.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--space-4); border-top: 0; }
 .tiles .workspace-row { align-items: flex-start; align-content: flex-start; padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-l); background: var(--surface); }
-.tiles .workspace-row:has(.workspace-row-open:hover) { background: var(--surface); border-color: var(--line-strong); }
-.tiles .workspace-row-open::after { border-radius: var(--radius-l); }
+.tiles .workspace-row:has(.row-link:hover) { background: var(--surface); border-color: var(--line-strong); }
+.tiles .row-link::after { border-radius: var(--radius-l); }
 .tiles .workspace-thumb { width: 100%; height: auto; aspect-ratio: 16 / 10; border-radius: var(--radius-m); font-size: 32px; }
 .tiles .workspace-row-text { flex-basis: 100%; }
 .tiles .workspace-row-actions { flex-basis: 100%; }
@@ -377,15 +382,39 @@ a.ticket-chip:hover { border-color: var(--line-strong); background: var(--surfac
 /* Open site and More sit at the row's end, and on their own line when the row is narrow. */
 .workspace-row-actions { display: flex; align-items: center; gap: var(--space-2); margin-left: auto; }
 .workspace-open { display: inline-flex; }
-/* Open site: its hit area stretches over the whole row (its parents stay unpositioned for that), with the site list and More above it. It doesn't shrink when pressed, so a press on the row stays on it. */
-.workspace-row-open::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius-m); }
-.workspace-row-open:active { transform: none; }
-.workspace-row:has(.workspace-row-open:hover) { background: var(--surface-2); }
 .workspace-open.split .workspace-row-open { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .workspace-open-sites { width: 32px; padding: 0; border-left: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; }
 .workspace-open-sites svg { width: 16px; height: 16px; }
-.workspace-row-more, .workspace-open-sites { position: relative; z-index: 1; }
+.workspace-row-open, .workspace-row-more, .workspace-open-sites { position: relative; z-index: 1; }
 .workspace-row-more svg { width: 16px; height: 16px; }
+/* A project's insights page (and a mockup's): the back link, the name with its sites and Open site, then comments and mockups as rows. */
+.project-header { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: var(--space-3) var(--space-4); }
+.project-header .heading { flex: 1 1 320px; min-width: 0; }
+.project-header .heading h1 { overflow-wrap: anywhere; }
+.project-actions { display: flex; align-items: center; gap: var(--space-2); }
+.project-sites { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-4); }
+.project-site { display: inline-flex; align-items: center; gap: var(--space-2); }
+.project-section { display: flex; flex-direction: column; gap: var(--space-3); margin-top: var(--space-6); }
+.project-section h2 { margin: 0; font-size: 18px; line-height: 26px; font-weight: 600; }
+.insight-row { flex-wrap: nowrap; }
+.insight-thumb { width: 96px; height: 60px; }
+.insight-row-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; padding: 0; border: 0; background: none; font: inherit; font-weight: 500;
+  color: var(--text); text-align: left; text-decoration: none; cursor: pointer; }
+.insight-status { flex: none; padding: 0 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 12px; line-height: 20px; font-weight: 500; }
+.insight-status.resolved { background: var(--surface-2); color: var(--muted); }
+.insight-more { align-self: flex-start; }
+.load-failed { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
+.load-failed .error { margin: 0; }
+/* A mockup's page copy: drawn at its own width, scaled to the column, scrolling inside its frame. */
+.mockup-copy { display: flex; flex-direction: column; gap: var(--space-2); margin: 0; }
+.mockup-stage { position: relative; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-m); background: var(--surface); }
+.mockup-frame { display: block; border: 0; transform-origin: 0 0; background: #fff; }
+.mockup-cover { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-2); background: var(--surface); }
+.thread-status-error { flex-basis: 100%; margin: 0; }
+@media (max-width: 600px) {
+  .insight-thumb { width: 72px; height: 45px; }
+  .insight-row { flex-wrap: wrap; }
+}
 .menu .menu-item > svg { flex: none; color: var(--muted); }
 a.menu-item { box-sizing: border-box; color: var(--text); text-decoration: none; }
 /* Opening a site where Critiqs may not be: one line, Install on the site and Get the extension, then Open site anyway as a quiet link under them. */
