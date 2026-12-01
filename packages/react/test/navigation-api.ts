@@ -6,7 +6,8 @@
  * function that removes it.
  */
 export function withNavigationApi(): () => void {
-  const navigation = new EventTarget();
+  // Like Chrome's, it has a current entry; the page layer tells it from a page's own `navigation` by that.
+  const navigation = Object.assign(new EventTarget(), { currentEntry: null });
   const { history } = window;
   const { pushState, replaceState } = history;
   const changing =

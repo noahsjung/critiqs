@@ -270,6 +270,32 @@ test("the page layer tells the panel about each new address as soon as the app c
   }
 });
 
+test("a page whose own `navigation` isn't the browser's, such as a named element list or its own object, still gets Critiqs, by checking", async () => {
+  setURL("https://shop.example/home");
+  const named = document.createElement("div");
+  named.id = "navigation";
+  const fakes: unknown[] = [
+    document.getElementsByTagName("div"),
+    named,
+    { addEventListener() { throw new Error("not this"); }, removeEventListener() { throw new Error("not this"); } },
+  ];
+  for (const fake of fakes) {
+    Object.defineProperty(window, "navigation", { configurable: true, value: fake });
+    try {
+      const { events } = await start();
+      const before = events.state?.length ?? 0;
+      window.history.pushState(null, "", "/other");
+      window.dispatchEvent(new Event("popstate"));
+      expect((events.state ?? []).slice(before).map((state) => new URL(state.url).pathname)).toEqual(["/other"]);
+      await act(async () => layer?.destroy());
+      setURL("https://shop.example/home");
+      layer = null;
+    } finally {
+      delete (window as { navigation?: unknown }).navigation;
+    }
+  }
+});
+
 test("without the Navigation API, going back or forward and a new fragment are still reported at once", async () => {
   setURL("https://shop.example/home");
   const { events } = await start();

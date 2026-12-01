@@ -385,8 +385,12 @@ export function createPageLayer({
   // pushState and replaceState fire no event of their own. The Navigation API reports them as they happen, and
   // reaches the extension's content script, whose world shares no `history` methods with the page's scripts. Where
   // a browser lacks it, they are noticed by checking.
-  const navigation = (window as { navigation?: EventTarget }).navigation;
-  navigation?.addEventListener("currententrychange", addressChanged);
+  const navigation = navigationApi();
+  try {
+    navigation?.addEventListener("currententrychange", addressChanged);
+  } catch {
+    // Something the page put there, after all: checking still notices its changes.
+  }
   window.addEventListener("popstate", addressChanged);
   window.addEventListener("hashchange", addressChanged);
   window.addEventListener("resize", bump);
@@ -415,7 +419,11 @@ export function createPageLayer({
       clearInterval(poll);
       cancelAnimationFrame(frame);
       observer.disconnect();
-      navigation?.removeEventListener("currententrychange", addressChanged);
+      try {
+        navigation?.removeEventListener("currententrychange", addressChanged);
+      } catch {
+        // As above.
+      }
       window.removeEventListener("popstate", addressChanged);
       window.removeEventListener("hashchange", addressChanged);
       window.removeEventListener("resize", bump);
@@ -546,4 +554,24 @@ function useStableHighlight(highlight: PageDisplay["highlight"]): { id: number; 
   const done = useCallback(() => setFinished(id), [id]);
   if (kept === null || finished === kept.id) return null;
   return { id: kept.id, location: kept.location, done };
+}
+
+/**
+ * The browser's Navigation API, or null. `window.navigation` can also be the page's own: a global of its app, or,
+ * where the browser has no such API, an element named `navigation` or a list of them. Only the browser's own (a
+ * `Navigation`, where the browser defines one, or else one that has a current entry and takes listeners) is used.
+ */
+function navigationApi(): EventTarget | null {
+  try {
+    const candidate = (window as { navigation?: unknown }).navigation;
+    if (typeof candidate !== "object" || candidate === null) return null;
+    const Navigation = (globalThis as { Navigation?: unknown }).Navigation;
+    if (typeof Navigation === "function") return candidate instanceof Navigation ? (candidate as EventTarget) : null;
+    const target = candidate as Partial<EventTarget>;
+    return "currentEntry" in candidate && typeof target.addEventListener === "function" && typeof target.removeEventListener === "function"
+      ? (candidate as unknown as EventTarget)
+      : null;
+  } catch {
+    return null;
+  }
 }
