@@ -137,9 +137,11 @@ test("only the owner changes the review address; later emails use it, and nothin
   expect(existing.calls).toEqual([]);
   await existing.done();
 
+  // Someone else sees the review address only as the default site.
   const reviewer = await renderSetup({ project: { ...project, reviewUrl: "https://devbox.tail1234.ts.net/app/", isOwner: false } });
   expect(reviewer.button("Change")).toBeUndefined();
-  expect(warning(reviewer.host)).toContain("The project's owner can change it.");
+  expect(reviewer.host.querySelector('[aria-label="Review address"]')).toBeNull();
+  expect(reviewer.host.querySelector('[aria-label="Sites"] li')!.textContent).toBe("devbox.tail1234.ts.netDefault");
   await reviewer.done();
 });
 

@@ -6,8 +6,8 @@ import { CritiqsRequestError, TransportContext } from "../src/transport.ts";
 import { Setup } from "../src/ui/Setup.tsx";
 import { type FakeBackend, fakeTransport } from "./fake-transport.tsx";
 
-// Who can review: a row in project setup. The project's owners choose anyone
-// who signs in or only its organization's members, and it saves at once;
+// Who can review: a section in project setup. The project's owners choose only
+// their organization or anyone signed in with the link, and it saves at once;
 // everyone else sees the choice; backends before the setting show no row.
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -62,25 +62,27 @@ async function renderSetup(backend: Partial<FakeBackend>) {
   };
 }
 
-test("the project's owner sees who can review as a row, and choosing organization members saves at once", async () => {
+test("the project's owner chooses who can review under its name, and each choice saves at once", async () => {
   const setup = await renderSetup({});
   const select = setup.select()!;
-  expect(setup.row()!.querySelector(".ds-row-label")!.textContent).toBe("Who can review");
-  expect(select.textContent).toBe("Anyone who signs in");
+  expect(setup.row()!.querySelector("strong")!.textContent).toBe("Who can review");
+  expect(select.textContent).toBe("Anyone signed in with the link");
   // The button is named by the row's label and its value.
   const [labelId] = select.getAttribute("aria-labelledby")!.split(" ");
   expect(setup.host.querySelector(`#${CSS.escape(labelId!)}`)!.textContent).toBe("Who can review");
-  expect(setup.host.textContent).toContain("Anyone who can open the prototype and sign in sees its feedback.");
+  // One line says the organization's members can review either way.
+  expect(setup.row()!.querySelector(".note")!.textContent).toBe("Members of Acme can always review its projects.");
 
-  await setup.choose("Organization members");
+  await setup.choose("Your organization only");
   expect(setup.calls).toEqual([{ name: "setReviewAccess", args: { projectId: "project", reviewAccess: "organization" } }]);
-  expect(setup.toasts).toEqual(["Only organization members can review now"]);
+  expect(setup.toasts).toEqual(["Only members of Acme can review now"]);
 
-  // The backend reports the new setting, and the page says who sees the feedback.
   setup.data.project = { ...project, reviewAccess: "organization" };
   await setup.render();
-  expect(setup.select()!.textContent).toBe("Organization members");
-  expect(setup.host.textContent).toContain("Only members of the project's organization see its feedback.");
+  expect(setup.select()!.textContent).toBe("Your organization only");
+  await setup.choose("Anyone signed in with the link");
+  expect(setup.calls.at(-1)).toEqual({ name: "setReviewAccess", args: { projectId: "project", reviewAccess: "anyone" } });
+  expect(setup.toasts.at(-1)).toBe("Anyone signed in with the link can review now");
   await setup.done();
 });
 
@@ -89,7 +91,7 @@ test("the menu says what each choice means, naming the organization", async () =
   await act(async () => setup.select()!.click());
   const items = [...setup.host.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].map((item) => item.textContent);
   // The chosen option is marked.
-  expect(items).toEqual(["✓Anyone who signs inAnyone with the project ID", "Organization membersAcme"]);
+  expect(items).toEqual(["Your organization onlyMembers of Acme", "✓Anyone signed in with the link"]);
   await setup.done();
 });
 
@@ -99,9 +101,9 @@ test("a refused change says why in words and leaves the setting as it was", asyn
       throw new CritiqsRequestError("forbidden", "Only the project's owners can change who can review it.");
     },
   });
-  await setup.choose("Organization members");
+  await setup.choose("Your organization only");
   expect(setup.row()!.querySelector(".error")!.textContent).toBe("Only the project's owners can change who can review it.");
-  expect(setup.select()!.textContent).toBe("Anyone who signs in");
+  expect(setup.select()!.textContent).toBe("Anyone signed in with the link");
   expect(setup.select()!.disabled).toBe(false);
   expect(setup.toasts).toEqual([]);
   await setup.done();
@@ -110,7 +112,19 @@ test("a refused change says why in words and leaves the setting as it was", asyn
 test("someone who doesn't manage the project sees who can review, without a control", async () => {
   const setup = await renderSetup({ project: { ...project, isOwner: false, organization: { ...organization, role: "member" }, reviewAccess: "organization" } });
   expect(setup.select()).toBeNull();
-  expect(setup.row()!.querySelector(".ds-row-control")!.textContent).toBe("Organization members");
+  const shown = setup.row()!.querySelector(".review-access")!;
+  expect(shown.textContent).toBe("Your organization only");
+  expect(setup.host.querySelector(`#${CSS.escape(shown.getAttribute("aria-labelledby")!)}`)!.textContent).toBe("Who can review");
+  await setup.done();
+});
+
+test("without the project's organization known, the menu still says who and no line names it", async () => {
+  const { organization: _, ...unknown } = project;
+  const setup = await renderSetup({ project: unknown });
+  expect(setup.row()!.querySelector(".note")).toBeNull();
+  await act(async () => setup.select()!.click());
+  const items = [...setup.host.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].map((item) => item.textContent);
+  expect(items).toEqual(["Your organization onlyMembers of its organization", "✓Anyone signed in with the link"]);
   await setup.done();
 });
 
@@ -118,7 +132,6 @@ test("a backend from before the setting shows no row", async () => {
   const { reviewAccess: _, ...older } = project;
   const setup = await renderSetup({ project: older });
   expect(setup.row()).toBeNull();
-  expect(setup.host.textContent).toContain("Anyone who can open the prototype and sign in sees its feedback.");
   await setup.done();
 });
 

@@ -233,7 +233,7 @@ npx critiqs init --<span class="hljs-built_in">dir</span> apps/admin</code></pre
 <p>Every project has one <strong>Review address</strong> that mention and reply emails link to. Because a comment might be left on <code>localhost</code> or a short-lived pull request preview, Critiqs does not guess the email link from where the comment was posted.</p>
 <p>Organization admins and the person who created the project (while they remain a member of the organization) can set or change the review address. Set it from the command line, including any base path:</p>
 <div class="code-block"><div class="code-head"><span class="code-lang caption-4">sh</span><button class="code-copy caption-3" type="button"><svg class="icon i-copy" aria-hidden="true"><use href="/icons.svg#copy"></use></svg><svg class="icon i-check" aria-hidden="true"><use href="/icons.svg#check"></use></svg><span class="copy-label">Copy</span></button></div><pre><code class="hljs language-sh">npx critiqs init --review-url https://staging.example.com/app/</code></pre></div>
-<p>You can also set or update it in the app: open the <strong>Project</strong> panel in <strong>Browse mode</strong>, click <strong>Project setup</strong>, and click <strong>Add the address</strong> or <strong>Change</strong> under <strong>Review address</strong>. Changes apply to emails sent from that point forward.</p>
+<p>You can also set or update it in the app: open the <strong>Project</strong> panel in <strong>Browse mode</strong> and click <strong>Project setup</strong>. On Critiqs Cloud, click <strong>Change</strong> (or <strong>Add the address</strong>) beside the review address under <strong>Sites</strong>, or click <strong>Manage sites</strong> and make a site the default on the Sites page. On a self-hosted server, click <strong>Add the address</strong> or <strong>Change</strong> under <strong>Review address</strong>. Changes apply to emails sent from that point forward.</p>
 <div class="callout callout-note" role="note"><p class="callout-label caption-3"><svg class="icon" aria-hidden="true"><use href="/icons.svg#chat"></use></svg>Note</p><p>If the review address points to <code>localhost</code> or a private network address (such as a <code>.ts.net</code> address), Critiqs displays a warning because reviewers outside that machine or network cannot open email links.</p>
 </div>
 <h2 id="access-and-what-the-project-id-protects">Access and what the project ID protects<a class="anchor" href="#access-and-what-the-project-id-protects"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
@@ -246,23 +246,23 @@ npx critiqs init --<span class="hljs-built_in">dir</span> apps/admin</code></pre
 </tr>
 </thead>
 <tbody><tr>
-<td><strong>Anyone who signs in</strong> (default)</td>
+<td><strong>Anyone signed in with the link</strong> (default)</td>
 <td>Everything a reviewer does: read and export threads, search, download captures and page copies, use Mockup mode, see who has commented, comment, reply, react, and resolve threads. They don&#39;t need to open your build to do this.</td>
 </tr>
 <tr>
-<td><strong>Organization members</strong></td>
+<td><strong>Your organization only</strong></td>
 <td>Nothing, unless they are a member of the project&#39;s organization. Everyone else is refused with &quot;This project is limited to members of its organization.&quot;</td>
 </tr>
 </tbody></table>
 </div>
-<p>With <strong>Anyone who signs in</strong>, there is no invitation list or member roster, so sharing a staging link with a client just works. Control who can review by controlling who can reach your staging, preview, or QA build (for example, through your hosting provider&#39;s preview authentication, VPN, or app login), and remember that the project ID alone is enough to read the feedback.</p>
-<p>With <strong>Organization members</strong>, only people in the project&#39;s organization can review. To add a reviewer, <a href="/docs/organizations">invite them to the organization</a> as a member; they join the next time they sign in with that email address. People outside the organization are no longer suggested for mentions and get no more emails about the project.</p>
+<p>With <strong>Anyone signed in with the link</strong>, there is no invitation list or member roster, so sharing a staging link with a client just works. Control who can review by controlling who can reach your staging, preview, or QA build (for example, through your hosting provider&#39;s preview authentication, VPN, or app login), and remember that the project ID alone is enough to read the feedback.</p>
+<p>With <strong>Your organization only</strong>, only people in the project&#39;s organization can review. To add a reviewer, <a href="/docs/organizations">invite them to the organization</a> as a member; they join the next time they sign in with that email address. People outside the organization are no longer suggested for mentions and get no more emails about the project.</p>
 <h3 id="change-who-can-review">Change who can review<a class="anchor" href="#change-who-can-review"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h3>
 <ol>
 <li>Open the <strong>Project</strong> panel in <strong>Browse mode</strong> and click <strong>Project setup</strong>.</li>
-<li>Under <strong>Who can review</strong>, choose <strong>Anyone who signs in</strong> or <strong>Organization members</strong>. The change applies at once.</li>
+<li>Under <strong>Who can review</strong>, choose <strong>Anyone signed in with the link</strong> or <strong>Your organization only</strong>. The change applies at once.</li>
 </ol>
-<p>Only the project&#39;s owners (organization admins, and the person who created the project while they remain a member) can change it; everyone else sees the current setting. Project settings, <strong>Review address</strong>, <strong>Tags and AI</strong>, and the <strong>&lt;plan name&gt; plan</strong> usage block are restricted to the same people.</p>
+<p>Only the project&#39;s owners (organization admins, and the person who created the project while they remain a member) can change it; everyone else sees the current setting. Project settings, the review address and <strong>Manage sites</strong>, <strong>Tags and AI</strong>, and the <strong>&lt;plan name&gt; plan</strong> usage block are restricted to the same people.</p>
 <h3 id="who-can-delete-a-thread">Who can delete a thread<a class="anchor" href="#who-can-delete-a-thread"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h3>
 <p>Anyone who can review a project can resolve and reopen its threads. Only a thread&#39;s author or the project&#39;s owners can delete it.</p>
         </article>

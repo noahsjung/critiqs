@@ -118,7 +118,7 @@ themselves. Sign-in still identifies each author.
 **Built (2026-11-25):** a project's owners can limit it to members of its
 organization (**Who can review** in Project setup). Then the project ID grants
 nothing to anyone else; invited people join when they sign in. The default
-stays **Anyone who signs in**, so sharing a prototype's link with a client
+stays **Anyone signed in with the link**, so sharing a prototype's link with a client
 keeps working ([technical direction](technical-direction.md#hosting-and-access)).
 
 **Built:** projects belong to organizations. An

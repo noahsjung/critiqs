@@ -261,8 +261,9 @@ project to a verified company email domain, and enterprise sign-in such as
 Okta, come later.
 
 **Built (2026-11-25):** who can review. Each project has a review access
-setting (`reviewAccess`, labeled **Who can review** in Project setup), which
-only its owners change (`setReviewAccess`):
+setting (`reviewAccess`, labeled **Who can review** in Project setup, with
+the choices **Your organization only** and **Anyone signed in with the
+link**), which only its owners change (`setReviewAccess`):
 
 | Setting | What the project ID grants someone signed in |
 | --- | --- |
@@ -1194,7 +1195,9 @@ Synchronizing multiple stores is outside the first release.
 **Proposed, built:** address lists and the project lookup for the planned
 browser extension, which has no project ID in the page. A project's owners
 see the list in project setup, remove an address, and add an origin or a
-pattern, on backends that report `addressEdits`; the extension's **Add to a
+pattern, on backends that report `addressEdits` (on a deployment with a
+website, setup shows only the addresses that aren't sites, under **More
+addresses**, to remove; see [Sites](#sites)); the extension's **Add to a
 project** and onboarding's extension way add the page's origin.
 
 - **Address lists.** A project's owners set up to 20 addresses
@@ -2380,8 +2383,9 @@ keeps both for addresses that stay. `projects:updateAddress` sets them for a
 site already on the list, for owners only; `projects:addressEntries` lists
 each address with them and whether it is a site. `projects:addresses` is
 unchanged for older callers. A hidden address is left out of `projects:sites`,
-even when it is the review address's origin. Project setup in the panel shows
-a Name field and "Hide from Open review" under each site in the address list.
+even when it is the review address's origin. On a deployment without a
+website, such as the self-hosted server, project setup in the panel shows a
+Name field and "Hide from Open review" under each site in the address list.
 `/critiqs/config` reports `sites` on Convex and on the self-hosted server
 (`projectSites`, `projectAddressEntries`, `updateProjectAddress`, schema
 version 22), which has no review links, so its sites are never `linked`.
@@ -2439,6 +2443,33 @@ Rename can save. Shared builds are folded below, under
 **Share a build instead**, with the command and the builds already shared.
 Members and anyone else get the review-links query's refusal and never the
 project's name or sites; someone signed out is asked to sign in.
+
+**Built:** Sites in project setup (`packages/react/src/ui/Setup.tsx`). A
+set-up project's setup holds, top to bottom: the project's status line
+("Connected to <project>", with Details for its ID), **Sites**, **Who can
+review**, the plan and Your trackers where they apply, and the way back; each
+section has at most one short line of text. **Sites** lists the project's
+sites (`projects:sites`) by name, else host, the primary one marked
+**Default**; someone who gets no sites, and a backend without `sites`, see the
+review address's origin alone as the default. Where the deployment has a
+website that serves review links, owners get **Manage sites**, which opens the
+website's Sites page (`/review-links/<projectId>`) in a new tab, where sites
+are named, added, hidden, removed (revoking their review links), and made
+the default. Under the sites, owners change the review address in one line
+("Mention emails open <address>" with **Change**, the same editor and
+private-address warning as the self-hosted section), since a review address
+can be what no site is, such as a path or a local address. The address
+list's addresses that can't be sites (`ProjectAddressEntry.site` false:
+patterns, local and private addresses, plain http, other ports) wait under
+**More addresses**, shown only when there are any, each with Remove; hidden
+sites stay on the Sites page, so removing one always revokes its links.
+Without a website, such as on the self-hosted server, and on a backend
+without `sites`, whose Sites page can't name, hide, or make a site the
+default, owners still change the review address and the address list (with
+each site's Name and "Hide from Open review") in setup. **Who can review** offers **Your organization only**
+(members of the organization, named) and **Anyone signed in with the link**,
+the same `organization` and `anyone` values, with one line under it: "Members
+of <organization> can always review its projects."
 
 ## Locating a comment
 
