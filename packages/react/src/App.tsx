@@ -61,7 +61,7 @@ import { type Mode, Toolbar } from "./ui/Toolbar.tsx";
 import { type MockupRequest, MockupMode, type ShowPage } from "./ui/mockup/MockupMode.tsx";
 import { InReviewPage, type ReviewPanel } from "./ui/review-panel.ts";
 import { pickingHint as pickingHintFor, touchScreen } from "./hints.ts";
-import { type ThumbnailRequest, useThumbnailCapture } from "./thumbnail.ts";
+import { type ThumbnailRequest, useLiveThumbnail, useThumbnailCapture } from "./thumbnail.ts";
 
 interface Selected {
   /** Distinguishes each opening, including reopening the same thread from another pin. */
@@ -95,8 +95,10 @@ interface KeptComment {
  * Takes a screenshot of the view from outside the page, such as an
  * extension's `captureVisibleTab`, while Critiqs's pins are hidden. Null
  * leaves the capture to the page layer's own, from the page's structure.
+ * `quiet` marks one the person didn't ask for, such as the project's
+ * thumbnail: it shows nothing and asks nothing, whatever happens.
  */
-export type SupplyCapture = () => Promise<Blob | null>;
+export type SupplyCapture = (request?: { quiet: boolean }) => Promise<Blob | null>;
 
 /** What Mockup mode is asked to open: a mockup's thread, a mockup's own thread (null thread), or the list (null). */
 export type MockupOpen = { mockupId: string; threadId: string | null } | null;
@@ -388,7 +390,6 @@ function PanelApp({
   const pageState = useSyncExternalStore(page.subscribe, page.getState);
   const { context } = pageState;
   const signedIn = reviewer !== null && isAuthenticated;
-  useThumbnailCapture({ request: signedIn ? (review?.captureThumbnail ?? null) : null, page, transport, projectId });
   // A review link's project is known once its reviewer signs in; it never needs setting up.
   const needsSetup = projectId === null && review === undefined;
   // Which reviewer the interface is showing. Work in progress belongs to them:
@@ -868,18 +869,30 @@ function PanelApp({
     setSaveError(null);
   }, []);
 
+  // One capture at a time, in the order asked: the page layer checks a supplied screenshot against the view it kept
+  // when the pins were hidden, and a comment names the view it measured, so a thumbnail's capture and a comment's
+  // measuring and capture never interleave. Each takes its turn whole (`inTurn`).
+  const turns = useRef<Promise<unknown>>(Promise.resolve());
+  const inTurn = useCallback(<T,>(task: () => Promise<T>): Promise<T> => {
+    const next = turns.current.then(task, task);
+    turns.current = next.catch(() => undefined);
+    return next;
+  }, []);
   /**
    * Captures the view for a new comment: from a screenshot supplied from
    * outside the page, with Critiqs's pins hidden while it is taken, or else
-   * from the page's structure.
+   * from the page's structure. `quiet` for one the person didn't ask for.
+   * Called in a turn of its own (`inTurn`).
    */
   const captureForComment = useCallback(
-    async (marker: Rect | null): Promise<CaptureOutcome> => {
+    async (marker: Rect | null, quiet = false): Promise<CaptureOutcome> => {
       if (supplyCapture === undefined) return await page.request("capture", { marker, image: null }, { timeoutMs: PAGE_CAPTURE_MS });
-      await page.request("conceal", { concealed: true }, { timeoutMs: PAGE_ANSWER_MS });
       let image: Blob | null;
       try {
-        image = await supplyCapture();
+        // Pins that couldn't be hidden in time, as in a tab that paints no frames, would be in the screenshot: none
+        // is taken then, and the pins are shown again either way.
+        await page.request("conceal", { concealed: true }, { timeoutMs: PAGE_ANSWER_MS });
+        image = await supplyCapture(quiet ? { quiet } : undefined);
       } catch {
         image = null;
       } finally {
@@ -889,6 +902,24 @@ function PanelApp({
     },
     [page, supplyCapture],
   );
+
+  // The project's thumbnail: a review link's page asks for it; on the live site the panel decides itself
+  // (`useLiveThumbnail`), except in a Mockup mode window of its own (`mockups.kind` `window`). Either way it is
+  // captured as a comment's view is, with no marker.
+  const liveThumbnail = useLiveThumbnail({
+    page,
+    transport,
+    projectId: review === undefined && mockups?.kind !== "window" && signedIn && projectQuery.status === "ready" ? projectId : null,
+    sites,
+    reviewUrl: projectQuery.status === "ready" ? projectQuery.data.reviewUrl : null,
+  });
+  // Nobody asked for it, so a refused screenshot shows nothing.
+  const captureView = useCallback(
+    (wanted: () => boolean) =>
+      inTurn(async (): Promise<CaptureOutcome> => (wanted() ? await captureForComment(null, true) : { status: "failed", reason: "The page changed before its turn." })),
+    [inTurn, captureForComment],
+  );
+  useThumbnailCapture({ request: !signedIn ? null : review === undefined ? liveThumbnail : (review.captureThumbnail ?? null), page, transport, projectId, capture: captureView });
 
   const submitComment = useCallback(async () => {
     const access = accessEpoch.current;
@@ -910,11 +941,11 @@ function PanelApp({
     setSaving(true);
     setSaveError(null);
     try {
+      // The comment names the page and view it was sent on, measured now.
       const measured = await page.request("measure", { ref: picked.occurrence.ref }, { timeoutMs: PAGE_ANSWER_MS });
       if (!stillCurrent()) return;
       const current = measured.context;
-      const { marker } = measured;
-      const anchor: Anchor = {
+      const sentOn: Anchor = {
         screen: current.screen,
         viewState: current.viewState,
         target: picked.target,
@@ -922,21 +953,40 @@ function PanelApp({
         evidence: {
           url: removeLink(measured.url),
           viewport: measured.viewport,
-          marker,
+          marker: measured.marker,
           capturedAt: Date.now(),
           revision: props.version ?? null,
           persona: current.persona,
           userAgent: measured.userAgent,
         },
       };
-      let captured = await captureForComment(marker);
-      if (!stillCurrent()) return;
-      // The page keeps running while it is copied; a capture of another view
-      // than the one the comment names would mislead, so it is not kept.
-      const after = (await page.request("measure", { ref: null }, { timeoutMs: PAGE_ANSWER_MS })).context;
-      if (after.screen !== current.screen || !sameViewState(current.viewState, after.viewState)) {
-        captured = { status: "failed", reason: "The view changed while it was being captured." };
-      }
+      const sameView = (other: { url: string; context: typeof current }) =>
+        removeLink(other.url) === removeLink(measured.url) && other.context.screen === current.screen && sameViewState(current.viewState, other.context.viewState);
+      // Its capture waits its turn (a thumbnail's may be under way), then measures the target again, so the marker and
+      // the picture are of the same moment. A page or view that changed meanwhile gets no picture: it would mislead.
+      const taken = await inTurn(async () => {
+        if (!stillCurrent()) return null;
+        try {
+          const now = await page.request("measure", { ref: picked.occurrence.ref }, { timeoutMs: PAGE_ANSWER_MS });
+          if (!stillCurrent()) return null;
+          if (!sameView(now)) return { anchor: sentOn, captured: { status: "failed", reason: "The view changed before it could be captured." } as CaptureOutcome };
+          const anchor: Anchor = { ...sentOn, evidence: { ...sentOn.evidence, viewport: now.viewport, marker: now.marker, capturedAt: Date.now() } };
+          let captured = await captureForComment(now.marker);
+          if (!stillCurrent()) return null;
+          // The page keeps running while it is copied; a capture of another view
+          // than the one the comment names, or with its target elsewhere than the
+          // marker says, would mislead, so it is not kept.
+          const after = await page.request("measure", { ref: picked.occurrence.ref }, { timeoutMs: PAGE_ANSWER_MS });
+          const moved = JSON.stringify(after.marker) !== JSON.stringify(now.marker);
+          if (moved || !sameView(after)) captured = { status: "failed", reason: "The view changed while it was being captured." };
+          return { anchor, captured };
+        } catch {
+          // The comment's place is already known: a page that stops answering costs it only its picture.
+          return stillCurrent() ? { anchor: sentOn, captured: { status: "failed", reason: "The page didn't answer while it was being captured." } as CaptureOutcome } : null;
+        }
+      });
+      if (taken === null) return;
+      const { anchor, captured } = taken;
       let capture: NewCapture;
       if (captured.status === "captured") {
         try {
@@ -985,7 +1035,7 @@ function PanelApp({
     } finally {
       if (accessEpoch.current === access) setSaving(false);
     }
-  }, [review, signedIn, picked, comment, projectId, props.version, page, captureForComment, transport, cancelComment, select, notify]);
+  }, [review, signedIn, picked, comment, projectId, props.version, page, inTurn, captureForComment, transport, cancelComment, select, notify]);
 
   // The comment that waited for its reviewer to sign in, posted once the backend accepts them and the project is known.
   useEffect(() => {

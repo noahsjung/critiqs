@@ -46,9 +46,14 @@ export async function setProjectThumbnail(store: Store, identity: Identity | nul
   if (previous !== null) await store.files.delete(previous.fileId);
 }
 
-/** File ID of a project's thumbnail, after the same checks as reading the project; null before its first. */
+/**
+ * File ID of a project's thumbnail, for the people it is taken for: its
+ * owners and its organization's members (`mayGetReviewLinks`), never every
+ * reviewer of a project open to anyone. Null before its first.
+ */
 export async function authorizedThumbnail(store: Store, identity: Identity | null, args: { projectId: string }): Promise<string | null> {
   const { user } = await currentReviewer(store, identity);
   const project = await requireProject(store, user, args.projectId);
+  if (user === null || !(await mayGetReviewLinks(store, project, user._id))) fail("forbidden", "Only the project's owners and its organization's members can see its thumbnail.");
   return project.thumbnail?.fileId ?? null;
 }

@@ -53,7 +53,9 @@ test("a member's uploaded screenshot becomes the project's thumbnail, served thr
   expect(served.headers.get("Cache-Control")).toBe("private, no-store");
   expect(served.headers.get("Content-Security-Policy")).toContain("sandbox");
   expect((await f.t.fetch(path)).status).toBe(401);
-  // A project limited to its organization keeps its thumbnail from everyone else, as it does its threads.
+  // Only its owners and organization members read it: a reviewer of a project open to anyone doesn't.
+  expect((await f.lee.fetch(path)).status).toBe(200);
+  expect((await f.riley.fetch(path)).status).toBe(403);
   await f.dana.mutation(api.projects.setReviewAccess, { projectId: f.projectId, reviewAccess: "organization" });
   expect((await f.riley.fetch(path)).status).toBe(403);
   expect((await f.lee.fetch(path)).status).toBe(200);

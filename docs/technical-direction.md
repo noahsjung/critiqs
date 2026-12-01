@@ -1758,27 +1758,55 @@ until then everyone without an install sees the dialog.
 ### Project thumbnails
 
 **Built:** a picture of each project's landing page for the Projects page.
-The review page takes it: when an owner or organization member (the people
-who get the project's sites, `mayGetReviewLinks`) has the project's primary
-site open at its review address's path, in a frame at least 1024 px wide and
-not in the narrow layout, once the frame has settled on the first page it
-showed (1.5 s without a change, or 6 s at most), and the workspace says the
-project has no thumbnail or one over 24 hours old. The frame's width is the
-smaller of what the frame last reported and the iframe's width as the browser
-lays it out, measured after each render, so choosing a phone width stops a
-thumbnail at once, before the frame reports its new width. The page then sets
-`captureThumbnail` on the panel's review surface: the approved page (the
-primary site's origin and the review address's path) and `ready()`, which
-measures the frame again. The panel takes it once: the frame's view through
-the page layer's `capture`, as a comment's screenshot is taken, scaled to at
-most 1280 by 4096 px as a JPEG of at most 500 KB, uploaded as a screenshot
-(`captures:generateUploadUrl` and the upload route, so R2 or Convex storage
-as configured), and saved with `projects:setThumbnail`. Right before the
-capture, once it is back, and again right before saving, the frame's mapped
-address must show the approved page (its origin and path; the query doesn't
-matter) and `ready()` be true; otherwise nothing is captured or saved, and a
-file already uploaded is left for upload cleanup. Nothing is said when any
-step fails.
+The panel takes it for an owner or organization member (the people who get
+the project's sites, `mayGetReviewLinks`) on the project's primary site at
+its review address's path, once the first page it showed there has settled
+(1.5 s without a change, or 6 s at most), in a view at least 1024 px wide,
+when the project has no thumbnail or one over 24 hours old.
+
+- **Live** (installed Critiqs, or the extension's Critiqs on the page): the panel
+  decides itself (`useLiveThumbnail` in `packages/react`). Its project's
+  `projects:sites` must list sites for the signed-in person, the primary one
+  the page's origin; the page's path must be the review address's; and the
+  first page the panel saw (its origin and path, whatever the query) must
+  have settled there, judged from the page layer's states, never shown
+  another path in between. Then it reads the workspace once
+  (`projectThumbnail`, from `projects:workspace`; a project the workspace
+  leaves out gets none), and asks for the thumbnail while the page layer's
+  viewport is at least 1024 px wide, so a window widened later still gets
+  one. A panel that runs Mockup mode alone in a window of its own
+  (`mockups.kind` `window`) takes none.
+- **Review link's page:** the page decides and the panel takes none of its
+  own. The frame's width is the smaller of what the frame last reported and
+  the iframe's width as the browser lays it out, measured after each render,
+  and the page must not be in the narrow layout, so choosing a phone width
+  stops a thumbnail at once, before the frame reports its new width. The
+  page then sets `captureThumbnail` on the panel's review surface: the
+  approved page (the primary site's origin and the review address's path)
+  and `ready()`, which measures the frame again.
+
+Either way the panel takes it once per load, as a comment's screenshot is
+taken with no marker: the extension's `captureVisibleTab` where Chrome
+allows it, with Critiqs's pins hidden and, since the extension draws Critiqs
+on the page Chrome copies, Critiqs's own element unpainted for that moment
+(`withoutCritiqs`, opacity 0), else the page layer's `capture`. Nobody asked
+for it, so it is taken quietly: a refused screenshot shows nothing (the
+extension's is silent for comments too). Captures run one at a time, in the
+order asked, so a thumbnail's never starts inside a comment's: the page layer
+checks a screenshot against the view it kept when it hid the pins. The
+extension waits at most 5 s for Chrome's screenshot, then leaves the capture
+to the page layer. Right before the capture the
+panel reads the project's thumbnail once more (`projectThumbnail`), so one
+saved meanwhile, such as from another tab, stops it while fresh, and so
+does a failed read. It is
+scaled to at most 1280 by 4096 px as a JPEG of at most 500 KB, uploaded as a
+screenshot (`captures:generateUploadUrl` and the upload route, so R2 or
+Convex storage as configured), and saved with `projects:setThumbnail`.
+Right before the capture, once it is back, and again right before saving,
+the page's address must show the approved page (its origin and path; the
+query doesn't matter) and the view still suit it; otherwise nothing is
+captured or saved, and a file already uploaded is left for upload cleanup.
+Nothing is said when any step fails.
 
 `projects:setThumbnail({ projectId, fileId })` takes only an upload its
 caller made for that project, attached once, as a thread's image is. It
@@ -1799,12 +1827,19 @@ thumbnails, which only ever take a fresh upload anyway.
 `projects:workspace` reports each project's `thumbnail` as
 `{ url, capturedAt }` or null; the `url` is the capture route
 (`/capture?thumbnail=<projectId>&at=<capturedAt>`), which serves the image
-to anyone who may read the project, with the same headers as a thread's
-image, and names no storage key. The website reads it with the person's
+only to the project's owners and organization members (`authorizedThumbnail`,
+the rule `projects:sites` uses), never to every reviewer of a project open to
+anyone, with the same headers as a thread's image, and names no storage key.
+The workspace lists only its person's organizations' projects and those
+they created, so it reports thumbnails to no one else either. The website reads it with the person's
 sign-in, only from its backend's own capture route, and shows it as an
 object URL; an image the browser can't decode gives way to the project's
 first letter. `/critiqs/config` reports `thumbnails` on Convex; the website
-reads and takes thumbnails only then. The self-hosted server stores
+reads and takes thumbnails only then, and so does the panel: its Convex
+transport offers `projectThumbnail` and `setThumbnail` only when the
+deployment reports `thumbnails` (`Deployment.thumbnails`), and a workspace
+whose projects leave the `thumbnail` field out counts as keeping none, so an
+older backend is never sent a capture. The self-hosted server stores
 thumbnails (SQLite migration 23) and shares the rules, but serves neither
 the workspace nor `projects:setThumbnail` yet. Thumbnails don't count toward
 a plan's screenshot storage.

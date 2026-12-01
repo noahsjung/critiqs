@@ -133,8 +133,20 @@ export function convexTransport(client: ConvexReactClient, deployment: Deploymen
     setOverageCap: ({ organizationId, cap }) =>
       change(mutation(api.organizations.setOverageCap, { organizationId: organizationId as Id<"organizations">, cap })),
     uploadImage,
-    setThumbnail: (projectId, fileId) =>
-      change(mutation(api.projects.setThumbnail, { projectId: projectId as Id<"projects">, fileId: fileId as Id<"_storage"> | Id<"captureFiles"> })),
+    // Only a backend that reports thumbnails is asked for one or sent one; an older one would refuse `setThumbnail`.
+    ...(deployment.thumbnails === true
+      ? {
+          setThumbnail: (projectId: string, fileId: string) =>
+            change(mutation(api.projects.setThumbnail, { projectId: projectId as Id<"projects">, fileId: fileId as Id<"_storage"> | Id<"captureFiles"> })),
+          projectThumbnail: async (projectId: string) => {
+            const listed = (await client.query(api.projects.workspace, {})).projects.find((project) => project._id === projectId);
+            if (listed === undefined) throw new Error("The workspace doesn't list this project.");
+            // A workspace that leaves the field out keeps no thumbnails; null is a project without one yet.
+            if (listed.thumbnail === undefined) throw new Error("The backend reports no thumbnails.");
+            return listed.thumbnail;
+          },
+        }
+      : {}),
     createThread: async (args) => {
       const { capture } = args;
       if (capture.status === "failed") return await startThread(args, capture);
