@@ -192,6 +192,13 @@ At the host, the Vercel project that serves `site/` needs:
   to another backend's Convex URL.
 - On that backend, `CRITIQS_WEB_URL=https://critiqs.app`, so setup emails and
   thread links point here.
+- `CRITIQS_CONTACT_EMAIL` and `CRITIQS_CONTACT_ADDRESS`, the operator's
+  contact email and postal address for the privacy policy. The repository
+  holds only placeholders in `content/pages/privacy.md`; the build command's
+  last step (`apps/web/scripts/site-contact.ts`) fills them into
+  `site/privacy.html` at deploy time. A production deployment without them
+  fails; a preview shows a note in their place. Changing them takes a
+  redeploy.
 
 ## Deploy this host first
 

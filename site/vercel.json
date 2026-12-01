@@ -1,7 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
-  "buildCommand": "cd .. && bun install --frozen-lockfile && bun run --cwd apps/web build:site",
+  "buildCommand": "cd .. && bun install --frozen-lockfile && bun run --cwd apps/web build:site && bun apps/web/scripts/site-contact.ts",
   "installCommand": "",
   "outputDirectory": ".",
   "ignoreCommand": "cd ..;p=$VERCEL_GIT_PREVIOUS_SHA;[ -n \"$p\" ]&&[ \"$p\" != \"$VERCEL_GIT_COMMIT_SHA\" ]&&git cat-file -e \"$p^{commit}\" 2>/dev/null&&git diff --quiet \"$p\" HEAD -- site apps/web packages/core packages/react/src packages/backend/convex bun.lock||exit 1",

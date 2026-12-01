@@ -7,7 +7,7 @@ description: What Critiqs Cloud, the critiqs.app website, and the Critiqs browse
 
 ## Who we are
 
-Critiqs is a tool for leaving comments on web pages, prototypes, and staging sites. In this policy, "Critiqs", "we", and "us" mean Noah Jung, 4068 Watercourse Dr. #2407, Fort Worth, TX 76109, United States.
+Critiqs is a tool for leaving comments on web pages, prototypes, and staging sites. In this policy, "Critiqs", "we", and "us" mean Noah Jung, CRITIQS_CONTACT_ADDRESS.
 
 This policy covers:
 
@@ -17,7 +17,7 @@ This policy covers:
 
 It doesn't cover Critiqs that a team runs on its own servers. See [Self-hosted Critiqs](#self-hosted-critiqs).
 
-Questions about this policy or your data: [noahsjung@gmail.com](mailto:noahsjung@gmail.com).
+Questions about this policy or your data: [CRITIQS_CONTACT_EMAIL](mailto:CRITIQS_CONTACT_EMAIL).
 
 For people in the EEA or UK, Critiqs acts as a data controller for account, sign-in, security, and billing data—relying on performance of a contract to provide the service, legitimate interests in keeping Critiqs secure and reliable, and legal obligations—and acts as a data processor for project comments, screenshots, and page copies, where the team or organization owning the project is the controller.
 
@@ -183,7 +183,7 @@ Convex maintains encrypted backups for disaster recovery for up to 30 days. Dele
 - **Email.** Mute a project, unsubscribe from all notification emails, or change your choices in the account menu. Sign-in codes are always sent.
 - **Connections.** Disconnect a tracker, remove a saved AI key, or turn off automatic comments for a site.
 - **The extension.** Remove it to delete what it keeps on your computer.
-- **Deletion and copies of your data.** To ask for a copy of your data, or for us to delete your account and the data tied to it, email [noahsjung@gmail.com](mailto:noahsjung@gmail.com) from your account address so we can verify who's asking. We respond within 30 days. Deleting your account removes your profile, sessions, saved keys, and tracker tokens; comments you left in other teams' projects are anonymized, or deleted on request by the project's owners. We honour access, correction, export, and deletion rights under GDPR, UK GDPR, and California's CCPA/CPRA.
+- **Deletion and copies of your data.** To ask for a copy of your data, or for us to delete your account and the data tied to it, email [CRITIQS_CONTACT_EMAIL](mailto:CRITIQS_CONTACT_EMAIL) from your account address so we can verify who's asking. We respond within 30 days. Deleting your account removes your profile, sessions, saved keys, and tracker tokens; comments you left in other teams' projects are anonymized, or deleted on request by the project's owners. We honour access, correction, export, and deletion rights under GDPR, UK GDPR, and California's CCPA/CPRA.
 
 ## Children
 
@@ -203,6 +203,6 @@ When this policy changes, we'll update this page and its effective date. Before 
 
 ## Contact
 
-Noah Jung, 4068 Watercourse Dr. #2407, Fort Worth, TX 76109, United States — [noahsjung@gmail.com](mailto:noahsjung@gmail.com).
+Noah Jung, CRITIQS_CONTACT_ADDRESS — [CRITIQS_CONTACT_EMAIL](mailto:CRITIQS_CONTACT_EMAIL).
 
 This policy is governed by the laws of the State of Texas, United States. If you are in the EEA or UK, you also have the right to lodge a complaint with your local data protection supervisory authority.
