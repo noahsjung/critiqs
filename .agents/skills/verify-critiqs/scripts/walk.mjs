@@ -350,15 +350,17 @@ async function workspace(context) {
   const page = await context.newPage();
   const email = `workspace-${run}@walk.example`;
   await step("workspace-sign-in", page, async () => {
+    // /workspace, the page's first address, still opens Projects.
     await page.goto(`${WEB}/workspace`);
     await waitForText(page, "Sign in to see your projects and their comments.");
     await signInThrough(context, () => page.getByRole("button", { name: "Sign in with email" }).click(), email, "Walk Workspace");
-    await waitForText(page, "No projects yet. Paste a link above to start reviewing it.");
+    await waitForText(page, "No projects yet. Add a prototype's link to start reviewing it.");
     return { signedInAs: email, shows: "No projects yet" };
   });
   await step("workspace-paste-opens-review", page, async () => {
-    await page.getByLabel("Prototype link").fill("https://example.com/");
-    await page.getByRole("button", { name: "Review", exact: true }).click();
+    await page.getByRole("button", { name: "Add", exact: true }).first().click();
+    await page.getByRole("dialog", { name: "Add a project" }).getByLabel("Prototype link").fill("https://example.com/");
+    await page.getByRole("button", { name: "Add and review", exact: true }).click();
     // Needs live review links: the deployment's review proxy (CRITIQS_REVIEW_PROXY_URL, CRITIQS_PROXY_SECRET) and CRITIQS_WEB_URL.
     await page.waitForURL(/\/r\/[a-z2-7]{26}(#.*)?$/, { timeout: 30_000 }).catch(async () => {
       throw new Error(`stayed on ${new URL(page.url()).pathname}: ${(await textOf(page)).slice(0, 200)}`);
@@ -368,11 +370,17 @@ async function workspace(context) {
     return { url: "/r/<key>", shows: "example.com" };
   });
   return step("workspace-project-row", page, async () => {
-    await page.goto(`${WEB}/workspace`);
-    await waitForText(page, "Open review");
+    await page.goto(`${WEB}/projects`);
+    await waitForText(page, "No comments yet");
     const text = await textOf(page);
-    for (const words of ["example", "example.com", "No comments yet"]) if (!text.includes(words)) throw new Error(`the project row doesn't show "${words}": ${text.slice(0, 300)}`);
-    return { row: "example · example.com · No comments yet", action: "Open review" };
+    for (const words of ["Projects", "example", "example.com", "No comments yet"]) if (!text.includes(words)) throw new Error(`the project row doesn't show "${words}": ${text.slice(0, 300)}`);
+    // Its name opens the review; More holds the rest.
+    await page.getByRole("button", { name: "More actions for example" }).click();
+    await waitForText(page, "Copy review link");
+    const menu = await textOf(page);
+    for (const words of ["Manage review links", "Open prototype"]) if (!menu.includes(words)) throw new Error(`More doesn't offer "${words}": ${menu.slice(0, 300)}`);
+    await page.keyboard.press("Escape");
+    return { row: "example · example.com · No comments yet", more: ["Copy review link", "Manage review links", "Open prototype"] };
   });
 }
 

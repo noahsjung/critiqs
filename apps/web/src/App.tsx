@@ -28,6 +28,7 @@ export function App() {
     const found = routeOf(window.location.pathname, window.location.search, window.location.hash);
     if (found.page === "start" && window.location.pathname !== "/start") window.history.replaceState(null, "", "/start");
     else if (found.page === "thread" && window.location.pathname !== "/t") window.history.replaceState(null, "", `/t#${found.key}`);
+    else if (found.page === "projects" && window.location.pathname !== "/projects") window.history.replaceState(null, "", "/projects");
     return found;
   }, []);
   const [deployment, setDeployment] = useState<{ status: "loading" } | { status: "ready"; deployment: Deployment; features: BackendFeatures } | { status: "error"; message: string }>({
@@ -46,7 +47,7 @@ export function App() {
         <Logo />
         {copy.appName}
       </a>
-      {account && <Account workspaceLink={route.page !== "workspace"} />}
+      {account && <Account projectsLink={route.page !== "projects"} />}
     </header>
   );
   if (deployment.status !== "ready") {
@@ -86,7 +87,7 @@ export function App() {
             <ReviewLinksPage projectId={route.projectId} />
           ) : route.page === "allow-critiqs" ? (
             <AllowCritiqsPage projectId={route.projectId} origin={route.origin} />
-          ) : route.page === "workspace" ? (
+          ) : route.page === "projects" ? (
             <Workspace extensionUrl={EXTENSION_URL} website={deployment.deployment.website ?? null} />
           ) : (
             <Onboarding />
