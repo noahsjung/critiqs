@@ -78,7 +78,8 @@ async function open(backend: ReturnType<typeof fakeBackend>, signedIn = true) {
   return { container, surface };
 }
 
-const siteMenu = (container: Element) => button(container, "Choose a site");
+/** The site control's button, which is the site's name and its chevron: only with more than one site. */
+const siteMenu = (container: Element) => container.querySelector<HTMLButtonElement>('.review-source button[aria-haspopup="menu"]') ?? undefined;
 /** The open menu's sites, the current one checked. */
 const menuItems = () => [...document.querySelectorAll(".menu .menu-item")].map((item) => `${item.getAttribute("aria-checked") === "true" ? "✓ " : ""}${text(item).replace(/^✓/, "")}`);
 

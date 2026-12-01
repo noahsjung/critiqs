@@ -9,7 +9,7 @@ import { CollapseIcon, CommentIcon, CursorIcon, GripIcon, LogoIcon, MockupIcon, 
 
 export type Mode = "browse" | "comment" | "mockup";
 
-/** The account menu's items before Sign out, in its order, and what each says. A review link's page draws its own menu from these (`ReviewSurface.onAccountItems`). */
+/** The account menu's items before Sign out, in its order, and what each says. */
 export const ACCOUNT_ITEMS = {
   setup: "Project setup",
   rename: "Change display name…",
@@ -46,12 +46,20 @@ interface ToolbarProps {
   /** The project is not set up yet: offer setup instead of commenting. */
   needsSetup: boolean;
   onSetup: () => void;
+  /**
+   * The Critiqs website's Projects page, where the reviewer sees their other projects and each one's sites;
+   * null where the deployment has no website. `sameTab` on a review page, which is on the website already;
+   * elsewhere it opens in a new tab so the prototype stays open.
+   */
+  projects?: { url: string; sameTab: boolean } | null;
   /** Area the toolbar must not cover, such as the target being commented on. */
   avoid: Rect | null;
   /** The left edge of an open sidebar; the toolbar centers in the page beside it, where it fits. */
   sidebarLeft?: number;
   /** The panel's surface's own items, after Critiqs's and before Sign out. */
   accountItems?: AccountItem[];
+  /** A review link's sheet is open over the window's lower part: the toolbar sits just above it. */
+  aboveSheet?: boolean;
 }
 
 const MARGIN = 16;
@@ -127,7 +135,7 @@ export function Toolbar(props: ToolbarProps) {
   const style = {
     left: `${left}px`,
     transform: "translateX(-50%)",
-    ...(atTop ? { top: MARGIN } : { bottom: MARGIN }),
+    ...(atTop ? { top: MARGIN } : { bottom: props.aboveSheet ? `calc(var(--sheet-height) + ${MARGIN}px)` : MARGIN }),
   };
 
   const dragHandlers = {
@@ -242,6 +250,17 @@ export function Toolbar(props: ToolbarProps) {
               <div className="email">{props.reviewer.email}</div>
             </div>
             <hr />
+            {props.projects != null && (
+              <a
+                role="menuitem"
+                className="menu-item"
+                href={props.projects.url}
+                {...(props.projects.sameTab ? {} : { target: "_blank", rel: "noreferrer noopener" })}
+                onClick={() => account.close()}
+              >
+                Your projects
+              </a>
+            )}
             {!props.needsSetup && (
               <MenuItem
                 onSelect={() => {

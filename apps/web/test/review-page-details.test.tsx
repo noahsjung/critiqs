@@ -9,6 +9,7 @@ import { type ReviewHost, ReviewHostContext, ReviewPage } from "../src/ui/Review
 import { EXTENSION_GUIDE, extensionLink } from "../src/ui/Ways.tsx";
 import { headerRules, readHostConfig, rewriteFor } from "../../../site-src/host-rules.ts";
 import { reviewHeadersFor, reviewPageHeaders } from "../vite.config.ts";
+import { failurePage } from "../../review-proxy/src/pages.ts";
 import { button, click, fakeAuth, fakeBackend, reload, render, settle, text } from "./render.tsx";
 
 // The review page's smaller promises: what someone signed out is told, Copy
@@ -177,95 +178,129 @@ describe("the address bar and Share", () => {
   });
 });
 
-describe("a narrow screen", () => {
+describe("where the panel shows", () => {
   const narrow = () => {
     window.matchMedia = ((query: string) => ({ matches: query.includes("max-width"), media: query, addEventListener() {}, removeEventListener() {} })) as never;
   };
-  test("the frame takes the width; the panel is a sheet the bar opens and its own button closes", async () => {
+  const wide = () => {
+    window.matchMedia = ((query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} })) as never;
+  };
+  const askPanel = (surface: () => NonNullable<PanelOptions["review"]>, open: boolean) => act(async () => surface().panel.onOpenChange(open));
+
+  test("a narrow screen: the frame takes the width; the panel is a sheet, opened and closed as the panel's toolbar asks", async () => {
     narrow();
     const { host, surface } = fakeHost();
     const container = await openReview(host);
     expect(container.querySelector<HTMLElement>(".review")!.style.right).toBe("0px");
     expect(surface().panel).toMatchObject({ layout: "sheet", open: false });
-    await click(button(container, "Comments"));
+    await askPanel(surface, true);
     expect(surface().panel).toMatchObject({ layout: "sheet", open: true });
-    await act(async () => (surface().panel as { onClose(): void }).onClose());
+    await askPanel(surface, false);
     expect(surface().panel).toMatchObject({ layout: "sheet", open: false });
   });
+
   test("choosing Comment puts the sheet down, so the frame can be picked from", async () => {
     narrow();
     const { host, surface } = fakeHost();
-    const container = await openReview(host);
-    await click(button(container, "Browse"));
-    // In Browse the sheet shows the project, and its button says so.
-    await click(button(container, "Project"));
+    await openReview(host);
+    await act(async () => surface().onModeChange("browse"));
+    await askPanel(surface, true);
     expect(surface().panel).toMatchObject({ open: true });
-    await click(button(container, "Comment"));
+    await act(async () => surface().onModeChange("comment"));
     expect(surface().panel).toMatchObject({ open: false });
   });
-  test("a wide screen keeps the panel beside the frame", async () => {
-    window.matchMedia = ((query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} })) as never;
+
+  test("a wide screen: the panel shows beside the frame; closed from the toolbar, the frame takes its width until it opens again", async () => {
+    wide();
     const { host, surface } = fakeHost();
     const container = await openReview(host);
-    expect(surface().panel ?? { layout: "side" }).toMatchObject({ layout: "side" });
-    expect(container.querySelector(".review-comments") === null).toBe(true);
+    const layout = container.querySelector<HTMLElement>(".review")!;
+    const beside = layout.style.right;
+    expect(beside).not.toBe("0px");
+    expect(surface().panel).toMatchObject({ layout: "side", open: true });
+    await askPanel(surface, false);
+    expect(surface().panel).toMatchObject({ layout: "side", open: false });
+    expect(layout.style.right).toBe("0px");
+    await askPanel(surface, true);
+    expect(surface().panel).toMatchObject({ layout: "side", open: true });
+    expect(layout.style.right).toBe(beside);
   });
 });
 
 describe("Mockup mode", () => {
-  const modes = (container: Element) => [...container.querySelectorAll(".review-modes button")].map((mode) => `${mode.textContent}${mode.getAttribute("aria-pressed") === "true" ? "*" : ""}`);
   const offer = async (surface: () => NonNullable<PanelOptions["review"]>, offered: boolean) => act(async () => surface().onMockupOffered!(offered));
 
-  test("the bar's Mockup segment shows only while the panel offers Mockup mode", async () => {
-    const { host, surface } = fakeHost();
-    const container = await openReview(host);
-    expect(modes(container)).toEqual(["Browse", "Comment*"]);
-    await offer(surface, true);
-    expect(modes(container)).toEqual(["Browse", "Comment*", "Mockup"]);
-    await offer(surface, false);
-    expect(modes(container)).toEqual(["Browse", "Comment*"]);
-  });
-
-  test("choosing it puts the panel in Mockup mode, with the frame as the copy's place; leaving from the panel returns to Comment", async () => {
+  test("the toolbar's Mockup puts the panel in Mockup mode, with the frame as the copy's place; leaving from the panel returns to Comment", async () => {
     const { host, mounted, surface } = fakeHost();
     const container = await openReview(host);
     const place = mounted[0]!.options.mockups;
     expect(place?.kind).toBe("frame");
     expect(place?.kind === "frame" && place.frame()).toBe(container.querySelector("iframe.review-frame"));
     await offer(surface, true);
-    await click(button(container, "Mockup"));
-    expect(surface().mode).toBe("mockup");
-    expect(modes(container)).toEqual(["Browse", "Comment", "Mockup*"]);
-    // The panel's M toggles it off to Comment.
-    await act(async () => surface().onModeChange("comment"));
-    expect(modes(container)).toEqual(["Browse", "Comment*", "Mockup"]);
-    // The panel's M (or Open mockup) turns it on from the page's side too.
     await act(async () => surface().onModeChange("mockup"));
     expect(surface().mode).toBe("mockup");
+    // The panel's M toggles it off to Comment.
+    await act(async () => surface().onModeChange("comment"));
+    expect(surface().mode).toBe("comment");
   });
 
   test("Mockup mode no longer offered, such as after signing out, returns to Comment", async () => {
     const { host, surface } = fakeHost();
-    const container = await openReview(host);
+    await openReview(host);
     await offer(surface, true);
-    await click(button(container, "Mockup"));
+    await act(async () => surface().onModeChange("mockup"));
     await offer(surface, false);
     expect(surface().mode).toBe("comment");
-    expect(modes(container)).toEqual(["Browse", "Comment*"]);
   });
 
   test("on a narrow screen the sheet holds the mockups, and choosing Mockup puts it down", async () => {
     window.matchMedia = ((query: string) => ({ matches: query.includes("max-width"), media: query, addEventListener() {}, removeEventListener() {} })) as never;
     const { host, surface } = fakeHost();
-    const container = await openReview(host);
+    await openReview(host);
     await offer(surface, true);
-    await click(button(container, "Comments"));
+    await act(async () => surface().panel.onOpenChange(true));
     expect(surface().panel).toMatchObject({ open: true });
-    await click(button(container, "Mockup"));
+    await act(async () => surface().onModeChange("mockup"));
     expect(surface().panel).toMatchObject({ open: false });
-    await click(button(container, "Mockups"));
+    await act(async () => surface().panel.onOpenChange(true));
     expect(surface().panel).toMatchObject({ open: true });
-    expect(button(container, "Hide mockups")).toBeDefined();
+  });
+});
+
+describe("a link to another site", () => {
+  const left = { tag: "critiqs:review-frame", v: 1, kind: "left", url: "https://iana.org", signIn: false };
+  test("says so plainly, opens it in a new tab with no referrer, or takes the frame back to the site's last page", async () => {
+    const { host, surface } = fakeHost();
+    const container = await openReview(host);
+    const frame = container.querySelector("iframe")!;
+    await act(async () => surface().onState!({ url: `${FRAME}/checkout`, viewport: { width: 1000 } } as never));
+    await act(async () => window.dispatchEvent(new MessageEvent("message", { data: left, origin: FRAME, source: frame.contentWindow })));
+    const strip = [...container.querySelectorAll<HTMLElement>(".review-strip")].find((element) => text(element).includes("iana.org"))!;
+    expect(text(strip)).toContain("This link goes to iana.org, a different site, so it can't open here.");
+    // A quiet notice, not an error.
+    expect(strip.classList.contains("problem")).toBe(false);
+    expect(strip.getAttribute("role")).toBe("status");
+    const open = strip.querySelector<HTMLAnchorElement>('a[href="https://iana.org"]')!;
+    expect(text(open)).toBe("Open iana.org in a new tab");
+    expect(open.getAttribute("target")).toBe("_blank");
+    expect(open.getAttribute("rel")?.split(" ")).toContain("noreferrer");
+    await click(button(strip, "Back to shop.example.com"));
+    expect(frame.getAttribute("src")).toBe(`${FRAME}/checkout`);
+    expect(text(container)).not.toContain("iana.org");
+  });
+
+  test("on a shared build, Back goes back to the prototype", async () => {
+    const { host } = fakeHost();
+    const container = await render(page(host), {
+      backend: fakeBackend({ openReviewLink: async () => ({ ...ready(), source: { kind: "share", origin: "https://build.example.com", expiresAt: Date.now() + 86_400_000 } }) }),
+      auth: fakeAuth(null),
+    });
+    await settle();
+    await settle();
+    const frame = container.querySelector("iframe")!;
+    await act(async () => window.dispatchEvent(new MessageEvent("message", { data: left, origin: FRAME, source: frame.contentWindow })));
+    await click(button(container, "Back to the prototype"));
+    expect(frame.getAttribute("src")).toBe(`${FRAME}/products/42`);
   });
 });
 
@@ -313,7 +348,7 @@ describe("the website's host sends the review pages' headers", () => {
   });
 });
 
-describe("the review bar's account and Projects", () => {
+describe("the review bar's Projects and the toolbar's account", () => {
   const wide = () => {
     window.matchMedia = ((query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} })) as never;
   };
@@ -345,20 +380,17 @@ describe("the review bar's account and Projects", () => {
     expect(layout.classList.contains("panel-hidden")).toBe(false);
   });
 
-  test("on a narrow screen, hiding Critiqs puts its sheet down and leaves no button to open it until it's shown", async () => {
+  test("on a narrow screen, hiding Critiqs puts its sheet down", async () => {
     narrow();
     const { host, surface } = fakeHost();
-    const container = await openSignedIn(host);
-    await click(button(container, "Comments"));
+    await openSignedIn(host);
+    await act(async () => surface().panel.onOpenChange(true));
     expect(surface().panel).toMatchObject({ layout: "sheet", open: true });
     await act(async () => surface().onHiddenChange!(true));
     expect(surface().panel).toMatchObject({ layout: "sheet", open: false });
-    expect(container.querySelector(".review-comments") === null).toBe(true);
-    await act(async () => surface().onHiddenChange!(false));
-    expect(container.querySelector(".review-comments")).not.toBeNull();
   });
 
-  test("Projects at the bar's left goes to /projects in this tab; on a narrow screen it is the arrow alone, named", async () => {
+  test("the bar: the logo first, then Projects, a link to /projects in this tab, the site, the width and Share; on a narrow screen Projects is the arrow alone, named", async () => {
     wide();
     const { host } = fakeHost();
     const container = await openSignedIn(host);
@@ -366,7 +398,7 @@ describe("the review bar's account and Projects", () => {
     expect(back.getAttribute("href")).toBe("/projects");
     expect(back.getAttribute("target")).toBeNull();
     expect(text(back)).toBe("Projects");
-    expect(container.querySelector(".review-bar")!.firstElementChild).toBe(back);
+    expect([...container.querySelector(".review-bar")!.children].map((child) => child.className)).toEqual(["brand", "review-back", "review-source", "review-width", "btn small"]);
     await act(async () => container.remove());
     narrow();
     const { host: narrowHost } = fakeHost();
@@ -376,52 +408,71 @@ describe("the review bar's account and Projects", () => {
     const arrow = phone.querySelector<HTMLAnchorElement>("a.review-back")!;
     expect(arrow.getAttribute("aria-label")).toBe("Projects");
     expect(text(arrow)).toBe("");
-    expect(phone.querySelector(".review-bar")!.firstElementChild).toBe(arrow);
+    expect(phone.querySelector(".review-bar")!.children[1]).toBe(arrow);
   });
 
   test("signed out, there is no Projects to go back to", async () => {
     const { host } = fakeHost();
     const container = await openReview(host);
     expect(container.querySelector("a.review-back") === null).toBe(true);
-    expect(button(container, "Sign in")).toBeDefined();
   });
 
-  test("the account menu: name and email, the panel's items, Sign out last; Sign out signs out", async () => {
+  test("the bar has no account: the panel's toolbar has it, and its Sign out signs out and opens the link again", async () => {
     wide();
     const signedOut: string[] = [];
-    const opened: string[] = [];
     const { host, surface } = fakeHost();
-    const container = await openSignedIn(host, { ...fakeAuth(), signOut: async () => void signedOut.push("out") });
-    await click(button(container, "Signed in as Sam Lee"));
-    const menu = container.querySelector('[role="menu"]')!;
-    expect([menu.querySelector(".identity .name")?.textContent, menu.querySelector(".identity .email")?.textContent]).toEqual(["Sam Lee", "sam@acme.com"]);
-    // Until the panel says what it offers, Sign out alone.
-    expect(menuItems(container)).toEqual(["Sign out"]);
-    await click(button(container, "Signed in as Sam Lee"));
-    await act(async () =>
-      surface().onAccountItems!([
-        { id: "setup", label: "Project setup", open: () => void opened.push("setup") },
-        { id: "rename", label: "Change display name…", open: () => void opened.push("rename") },
-      ]),
-    );
-    await click(button(container, "Signed in as Sam Lee"));
-    expect(menuItems(container)).toEqual(["Project setup", "Change display name…", "Sign out"]);
-    await click(button(container, "Project setup"));
-    expect(opened).toEqual(["setup"]);
-    expect(container.querySelector('[role="menu"]') === null).toBe(true);
-    await click(button(container, "Signed in as Sam Lee"));
-    await click(button(container, "Sign out"));
+    const backend = fakeBackend({ openReviewLink: async () => ready() });
+    const container = await render(page(host), { backend, auth: { ...fakeAuth(), signOut: async () => void signedOut.push("out") } });
+    await settle();
+    await settle();
+    await act(async () => surface().onToolbarShown?.(true));
+    expect(button(container, "Signed in as Sam Lee")).toBeUndefined();
+    expect(container.querySelector(".review-bar .account-button") === null).toBe(true);
+    await act(async () => surface().signOut());
+    await settle();
     expect(signedOut).toEqual(["out"]);
+    expect(backend.calls.filter((call) => call.name === "openReviewLink").length).toBe(2);
   });
 
-  test("on a narrow screen, Project setup brings the sheet up to show it", async () => {
-    narrow();
+  /** Runs the review proxy's own page for a site that blocked Critiqs as the frame would, posting what it posts to this page. */
+  async function proxyBlockedPage(container: HTMLElement) {
+    const frame = container.querySelector("iframe")!;
+    const html = failurePage("blocked", [window.location.origin]);
+    const script = /<script>([\s\S]*)<\/script>/.exec(html)![1]!;
+    const parent = { postMessage: (data: unknown) => window.dispatchEvent(new MessageEvent("message", { data, origin: FRAME, source: frame.contentWindow })) };
+    await act(async () => new Function("window", script)({ parent }));
+  }
+
+  test("while the panel's toolbar isn't up, as when the site blocked Critiqs, the bar offers the account and Sign out", async () => {
+    wide();
+    const signedOut: string[] = [];
+    // The panel never shows: the blocked page has no page layer to answer it.
     const { host, surface } = fakeHost();
-    const container = await openSignedIn(host);
-    await act(async () => surface().onAccountItems!([{ id: "setup", label: "Project setup", open: () => undefined }]));
-    await click(button(container, "Signed in as Sam Lee"));
-    await click(button(container, "Project setup"));
-    expect(surface().panel).toMatchObject({ layout: "sheet", open: true });
+    const backend = fakeBackend({ openReviewLink: async () => ready() });
+    const container = await render(page(host), { backend, auth: { ...fakeAuth(), signOut: async () => void signedOut.push("out") } });
+    await settle();
+    await settle();
+    expect(container.querySelector(".review-bar .account-button")).toBeNull();
+    await proxyBlockedPage(container);
+    expect(text(container)).toContain("The prototype's site blocked Critiqs");
+    await click(button(container.querySelector(".review-bar")!, "Signed in as Sam Lee"));
+    await click(button(container, "Sign out"));
+    await settle();
+    expect(signedOut).toEqual(["out"]);
+    expect(backend.calls.filter((call) => call.name === "openReviewLink").length).toBe(2);
+    // Once the toolbar is up, the account is there and not on the bar.
+    await settle();
+    await act(async () => surface().onToolbarShown?.(true));
+    expect(container.querySelector(".review-bar .account-button")).toBeNull();
+  });
+
+  test("signed out, a blocked site's bar offers Sign in", async () => {
+    wide();
+    const { host } = fakeHost();
+    const container = await openReview(host);
+    await proxyBlockedPage(container);
+    await click(button(container.querySelector(".review-bar")!, "Sign in"));
+    expect(container.querySelector('[role="dialog"]')).not.toBeNull();
   });
 
   test("the website's top bar has the same account menu, without Project setup: there is no project there", async () => {

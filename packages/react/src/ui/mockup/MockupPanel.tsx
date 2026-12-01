@@ -42,11 +42,10 @@ export function PanelFrame({
 
 /** Closes the panel; Mockup mode stays on, as the other modes' panels close without leaving their mode. */
 export function CloseButton({ onClose }: { onClose: () => void }) {
-  // A review link's page keeps a panel beside the frame open: it has nothing to close to. Its sheet closes back to the frame.
-  const review = useReviewPanel();
-  if (review?.layout === "side") return null;
+  // A review link's sheet closes back to the frame.
+  const sheet = useReviewPanel()?.layout === "sheet";
   return (
-    <button type="button" className="icon-btn" aria-label={review === null ? "Close sidebar" : "Close mockups"} title={review === null ? "Close (Esc)" : "Close"} onClick={onClose}>
+    <button type="button" className="icon-btn" aria-label={sheet ? "Close mockups" : "Close sidebar"} title="Close (Esc)" onClick={onClose}>
       <CloseIcon />
     </button>
   );

@@ -396,24 +396,25 @@ a.menu-item { box-sizing: border-box; color: var(--text); text-decoration: none;
 .review-bar { display: flex; align-items: center; gap: 12px; height: 52px; padding: 0 12px 0 16px; box-sizing: border-box; flex: none;
   background: var(--surface); border-bottom: 1px solid var(--line); }
 .review-bar .brand .logo { width: 22px; height: 22px; }
-/* The bar's menus open above Critiqs's panel, as the review page's own dialogs do, so a phone's Comments sheet covers none of their items. */
+/* The bar's menus open above Critiqs's panel, as the review page's own dialogs do, so a phone's sheet covers none of their items. */
 .review-bar .menu { z-index: 2147483646; }
-.review-source { display: flex; align-items: baseline; gap: 6px; min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; }
+.review-source { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; }
 .review-path { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
-/* The site's name with the menu of the project's other sites beside it. */
-.review-site { display: inline-flex; align-items: center; gap: 2px; min-width: 0; }
+/* The site's name and its chevron: one button that opens the menu of the project's sites. */
+.review-site { display: inline-flex; align-items: center; gap: 4px; min-width: 0; height: 32px; padding: 0 6px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--text); font: inherit; align-self: center; cursor: pointer; }
+.review-site:hover, .review-site[aria-expanded="true"] { background: var(--surface-2); }
+.review-site:disabled { opacity: 0.45; cursor: default; }
 .review-site strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.review-site-menu { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
-.review-site-menu:hover, .review-site-menu[aria-expanded="true"] { background: var(--surface-2); color: var(--text); }
-.review-site-menu:disabled { opacity: 0.45; cursor: default; }
-.review-site-menu svg { width: 14px; height: 14px; }
-.review-modes, .segmented { display: inline-flex; padding: 2px; border-radius: 9px; background: var(--surface-2); border: 1px solid var(--line); flex: none; }
-.review-modes button, .segmented button { height: 30px; padding: 0 14px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-size: 13px; font-weight: 500; cursor: pointer; }
-.review-modes button[aria-pressed="true"], .segmented button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgb(0 0 0 / 0.08); }
+.review-site svg { flex: none; width: 14px; height: 14px; color: var(--muted); }
+.segmented { display: inline-flex; padding: 2px; border-radius: 9px; background: var(--surface-2); border: 1px solid var(--line); flex: none; }
+.segmented button { height: 30px; padding: 0 14px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-size: 13px; font-weight: 500; cursor: pointer; }
+.segmented button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgb(0 0 0 / 0.08); }
 .review-width select { height: 32px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); font-size: 13px; }
+/* The account, on the bar only while the panel's toolbar that holds it isn't shown. */
 .review-account { display: inline-flex; align-items: center; gap: 8px; min-width: 0; flex: none; max-width: 200px; color: var(--muted); }
 .review-account .account-button { max-width: 100%; }
-/* Back to Projects, at the bar's far left; icon-only on a narrow screen. */
+/* Back to Projects, after the logo; icon-only on a narrow screen. */
 .review-back { display: inline-flex; align-items: center; gap: 4px; flex: none; height: 32px; padding: 0 10px 0 6px; border-radius: 8px; color: var(--muted); text-decoration: none; font-size: 13px; font-weight: 500; }
 .review-back:hover { background: var(--surface-2); color: var(--text); }
 .review.narrow .review-back { width: 32px; padding: 0; justify-content: center; }
@@ -470,25 +471,21 @@ a.menu-item { box-sizing: border-box; color: var(--text); text-decoration: none;
 .way-card h2 { margin: 0; font-size: 16px; line-height: 24px; font-weight: 600; }
 /* A way shown in place among the other ways: as wide as the screen's column. */
 .other-ways .way-card { align-self: stretch; margin: 8px 0; }
-.review-break { display: none; }
-/* Narrow screens (NARROW_QUERY in ReviewPage.tsx): the panel is a sheet the bar opens; the frame takes the width. */
+/* Narrow screens (NARROW_QUERY in ReviewPage.tsx): the panel is a sheet the toolbar opens; the frame takes the width. */
 .review.narrow .review-bar { gap: 8px; padding: 0 8px; }
-.review.narrow .review-comments[aria-expanded="true"] { background: var(--accent-soft); border-color: var(--accent); }
-/* A phone: the bar takes two rows, Browse and Comment first, so every control stays on screen. */
+/* A phone: one row whose site takes what's left, so every control stays on screen. */
 @media (max-width: 600px) {
-  .review.narrow .review-bar { flex-wrap: wrap; height: auto; padding: 6px 8px; row-gap: 6px; }
-  .review.narrow .review-break { display: block; flex-basis: 100%; height: 0; }
-  .review.narrow .review-modes { flex: 1; }
-  .review.narrow .review-modes button { flex: 1; height: 34px; }
-  .review.narrow .review-comments { margin-left: auto; height: 36px; }
+  .review.narrow .review-bar { height: auto; min-height: 52px; padding: 6px 8px; }
   /* The site's name is never cut: it wraps if it must, with the path below it on one line. */
   .review.narrow .review-source { flex: 1 1 60px; flex-direction: column; align-items: flex-start; gap: 0; white-space: normal; }
   .review.narrow .review-source strong { overflow-wrap: break-word; line-height: 18px; }
-  /* The menu stays beside the name's first line; a long name wraps beside it rather than pushing it to a line of its own. */
-  .review.narrow .review-site { display: flex; align-items: flex-start; max-width: 100%; }
-  .review.narrow .review-site strong { min-width: 0; overflow: visible; }
-  .review.narrow .review-site-menu { margin: -3px 0 0 2px; }
+  /* The chevron stays beside the name's first line; a long name wraps beside it rather than pushing it to a line of its own. */
+  .review.narrow .review-site { align-items: flex-start; align-self: flex-start; height: auto; max-width: 100%; padding: 2px 6px; text-align: left; }
+  .review.narrow .review-site strong { overflow: visible; }
+  .review.narrow .review-site svg { margin-top: 2px; }
   .review.narrow .review-path { max-width: 100%; white-space: nowrap; font-size: 12px; line-height: 16px; }
+  /* The width keeps to its chosen label, leaving the site's name the room. */
+  .review.narrow .review-width select { width: 96px; }
   .review.narrow .review-account { max-width: 120px; }
   /* A shared build's label carries its end date: on a phone it wraps rather than losing it. */
   .review.narrow .review-source.shared { flex-wrap: wrap; white-space: normal; row-gap: 0; line-height: 18px; }

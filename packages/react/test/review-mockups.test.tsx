@@ -143,7 +143,8 @@ async function reviewPanel(options: { signedIn?: boolean; copy?: () => Promise<P
             },
             onMockupOffered: (value) => offered.push(value),
             ensureReviewer: async () => false,
-            ...(options.panel === undefined ? {} : { panel: options.panel }),
+            signOut: () => undefined,
+            panel: options.panel ?? { layout: "side", open: true, onOpenChange: () => undefined },
           }}
         />
       </TransportContext.Provider>,
@@ -188,14 +189,19 @@ async function waitForCopy(shadow: ShadowRoot) {
 }
 
 test("Mockup mode is offered once the reviewer is signed in with the project known, and only where the page gives it a place", async () => {
+  const mockupButton = (shadow: ShadowRoot) => shadow.querySelector<HTMLButtonElement>('[role="toolbar"] button[aria-label="Mockup mode"]');
   const signedOut = await reviewPanel({ signedIn: false });
   expect(signedOut.offered.at(-1)).toBe(false);
-  // Signed out, M changes nothing: the review page signs people in only to post.
+  // Signed out, the toolbar has no Mockup and M changes nothing: the review page signs people in only to post.
+  expect(mockupButton(signedOut.shadow)).toBeNull();
   await press("m");
   expect(signedOut.calls).toEqual([]);
 
   await signedOut.signIn();
   expect(signedOut.offered.at(-1)).toBe(true);
+  // Offered, the toolbar's Mockup asks the page to switch.
+  await act(async () => mockupButton(signedOut.shadow)!.click());
+  expect(signedOut.calls).toEqual(["mode:mockup"]);
   await act(async () => root?.unmount());
   root = null;
 
@@ -222,9 +228,8 @@ test("Mockup mode covers the frame with the frame's page copy, sandboxed without
   expect(canvas.style.clipPath).toBe(`inset(52px ${window.innerWidth - 760}px ${window.innerHeight - 552}px 0px)`);
   // Its hint sits inside the frame, below the bar.
   expect(shadow.querySelector<HTMLElement>(".mode-hint")!.style.top).toBe("64px");
-  // Beside a wide frame the Mockup panel stays open, with nothing to close to.
-  expect(shadow.querySelector('aside[aria-label="Mockup"]:not([hidden])')).not.toBeNull();
-  expect(shadow.querySelector('button[aria-label="Close sidebar"], button[aria-label="Close mockups"]')).toBeNull();
+  // Beside a wide frame the Mockup panel shows while the page has it open, and closes as the sidebar does.
+  expect(shadow.querySelector('aside[aria-label="Mockup"]:not([hidden]) button[aria-label="Close sidebar"]')).not.toBeNull();
 });
 
 test("a hostile page copy runs, navigates, and submits nothing", async () => {
@@ -295,13 +300,13 @@ test("M toggles Mockup mode, and leaving it returns to Comment", async () => {
 
 test("on a narrow screen, Mockup mode's panel is the page's sheet, which closes back to the frame", async () => {
   let closed = 0;
-  const { shadow } = await reviewPanel({ mode: "mockup", panel: { layout: "sheet", open: false, onClose: () => closed++ } });
+  const { shadow } = await reviewPanel({ mode: "mockup", panel: { layout: "sheet", open: false, onOpenChange: (open) => void (open || closed++) } });
   await waitForCopy(shadow);
   expect(shadow.querySelector('aside[aria-label="Mockup"]')).toBeNull();
   await act(async () => root?.unmount());
   root = null;
 
-  const opened = await reviewPanel({ mode: "mockup", panel: { layout: "sheet", open: true, onClose: () => closed++ } });
+  const opened = await reviewPanel({ mode: "mockup", panel: { layout: "sheet", open: true, onOpenChange: (open) => void (open || closed++) } });
   const sheet = opened.shadow.querySelector('aside[aria-label="Mockup"]:not([hidden])')!;
   expect(sheet.classList.contains("sheet")).toBe(true);
   await act(async () => sheet.querySelector<HTMLButtonElement>('button[aria-label="Close mockups"]')!.click());
@@ -310,7 +315,7 @@ test("on a narrow screen, Mockup mode's panel is the page's sheet, which closes 
 
 test("on a narrow screen, Escape closes Mockup mode's sheet as its Close button does", async () => {
   let closed = 0;
-  const { shadow, calls } = await reviewPanel({ mode: "mockup", panel: { layout: "sheet", open: true, onClose: () => closed++ } });
+  const { shadow, calls } = await reviewPanel({ mode: "mockup", panel: { layout: "sheet", open: true, onOpenChange: (open) => void (open || closed++) } });
   await waitForCopy(shadow);
   expect(shadow.querySelector('aside[aria-label="Mockup"]:not([hidden])')).not.toBeNull();
   await press("Escape");

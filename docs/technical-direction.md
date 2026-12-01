@@ -1379,38 +1379,60 @@ apart from the website's and the backend's (siblings such as
 `/r/<key>` on the website (`apps/web/src/ui/ReviewPage.tsx`) opens the link and
 shows the prototype in a frame on its lease host,
 `sandbox="allow-scripts allow-same-origin"`, with Critiqs's panel beside it
-(`mountPanel` with its `review` option). Its own bar holds Browse and Comment
-(Comment first), and Mockup while the panel offers it (see Mockup mode
-below), the frame's width (Fit, 1440, 1280, 768, 390), Share (this
-page's address, with the prototype's path after `#`), and the account. Beside
-the site's name, **Choose a site** switches to another of the project's sites
-at the same path (see [Sites](#sites)); on a phone it follows the name's last
-line, so the name keeps its width.
+(`mountPanel` with its `review` option). Its own bar holds, left to right,
+the Critiqs logo, **Projects**, the site (its name and the page's path), the
+frame's width (Fit, 1440, 1280, 768, 390), and Share (this page's address,
+with the prototype's path after `#`). When the project has more than one
+site the person can open, the site's name and its chevron are one button
+(`aria-haspopup="menu"`, named by the name it shows) whose menu switches to
+another site at the same path (see [Sites](#sites)); with one site the name
+is plain text. On a phone the bar stays one row: the width select keeps to
+its chosen label and the site's name wraps after its dots, never inside a
+word, with the path below it.
 
-- **Back to Projects.** Signed in, the bar starts with **Projects** and a back
-  arrow, a link to `/projects` in the same tab; below 960 pixels it is the
+- **The panel's toolbar.** The modes, the panel and the account are on the
+  panel's own floating toolbar (`Toolbar.tsx`), the same dark pill installed
+  Critiqs and the extension show, at the bottom center of the frame's part
+  of the window, left of the side panel. The page still owns the mode, the
+  panel's place and sign-in (`ReviewSurface`): the toolbar's Browse, Comment
+  and Mockup (only while the panel offers it) ask the page
+  (`onModeChange`); its sidebar button opens and closes the side panel, as
+  the panel's own Close and Escape do (`panel.onOpenChange`), and the frame
+  takes the panel's width while it is closed; signed out, its **Sign in**
+  signs in inside the page as posting does (`ensureReviewer`, which, asked
+  again while it is signing in, waits for the same answer; its dialog is
+  modal, the page and toolbar behind it inert, and an answer for a dialog
+  no longer showing, such as one cancelled while its code was checked, is
+  ignored and keeps no session); signed in,
+  its avatar menu has name and email, **Your projects** (the website's
+  Projects page, here in the same tab), the panel's items (Project setup once
+  the project is read, Change display name, Your AI, Your trackers,
+  Organization, Plan and billing, Email notifications, each where the
+  backend offers it), Sign out, and the shortcuts. Sign out is the page's
+  (`ReviewSurface.signOut`): it signs out of the website's session and opens
+  the link again for someone signed out. The bar has no account button while
+  the toolbar shows; the panel says when its toolbar is up and when it goes
+  (`ReviewSurface.onToolbarShown`). Until it is up, as when the site blocked
+  Critiqs and no page layer answers the panel, and while Critiqs is hidden,
+  the bar offers the account itself (name, email and Sign out, or **Sign in**
+  signed out): at once when the frame says it failed, else after 5 seconds,
+  as long as the panel waits for the page layer. The website's other pages
+  keep their account button (name, email and Sign out: they have no project
+  and no panel). Installed Critiqs and the extension show **Your
+  projects** too wherever the deployment has a website, opening it in a new
+  tab so the prototype stays open. The bar's own menus, such as the site menu, open
+  above the panel, as the review page's own dialogs do, and an open one gets
+  Escape before the panel's shortcuts, in Comment mode too (the panel counts
+  the review page's open menus and dialogs, in its host's root, as its own),
+  giving focus back to its button.
+- **Back to Projects.** Signed in, **Projects** with a back arrow follows the
+  logo, a link to `/projects` in the same tab; below 960 pixels it is the
   arrow alone, named Projects. Signed out there is no Projects page to go
   back to, so it isn't shown.
-- **The account menu.** Signed in, the account is one button (avatar and
-  name) whose menu mirrors the panel toolbar's: name and email, then the
-  panel's items, then **Sign out** last. The panel has no toolbar here, so it
-  reports the items it can open now through `ReviewSurface.onAccountItems`
-  (Project setup once the project is read, Change display name, Your AI, Your
-  trackers, Organization, Plan and billing, Email notifications, each where
-  the toolbar would offer it), and choosing one opens it in the panel,
-  showing Critiqs first if it was hidden; Project setup brings a narrow
-  screen's sheet up. The bar's menus open above the panel, as the review
-  page's own dialogs do, so a narrow screen's sheet covers none of their
-  items, and an open one gets Escape before the panel's shortcuts, in Comment
-  mode too (the panel counts the review page's open menus and dialogs, in
-  its host's root, as its own), giving focus back to its button. The
-  website's other pages have the same account button with name, email and
-  Sign out only: they have no project and no panel.
-- **Hiding Critiqs.** Ctrl or Cmd with `\` hides the panel as anywhere else;
-  the panel says so (`ReviewSurface.onHiddenChange`) and the frame takes the
-  sidebar's width until it is shown again. On a narrow screen the sheet goes
-  down and the bar's Comments button waits for Critiqs to come back. The bar
-  stays.
+- **Hiding Critiqs.** Ctrl or Cmd with `\` hides the panel and its toolbar as
+  anywhere else; the panel says so (`ReviewSurface.onHiddenChange`) and the
+  frame takes the sidebar's width until it is shown again. On a narrow
+  screen the sheet goes down. The bar stays, with the account.
 
 - **Sign-in at the first comment.** Someone signed out picks and writes as
   anyone else does; posting asks for an email code inside the page
@@ -1428,18 +1450,26 @@ line, so the name keeps its width.
   emails, thread IDs and the project ID never enter the frame. Its own
   messages (`critiqs:review-frame`) only choose what the page says, such as
   the extension banner after a sign-in redirect.
+- **A link to another site.** When the prototype links to another site, the
+  frame stays on the review proxy and the page says so in a quiet line, not
+  an error: "This link goes to iana.org, a different site, so it can't open
+  here." with **Open iana.org in a new tab** (`rel="noreferrer noopener"`;
+  the frame reports only the other site's origin) and **Back to** the site
+  by its name, which takes the frame back to the last page it showed on the
+  site (on a shared build, **Back to the prototype**). A sign-in elsewhere
+  gets the extension banner instead.
 - **Widths.** Opening a thread from the list shows the frame at the width the
   comment was left at, with a way back.
 - **Mockup mode.** The panel reports when it offers Mockup mode
   (`onMockupOffered`): the backend stores mockups and the reviewer is signed
   in with the project known, since the page signs people in only to post.
-  The bar shows **Mockup** only then, and M toggles it; leaving it with M, or
-  its being no longer offered (such as after signing out), returns to
+  The toolbar shows **Mockup** only then, and M toggles it; leaving it with
+  M, or its being no longer offered (such as after signing out), returns to
   Comment. The page gives the panel the frame as Mockup mode's place
   (`mockups: { kind: "frame" }`): the frame's page copy shows over the frame
   in the page's own document, clipped to what the frame's container shows,
-  so the bar, the panel and the live frame beneath (for holding O) stay in
-  place. The copy is other people's HTML and is treated as the frame's other
+  so the bar, the panel, its toolbar and the live frame beneath (for
+  holding O) stay in place. The copy is other people's HTML and is treated as the frame's other
   claims are: its address must be on the lease origin (`reviewEndpoint`),
   its size is within the untrusted limits (10 MB), and it is parsed outside
   the page's window (`parsePageCopy`, so it can't change the page's referrer
@@ -1451,16 +1481,17 @@ line, so the name keeps its width.
   `srcdoc` frame isn't fetched, and a copy that navigated itself could only
   reach the lease hosts `frame-src` names. Mockups made here keep their
   copies' addresses on the lease host, so their images and cross-site
-  stylesheets stop loading once the lease ends. On a narrow screen Mockup
-  mode's panel is the page's sheet, opened from the bar's **Mockups**.
+  stylesheets stop loading once the lease ends. Mockup mode's panel opens and
+  closes with the side panel; on a narrow screen it is the page's sheet,
+  opened from the toolbar's sidebar button.
 - **Narrow screens.** Below 960 pixels a sidebar beside the frame would leave
   the prototype too little room, so the frame takes the whole width and the
-  panel is a sheet over its lower part: **Comments** in the bar opens it
-  (**Project** in Browse, as the panel's own title says), its own Close
-  button closes it, and choosing Comment or opening a thread puts it down so
-  the frame can be picked from. On a phone the bar takes two rows and the
-  site's name is never cut. On a touch screen Comment mode's hint names a tap,
-  not a key.
+  panel is a sheet over its lower part: the toolbar's sidebar button opens
+  and closes it (named **Comments**, or **Project** in Browse, as the
+  panel's own title says), with the toolbar sitting just above it; its own
+  Close button closes it, and choosing Comment or opening a thread puts it
+  down so the frame can be picked from. The site's name is never cut. On a
+  touch screen Comment mode's hint names a tap, not a key.
 - **When part of the page can't load.** The proxy's runtime tells the page
   once when something on the prototype couldn't load through the link (a web
   socket, another site the frame's policy refuses, a file the proxy refused
@@ -2403,8 +2434,8 @@ can't open here, and members' row opens nothing. Where the person can open a sit
 row doesn't, the chevron beside the row's **Open review** lists **Open on** each by
 name, else host, the primary first and marked "(default)", each at the review
 address's path. On
-the review page, **Choose a site** sits beside the bar's site name (a shared
-build has none) and opens the chosen site at the page shown, in the same tab;
+the review page, the bar's site name with its chevron is one button (a shared
+build has none) whose menu opens the chosen site at the page shown, in the same tab;
 the current site leads the list even when its owners hid it, and an answer
 that arrives after the page has gone opens nothing. A backend without
 `sites` keeps one review for owners' rows to open and none for members'.
