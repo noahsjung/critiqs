@@ -205,6 +205,7 @@ http.route({
         threadMentions: true,
         workspace: true,
         sites: true,
+        thumbnails: true,
         ...(reviewLinksCapability() === null ? {} : { reviewLinks: reviewLinksCapability() }),
         ...tickets(),
       },

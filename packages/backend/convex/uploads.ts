@@ -1,10 +1,11 @@
-import { IMAGE_TYPES, MAX_IMAGE_BYTES, MOCKUP_RULES, operations } from "@critiqs/server";
+import { IMAGE_TYPES, MAX_IMAGE_BYTES, MOCKUP_RULES, operations, readImageHeader } from "@critiqs/server";
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { type ActionCtx, internalMutation, type MutationCtx } from "./_generated/server";
 import { convexStore, identityOf, run } from "./lib/store";
 import { hashSecret, randomSecret } from "./lib/tokens";
+import { imageHeaderValidator } from "./lib/validators";
 
 // Files people upload to Convex's own storage: captures and screenshots (when
 // R2 isn't set up) and mockups' page copies. Each upload is reserved first by
@@ -140,7 +141,7 @@ export const begin = internalMutation({
  * the upload route calls it, with the ID `begin` returned.
  */
 export const finish = internalMutation({
-  args: { uploadId: v.id("uploads"), storageId: v.id("_storage"), size: v.number() },
+  args: { uploadId: v.id("uploads"), storageId: v.id("_storage"), size: v.number(), image: v.optional(imageHeaderValidator) },
   handler: async (ctx, args): Promise<void> =>
     run(async () => {
       const upload = await ctx.db.get(args.uploadId);
@@ -149,7 +150,7 @@ export const finish = internalMutation({
       }
       await operations.authorizeUploadBy(convexStore(ctx), { _id: upload.uploadedBy }, { projectId: upload.projectId });
       // From here `createdAt` is when the file was stored, so the hour to attach it (`READY_MS`) counts from then.
-      await ctx.db.patch(upload._id, { status: "ready", storageId: args.storageId, size: args.size, createdAt: Date.now() });
+      await ctx.db.patch(upload._id, { status: "ready", storageId: args.storageId, size: args.size, image: args.image, createdAt: Date.now() });
     }),
 });
 
@@ -230,8 +231,10 @@ export async function storeUpload(ctx: ActionCtx, request: Request, purpose: Upl
   const id = await ctx.runMutation(internal.uploads.begin, { uploadId, grant: params.get("grant"), purpose, contentType });
   const body = await readUploadBody(request, MAX_BYTES[purpose], purpose === "capture" ? "Images are limited to 10 MB." : "Page copies are limited to 10 MB.");
   const storageId = await ctx.storage.store(new Blob([body], { type: contentType }));
+  // What an image's bytes really are, which a thumbnail must be (`FileInfo.image`).
+  const image = purpose === "capture" ? readImageHeader(new Uint8Array(body)) : null;
   try {
-    await ctx.runMutation(internal.uploads.finish, { uploadId: id, storageId, size: body.byteLength });
+    await ctx.runMutation(internal.uploads.finish, { uploadId: id, storageId, size: body.byteLength, ...(image === null ? {} : { image }) });
   } catch (error) {
     // Never left behind unbound: nothing could attach it.
     await ctx.storage.delete(storageId);
@@ -248,15 +251,20 @@ export async function storeUpload(ctx: ActionCtx, request: Request, purpose: Upl
  */
 export async function checkUpload(ctx: MutationCtx, storageId: Id<"_storage">, args: { projectId: string; userId: string; purpose: UploadPurpose }): Promise<void> {
   const upload = await ctx.db.query("uploads").withIndex("by_storage", (q) => q.eq("storageId", storageId)).first();
-  if (upload?.status === "attached" || (await usedFile(ctx, storageId))) {
-    invalid(args.purpose === "capture" ? "This image already belongs to a thread." : "This page copy already belongs to a mockup.");
-  }
+  if (upload?.status === "attached" || (await usedFile(ctx, storageId))) invalid(await alreadyUsed(ctx, storageId, args.purpose));
   // A file stored without a reservation, as through an address an older backend gave just before this one was deployed.
   if (upload === null) invalid(`Upload the ${WHAT[args.purpose]} again.`, true);
   if (upload.status !== "ready" || upload.purpose !== args.purpose || upload.projectId !== args.projectId || upload.uploadedBy !== args.userId) {
     invalid(`This ${WHAT[args.purpose]} was not uploaded by you for this project.`);
   }
   if (upload.createdAt + READY_MS <= Date.now()) invalid(`Upload the ${WHAT[args.purpose]} again.`, true);
+}
+
+/** Why a file can't be attached again, by what holds it: a project's thumbnail, a thread, or a mockup. */
+export async function alreadyUsed(ctx: MutationCtx, fileId: Id<"_storage"> | Id<"captureFiles">, purpose: UploadPurpose): Promise<string> {
+  if (purpose === "pageCopy") return "This page copy already belongs to a mockup.";
+  const thumbnail = await ctx.db.query("projects").withIndex("by_thumbnail", (q) => q.eq("thumbnail.fileId", fileId)).first();
+  return thumbnail === null ? "This image already belongs to a thread." : "This image is already a project's thumbnail.";
 }
 
 /** Marks a checked file attached, so it can never be attached again. */

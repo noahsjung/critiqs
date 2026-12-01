@@ -60,6 +60,7 @@ import { SidebarResizer, sidebarWidth, useSidebarWidth, useWindowWidth } from ".
 import { ACCOUNT_ITEMS, type AccountItemId, type Mode, Toolbar } from "./ui/Toolbar.tsx";
 import { type MockupRequest, MockupMode, type ShowPage } from "./ui/mockup/MockupMode.tsx";
 import { pickingHint as pickingHintFor, touchScreen } from "./hints.ts";
+import { type ThumbnailRequest, useThumbnailCapture } from "./thumbnail.ts";
 
 interface Selected {
   /** Distinguishes each opening, including reopening the same thread from another pin. */
@@ -142,6 +143,13 @@ export interface ReviewSurface {
    * was hidden.
    */
   onAccountItems?(items: readonly ReviewAccountItem[]): void;
+  /**
+   * The review page wants the frame's view of one page as the project's
+   * thumbnail: the panel captures it once, the first time this is given while
+   * the reviewer is signed in, and saves it, only while the frame shows that
+   * page and the request is ready (`useThumbnailCapture`).
+   */
+  captureThumbnail?: ThumbnailRequest;
 }
 
 /** One of the panel's account menu items, for a review page's menu: what it says, and what opens it in the panel. */
@@ -365,6 +373,7 @@ function PanelApp({
   // Where the page is; comments left on other sites stay out of the way.
   const currentSite = siteKeyOf(pageState.url);
   const signedIn = reviewer !== null && isAuthenticated;
+  useThumbnailCapture({ request: signedIn ? (review?.captureThumbnail ?? null) : null, page, transport, projectId });
   // A review link's project is known once its reviewer signs in; it never needs setting up.
   const needsSetup = projectId === null && review === undefined;
   // Which reviewer the interface is showing. Work in progress belongs to them:

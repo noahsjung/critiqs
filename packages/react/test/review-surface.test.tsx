@@ -3,10 +3,11 @@ import { type ElementRef, type NewThread, PageLayerError, type PageMessage, type
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { type ReviewAccountItem, App, type ReviewSurface } from "../src/App.tsx";
+import type { ThumbnailRequest } from "../src/thumbnail.ts";
 import { PageLink } from "../src/page-layer/link.ts";
 import { mapFrameUrl, reviewEndpoint } from "../src/page-layer/review.ts";
 import { Session } from "../src/session.ts";
-import { TransportContext } from "../src/transport.ts";
+import { type CritiqsTransport, TransportContext } from "../src/transport.ts";
 import { commentField, fieldText, typeInto } from "./comment-field.ts";
 import { type FakeBackend, fakeTransport } from "./fake-transport.tsx";
 import { measured, pageState, scriptedPage } from "./scripted-page.tsx";
@@ -76,6 +77,8 @@ async function reviewPanel(
     surface?: Pick<ReviewSurface, "onHiddenChange" | "onAccountItems">;
     /** The review page's own root, holding the panel's host, as the website draws in a shadow root of its own; the document without it. */
     pageRoot?: ShadowRoot;
+    transport?: Partial<CritiqsTransport>;
+    captureThumbnail?: boolean;
   } = {},
 ) {
   let shown = pageState("page-a", 1);
@@ -85,7 +88,11 @@ async function reviewPanel(
   if (options.signedIn) localStorage.setItem(`critiqs:session:${SIGN_IN}`, JSON.stringify(tokens()));
   const session = new Session(SIGN_IN, localStorage, async () => new Response(null, { status: 204 }));
   const backend: FakeBackend = { project: { _id: "project", name: "Acme", tags: [], createdAt: 1, reviewUrl: null, isOwner: false }, threads: [], ...options.backend };
-  const transport = { ...fakeTransport(backend), createThread: async (thread: NewThread) => (created.push(thread), "thread-new") };
+  const transport = { ...fakeTransport(backend), createThread: async (thread: NewThread) => (created.push(thread), "thread-new"), ...options.transport };
+  // The review page's thumbnail request: of the page the frame first shows, while `frameSuits`.
+  let frameSuits = true;
+  const thumbnailRequest = (): ThumbnailRequest => ({ page: "https://prototype.example/pilot", ready: () => frameSuits });
+  let captureThumbnail = options.captureThumbnail === true ? thumbnailRequest() : undefined;
   const calls: string[] = [];
   let finishSignIn: (signedIn: boolean) => void = () => {};
   let mode: "browse" | "comment" = "comment";
@@ -124,7 +131,7 @@ async function reviewPanel(
           session={session}
           host={host!} shadow={host!.shadowRoot!}
           page={link}
-          review={options.withoutReview === true ? undefined : { ...review, mode }}
+          review={options.withoutReview === true ? undefined : { ...review, mode, ...(captureThumbnail === undefined ? {} : { captureThumbnail }) }}
         />
       </TransportContext.Provider>,
     );
@@ -155,6 +162,28 @@ async function reviewPanel(
       await act(async () => page.emit("picked", picked(document)));
     },
     rerender: () => act(async () => render()),
+    /** The review page asks for the project's thumbnail, or stops asking. */
+    async wantThumbnail(wanted: boolean) {
+      captureThumbnail = wanted ? thumbnailRequest() : undefined;
+      await act(async () => render());
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    },
+    /** The review page starts asking, inside the caller's `act`, so something else can happen before the panel's effects run. */
+    askThumbnail() {
+      captureThumbnail = thumbnailRequest();
+      render();
+    },
+    /** The frame's mapped address now. */
+    currentUrl: () => link.getState().url,
+    /** The frame goes to another address of the same document. */
+    async goTo(url: string) {
+      shown = { ...pageState("page-a", 2), url };
+      await act(async () => page.emit("state", shown));
+    },
+    /** Whether the frame suits a thumbnail now, as the review page's request answers. */
+    frameSuits(suits: boolean) {
+      frameSuits = suits;
+    },
   };
 }
 
@@ -425,5 +454,169 @@ test("the review page's panel never reports Connected: the review page isn't the
   } finally {
     globalThis.fetch = realFetch;
     setUrl(originalUrl);
+  }
+});
+
+/** A browser that draws images: each capture decodes as 2560 × 1600 and encodes as a small JPEG. */
+function drawingBrowser() {
+  const drawn: { width: number; height: number }[] = [];
+  const saved = { createImageBitmap: globalThis.createImageBitmap, getContext: HTMLCanvasElement.prototype.getContext, toBlob: HTMLCanvasElement.prototype.toBlob };
+  Object.assign(globalThis, { createImageBitmap: async () => ({ width: 2560, height: 1600, close() {} }) });
+  HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement) {
+    return { fillStyle: "", fillRect() {}, drawImage: () => drawn.push({ width: this.width, height: this.height }) } as never;
+  } as never;
+  HTMLCanvasElement.prototype.toBlob = function (callback: BlobCallback, type?: string) {
+    callback(new Blob(["jpeg"], { type: type ?? "image/png" }));
+  };
+  return {
+    drawn,
+    restore() {
+      Object.assign(globalThis, { createImageBitmap: saved.createImageBitmap });
+      HTMLCanvasElement.prototype.getContext = saved.getContext;
+      HTMLCanvasElement.prototype.toBlob = saved.toBlob;
+    },
+  };
+}
+
+/** The panel in a review page with a backend that saves thumbnails, recording each capture, upload and save. */
+async function thumbnailPanel(options: { signedIn: boolean; captureThumbnail: boolean; capture?: () => Promise<{ status: "captured"; image: Blob }>; upload?: () => Promise<void> }) {
+  const log: string[] = [];
+  const uploads: Blob[] = [];
+  const panel = await reviewPanel({
+    signedIn: options.signedIn,
+    captureThumbnail: options.captureThumbnail,
+    answers: { capture: async () => (log.push("capture"), await (options.capture?.() ?? { status: "captured" as const, image: new Blob(["png"]) })) },
+    transport: {
+      uploadImage: async (projectId, image) => {
+        uploads.push(image);
+        log.push(`upload:${projectId}`);
+        await options.upload?.();
+        return "thumbnail-file";
+      },
+      setThumbnail: async (projectId, fileId) => void log.push(`save:${projectId}:${fileId}`),
+    },
+  });
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+  return { panel, log, uploads };
+}
+
+test("asked for a thumbnail, the signed-in panel captures the frame once, scales it to 1280 wide, and saves it", async () => {
+  const browser = drawingBrowser();
+  try {
+    const { panel, log, uploads } = await thumbnailPanel({ signedIn: true, captureThumbnail: true });
+    expect(log).toEqual(["capture", "upload:project", "save:project:thumbnail-file"]);
+    expect(browser.drawn).toEqual([{ width: 1280, height: 800 }]);
+    expect(uploads.map((image) => image.type)).toEqual(["image/jpeg"]);
+    // Asked again, or asked once more after a pause, it never takes a second.
+    await panel.rerender();
+    await panel.wantThumbnail(false);
+    await panel.wantThumbnail(true);
+    expect(log.filter((entry) => entry === "capture")).toHaveLength(1);
+  } finally {
+    browser.restore();
+  }
+});
+
+test("a thumbnail waits for the reviewer's sign-in, and is never taken unless the review page asks", async () => {
+  const browser = drawingBrowser();
+  try {
+    const waiting = await thumbnailPanel({ signedIn: false, captureThumbnail: true });
+    expect(waiting.log).toEqual([]);
+    await waiting.panel.signIn();
+    expect(waiting.log).toEqual(["capture", "upload:project", "save:project:thumbnail-file"]);
+    await act(async () => root?.unmount());
+
+    const unasked = await thumbnailPanel({ signedIn: true, captureThumbnail: false });
+    expect(unasked.log).toEqual([]);
+  } finally {
+    browser.restore();
+  }
+});
+
+test("a thumbnail is dropped when the frame shows another address before its capture is back", async () => {
+  const browser = drawingBrowser();
+  let finish: (value: { status: "captured"; image: Blob }) => void = () => {};
+  try {
+    const { panel, log } = await thumbnailPanel({ signedIn: true, captureThumbnail: true, capture: () => new Promise((resolve) => (finish = resolve)) });
+    await act(async () => panel.page.emit("state", { ...pageState("page-a", 2), url: "https://prototype.example/pricing" }));
+    await act(async () => finish({ status: "captured", image: new Blob(["png"]) }));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(log).toEqual(["capture"]);
+  } finally {
+    browser.restore();
+  }
+});
+
+test("a navigation between the review page's request and the panel's capture takes nothing: only the approved page is", async () => {
+  const browser = drawingBrowser();
+  try {
+    const { panel, log } = await thumbnailPanel({ signedIn: true, captureThumbnail: false });
+    await act(async () => {
+      panel.askThumbnail();
+      panel.page.emit("state", { ...pageState("page-a", 2), url: "https://prototype.example/pricing" });
+    });
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(panel.currentUrl()).toBe("https://prototype.example/pricing");
+    expect(log).toEqual([]);
+  } finally {
+    browser.restore();
+  }
+});
+
+test("a thumbnail already uploaded is not saved when the frame leaves the approved page first", async () => {
+  const browser = drawingBrowser();
+  let finish: () => void = () => {};
+  try {
+    const { panel, log } = await thumbnailPanel({ signedIn: true, captureThumbnail: true, upload: () => new Promise((resolve) => (finish = resolve)) });
+    expect(log).toEqual(["capture", "upload:project"]);
+    await act(async () => panel.page.emit("state", { ...pageState("page-a", 2), url: "https://prototype.example/pricing" }));
+    await act(async () => finish());
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(log).toEqual(["capture", "upload:project"]);
+  } finally {
+    browser.restore();
+  }
+});
+
+test("the approved page with another query is still that page", async () => {
+  const browser = drawingBrowser();
+  try {
+    const { panel, log } = await thumbnailPanel({ signedIn: true, captureThumbnail: false });
+    await panel.goTo("https://prototype.example/pilot?tab=1");
+    await panel.wantThumbnail(true);
+    expect(log).toEqual(["capture", "upload:project", "save:project:thumbnail-file"]);
+  } finally {
+    browser.restore();
+  }
+});
+
+test("a frame that stops suiting a thumbnail, as a phone width does, takes none, or saves none once it changes mid-way", async () => {
+  const browser = drawingBrowser();
+  try {
+    // Before the capture.
+    const before = await thumbnailPanel({ signedIn: true, captureThumbnail: false });
+    before.panel.frameSuits(false);
+    await before.panel.wantThumbnail(true);
+    expect(before.log).toEqual([]);
+    await act(async () => root?.unmount());
+
+    // While capturing.
+    let captured: (value: { status: "captured"; image: Blob }) => void = () => {};
+    const during = await thumbnailPanel({ signedIn: true, captureThumbnail: true, capture: () => new Promise((resolve) => (captured = resolve)) });
+    during.panel.frameSuits(false);
+    await act(async () => captured({ status: "captured", image: new Blob(["png"]) }));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(during.log).toEqual(["capture"]);
+    await act(async () => root?.unmount());
+
+    // While uploading.
+    let uploaded: () => void = () => {};
+    const saving = await thumbnailPanel({ signedIn: true, captureThumbnail: true, upload: () => new Promise((resolve) => (uploaded = resolve)) });
+    saving.panel.frameSuits(false);
+    await act(async () => uploaded());
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(saving.log).toEqual(["capture", "upload:project"]);
+  } finally {
+    browser.restore();
   }
 });

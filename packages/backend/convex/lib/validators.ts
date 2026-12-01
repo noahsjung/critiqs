@@ -55,6 +55,8 @@ export const locationTypesMatch: [StoredLocation, TargetLocation] extends [Targe
 
 /** Original image state (F6). A failed capture still saves the comment. */
 export const captureFileValidator = v.union(v.id("_storage"), v.id("captureFiles"));
+/** What a stored image's bytes are, read from its header by its upload route (`readImageHeader`). */
+export const imageHeaderValidator = v.object({ type: v.union(v.literal("image/png"), v.literal("image/jpeg")), width: v.number(), height: v.number() });
 export const captureValidator = v.union(
   v.object({ status: v.literal("captured"), storageId: captureFileValidator }),
   v.object({ status: v.literal("supplied"), storageId: captureFileValidator, failureReason: v.string() }),

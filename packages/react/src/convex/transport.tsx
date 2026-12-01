@@ -133,6 +133,8 @@ export function convexTransport(client: ConvexReactClient, deployment: Deploymen
     setOverageCap: ({ organizationId, cap }) =>
       change(mutation(api.organizations.setOverageCap, { organizationId: organizationId as Id<"organizations">, cap })),
     uploadImage,
+    setThumbnail: (projectId, fileId) =>
+      change(mutation(api.projects.setThumbnail, { projectId: projectId as Id<"projects">, fileId: fileId as Id<"_storage"> | Id<"captureFiles"> })),
     createThread: async (args) => {
       const { capture } = args;
       if (capture.status === "failed") return await startThread(args, capture);

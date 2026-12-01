@@ -1,4 +1,5 @@
 import type { ThreadMockup } from "./mockup.ts";
+import type { ProjectThumbnail } from "./thumbnails.ts";
 import type { ThreadTicket, TicketBadge, TicketLinkView } from "./tickets.ts";
 import type { Anchor, Revision, TargetLocation } from "./types.ts";
 
@@ -42,6 +43,8 @@ export interface ProjectInfo {
 export interface WorkspaceProject extends ProjectInfo {
   /** When the project's most recently active thread last changed (`lastMessageAt`); null before its first thread. */
   lastActivityAt: number | null;
+  /** A picture of its landing page (`ProjectThumbnail`), or null before the first; absent from backends without thumbnails. */
+  thumbnail?: ProjectThumbnail | null;
 }
 
 /**

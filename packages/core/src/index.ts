@@ -24,3 +24,4 @@ export * from "./project-name.ts";
 export * from "./page-layer/index.ts";
 export * from "./review-link.ts";
 export * from "./tickets.ts";
+export * from "./thumbnails.ts";

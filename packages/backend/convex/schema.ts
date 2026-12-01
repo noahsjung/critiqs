@@ -3,7 +3,9 @@ import { v } from "convex/values";
 import {
   anchorValidator,
   billingPricesValidator,
+  captureFileValidator,
   captureValidator,
+  imageHeaderValidator,
   locationValidator,
   mockupEditValidator,
   mockupSourceValidator,
@@ -134,10 +136,13 @@ export default defineSchema({
     /** When Critiqs first loaded on a page with this project's ID, and that page's origin (`projects:reportConnected`). */
     connectedAt: v.optional(v.number()),
     connectedOrigin: v.optional(v.string()),
+    /** A picture of its landing page (`projects:setThumbnail`): an attached capture file, and when it was saved. */
+    thumbnail: v.optional(v.object({ fileId: captureFileValidator, capturedAt: v.number() })),
   })
     .index("by_creator", ["createdBy"])
     .index("by_creator_organization", ["createdBy", "organizationId"])
-    .index("by_organization", ["organizationId"]),
+    .index("by_organization", ["organizationId"])
+    .index("by_thumbnail", ["thumbnail.fileId"]),
 
   /**
    * One address in a project's address list, for the browser extension's
@@ -385,6 +390,8 @@ export default defineSchema({
     status: v.union(v.literal("reserved"), v.literal("uploading"), v.literal("ready"), v.literal("attached"), v.literal("deleting")),
     contentType: v.optional(v.string()),
     size: v.optional(v.number()),
+    /** What its bytes are when they are a PNG or JPEG, read by the upload route; absent for anything else. */
+    image: v.optional(imageHeaderValidator),
     createdAt: v.number(),
     cleanupAt: v.optional(v.number()),
   }).index("by_cleanup", ["cleanupAt"]).index("by_uploader_status", ["uploadedBy", "status"]),
@@ -409,6 +416,8 @@ export default defineSchema({
     storageId: v.optional(v.id("_storage")),
     /** Its bytes, once stored. */
     size: v.optional(v.number()),
+    /** What its bytes are when they are a PNG or JPEG, read by the upload route; absent for anything else. */
+    image: v.optional(imageHeaderValidator),
     createdAt: v.number(),
   })
     .index("by_storage", ["storageId"])

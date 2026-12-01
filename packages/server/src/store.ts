@@ -15,6 +15,7 @@ import type {
   TicketStatus,
   TrackerId,
 } from "@critiqs/core";
+import type { ImageHeader } from "./image-header.ts";
 import type { Plan } from "./limits.ts";
 
 // The storage a backend gives Critiqs's rules. Each operation runs in one
@@ -75,6 +76,8 @@ export interface ProjectRecord {
   connectedAt?: number;
   /** That page's origin, as its browser sent it; absent when a thread from before Connected stands for the load and its page can't be read. */
   connectedOrigin?: string;
+  /** A picture of its landing page (`setProjectThumbnail`): the stored image and when it was saved; absent before the first. */
+  thumbnail?: { fileId: string; capturedAt: number };
 }
 
 /**
@@ -735,6 +738,8 @@ export interface FileInfo {
   contentType?: string;
   size: number;
   createdAt: number;
+  /** What its bytes are, when they start as a PNG or JPEG with a size (`readImageHeader`); absent for anything else, and for files stored before stores recorded it. */
+  image?: ImageHeader;
 }
 
 export interface PageResult<T> {
@@ -786,7 +791,7 @@ export type AiSettingsChanges = Partial<Pick<AiSettingsRecord, "enabled" | "mode
 export type PersonalAiSettingsChanges = Partial<Pick<PersonalAiSettingsRecord, "enabled" | "mode" | "epoch" | "updatedAt">> & {
   [K in ConnectionField]?: PersonalAiSettingsRecord[K] | null;
 };
-export type ProjectChanges = Partial<Pick<ProjectRecord, "reviewUrl" | "organizationId" | "reviewAccess" | "tags">> & {
+export type ProjectChanges = Partial<Pick<ProjectRecord, "reviewUrl" | "organizationId" | "reviewAccess" | "tags" | "thumbnail">> & {
   /** Sets `connectedAt` and `connectedOrigin` together; null clears both. */
   connection?: { at: number; origin: string | null } | null;
 };
@@ -873,6 +878,8 @@ export interface Store {
     createdIn(userId: string, organizationId: string | null, limit: number): Promise<ProjectRecord[]>;
     /** An organization's projects, oldest first; at most `limit`. */
     inOrganization(organizationId: string, limit: number): Promise<ProjectRecord[]>;
+    /** The project whose thumbnail is this stored file, if any. */
+    byThumbnailFile(fileId: string): Promise<ProjectRecord | null>;
   };
   /** Projects created with an idempotency key, by person and key. */
   projectCreations: {

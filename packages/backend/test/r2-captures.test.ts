@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { MAX_IMAGE_BYTES } from "@critiqs/server";
+import { pngFile } from "@critiqs/server/test-images";
 import { api, internal } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import { anchor, reviewer, setup } from "./harness";
@@ -355,4 +356,42 @@ test("mention emails report a missing R2 capture without a broken image", async 
   expect(body.attachments).toBeUndefined();
   expect(body.html).not.toContain("cid:");
   expect(body.html).toContain("The capture couldn't be included in this email. Open the comment to see it.");
+});
+
+test("an R2 thumbnail is served through the capture route, and the one it replaces is deleted by cleanup", async () => {
+  const f = await fixture();
+  const png = (height: number) => pngFile(1280, height);
+  const uploadPng = async (height: number) => (await (await f.upload(await f.reserve(), png(height))).json()).storageId as Id<"captureFiles">;
+  const served = async () => new Uint8Array(await (await f.lee.fetch(`/capture?thumbnail=${f.projectId}`)).arrayBuffer());
+  const first = await uploadPng(800);
+  await f.dana.mutation(api.projects.setThumbnail, { projectId: f.projectId, fileId: first });
+  const attached = (await f.t.run(ctx => ctx.db.get(first)))!;
+  expect(attached.status).toBe("attached");
+  expect(attached.cleanupAt).toBeUndefined();
+  expect((await f.lee.fetch(`/capture?thumbnail=${f.projectId}`)).status).toBe(200);
+  expect(await served()).toEqual(png(800));
+  // Cleanup never removes the attached thumbnail.
+  await f.t.action(internal.captures.cleanUp, {});
+  expect(f.objects.size).toBe(1);
+
+  const realNow = Date.now;
+  Date.now = () => realNow() + 60 * 60_000;
+  try {
+    // Bytes that aren't a picture never replace it, whatever type their upload declared.
+    const text = (await (await f.upload(await f.reserve())).json()).storageId as Id<"captureFiles">;
+    await expect(f.dana.mutation(api.projects.setThumbnail, { projectId: f.projectId, fileId: text })).rejects.toThrow("must be a PNG or JPEG image");
+    expect((await f.t.run(ctx => ctx.db.get(first)))!.status).toBe("attached");
+    expect((await f.t.run(ctx => ctx.db.get(text)))!.status).toBe("ready");
+
+    const second = await uploadPng(900);
+    await f.dana.mutation(api.projects.setThumbnail, { projectId: f.projectId, fileId: second });
+    expect((await f.t.run(ctx => ctx.db.get(first)))!.status).toBe("deleting");
+    await f.t.action(internal.captures.cleanUp, {});
+    expect(await served()).toEqual(png(900));
+    expect((await f.t.run(ctx => ctx.db.get(second)))!.status).toBe("attached");
+    // A thumbnail's file never becomes a thread's image, and says why.
+    await expect(f.create(second)).rejects.toThrow("This image is already a project's thumbnail.");
+  } finally {
+    Date.now = realNow;
+  }
 });

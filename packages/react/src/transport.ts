@@ -182,6 +182,8 @@ export interface CritiqsTransport {
   setOverageCap(args: { organizationId: string; cap: number | null | "default" }): Promise<void>;
   /** Uploads an image for a new thread or a supplied screenshot; returns its file ID. */
   uploadImage(projectId: string, image: Blob): Promise<string>;
+  /** Saves an uploaded image as the project's thumbnail (`projects:setThumbnail`); absent from transports whose backends keep none. */
+  setThumbnail?(projectId: string, fileId: string): Promise<void>;
   createThread(thread: NewThread): Promise<string>;
   reply(args: { threadId: string; body: string; revision: Revision; mentions: NewMention[] }): Promise<string>;
   editMessage(args: { messageId: string; body: string; mentions: NewMention[] }): Promise<void>;

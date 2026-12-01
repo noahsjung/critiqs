@@ -1,4 +1,4 @@
-import { IMAGE_TYPES, MAX_IMAGE_BYTES } from "@critiqs/server";
+import { IMAGE_TYPES, MAX_IMAGE_BYTES, readImageHeader } from "@critiqs/server";
 import { ConvexError } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
@@ -39,7 +39,9 @@ export const uploadCapture = httpAction(async (ctx, request): Promise<Response> 
     const file = await ctx.runMutation(internal.captures.beginUpload, { fileId, contentType });
     const body = await readCaptureBody(request);
     await r2Storage(r2Config()).put(file, body, contentType);
-    await ctx.runMutation(internal.captures.finishUpload, { fileId: file._id, size: body.byteLength });
+    // What an image's bytes really are, which a thumbnail must be (`FileInfo.image`).
+    const image = readImageHeader(new Uint8Array(body));
+    await ctx.runMutation(internal.captures.finishUpload, { fileId: file._id, size: body.byteLength, ...(image === null ? {} : { image }) });
     return Response.json({ storageId: file._id }, { headers: { ...CAPTURE_CORS, "Cache-Control": "no-store" } });
   } catch (error) {
     // The reservation remains discoverable for cleanup even if PUT succeeded but finalization failed.
@@ -70,22 +72,26 @@ const DOWNLOAD_HEADERS = {
 /**
  * A thread's image, by its thread's ID (`threadId`) or by its thread page's
  * key (the `X-Critiqs-Thread-Page` header, or `threadPage`), each after the same checks as reading the thread or
- * opening the page. Access is checked before a file is fetched and again once
+ * opening the page; or a project's thumbnail (`thumbnail`, its project's ID), after the same checks as reading the project.
+ * Access is checked before a file is fetched and again once
  * it has been, right before any of it is returned: access, or the file
- * itself, can change while storage answers. A thread's image is returned only
- * if the thread still uses that same file.
+ * itself, can change while storage answers. An image is returned only
+ * if its thread or project still uses that same file.
  */
 export const downloadCapture = httpAction(async (ctx, request): Promise<Response> => {
   try {
     const params = new URL(request.url).searchParams;
     const threadId = params.get("threadId");
+    const thumbnail = params.get("thumbnail");
     // The website sends a page key in a header, keeping it out of the address, which request logs record.
     const key = request.headers.get("X-Critiqs-Thread-Page") ?? params.get("threadPage");
-    if (threadId === null && key === null) return new Response("Missing threadId", { status: 400, headers: CAPTURE_CORS });
+    if (threadId === null && key === null && thumbnail === null) return new Response("Missing threadId", { status: 400, headers: CAPTURE_CORS });
     const authorized = async () =>
       key !== null
         ? await ctx.runQuery(internal.captures.authorizedPageCapture, { key })
-        : await ctx.runQuery(internal.captures.authorizedCapture, { threadId: threadId! });
+        : threadId !== null
+          ? await ctx.runQuery(internal.captures.authorizedCapture, { threadId })
+          : await ctx.runQuery(internal.captures.authorizedThumbnail, { projectId: thumbnail! });
     const fileId = await authorized();
     const missing = () => new Response("No capture", { status: 404, headers: DOWNLOAD_HEADERS });
     if (fileId === null) return missing();

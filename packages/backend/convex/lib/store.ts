@@ -185,12 +185,14 @@ export function convexStore(ctx: QueryCtx | MutationCtx): Store {
     },
     projects: {
       get: async (id) => await db.get(id as Id<"projects">),
-      insert: async ({ organizationId, ...project }) =>
+      // A new project has no thumbnail yet; `setProjectThumbnail` gives it one.
+      insert: async ({ organizationId, thumbnail: _none, ...project }) =>
         await writer().insert("projects", { ...project, createdBy: project.createdBy as Id<"users">, ...organizationRef("organizationId", organizationId) }),
-      patch: async (id, { organizationId, connection, ...changes }) =>
+      patch: async (id, { organizationId, connection, thumbnail, ...changes }) =>
         await writer().patch(id as Id<"projects">, {
           ...defined(changes),
           ...organizationRef("organizationId", organizationId),
+          ...(thumbnail === undefined ? {} : { thumbnail: { fileId: thumbnail.fileId as Id<"captureFiles"> | Id<"_storage">, capturedAt: thumbnail.capturedAt } }),
           // Convex removes a field patched to undefined, which clears it.
           ...(connection === undefined ? {} : { connectedAt: connection?.at, connectedOrigin: connection?.origin ?? undefined }),
         }),
@@ -214,6 +216,11 @@ export function convexStore(ctx: QueryCtx | MutationCtx): Store {
           .query("projects")
           .withIndex("by_organization", (q) => q.eq("organizationId", organizationId as Id<"organizations">))
           .take(limit),
+      byThumbnailFile: async (fileId) =>
+        await db
+          .query("projects")
+          .withIndex("by_thumbnail", (q) => q.eq("thumbnail.fileId", fileId as Id<"captureFiles"> | Id<"_storage">))
+          .first(),
     },
     projectCreations: {
       find: async (userId, key) => {
@@ -984,16 +991,32 @@ export function convexStore(ctx: QueryCtx | MutationCtx): Store {
           const file = await db.get(id);
           return file === null || (file.status !== "ready" && file.status !== "attached") || file.size === undefined
             ? null
-            : { contentType: file.contentType, size: file.size, createdAt: file.createdAt };
+            : { contentType: file.contentType, size: file.size, createdAt: file.createdAt, ...(file.image === undefined ? {} : { image: file.image }) };
         }
         const file = await db.system.get(fileId as Id<"_storage">);
-        return file === null
-          ? null
-          : { ...(file.contentType === undefined ? {} : { contentType: file.contentType }), size: file.size, createdAt: file._creationTime };
+        if (file === null) return null;
+        // What its bytes are, as its upload route recorded on its reservation.
+        const image = (await db.query("uploads").withIndex("by_storage", (q) => q.eq("storageId", file._id)).first())?.image;
+        return {
+          ...(file.contentType === undefined ? {} : { contentType: file.contentType }),
+          size: file.size,
+          createdAt: file._creationTime,
+          ...(image === undefined ? {} : { image }),
+        };
       },
       delete: async (fileId) => {
         writer();
-        if ((await db.system.get(fileId as Id<"_storage">)) !== null) await (ctx as MutationCtx).storage.delete(fileId as Id<"_storage">);
+        // A file in R2 is deleted by the cleanup job, which deletes the object and then its record.
+        const captureFile = db.normalizeId("captureFiles", fileId);
+        if (captureFile !== null) {
+          if ((await db.get(captureFile)) !== null) await writer().patch(captureFile, { status: "deleting", cleanupAt: Date.now() });
+          return;
+        }
+        const storageId = db.system.normalizeId("_storage", fileId);
+        if (storageId === null) return;
+        if ((await db.system.get(storageId)) !== null) await (ctx as MutationCtx).storage.delete(storageId);
+        const upload = await db.query("uploads").withIndex("by_storage", (q) => q.eq("storageId", storageId)).first();
+        if (upload !== null) await writer().delete(upload._id);
       },
     },
   };

@@ -1196,5 +1196,6 @@ async function validateImage(store: Store, fileId: string): Promise<{ id: string
   if (file.size > MAX_IMAGE_BYTES) fail("invalid", "Images are limited to 10 MB.");
   if (file.createdAt < Date.now() - UPLOAD_MINUTES * 60 * 1000) fail("invalid", "Upload the image again.");
   if ((await store.threads.byCaptureFile(id)) !== null) fail("invalid", "This image already belongs to a thread.");
+  if ((await store.projects.byThumbnailFile(id)) !== null) fail("invalid", "This image is already a project's thumbnail.");
   return { id, size: file.size };
 }

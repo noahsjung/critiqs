@@ -1,14 +1,15 @@
-import { defineContract, type ContractBackend } from "@critiqs/server/contract";
+import { defineContract, type ContractBackend, reviewer } from "@critiqs/server/contract";
 import { defineAddressContract } from "@critiqs/server/contract-addresses";
 import { defineWorkspaceContract } from "@critiqs/server/contract-workspace";
 import { defineSitesContract } from "@critiqs/server/contract-sites";
+import { defineThumbnailsContract } from "@critiqs/server/contract-thumbnails";
 import { defineAiContract } from "@critiqs/server/contract-ai";
 import { defineDeveloperEmailContract, defineOnboardingContract } from "@critiqs/server/contract-onboarding";
 import { defineTicketContract } from "@critiqs/server/contract-tickets";
 import { defineTicketLinkContract } from "@critiqs/server/contract-ticket-links";
 import { defineTicketDraftContract } from "@critiqs/server/contract-ticket-drafts";
 import { defineTicketStatusContract } from "@critiqs/server/contract-ticket-status";
-import type { Plan } from "@critiqs/server";
+import { operations, readImageHeader, type Plan } from "@critiqs/server";
 import { afterEach } from "bun:test";
 import type { Id } from "../convex/_generated/dataModel";
 import { convexStore } from "../convex/lib/store";
@@ -34,11 +35,27 @@ function convexBackend(plans?: Record<string, Plan>): ContractBackend {
     else delete process.env.CRITIQS_PLANS;
     return await work();
   };
+  let uploader: Promise<{ projectId: Id<"projects">; uploadedBy: Id<"users"> }> | undefined;
   return {
     recordsContentType: false,
     run: (operation) => withEnv(() => t.run((ctx) => operation(convexStore(ctx)))),
-    saveFile: (contentType, bytes = 64) =>
-      withEnv(() => t.run((ctx) => ctx.storage.store(new Blob([new Uint8Array(bytes)], contentType === null ? {} : { type: contentType })))),
+    saveFile: (contentType, content = 64) =>
+      withEnv(async () => {
+        const data = typeof content === "number" ? new Uint8Array(content) : content;
+        const storageId = await t.run((ctx) => ctx.storage.store(new Blob([data], contentType === null ? {} : { type: contentType })));
+        // The upload route records what an image's bytes are on its reservation; here an uploader's own project holds them.
+        const image = readImageHeader(data);
+        if (image !== null) {
+          const { projectId, uploadedBy } = await (uploader ??= t.run(async (ctx) => {
+            const store = convexStore(ctx);
+            const who = reviewer("Uploader");
+            const projectId = await operations.createProject(store, who, { name: "Uploads" });
+            return { projectId: projectId as Id<"projects">, uploadedBy: (await operations.requireUser(store, who))._id as Id<"users"> };
+          }));
+          await t.run((ctx) => ctx.db.insert("uploads", { projectId, uploadedBy, purpose: "capture", status: "ready", storageId, size: data.byteLength, image, createdAt: Date.now() }));
+        }
+        return storageId;
+      }),
     storeFile: (data) => withEnv(() => t.run((ctx) => ctx.storage.store(data))),
     readFile: async (fileId) => {
       const bytes = await t.run(async (ctx) => (await (await ctx.storage.get(fileId as Id<"_storage">))?.arrayBuffer()) ?? null);
@@ -61,6 +78,7 @@ defineDeveloperEmailContract("Convex", () => convexBackend());
 defineAddressContract("Convex", () => convexBackend());
 defineWorkspaceContract("Convex", () => convexBackend());
 defineSitesContract("Convex", () => convexBackend());
+defineThumbnailsContract("Convex", () => convexBackend());
 defineTicketContract("Convex", () => convexBackend());
 defineTicketLinkContract("Convex", () => convexBackend());
 defineTicketDraftContract("Convex", () => convexBackend());
