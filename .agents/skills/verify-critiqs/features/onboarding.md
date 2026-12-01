@@ -8,7 +8,7 @@ and gets the install command for a new project.
 - `address`: "What should your team review?" with a "Prototype link" field, or "It's not online yet".
 - `sign-in`: Continue opens the backend's sign-in window (email, development code, name).
 - `who`: "Who will add Critiqs to it?" with "I will" or "My developer will". Choosing creates the project.
-- `setup`: "Add Critiqs to your prototype" with `npx critiqs-react init <project ID>` and Copy command.
+- `setup`: "Add Critiqs to your prototype" with `npx critiqs init <project ID>` and Copy command.
 
 ## How to get to it (user POV)
 
