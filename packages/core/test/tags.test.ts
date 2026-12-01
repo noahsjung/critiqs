@@ -52,8 +52,8 @@ describe("hashtags", () => {
 });
 
 describe("tag filters", () => {
-  const thread = (id: string, tags: string[]) => ({ id, status: "open" as const, screen: "s", tags, lastActivityAt: 1, unread: false });
-  const view = { currentScreen: "s", isLive: () => true };
+  const thread = (id: string, tags: string[]) => ({ id, status: "open" as const, screen: "s", tags, lastActivityAt: 1, unread: false, site: null });
+  const view = { currentScreen: "s", currentSite: null, isLive: () => true };
   const base = { status: "all" as const, unreadOnly: false, screens: "all" as const };
 
   test("match tags by key", () => {

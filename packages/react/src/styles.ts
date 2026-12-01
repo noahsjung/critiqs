@@ -205,6 +205,8 @@ kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--border); borde
 .filter-summary { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 8px 16px; border-bottom: 1px solid var(--border);
   font-size: 12px; color: var(--muted); }
 .group-title { padding: 12px 16px 4px; font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.other-sites-toggle { display: block; padding: var(--space-1) var(--space-4) var(--space-2); font-size: var(--text-s); }
+.site-title { padding: var(--space-2) var(--space-4) var(--space-1); font-size: var(--text-s); font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .entry { display: flex; gap: 10px; width: 100%; padding: 10px 16px; border: 0; border-bottom: 1px solid var(--border); background: none;
   text-align: left; position: relative; }
 .entry:hover { background: #fafafa; }

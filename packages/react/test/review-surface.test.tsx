@@ -51,7 +51,7 @@ function summary(id: string, width: number): ThreadSummary {
       viewState: {},
       target: picked().target,
       scope: "shared",
-      evidence: { url: "https://shop.example.com/pilot", viewport: { width, height: 800 }, marker: null, capturedAt: 1, revision: null, userAgent: null, persona: null },
+      evidence: { url: "https://prototype.example/pilot", viewport: { width, height: 800 }, marker: null, capturedAt: 1, revision: null, userAgent: null, persona: null },
     },
     location: null,
     tags: [],

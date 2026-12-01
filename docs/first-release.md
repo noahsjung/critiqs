@@ -170,6 +170,8 @@ The proposed groups are:
   different record, or unavailable target. Show the context and target status.
 - **Other screens:** threads on another screen. Included by default; selecting
   the current screen narrows the list to this screen.
+- **Other sites:** threads left on another [site](glossary.md), such as
+  production while reviewing QA, collapsed behind one button and without pins.
 
 Groups change with the app's view; they are not thread statuses. Pins appear only
 where a target can be located reliably. Hidden threads remain in the sidebar.
