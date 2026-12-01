@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { getFunctionName } from "convex/server";
 import { convexBackend, resolveBackend } from "../src/backend.ts";
 
 // Which backend the website talks to, and whether it takes create keys, from one read of its configuration.
@@ -51,6 +52,23 @@ test("sites come from the same read, and only a backend that reports them gets t
   }
 });
 
+test("the site lookup comes from the same read, and only a backend that reports it gets it", async () => {
+  expect((await resolveBackend(BACKEND, configServer({ siteLookup: true }).fetchFn)).siteLookup).toBe(true);
+  for (const config of [{}, { siteLookup: "yes" }, { siteLookup: false }]) {
+    expect((await resolveBackend(BACKEND, configServer(config).fetchFn)).siteLookup).toBe(false);
+  }
+});
+
+test("a pasted link's lookup asks for the whole site only of a backend with the site lookup", async () => {
+  const asked: string[] = [];
+  const client = { query: async (fn: unknown, args: unknown) => (asked.push(`${getFunctionName(fn as never)} ${JSON.stringify(args)}`), { status: "none" }) };
+  const features = { createKeys: false, addressEdits: false, developerResends: false, workspace: true, sites: true, thumbnails: false, reviewLinks: null };
+  const captures = { siteUrl: "https://backend.convex.site", getToken: async () => null };
+  await convexBackend(client as never, null, captures, { ...features, siteLookup: true }).findProjectsForOrigin("https://acme.com");
+  await convexBackend(client as never, null, captures, { ...features, siteLookup: false }).findProjectsForOrigin("https://acme.com");
+  expect(asked).toEqual(['projects:findForSite {"origin":"https://acme.com"}', 'projects:findForOrigin {"origin":"https://acme.com"}']);
+});
+
 test("thumbnails come from the same read, and only a backend that reports them gets them", async () => {
   expect((await resolveBackend(BACKEND, configServer({ thumbnails: true }).fetchFn)).thumbnails).toBe(true);
   for (const config of [{}, { thumbnails: "yes" }, { thumbnails: false }]) {
@@ -59,7 +77,7 @@ test("thumbnails come from the same read, and only a backend that reports them g
 });
 
 test("a thumbnail is read with the sign-in only from the backend's own capture route", async () => {
-  const features = { createKeys: false, addressEdits: false, developerResends: false, workspace: false, sites: false, thumbnails: true, reviewLinks: null };
+  const features = { createKeys: false, addressEdits: false, developerResends: false, workspace: false, sites: false, siteLookup: false, thumbnails: true, reviewLinks: null };
   const backend = convexBackend({} as never, null, { siteUrl: "https://backend.convex.site", getToken: async () => "token" }, features);
   const sent: { url: string; authorization: string | null }[] = [];
   const nativeFetch = globalThis.fetch;

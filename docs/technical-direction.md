@@ -490,21 +490,27 @@ the website (`apps/web`) shows it at `/t/<key>` for Convex.
   `threadMentions`), so two people outside the team in one thread are offered
   each other. The browser tab's title names
   no project, since browsers keep titles in history.
-- **Open in prototype.** It opens the page the thread was left on at the
-  project's review address (`buildLink`: the review address's origin, the
-  saved page's path), with `?critiqs=<threadId>` so installed Critiqs opens
-  the thread there, in a new tab without a referrer. Only someone who may
+- **Open on <host>** (first **Open in prototype**). It opens the page the thread was left on,
+  its saved address (`evidence.url`), with `?critiqs=<threadId>` so installed
+  Critiqs opens the thread there (`threadPlace`), in a new tab without a
+  referrer, when that is a public `http(s)` address, whatever the review
+  address. A thread left on a local or private address shows plain text
+  instead, "Left on a local address, <address>", with no link; one left on a
+  shared build opens its build link as before. Where Critiqs isn't installed
+  on the thread's own site (`prototype.installed` on the thread page's data,
+  decided by the backend for that site: an install on another of the
+  project's sites says nothing about it) and the browser isn't known to have
+  the extension, it first shows the same setup dialog as the Projects page's
+  Open site, for anyone who may open the page. Only someone who may
   open the page sees it, and the ID gives a prototype link nothing beyond
   the prototype itself: in a project anyone may review, the prototype
   carries the project ID, which already opens its threads; limited to its
   organization, `requireThread` refuses outsiders. A saved page address that
-  can't be read opens the review address itself, as email links do. Without
-  a review address it isn't offered, and the page says the comment was left on its saved
-  address. Each thread records how it was left (`madeWith`): the panel sends
-  `extension` when its surface is the browser extension's (`surface:
-  "extension"`, which the extension passes because it draws the panel inside
-  the reviewed page, whose address can't say so), and anything else, including
-  every older component, is an install. The page offers the
+  can't be read opens nothing, and the page says so. Each thread records how
+  it was left (`madeWith`): the panel sends `extension` when its surface is
+  the browser extension's (`surface: "extension"`, which the extension passes
+  because it draws the panel inside the reviewed page, whose address can't say
+  so), and anything else, including every older component, is an install. The page offers the
   browser extension only for a thread left with it, saying whether the
   project is installed now (`connectedAt`). A thread left with an install,
   or from before this was recorded (when the extension wasn't published, so
@@ -513,8 +519,10 @@ the website (`apps/web`) shows it at `/t/<key>` for Convex.
   components send `madeWith` only to those. The extension reads `?critiqs=`
   on the page once Critiqs is open there (after a click on its icon, or by
   itself on a site whose comments show automatically), as an install does, so
-  the page says to click Critiqs on the opened page. Where the project has a review link for that address, the page
-  offers it too (see Review links).
+  the page says to click Critiqs on the opened page. The page no longer offers
+  a review link for a live address; a comment left on a shared build still
+  opens through the build's review link (`reviewLinks:forThreadPage`),
+  labelled **Open in prototype**.
 - **Where pages are served.** A page link names no deployment, so the website
   at the configured address must reach the backend that holds the thread.
   Critiqs Cloud's website serves Critiqs Cloud's threads. Not decided yet:
@@ -1136,7 +1144,33 @@ the browser extension, which never reports it, doesn't count. It keeps the lates
 `connectedAt` and that origin (`connectedOrigin`), writing at most once every
 ten minutes per project and inserting nothing, so a wrong record is replaced
 by the next real load and no table grows. It keeps the origin as the lookup
-compares it, so a host written with its final dot is kept without it. A
+compares it, so a host written with its final dot is kept without it.
+**Built: installs per site.** The same report also records when Critiqs loaded
+on each of the project's sites (`installs` on the project, one `{ site, at }`
+per site key): the review address's origin or an exact site on the address
+list, `www.` and the bare host as one (unless the rest is a public suffix:
+`www.github.io` is not `github.io`), with its own ten-minute write limit per
+site; a pattern on the list matches for Connected but is no site. Each write
+keeps only the project's current sites, so the list never grows past them.
+`projects:sites` reports `installed` for a site that loaded within 30 days
+(`siteLoads`, `installedOn` in `packages/server/src/installs.ts`), counting
+the Connected record's origin too, so a project connected before installs
+per site counts as installed on that site for the same 30 days, on both
+stores, with no backfill. The first report that writes installs, or replaces
+such a project's Connected record, carries that record's load into the list
+(`installsOf`), so a load on another site never drops it. The thread page's
+data carries the same answer for the thread's own site
+(`prototype.installed`). Only an `https:` origin can be a site, so a report
+from a local address, a shared build, or plain `http:` reads nothing for
+installs; another origin looks for its site's forms on the list by index
+(`inProject`), unless it is the review address's or its site loaded within
+ten minutes, so a stranger's origin never reads the whole address list. That
+bounds what an https origin off the list costs: at most two indexed lookups
+per report on top of Connected's own check (at most two more, and none within
+its ten minutes), so two per report within that window and four outside it.
+Clearing Connected clears the installs too. `connectedAt` and
+`connectedOrigin` are written as before for older callers. SQLite schema
+version 24 adds the column. A
 report that can't count whatever the project (no origin, one that isn't a
 web page's, or a body that can't be a project ID) is dropped by the route
 itself (`connectionReport`) before anything reads the database; on Convex
@@ -1210,11 +1244,11 @@ project** and onboarding's extension way add the page's origin.
   are refused, because each covers many unrelated people's sites, while
   `https://*-acme.vercel.app` and `https://*.acme.com` are fine
   (`addressRefusal`). The backends decide this from the Public Suffix List,
-  its ICANN and private sections (`packages/server/src/public-suffixes.ts`,
+  its ICANN and private sections (`packages/core/src/public-suffixes.ts`,
   refreshed before each release with `bun scripts/update-public-suffixes.ts`),
   plus a short hand-kept supplement of shared hosts the list misses, such as
   `glitch.me` and `koyeb.app`
-  (`packages/server/src/public-suffix-supplement.ts`; the update script
+  (`packages/core/src/public-suffix-supplement.ts`; the update script
   leaves it alone and names any entry the list has since added). Only the
   list's rules of two or more labels are kept, about 110 KB, and only in
   `@critiqs/server`, so the browser bundles don't carry it. A pattern listed
@@ -1247,8 +1281,9 @@ project** and onboarding's extension way add the page's origin.
   such an origin, because the same `localhost` address is a different app on
   each computer.
 - **Bounds.** One lookup searches up to 100 organizations and the 100
-  projects the person opened most recently, reads up to 50 exact and 100
-  pattern addresses per organization, checks at most 50 matching projects
+  projects the person opened most recently, reads up to 50 exact addresses
+  per form of the site (one form, or two for the website's
+  `projects:findForSite`) and 100 pattern addresses per organization, checks at most 50 matching projects
   in full, and offers up to 20 choices, so it stays within a Convex
   transaction's reads. When a read stops at its limit, a single match is
   offered as a choice rather than shown, since another may be missing.
@@ -1604,17 +1639,16 @@ Allow Critiqs is a per-project, per-origin token instead.
 
 ### The ways in, on the website
 
-Onboarding offers the ways that need nothing installed through `recommend()`
-in `@critiqs/core`, with `availableWays()` built from what the deployment's
-`/critiqs/config` reports: a review link where it serves live links, sharing a
-build where it serves shared builds (even before the prototype has an
-address), and Allow Critiqs where it serves both live links and Allow
-Critiqs. They sit in the one list of ways under the chosen one, where
-`recommend()` places them: the ways with a screen of their own (installing,
-sending the steps to a developer, the extension) as choices to switch to, and
-these three as cards in place, once the address check has answered. A thread page's **Open in prototype** also offers the project's
-review link for the address the comment was left on
-(`reviewLinks:forThreadPage`), at that page's path.
+Onboarding offers the ways in through `recommend()` in `@critiqs/core`, with
+`availableWays()` built from what the deployment's `/critiqs/config` reports:
+installing, sending the steps to a developer, the extension, and sharing a
+build where the deployment serves shared builds (even before the prototype has
+an address). People review on the live site, so since round 4 it offers no
+review link, nor Allow Critiqs, which only lets review links past a wall; the
+review link and Allow Critiqs pages still open for links made before. The ways
+sit in the one list under the chosen one, where `recommend()` places them: the
+ways with a screen of their own as choices to switch to, and sharing a build as
+a card in place, once the address check has answered.
 
 ### The workspace
 
@@ -1631,31 +1665,39 @@ threads, and the open threads the person hasn't read, by the panel's rule.
 It counts the 100 most recently active threads (`partial` is true when there
 are more). It refuses exactly as the thread list does. Neither function
 returns review-link keys or anything else about review links. The page opens
-a project's review page from a link the person pastes. `/critiqs/config`
+a project from a link the person pastes. `/critiqs/config`
 reports `workspace` on Convex. The self-hosted server doesn't serve these
-functions yet.
+functions yet. For a pasted link, `projects:findForSite` (`siteLookup` in
+`/critiqs/config`, Convex only) answers as the lookup (`projects:findForOrigin`)
+does, under the same rules and bounds, with every form of the link's site
+(`acme.com` and `www.acme.com`, never `github.io` for `www.github.io`; see
+`siteForms`) listed exactly counting as the origin itself, and returns those
+`forms`. A pattern still matches only the pasted origin. The extension's lookup
+stays exact.
 
 **Built:** the page, **Projects**, at `/projects` on the website (`/workspace`,
 its first address, still opens it; the top bar links to it once signed in). Its
 heading carries **Add**, the page's one primary action, which opens a dialog
 asking for the prototype's link, as does the empty state. While the dialog is
 open the page behind it is inert, so Tab and the pointer stay in it; closing it
-gives focus back to Add. A pasted link finds the person's projects for its origin, by
-review address and by address list (`projects:findForOrigin`); one opens, several
-ask which (as does one, for an address the lookup says to ask about, such as
-`localhost`), and none creates a project in the organization the person picks. An
-owner lands on the review page through the project's active or checking review
-link for that origin (one that starts at exactly the pasted address first, else
-the newest) with the pasted path after `#`, or through a new link for the exact
-address when there is none, or when the pasted address has a query the reused link
-doesn't start at, since `#` carries only a path. A Critiqs review link pasted
-there, from this website or the one the backend names, opens as it is and never
-becomes a project's address. A late answer opens nothing once the person signed
-out, the tab already left, or the dialog was closed. The page, not the dialog,
-keeps the creates' request keys, so adding the same link again after closing the
-dialog mid-create resends that create under its key and makes one project. A
-local or non-https address, a deployment without live links, or a member's
-project says why, with the extension, the install steps, and the prototype.
+gives focus back to Add. **Add project** finds the person's projects for the
+link's site, by review address (on any of the site's `forms` from
+`projects:findForSite`; exactly the link's origin with an older backend, which
+the website then asks `projects:findForOrigin`; origins compared as
+`canonicalOrigin` writes them, without a host's final dot) and by address list;
+one opens, several ask which (as does one, for an address the lookup says to
+ask about, such as `localhost`), and none creates a project in the organization
+the person picks (**Create project**). Only a lookup that answers creates
+one: when it fails, the person's projects on the link's exact origin still
+open, and with none Add says the projects couldn't be checked, so **Add
+project** tries again. The page then goes to that project's
+setup page (`/setup/<id>`), where Critiqs is installed on the site; no review
+link is made. A page of Critiqs's own website, a review link included, is no
+prototype and never becomes a project's address. A late answer opens nothing
+once the person signed out, the tab already left, or the dialog was closed. The
+page, not the dialog, keeps the creates' request keys, so adding the same link
+again after closing the dialog mid-create resends that create under its key and
+makes one project.
 Below it, the projects show their open and unread comments and last activity,
 searchable and grouped by organization, as rows or as tiles (a switch of two
 icons named **Rows** and **Tiles** in their labels and tooltips, remembered in
@@ -1663,13 +1705,26 @@ the browser's local storage, rows when storage is refused). Each has a
 thumbnail, 120 by 75 px in a row and the tile's width in a tile, its top
 showing: its saved picture (see [Project thumbnails](#project-thumbnails)), or, before
 the first or when it can't be read, its name's first letter on a neutral box. A
-project's **Open review** button opens its review on the default site, and its
-hit area covers the row or tile; where the person can open more than one site,
-a chevron beside it lists every site (see [Sites](#sites)). Its **More** menu
-holds the rest: Copy review link and Manage sites for owners, and
-**Open site outside Critiqs**, the default site's address in a new tab with no
-referrer. Every item of both menus starts with an icon. On a backend without `workspace` the page lists the
+project's **Open site** opens its default site live, in a new tab with no
+referrer, and its hit area covers the row or tile; where the project has more
+than one site, a chevron beside it lists every site (see [Sites](#sites)). Every
+member of the project's Projects list opens every site; no review link is
+involved. Its **More** menu holds Manage sites, for owners. Every item of both
+menus starts with an icon. On a backend without `workspace` the page lists the
 person's own projects (`projects:listMine`), without counts.
+
+**Built:** opening a site asks first where Critiqs may not be
+(`apps/web/src/ui/OpenSite.tsx`, used by the Projects page, the thread page and
+the Sites page). A site with `installed`, or a browser where
+`useExtensionPresence()` (`apps/web/src/extension.ts`) says `present`, opens at
+once. Otherwise (`unknown` counts as not present) a dialog, **Comment on
+<host>**, says "Critiqs needs to be on the page. Use the extension, or install
+Critiqs on the site." with **Get the extension** (the store listing from
+`VITE_CRITIQS_EXTENSION_URL`, else the build guide, in a new tab), **Install on
+the site** (the project's setup page, for owners only), and **Open site
+anyway**. `useExtensionPresence()` says `unknown` until the extension answers
+websites it names (`externally_connectable`), so for now everyone without an
+install sees the dialog.
 
 ### Project thumbnails
 
@@ -2374,7 +2429,20 @@ except that every address on one computer or private network (`isPrivateHost`)
 is one site, **Local**, whatever its port, and every shared build
 (`https://<publicId>.build.invalid`, a new address for each `critiqs share`)
 is one site, **Shared builds**. A host written with its final dot is the same
-site as without it.
+site as without it. The server alone decides which other origins are one site
+(`siteOf` in `packages/server/src/site-key.ts`): a leading `www.` (`siteHost`)
+is the same site as without it, so `acme.com` and `www.acme.com` are one,
+except that `www.` before a public suffix (`isPublicSuffix` in
+`packages/core/src/public-suffix.ts`, the list address patterns check) names a
+site of its own: `www.github.io` and `github.io` belong to different people.
+Clients never carry that list (36 KB compressed): `projects:sites` and
+`projects:addressEntries` give each site's `forms`, every origin it covers
+(`siteForms`): exactly the origins whose site it is, so no origin is on two
+sites' forms (`www.www.acme.com` is a site of its own, as `www.acme.com` is
+`acme.com`'s). The comments panel and the website group addresses by
+those (`siteKeyIn` in `packages/core/src/sites.ts`). An origin no site
+covers, everything for someone who gets no sites, and everything from a
+backend before `forms`, is a site of its own exact origin.
 
 **Built:** the comments panel. It reads the page's site from the page
 layer's address: the tab's own address with installed Critiqs and the
@@ -2382,7 +2450,10 @@ extension, and the prototype's address on the review page. Threads left on
 another site come last in their own group, decided before screen, under
 **Other sites**, collapsed behind one button ("3 on other sites"); opened, they
 are listed under each site's name, newest activity first: the name its owners
-gave it (`projects:sites`, for those who get sites), else its host. Opening one
+gave it (`projects:sites`, for those who get sites), else its host. Pins, this
+view and **Other sites** use one rule for a thread's site (`siteKeyIn` over the
+project's sites), so `www.` and the bare host are one site in the panel exactly
+where `projects:sites` says so. Opening one
 of them, such as from its link, opens the group so its row shows. Filters still apply
 to them, and **This screen** leaves them out. Their pins stay off the page
 unless the thread is open, since a comment about another site's page can match
@@ -2396,15 +2467,24 @@ and the workspace, still cover the whole project.
 then each exact origin on the address list that a live review link may serve
 (`parseLiveAddress`: `https:` on the default port, a public host, not
 Critiqs's own: its proxy, website, and backend, each once configured, even
-while review links are off), in list order, once each, at most 21. Local and private
+while review links are off), in list order, once per site (`www.` and the
+bare host as one: the review address's form, else the list's first), at most 21.
+A site's `name` is the first one given on any of its rows, and the site is
+hidden when any of its rows is, so the list's two forms of one site never
+disagree. Local and private
 addresses, plain `http:`, other ports, and patterns are never sites. Each site
-carries its owners' `name` (or null, to show the host) and `linked`: whether
+carries `forms`, every origin it covers with its own first (both forms of a
+`www.` site, else the origin alone), its owners' `name` (or null, to show the
+host) and `linked`: whether
 the project has an active review link for that origin still served to the
-viewer. Only the project's owners and its organization's members get sites,
+viewer on either form of the site, and `installed`: whether Critiqs loaded there within 30 days (see
+Connected). Only the project's owners and its organization's members get sites,
 the same people `reviewLinks:forThreadPage` answers (`mayGetReviewLinks`);
 anyone else who may review the project gets null, and someone who may not is
 refused like any project read. `reviewLinks:forSite` returns one key per
-call: the newest served link for exactly that origin, at the given path after
+call: the newest served link for exactly that origin, else for the site's
+other form (`www.` or the bare host) on a public `https:` site, never another
+shared build's or local address's link, at the given path after
 `#` (`shownPathOf`), `/` included so the link's own start never replaces it,
 or null. Neither returns a list of keys.
 
@@ -2412,7 +2492,8 @@ Address-list rows carry an optional `name` (trimmed, at most 60 characters;
 empty clears it; no control characters) and `hidden`. Replacing, adding to, or shortening the list
 keeps both for addresses that stay. `projects:updateAddress` sets them for a
 site already on the list, for owners only; `projects:addressEntries` lists
-each address with them and whether it is a site. `projects:addresses` is
+each address with them, whether it is a site, and, for a site, its `forms`,
+so a hidden site's entries group as the server groups them. `projects:addresses` is
 unchanged for older callers. A hidden address is left out of `projects:sites`,
 even when it is the review address's origin. On a deployment without a
 website, such as the self-hosted server, project setup in the panel shows a
@@ -2422,48 +2503,59 @@ Name field and "Hide from Open review" under each site in the address list.
 version 22), which has no review links, so its sites are never `linked`.
 
 **Built:** opening any site, on the website (`apps/web/src/workspace.ts`
-decides it; the Projects page and the review page draw it). Owners can open every
-site: their link for its origin, or a new one, with the path after `#`
-(`reviewUrlFor`). Anyone else gets only `linked` sites, through
-`reviewLinks:forSite`, and never makes a link. A project's row on the Projects
-page opens the primary site, else the first site the person can open, so
-a project whose review address is missing, local, or hidden by its owners
-still opens one of its sites; **Copy review link** copies the same. With no site to
-open, owners' row opens the review address as before, which says why it
-can't open here, and members' row opens nothing. Where the person can open a site the
-row doesn't, the chevron beside the row's **Open review** lists **Open on** each by
-name, else host, the primary first and marked "(default)", each at the review
-address's path. On
-the review page, the bar's site name with its chevron is one button (a shared
-build has none) whose menu opens the chosen site at the page shown, in the same tab;
-the current site leads the list even when its owners hid it, and an answer
-that arrives after the page has gone opens nothing. A backend without
-`sites` keeps one review for owners' rows to open and none for members'.
+decides it; the Projects page draws it). Since round 4 a site opens live, in a
+new tab, for every member of the project's Projects list (`rowSites`): the
+primary site, else the first, so a project whose review address is missing,
+local, or hidden by its owners still opens one of its sites. With no site, the
+review address itself opens only when it can be no site (a local or plain
+`http:` address) or the backend lists no sites: a public `https:` review
+address missing from `projects:sites` is a site its owners hid, so the row
+shows no Open site (owners keep Manage sites), and nothing opens until the
+sites load. Where the project has more than one site, the chevron beside the
+row's **Open site** lists **Open** each by name, else host, the primary first
+and marked "(default)". Each site opens at `siteAddress`, which the Sites
+page shares: the review address on its own origin, its path, query and hash
+on another of the site's `forms` (`www.` or not), else the site's root, since another
+site may not have that page. Opening asks first where Critiqs may not be (see The
+workspace). On the review page, still reached by existing review links, the
+bar's site name with its chevron is one button (a shared build has none) whose
+menu opens the chosen site at the page shown, in the same tab, through its
+review link (`siteReviewUrl`); each site is listed once, whatever the backend
+sends (`siteKeyIn`: an older backend's two forms stay two sites, each once),
+the current one in the form its link is on, under its owners' name, and leads
+the list even when its
+owners hid it, and an answer that arrives after the page has gone opens
+nothing.
 
 **Built:** each project's **Sites** page on the website, at
 `/sites/<project ID>` (`/review-links/<project ID>`, its first address,
 opens it too; `apps/web/src/sites.ts` decides the rows, `ui/Sites.tsx`
 draws them), for its owners, linked as **Manage sites** from each row's
 **More** menu on the Projects page. Under a back link to Projects, it lists
-one row per site: the default (primary) site first, marked **Default**, then
-each site on the address list in list order, including those hidden from
-Open review, which say so, since `projects:sites` leaves hidden sites out
-and `projects:addressEntries` says which are hidden; then the origin of any
-open live link that is on neither. Each row shows the site's name, else its
-host, and its address (the review address itself for the default), and its
-newest live link's status in words only when it isn't serving: being
-checked, blocked, paused for the day, or off the address list. **Copy review
-link** copies one key, the site's link or a new one at the review address
-on its own origin, else at the site's root (`reviewUrlFor`). **More** holds **Rename** and **Hide from Open
-review** / **Show in Open review** (`projects:updateAddress`), **Make
+one row per site, grouped by the server's `forms` (`www.` and the bare host as
+one where it says so; each form its own row on a backend before `forms`): the default (primary)
+site first, marked **Default**, then each site on the address list in list
+order, including those hidden from Open site, which say so, since
+`projects:sites` leaves hidden sites out and `projects:addressEntries` says
+which are hidden; then the site of any open live link that is on neither.
+Each row shows the site's name (the first given on any of its entries), else
+its host, **Installed** where `projects:sites` says so, its address (the
+review address itself for the default) in the default's form, and its other
+form after "Also" when the list or a link names it. **Open** opens the site
+live at `siteAddress`, asking first where Critiqs may not be. It no longer shows review links' status or copies them.
+**More** holds **Rename** and **Hide from Open
+site** / **Show in Open site** (`projects:updateAddress`), **Make
 default**, and **Remove**, the last two only on other sites. Make default
 saves the site's root as the review address (`projects:setReviewUrl`): a
 path belongs to its own origin, and another site may not have it. It first adds the old default's origin to the
 address list when only the review address named it, so it stays a site, and
-shows the new default in Open review if it was hidden. Remove asks first,
+shows the new default in Open site if it was hidden. Remove asks first,
 saying comments left on the site stay, then revokes the site's live links
-and takes it off the address list (`projects:removeAddress`). Naming or
-hiding a default that isn't on the list adds it there first. **Add site**,
+and takes it off the address list (`projects:removeAddress`). Rename, Hide,
+Show and Remove act on the whole site: every entry of it on the list, and
+Remove every live link on either form. Naming or hiding a default that isn't
+on the list adds it there first. Add site refuses an address whose site is
+already on the page, in either form, naming the site. **Add site**,
 the page's one primary action, asks for an address and an optional name,
 creates the address's review link (`reviewLinks:createLive`, which adds its
 origin to the list) and names it. The add keeps one request key until both

@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
-import { siteKeyOf, siteLabel } from "../src/sites.ts";
+import { canonicalOrigin } from "../src/host.ts";
+import { isPublicSuffix } from "../src/public-suffix.ts";
+import { isWebSite, type SiteKey, siteHost, siteKeyIn, siteKeyOf, siteLabel } from "../src/sites.ts";
 
 test("a public address's site is its exact origin", () => {
   expect(siteKeyOf("https://qa.acme.com/patients/12?tab=notes#top")).toBe("https://qa.acme.com");
@@ -56,4 +58,45 @@ test("every shared build is one site, since each share of the same app gets a ne
 test("a host written with its final dot is the same site", () => {
   expect(siteKeyOf("https://app.acme.com./x")).toBe("https://app.acme.com");
   expect(siteKeyOf("https://app.acme.com.:8443/x")).toBe("https://app.acme.com:8443");
+});
+
+test("by its address alone, a www. host is its own site: only the server's forms join it to the bare host", () => {
+  expect(siteKeyOf("https://www.acme.com/pricing")).toBe("https://www.acme.com");
+  expect(siteKeyOf("https://WWW.Acme.com./")).toBe("https://www.acme.com");
+  expect(siteKeyOf("https://www.github.io/")).toBe("https://www.github.io");
+});
+
+test("a www. host and the bare host share a key only where the project's sites list them as one site's forms", () => {
+  const sites = [
+    { origin: "https://www.acme.com", forms: ["https://www.acme.com", "https://acme.com"] },
+    { origin: "https://github.io", forms: ["https://github.io"] },
+  ];
+  expect(["https://acme.com/cart", "https://WWW.Acme.com./", "https://www.acme.com/x"].map((url) => siteKeyIn(url, sites))).toEqual([
+    "https://www.acme.com",
+    "https://www.acme.com",
+    "https://www.acme.com",
+  ]);
+  // The server keeps www. before a public suffix apart, so an origin no site covers keys by itself.
+  expect([siteKeyIn("https://www.github.io/", sites), siteKeyIn("https://github.io/", sites)]).toEqual(["https://www.github.io", "https://github.io"]);
+  // No sites, as for someone outside the organization, or a backend from before forms: exact origins.
+  expect([siteKeyIn("https://acme.com/", null), siteKeyIn("https://acme.com/", [{ origin: "https://www.acme.com" }])]).toEqual(["https://acme.com", "https://acme.com"]);
+  expect([siteKeyIn("http://localhost:3000/", sites), siteKeyIn("not an address", sites)]).toEqual(["local", null]);
+});
+
+test("a host as its site knows it keeps www. before a public suffix", () => {
+  expect(siteHost("WWW.Acme.COM.", isPublicSuffix)).toBe("acme.com");
+  expect(siteHost("www.co.uk", isPublicSuffix)).toBe("www.co.uk");
+  expect(siteHost("www.acme.github.io", isPublicSuffix)).toBe("acme.github.io");
+});
+
+test("only https sites are public web sites", () => {
+  expect(["https://acme.com", "http://acme.com", "local", "builds", null].map((site) => isWebSite(site as SiteKey | null))).toEqual([true, false, false, false, false]);
+});
+
+test("an origin is compared in one form: case, a default port and a final dot are the same origin", () => {
+  for (const address of ["https://WWW.Acme.com./billing?q=1#cart", "https://www.acme.com:443/", "https://www.acme.com"]) {
+    expect(canonicalOrigin(new URL(address))).toBe("https://www.acme.com");
+  }
+  expect(canonicalOrigin(new URL("https://acme.com.:8443/x"))).toBe("https://acme.com:8443");
+  expect(siteKeyOf("https://baaaaaaaaaaaaaaaaaaa2.build.invalid./pricing")).toBe("builds");
 });

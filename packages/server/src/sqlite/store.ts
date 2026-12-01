@@ -23,6 +23,7 @@ import type {
   ProjectRecord,
   ReactionRecord,
   ReadStateRecord,
+  SiteInstall,
   Store,
   StoredMention,
   AiSettingsRecord,
@@ -48,7 +49,7 @@ import type { SqlDriver, SqlValue } from "./driver.ts";
 // transaction, and operations on one database run one at a time.
 
 /** Schema version this code writes. Each migration below moves one version forward. */
-export const SCHEMA_VERSION = 23;
+export const SCHEMA_VERSION = 24;
 
 /** A migration: SQL, or a step that needs code, such as reading hashtags from existing messages. */
 type Migration = string | ((sql: SqlDriver) => void);
@@ -572,6 +573,10 @@ export const MIGRATIONS: Migration[] = [
   ALTER TABLE projects ADD COLUMN thumbnail_at INTEGER;
   CREATE INDEX projects_by_thumbnail_file ON projects (thumbnail_file);
   `,
+  // Installs per site: when Critiqs last loaded on each of a project's sites, as JSON ([{ site, at }]).
+  `
+  ALTER TABLE projects ADD COLUMN installs TEXT;
+  `,
 ];
 
 /**
@@ -1007,6 +1012,7 @@ function sqliteStore(sql: SqlDriver, options: SqliteOptions): Store {
     ...(row.connected_at === null ? {} : { connectedAt: row.connected_at }),
     ...(row.connected_origin === null ? {} : { connectedOrigin: row.connected_origin }),
     ...(row.thumbnail_file === null || row.thumbnail_at === null ? {} : { thumbnail: { fileId: row.thumbnail_file, capturedAt: row.thumbnail_at } }),
+    ...(row.installs === null ? {} : { installs: JSON.parse(row.installs) as SiteInstall[] }),
   });
   const thread = (row: ThreadRow): ThreadRecord => ({
     _id: row.id,
@@ -1429,6 +1435,7 @@ function sqliteStore(sql: SqlDriver, options: SqliteOptions): Store {
           connected_origin: changes.connection === undefined ? undefined : (changes.connection?.origin ?? null),
           thumbnail_file: changes.thumbnail?.fileId,
           thumbnail_at: changes.thumbnail?.capturedAt,
+          installs: changes.installs === undefined ? undefined : changes.installs === null ? null : JSON.stringify(changes.installs),
         }),
       listByCreator: async (userId, request) =>
         page<ProjectRow, ProjectRecord>("SELECT * FROM projects WHERE created_by = ?", [userId], request, project),
@@ -2207,6 +2214,7 @@ interface ProjectRow {
   connected_origin: string | null;
   thumbnail_file: string | null;
   thumbnail_at: number | null;
+  installs: string | null;
 }
 interface ProjectAddressRow {
   seq: number;

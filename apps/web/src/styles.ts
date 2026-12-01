@@ -361,33 +361,33 @@ a.ticket-chip:hover { border-color: var(--line-strong); background: var(--surfac
 /* A project's picture: its first letter on a neutral box until it has a screenshot. */
 .workspace-thumb { box-sizing: border-box; display: grid; place-items: center; flex: none; width: 120px; height: 75px; border: 1px solid var(--line); border-radius: var(--radius-s);
   background: var(--surface-2); color: var(--muted); font-size: 24px; font-weight: 600; object-fit: cover; object-position: top; }
-/* Tiles: a grid of cards, each a thumbnail above the name and details, with Open review and More under them. */
+/* Tiles: a grid of cards, each a thumbnail above the name and details, with Open site and More under them. */
 .workspace-list.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--space-4); border-top: 0; }
 .tiles .workspace-row { align-items: flex-start; align-content: flex-start; padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-l); background: var(--surface); }
-.tiles .workspace-row:has(.workspace-row-open:enabled:hover) { background: var(--surface); border-color: var(--line-strong); }
+.tiles .workspace-row:has(.workspace-row-open:hover) { background: var(--surface); border-color: var(--line-strong); }
 .tiles .workspace-row-open::after { border-radius: var(--radius-l); }
 .tiles .workspace-thumb { width: 100%; height: auto; aspect-ratio: 16 / 10; border-radius: var(--radius-m); font-size: 32px; }
 .tiles .workspace-row-text { flex-basis: 100%; }
 .tiles .workspace-row-actions { flex-basis: 100%; }
 .tiles .workspace-row-more { margin-left: auto; }
-/* Open review and More sit at the row's end, and on their own line when the row is narrow. */
+/* Open site and More sit at the row's end, and on their own line when the row is narrow. */
 .workspace-row-actions { display: flex; align-items: center; gap: var(--space-2); margin-left: auto; }
 .workspace-open { display: inline-flex; }
-/* Open review: its hit area stretches over the whole row (its parents stay unpositioned for that), with the site list, More, and the notices above it. It doesn't shrink when pressed, so a press on the row stays on it. */
+/* Open site: its hit area stretches over the whole row (its parents stay unpositioned for that), with the site list and More above it. It doesn't shrink when pressed, so a press on the row stays on it. */
 .workspace-row-open::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius-m); }
 .workspace-row-open:active { transform: none; }
-.workspace-row:has(.workspace-row-open:enabled:hover) { background: var(--surface-2); }
+.workspace-row:has(.workspace-row-open:hover) { background: var(--surface-2); }
 .workspace-open.split .workspace-row-open { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .workspace-open-sites { width: 32px; padding: 0; border-left: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; }
 .workspace-open-sites svg { width: 16px; height: 16px; }
-.workspace-row-more, .workspace-open-sites, .workspace-row-notice, .workspace-row-status { position: relative; z-index: 1; }
+.workspace-row-more, .workspace-open-sites { position: relative; z-index: 1; }
 .workspace-row-more svg { width: 16px; height: 16px; }
 .menu .menu-item > svg { flex: none; color: var(--muted); }
-.workspace-row-status { flex-basis: 100%; }
-.workspace-row-status:empty { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 a.menu-item { box-sizing: border-box; color: var(--text); text-decoration: none; }
-.workspace-row-notice { flex-basis: 100%; display: flex; flex-direction: column; gap: var(--space-2); }
-.workspace-row-notice .actions { margin-top: 0; gap: var(--space-2); }
+/* Opening a site where Critiqs may not be: one line, Install on the site and Get the extension, then Open site anyway as a quiet link under them. */
+.open-site-lead { margin: 0 0 var(--space-4); color: var(--muted); }
+.open-site-actions { flex-wrap: wrap; }
+.open-site-anyway { display: block; width: fit-content; margin: var(--space-3) 0 0 auto; font-size: 13px; }
 
 /* A review link's page: its bar and the prototype's frame on the left, Critiqs's panel (fixed, drawn by the panel) on the right. */
 .review { position: fixed; top: 0; bottom: 0; left: 0; display: flex; flex-direction: column; min-width: 0;
@@ -448,6 +448,7 @@ a.menu-item { box-sizing: border-box; color: var(--text); text-decoration: none;
 .site-row-text { display: flex; flex-direction: column; gap: 2px; flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
 .site-row-name { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
 .site-default { padding: 0 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 12px; line-height: 20px; font-weight: 500; }
+.site-installed { background: var(--surface-2); color: var(--muted); }
 .site-row-actions { display: flex; align-items: center; gap: var(--space-2); flex: none; margin-left: auto; }
 .site-row-more svg { width: 16px; height: 16px; }
 .site-row-error, .site-row .copy-fallback { flex-basis: 100%; margin: 0; }

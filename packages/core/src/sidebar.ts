@@ -12,7 +12,7 @@ export interface SidebarThread {
   unread: boolean;
   /** Whether the thread links to a ticket; absent where the backend has no tickets. */
   hasTicket?: boolean;
-  /** Where it was left (`siteKeyOf` its saved address); null when that can't be read, which counts as the current site. */
+  /** Where it was left (its saved address's site, `siteKeyIn`); null when that can't be read, which counts as the current site. */
   site: SiteKey | null;
 }
 

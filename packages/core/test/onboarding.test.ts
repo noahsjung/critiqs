@@ -683,19 +683,18 @@ describe("recommendation", () => {
     expect(recommend({ codeAccess: "teammate" }, none, AVAILABLE_WAYS)).toEqual({ primary: "send-to-developer", others: ["install"], reason: "someone-else-changes-code" });
   });
 
-  test("the ways a deployment offers follow what its /critiqs/config reports", () => {
+  test("the ways a deployment offers follow what its /critiqs/config reports, never a review link", () => {
     const sorted = (ways: ReadonlySet<Way>) => [...ways].sort();
     expect(sorted(availableWays(null))).toEqual(sorted(AVAILABLE_WAYS));
     expect(sorted(availableWays(undefined))).toEqual(sorted(AVAILABLE_WAYS));
     expect(sorted(availableWays({ live: false, builds: false, allowCritiqs: false }))).toEqual(sorted(AVAILABLE_WAYS));
-    expect(sorted(availableWays({ live: true, builds: true, allowCritiqs: true }))).toEqual(sorted(new Set<Way>([...AVAILABLE_WAYS, "review-link", "share-build", "allow-critiqs"])));
+    expect(sorted(availableWays({ live: true, builds: true, allowCritiqs: true }))).toEqual(sorted(new Set<Way>([...AVAILABLE_WAYS, "share-build"])));
     expect(sorted(availableWays({ live: false, builds: true, allowCritiqs: true }))).toEqual(sorted(new Set<Way>([...AVAILABLE_WAYS, "share-build"])));
-    expect(sorted(availableWays({ live: true, builds: false, allowCritiqs: false }))).toEqual(sorted(new Set<Way>([...AVAILABLE_WAYS, "review-link"])));
-    // A public prototype on a deployment with review links: the review link is offered; without them, it isn't.
+    expect(sorted(availableWays({ live: true, builds: false, allowCritiqs: false }))).toEqual(sorted(AVAILABLE_WAYS));
+    // People review on the live site: a deployment with review links no longer offers one, nor Allow Critiqs, which only lets them past a wall.
     const publicCheck: AddressCheck = { kind: "public", stack: null };
-    expect(recommend({ codeAccess: "teammate" }, publicCheck, availableWays({ live: true, builds: true, allowCritiqs: true })).others).toContain("review-link");
-    expect(recommend({ codeAccess: "teammate" }, publicCheck, availableWays(null)).others).not.toContain("review-link");
-    expect(recommend({ codeAccess: "nobody" }, { kind: "blocked" }, availableWays({ live: true, builds: true, allowCritiqs: true })).others).toContain("allow-critiqs");
+    expect(recommend({ codeAccess: "teammate" }, publicCheck, availableWays({ live: true, builds: true, allowCritiqs: true })).others).not.toContain("review-link");
+    expect(recommend({ codeAccess: "nobody" }, { kind: "blocked" }, availableWays({ live: true, builds: true, allowCritiqs: true })).others).not.toContain("allow-critiqs");
   });
 
   test("puts a shared build before the extension when people outside the team review", () => {

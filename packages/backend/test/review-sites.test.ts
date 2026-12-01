@@ -63,6 +63,19 @@ test("forSite gives owners and organization members one link for the site, at th
   expect(await forSite(dana, "https://app.acme.com:443", "/")).toBeNull();
 });
 
+test("a link on either form of a site, www. or not, links the site and is the one forSite gives", async () => {
+  const { t, dana, riley } = await fixture();
+  const projectId = await dana.mutation(api.projects.create, { name: "Marketing", reviewUrl: "https://www.acme.com/home" });
+  const bare = await dana.mutation(api.reviewLinks.createLive, { projectId, address: "https://acme.com/" });
+  await dana.mutation(api.reviewLinks.createLive, { projectId, address: "https://qa.acme.com/" });
+  await t.finishAllScheduledFunctions(() => undefined);
+  expect((await riley.query(api.projects.sites, { projectId }))?.map((site) => [site.origin, site.linked])).toEqual([
+    ["https://www.acme.com", true],
+    ["https://qa.acme.com", true],
+  ]);
+  expect(await riley.query(api.reviewLinks.forSite, { projectId, origin: "https://www.acme.com", path: "/pricing" })).toBe(`${bare.url}#/pricing`);
+});
+
 test("a site is linked only while its link is served: a paused or revoked link isn't used", async () => {
   const { t, dana, riley, lee, projectId } = await fixture();
   await dana.mutation(api.projects.addAddress, { projectId, address: "https://admin.acme.com" });
@@ -101,7 +114,7 @@ test("a site is linked only while its link is served: a paused or revoked link i
 test("without review links set up, sites are still listed, none linked, and forSite answers null", async () => {
   const { dana, projectId } = await fixture();
   delete process.env.CRITIQS_REVIEW_PROXY_URL;
-  expect(await dana.query(api.projects.sites, { projectId })).toEqual([{ origin: "https://app.acme.com", name: null, primary: true, linked: false }]);
+  expect(await dana.query(api.projects.sites, { projectId })).toEqual([{ origin: "https://app.acme.com", forms: ["https://app.acme.com", "https://www.app.acme.com"], name: null, primary: true, linked: false, installed: false }]);
   expect(await dana.query(api.reviewLinks.forSite, { projectId, origin: "https://app.acme.com", path: "/" })).toBeNull();
 });
 
@@ -118,9 +131,10 @@ test("projects:sites and forSite answer a malformed project ID as a missing proj
     name: "Production",
     hidden: false,
     site: true,
+    forms: ["https://app.acme.com", "https://www.app.acme.com"],
   });
-  expect(await dana.query(api.projects.addressEntries, { projectId })).toEqual([{ address: "https://app.acme.com", name: "Production", hidden: false, site: true }]);
-  expect(await dana.query(api.projects.sites, { projectId })).toEqual([{ origin: "https://app.acme.com", name: "Production", primary: true, linked: false }]);
+  expect(await dana.query(api.projects.addressEntries, { projectId })).toEqual([{ address: "https://app.acme.com", name: "Production", hidden: false, site: true, forms: ["https://app.acme.com", "https://www.app.acme.com"] }]);
+  expect(await dana.query(api.projects.sites, { projectId })).toEqual([{ origin: "https://app.acme.com", forms: ["https://app.acme.com", "https://www.app.acme.com"], name: "Production", primary: true, linked: false, installed: false }]);
   // Critiqs's own website is never a site.
   await dana.mutation(api.projects.addAddress, { projectId, address: "https://critiqs.example" });
   expect((await dana.query(api.projects.addressEntries, { projectId }))[1]).toEqual({ address: "https://critiqs.example", name: null, hidden: false, site: false });

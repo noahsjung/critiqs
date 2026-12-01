@@ -173,6 +173,8 @@ http.route({
       // `sites`: a project's sites for its owners and its organization's members (`projects:sites`), the review link
       // that opens one (`reviewLinks:forSite`), and its owners name or hide each one (`projects:addressEntries`,
       // `projects:updateAddress`).
+      // `siteLookup`: the website's lookup for a pasted link (`projects:findForSite`), which finds projects listing any form
+      // of the link's site (`www.` or not) and returns those forms.
       {
         signInUrl: signInUrl(),
         protocol: 5,
@@ -205,6 +207,7 @@ http.route({
         threadMentions: true,
         workspace: true,
         sites: true,
+        siteLookup: true,
         thumbnails: true,
         ...(reviewLinksCapability() === null ? {} : { reviewLinks: reviewLinksCapability() }),
         ...tickets(),

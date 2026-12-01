@@ -39,10 +39,11 @@ import {
   type ReviewOpen,
   type ReviewRenewal,
   type ReviewResolution,
+  siteOf,
   webRiskVerdict,
   allowToken,
 } from "@critiqs/server";
-import { canonicalHost, hostOf, shownPathOf } from "@critiqs/core";
+import { canonicalHost, hostOf, isWebSite, shownPathOf } from "@critiqs/core";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -709,11 +710,22 @@ export async function linkedOrigins(ctx: QueryCtx, store: Store, project: Projec
   return new Set((await servedLinks(ctx, store, project as unknown as Doc<"projects">, userId, Date.now())).map((link) => link.origin));
 }
 
+/** Whether `origin` is an origin written as a URL's own (`https://acme.com`, not `https://acme.com:443` or `https://acme.com/`). */
+function sameOrigin(origin: string): boolean {
+  try {
+    return new URL(origin).origin === origin;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The review link that opens one of the project's sites (`projects:sites`) at
  * `path`, for the people who may be given its links (`mayGetReviewLinks`): the
- * newest link for exactly `origin` still served to them, at the path after
- * `#` as the review page shows it (`shownPathOf`). One key per call. Null when
+ * newest link for exactly `origin` still served to them, else, on a public
+ * https site, for the site's other form (`www.` or the bare host, one site;
+ * never another shared build or local address, which share a key), at the
+ * path after `#` as the review page shows it (`shownPathOf`). One key per call. Null when
  * there is none; its owners then create one (`createLive`).
  */
 export const forSite = query({
@@ -727,7 +739,11 @@ export const forSite = query({
       const project = await operations.requireProject(store, user, args.projectId);
       if (user === null || !(await mayGetReviewLinks(store, project, user._id))) return null;
       const links = await servedLinks(ctx, store, project as unknown as Doc<"projects">, user._id, Date.now());
-      const link = links.find((candidate) => candidate.origin === args.origin);
+      // The link for exactly this origin, else one on the site's other form (`www.` or not), which `projects:sites` lists as one
+      // site. Only an origin written as `projects:sites` gives it counts: one written another way names no site. Every shared
+      // build is the key `builds`, and every local address `local`, so only a public https site has another form.
+      const site = sameOrigin(args.origin) ? siteOf(args.origin) : null;
+      const link = links.find((candidate) => candidate.origin === args.origin) ?? (isWebSite(site) ? links.find((candidate) => siteOf(candidate.origin) === site) : undefined);
       const key = link === undefined ? null : await linkKey(ctx, link);
       if (key === null) return null;
       // Always the asked-for path, `/` included: without one the review page opens the link's own start, which may be another page.

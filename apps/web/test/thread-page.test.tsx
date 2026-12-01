@@ -4,7 +4,7 @@ import type { ThreadPageData } from "../src/backend.ts";
 import { routeOf } from "../src/route.ts";
 import type { QueryState } from "../src/shared.ts";
 import { convexBackend } from "../src/backend.ts";
-import { extensionWay, prototypeLink, ThreadPage, threadPeople } from "../src/ui/ThreadPage.tsx";
+import { extensionWay, threadPlace, ThreadPage, threadPeople } from "../src/ui/ThreadPage.tsx";
 import { button, click, fakeAuth, fakeBackend, fakeClipboard, refusingClipboard, render, rerender, settle, text } from "./render.tsx";
 
 // The thread page at /t/<key> in each state its link can open in.
@@ -30,7 +30,7 @@ const THREAD: ThreadPageData = {
     target: { purposeId: null, recordKey: null, clues: { tagName: "button", role: "button", label: "Place order", path: "main:1/button:1" } },
     scope: "shared",
     evidence: {
-      url: "http://localhost:5173/checkout?step=2",
+      url: "https://acme-checkout.example/checkout?step=2",
       viewport: { width: 1440, height: 900 },
       marker: { x: 900, y: 520, width: 160, height: 44 },
       capturedAt: now - 3 * HOUR,
@@ -49,7 +49,7 @@ const THREAD: ThreadPageData = {
   reattachedByName: null,
   readState: null,
   project: { name: "Acme checkout", reviewUrl: "https://acme-checkout.example/" },
-  prototype: { pageUrl: "http://localhost:5173/checkout?step=2", screen: "checkout" },
+  prototype: { pageUrl: "https://acme-checkout.example/checkout?step=2", screen: "checkout" },
   messages: [
     message("m1", dana, "The total doesn't drop when the coupon applies. #bug", 3 * HOUR),
     message("m2", lee, "Seeing it on mobile too.", 2 * HOUR, { editedAt: now - 2 * HOUR + 60_000 }),
@@ -151,44 +151,94 @@ describe("the thread page", () => {
     expect(page.querySelector(".resolved")).toBeNull();
   });
 
-  test("Open in prototype opens the comment's page at the review address, in a new tab that isn't told where it came from", async () => {
+  const OPEN = "Open on acme-checkout.example";
+  const openLink = (page: Element) => [...page.querySelectorAll("a")].find((anchor) => anchor.textContent === OPEN);
+
+  test("Open on <host> opens the page the comment was left on, in a new tab that isn't told where it came from", async () => {
     const page = await render(<ThreadPage pageKey={KEY} />, { backend: fakeBackend({ threadPageState: ready(THREAD) }) });
-    const link = [...page.querySelectorAll("a")].find((anchor) => anchor.textContent === "Open in prototype");
+    const link = openLink(page);
     expect(link?.getAttribute("href")).toBe(`https://acme-checkout.example/checkout?step=2&critiqs=${THREAD_ID}`);
     expect(link?.getAttribute("target")).toBe("_blank");
     expect(link?.getAttribute("rel")).toBe("noopener noreferrer");
     expect(text(page)).toContain("Opens acme-checkout.example/checkout?step=2");
+    // Left on another of the project's sites, it opens there, not at the review address; plain http too.
+    for (const pageUrl of ["https://qa.acme-checkout.example/cart?x=1", "http://staging.acme-checkout.example/cart?x=1"]) {
+      const host = new URL(pageUrl).host;
+      const other = await render(<ThreadPage pageKey={KEY} />, { backend: fakeBackend({ threadPageState: ready({ ...THREAD, prototype: { pageUrl, screen: "cart" } }) }) });
+      expect([...other.querySelectorAll("a.btn")].map((anchor) => [anchor.textContent, anchor.getAttribute("href")])[0]).toEqual([`Open on ${host}`, `${pageUrl}&critiqs=${THREAD_ID}`]);
+    }
   });
 
-  test("without a review address: no Open in prototype, and it says why and where the comment was left", async () => {
-    const thread = { ...THREAD, project: { name: "Acme admin (local)", reviewUrl: null } };
+  /** Clicks `link`; true when the page let the browser follow it, which it never does here. */
+  async function follows(link: Element | undefined): Promise<boolean> {
+    let followed = false;
+    const after = (event: Event) => {
+      followed = !event.defaultPrevented;
+      event.preventDefault();
+    };
+    document.addEventListener("click", after);
+    await act(async () => void link?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })));
+    document.removeEventListener("click", after);
+    return followed;
+  }
+
+  test("where Critiqs isn't known to be installed, Open on <host> asks first; installed there, it opens at once", async () => {
+    const notInstalled = { ...THREAD, prototype: { ...THREAD.prototype, installed: false } };
+    // Not installed on the thread's site: the dialog, with Install on the site for the project's owners only.
+    for (const isOwner of [true, false]) {
+      const project = { _id: THREAD.projectId, name: "Acme checkout", tags: [], createdAt: 0, reviewUrl: "https://acme-checkout.example/", isOwner };
+      const page = await render(<ThreadPage pageKey={KEY} />, { backend: fakeBackend({ threadPageState: ready(notInstalled), project }) });
+      expect(await follows(openLink(page))).toBe(false);
+      const dialog = page.querySelector("[role='dialog']")!;
+      expect(dialog.querySelector("h3")?.textContent).toBe("Comment on acme-checkout.example");
+      expect([...dialog.querySelectorAll("a")].map((action) => action.textContent)).toEqual([...(isOwner ? ["Install on the site"] : []), "Get the extension", "Open site anyway"]);
+    }
+    // Installed on the thread's own site, as the backend says with the page: opens at once, for anyone who may open the page.
+    const installed = await render(<ThreadPage pageKey={KEY} />, { backend: fakeBackend({ threadPageState: ready({ ...THREAD, prototype: { ...THREAD.prototype, installed: true } }) }) });
+    expect(await follows(openLink(installed))).toBe(true);
+    expect(installed.querySelector("[role='dialog']")).toBeNull();
+    // The project loading Critiqs somewhere (another site's install) says nothing about this one.
+    const elsewhere = { ...notInstalled, project: { ...THREAD.project, connectedAt: now - HOUR } };
+    const recent = await render(<ThreadPage pageKey={KEY} />, { backend: fakeBackend({ threadPageState: ready(elsewhere), sites: true, projectSites: { [THREAD.projectId]: [{ origin: "https://acme-checkout.example", name: null, primary: true, linked: false, installed: true }] } }) });
+    expect(await follows(openLink(recent))).toBe(false);
+  });
+
+  test("left on a local address: no Open on <host>, whatever the review address, and it says where the comment was left", async () => {
+    for (const reviewUrl of ["https://acme-checkout.example/", null]) {
+      const thread = { ...THREAD, project: { name: "Acme admin", reviewUrl }, prototype: { pageUrl: "http://localhost:5173/checkout?step=2", screen: "checkout" } };
+      const page = await render(<ThreadPage pageKey={KEY} />, { backend: fakeBackend({ threadPageState: ready(thread) }) });
+      expect([...page.querySelectorAll("a")].some((anchor) => anchor.textContent?.startsWith("Open on"))).toBe(false);
+      expect(text(page)).toContain("Left on a local address, localhost:5173/checkout?step=2.");
+    }
+  });
+
+  test("without a review address, a comment left on a public address still opens there", async () => {
+    const thread = { ...THREAD, project: { name: "Acme", reviewUrl: null } };
     const page = await render(<ThreadPage pageKey={KEY} />, { backend: fakeBackend({ threadPageState: ready(thread) }) });
-    expect([...page.querySelectorAll("a")].some((anchor) => anchor.textContent === "Open in prototype")).toBe(false);
-    expect(text(page)).toContain("This project has no review address, so there's no prototype to open. The comment was left on localhost:5173/checkout?step=2.");
+    expect(openLink(page)?.getAttribute("href")).toBe(`https://acme-checkout.example/checkout?step=2&critiqs=${THREAD_ID}`);
   });
 
-  test("with a review link for the comment's address, it's offered beside the installed prototype, or alone in its place", async () => {
+  test("a comment on a live site never asks for or offers a review link; a shared build's opens it, alone", async () => {
     const REVIEW = "https://critiqs.example/r/e3wpz767dgupur6kns2ox725mg#/checkout";
     const asked: string[] = [];
     const useThreadReviewLink = (key: string) => {
       asked.push(key);
       return { status: "ready", data: REVIEW } as const;
     };
-    const both = await render(<ThreadPage pageKey={KEY} />, { backend: fakeBackend({ threadPageState: ready(THREAD), useThreadReviewLink }) });
-    const review = [...both.querySelectorAll("a")].find((anchor) => anchor.textContent === "Open in review link");
-    expect([review?.getAttribute("href"), review?.getAttribute("rel")]).toEqual([REVIEW, "noopener noreferrer"]);
-    expect(asked).toContain(KEY);
-    const thread = { ...THREAD, project: { name: "Acme build", reviewUrl: null } };
-    const alone = await render(<ThreadPage pageKey={KEY} />, { backend: fakeBackend({ threadPageState: ready(thread), useThreadReviewLink }) });
+    const live = await render(<ThreadPage pageKey={KEY} />, { backend: fakeBackend({ threadPageState: ready(THREAD), useThreadReviewLink }) });
+    expect([...live.querySelectorAll("a.btn")].map((anchor) => anchor.textContent)).toEqual([OPEN]);
+    expect(asked).toEqual([]);
+    const build = { ...THREAD, project: { name: "Acme build", reviewUrl: null }, prototype: { pageUrl: "https://bkkkkkkkkkkkkkkkkkkkk.build.invalid/pricing", screen: "/pricing" } };
+    const alone = await render(<ThreadPage pageKey={KEY} />, { backend: fakeBackend({ threadPageState: ready(build), useThreadReviewLink }) });
     expect([...alone.querySelectorAll("a")].find((anchor) => anchor.textContent === "Open in prototype")?.getAttribute("href")).toBe(REVIEW);
-    expect(text(alone)).toContain("Opens the prototype in a review link, with nothing installed.");
+    expect(text(alone)).toContain("Opens the shared build in its review link, with nothing installed.");
+    expect(asked).toContain(KEY);
     // Once the build stops being shared, the page says so rather than naming its .build.invalid address.
-    const ended = { ...thread, prototype: { pageUrl: "https://bkkkkkkkkkkkkkkkkkkkk.build.invalid/pricing", screen: "/pricing" } };
-    const gone = await render(<ThreadPage pageKey={KEY} />, { backend: fakeBackend({ threadPageState: ready(ended) }) });
+    const gone = await render(<ThreadPage pageKey={KEY} />, { backend: fakeBackend({ threadPageState: ready(build) }) });
     expect(text(gone)).toContain("The comment was left on a shared build, which only its review link opens.");
     expect(text(gone)).not.toContain("build.invalid");
     // However its host is spelled (case, the root's trailing dot), it is the same host to the one canonical-host rule.
-    const spelled = { ...thread, prototype: { pageUrl: "https://BKKKKKKKKKKKKKKKKKKKK.Build.Invalid./pricing", screen: "/pricing" } };
+    const spelled = { ...build, prototype: { pageUrl: "https://BKKKKKKKKKKKKKKKKKKKK.Build.Invalid./pricing", screen: "/pricing" } };
     const same = await render(<ThreadPage pageKey={KEY} />, { backend: fakeBackend({ threadPageState: ready(spelled) }) });
     expect(text(same)).toContain("The comment was left on a shared build, which only its review link opens.");
   });
@@ -197,9 +247,9 @@ describe("the thread page", () => {
     const BUILD_REVIEW = "https://critiqs.example/r/bbbbbbbbbbbbbbbbbbbbbbbbbb#/pricing";
     const onBuild = { ...THREAD, prototype: { pageUrl: "https://bkkkkkkkkkkkkkkkkkkkk.build.invalid/pricing", screen: "/pricing" } };
     const shared = await render(<ThreadPage pageKey={KEY} />, { backend: fakeBackend({ threadPageState: ready(onBuild), useThreadReviewLink: () => ({ status: "ready", data: BUILD_REVIEW }) }) });
-    const opens = [...shared.querySelectorAll("a")].filter((anchor) => anchor.textContent === "Open in prototype" || anchor.textContent === "Open in review link").map((anchor) => [anchor.textContent, anchor.getAttribute("href")]);
+    const opens = [...shared.querySelectorAll("a.btn")].map((anchor) => [anchor.textContent, anchor.getAttribute("href")]);
     expect(opens).toEqual([["Open in prototype", BUILD_REVIEW]]);
-    expect(text(shared)).toContain("Opens the prototype in a review link, with nothing installed.");
+    expect(text(shared)).toContain("Opens the shared build in its review link, with nothing installed.");
     // Someone the build's link isn't for, or a build no longer shared: nothing opens, and the page says why, not the live address.
     const closed = await render(<ThreadPage pageKey={KEY} />, { backend: fakeBackend({ threadPageState: ready(onBuild) }) });
     expect([...closed.querySelectorAll("a")].some((anchor) => anchor.textContent === "Open in prototype")).toBe(false);
@@ -207,11 +257,13 @@ describe("the thread page", () => {
     expect(text(closed)).not.toContain("Opens ");
   });
 
-  test("Open in prototype goes only to a web address", () => {
-    expect(prototypeLink("https://acme.example/app/", "http://localhost:5173/a?b=1#c", "t1")).toBe("https://acme.example/a?b=1&critiqs=t1#c");
-    expect(prototypeLink("javascript:alert(1)", "http://localhost/", "t1")).toBeNull();
-    expect(prototypeLink("not a url", "http://localhost/", "t1")).toBeNull();
-    expect(prototypeLink("https://acme.example/", "//evil.example/x", "t1")).toBe("https://acme.example/x?critiqs=t1");
+  test("Open on <host> goes only to a public web address, the one the comment was left on", () => {
+    expect(threadPlace("https://acme.example/a?b=1#c", "t1")).toEqual({ kind: "live", href: "https://acme.example/a?b=1&critiqs=t1#c" });
+    expect(threadPlace("http://localhost:5173/a", "t1")).toEqual({ kind: "local" });
+    expect(threadPlace("http://192.168.1.4:3000/", "t1")).toEqual({ kind: "local" });
+    expect(threadPlace("https://bkkkkkkkkkkkkkkkkkkkk.build.invalid/pricing", "t1")).toEqual({ kind: "build" });
+    expect(threadPlace("javascript:alert(1)", "t1")).toEqual({ kind: "unknown" });
+    expect(threadPlace("not a url", "t1")).toEqual({ kind: "unknown" });
   });
 
   test("without a capture: says no image was saved and never asks for one", async () => {
@@ -358,12 +410,12 @@ describe("the thread page", () => {
     expect(page.querySelector("textarea")?.value).toBe("First, and a second thought");
   });
 
-  test("a saved page address that can't be read still shows the discussion, and opens the review address", async () => {
+  test("a saved page address that can't be read still shows the discussion, and says it can't be opened", async () => {
     const thread = { ...THREAD, prototype: { pageUrl: "http://[", screen: "checkout" } };
     const page = await render(<ThreadPage pageKey={KEY} />, { backend: fakeBackend({ threadPageState: ready(thread) }) });
     expect(page.querySelectorAll(".thread-messages .message").length).toBe(3);
-    const link = [...page.querySelectorAll("a")].find((anchor) => anchor.textContent === "Open in prototype");
-    expect(link?.getAttribute("href")).toBe(`https://acme-checkout.example/?critiqs=${THREAD_ID}`);
+    expect([...page.querySelectorAll("a")].some((anchor) => anchor.textContent?.startsWith("Open on"))).toBe(false);
+    expect(text(page)).toContain("The comment was left on http://[, an address that can't be opened from here.");
   });
 
   test("the browser tab's title never names the project", async () => {
@@ -445,7 +497,7 @@ describe("loading a thread page's image from Convex", () => {
     const original = globalThis.fetch;
     globalThis.fetch = (async () => answer()) as unknown as typeof fetch;
     try {
-      return await convexBackend({} as never, null, { siteUrl: "https://site.example", getToken }, { createKeys: false, addressEdits: false, developerResends: false, workspace: false, sites: false, thumbnails: false, reviewLinks: null }).loadThreadPageCapture(KEY);
+      return await convexBackend({} as never, null, { siteUrl: "https://site.example", getToken }, { createKeys: false, addressEdits: false, developerResends: false, workspace: false, sites: false, siteLookup: false, thumbnails: false, reviewLinks: null }).loadThreadPageCapture(KEY);
     } finally {
       globalThis.fetch = original;
     }
@@ -460,7 +512,7 @@ describe("loading a thread page's image from Convex", () => {
       return new Response(new Uint8Array([137]), { status: 200 });
     }) as unknown as typeof fetch;
     try {
-      await convexBackend({} as never, null, { siteUrl: "https://site.example", getToken: token }, { createKeys: false, addressEdits: false, developerResends: false, workspace: false, sites: false, thumbnails: false, reviewLinks: null }).loadThreadPageCapture(KEY);
+      await convexBackend({} as never, null, { siteUrl: "https://site.example", getToken: token }, { createKeys: false, addressEdits: false, developerResends: false, workspace: false, sites: false, siteLookup: false, thumbnails: false, reviewLinks: null }).loadThreadPageCapture(KEY);
     } finally {
       globalThis.fetch = original;
     }
@@ -485,7 +537,7 @@ test("the website sends only its origin as the referrer, so a page key never lea
   expect(html).toContain('<meta name="referrer" content="strict-origin" />');
 });
 
-describe("Open in prototype and the extension", () => {
+describe("Open on <host> and the extension", () => {
   test("only a thread left with the extension offers it, saying whether the project is installed; never on an older backend", () => {
     expect(extensionWay(null, "extension")).toBe("not-installed");
     expect(extensionWay(2_000, "extension")).toBe("made-with-extension");
@@ -506,13 +558,13 @@ describe("Open in prototype and the extension", () => {
   };
   const heading = (page: Element) => page.querySelector(".extension-way strong")?.textContent ?? null;
 
-  test("left with the extension on a project not installed: Open in prototype, and how to see the comment there with the extension", async () => {
+  test("left with the extension on a project not installed: Open on <host>, and how to see the comment there with the extension", async () => {
     const page = await cardOf({ connectedAt: null }, "extension");
     const way = page.querySelector(".extension-way");
     expect(way?.textContent).toBe("Not installed on the prototype yetOpen the prototype in Chrome and click Critiqs in the toolbar to see this comment there. Get the extension");
     expect(way?.querySelector("a")?.getAttribute("href")).toBe("https://github.com/noahsjung/critiqs/tree/main/packages/extension#build-and-load-it-unpacked");
     // The installed link stays: it opens the page the comment was left on.
-    expect(page.querySelector("a.btn")?.textContent).toBe("Open in prototype");
+    expect(page.querySelector("a.btn")?.textContent).toBe("Open on acme-checkout.example");
   });
 
   test("left with the extension on a project installed since: both ways", async () => {
@@ -525,7 +577,7 @@ describe("Open in prototype and the extension", () => {
     for (const madeWith of [undefined, "install"] as const) {
       for (const connectedAt of [null, now - 10 * HOUR, now]) {
         const page = await cardOf({ connectedAt }, madeWith);
-        expect([madeWith, connectedAt, heading(page), page.querySelector("a.btn")?.textContent ?? null]).toEqual([madeWith, connectedAt, null, "Open in prototype"]);
+        expect([madeWith, connectedAt, heading(page), page.querySelector("a.btn")?.textContent ?? null]).toEqual([madeWith, connectedAt, null, "Open on acme-checkout.example"]);
       }
     }
   });
