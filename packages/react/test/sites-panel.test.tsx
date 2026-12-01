@@ -93,6 +93,7 @@ afterEach(async () => {
   page?.remove();
   page = null;
   backend.thread = undefined;
+  backend.sites = undefined;
   localStorage.clear();
   (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL(originalUrl);
 });
@@ -110,7 +111,7 @@ function renderTarget() {
   document.body.append(page);
 }
 
-async function mount(url: string) {
+async function mount(url: string, openThread?: string) {
   (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL(url);
   const payload = btoa(JSON.stringify({ sub: "dana", name: "Dana", email: "dana@example.com" }));
   localStorage.setItem(
@@ -134,6 +135,7 @@ async function mount(url: string) {
           deployment={{ backendUrl: "https://backend.convex.cloud", siteUrl: "https://backend.convex.site", signInUrl: SIGN_IN, transport: "convex", signIn: null }}
           session={session}
           host={host!} shadow={host!.shadowRoot!}
+          {...(openThread === undefined ? {} : { openThread })}
         />
       </TransportContext.Provider>,
     ),
@@ -179,6 +181,31 @@ test("opening other sites lists each under its name, newest first; every local a
 
   await act(async () => otherSitesButton(shadow).click());
   expect(authors(others)).toEqual([]);
+});
+
+test("each other site is headed by the name its owners gave it, else its host", async () => {
+  backend.sites = [
+    { origin: "https://acme.com", name: "Production", primary: true, linked: true },
+    { origin: "https://qa.acme.com", name: "QA", primary: false, linked: true },
+  ];
+  const shadow = await mount("https://qa.acme.com/x");
+  await act(async () => otherSitesButton(shadow).click());
+
+  const others = section(shadow, "Other sites")!;
+  expect(Array.from(others.querySelectorAll(".site-title")).map((title) => title.textContent)).toEqual(["Production", "Local"]);
+  expect(authors(section(others, "Production")!)).toEqual(["Pat"]);
+});
+
+test("a comment on another site opened from its link opens the list, so its row shows", async () => {
+  backend.thread = detail(THREADS[1]!);
+  const shadow = await mount("https://qa.acme.com/x", "production");
+  await frames();
+
+  expect(otherSitesButton(shadow).getAttribute("aria-expanded")).toBe("true");
+  expect(authors(section(shadow, "acme.com")!)).toEqual(["Pat"]);
+  // Collapsing it again is still the reviewer's choice.
+  await act(async () => otherSitesButton(shadow).click());
+  expect(authors(section(shadow, "Other sites")!)).toEqual([]);
 });
 
 test("opening a comment left on another site still shows its pin here", async () => {

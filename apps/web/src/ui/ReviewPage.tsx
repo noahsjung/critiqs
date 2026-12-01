@@ -3,10 +3,12 @@ import { createContext, Fragment, type ReactNode, useCallback, useContext, useEf
 import { failureMessage, type ReviewReady, useAuth, useBackend } from "../backend.ts";
 import { copyText } from "../clipboard.ts";
 import { copy } from "../copy.ts";
+import { newCreateKey } from "../flow.ts";
 import { framesOnlyFrom, ownFramePolicy } from "../frame-policy.ts";
 import { REVIEW_KEY } from "../route.ts";
 import type { Deployment, MountedPanel, PanelMount, TokenSession } from "../shared.ts";
-import { keepThreadWindowsBelow, useSidebarWidth } from "../shared.ts";
+import { ChevronDownIcon, keepThreadWindowsBelow, Menu, MenuItem, useMenu, useSidebarWidth } from "../shared.ts";
+import { type RequestKeys, requestKeys, reviewPageSites, type SiteChoice, siteReviewUrl } from "../workspace.ts";
 import { Logo } from "./Preview.tsx";
 import { ReviewSignIn } from "./ReviewSignIn.tsx";
 
@@ -335,6 +337,10 @@ function ReviewCanvas({
   // The partial-load notice has its own Dismiss, for this page only: a page that partly loads is worth saying again on the next one.
   const [partialDismissed, setPartialDismissed] = useState(false);
   const [shared, setShared] = useState(false);
+  // Leaving for another site's review link: the site control waits, and starts over if the browser shows this page again from its cache.
+  const [switching, setSwitching] = useState(false);
+  const siteKeys = useRef<RequestKeys | null>(null);
+  const siteMenu = useMenu();
   const narrow = useNarrow();
   // On a narrow screen the panel is a sheet, closed until the reviewer opens it from the bar.
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -508,6 +514,41 @@ function ReviewCanvas({
     await auth.signOut();
     onSignedOut();
   };
+  /** Opens another of the project's sites at the path shown now, in this tab. */
+  // A switch answered after this page has gone (signed out, another page shown) opens nothing.
+  const present = useRef(true);
+  useEffect(() => {
+    present.current = true;
+    return () => {
+      present.current = false;
+    };
+  }, []);
+  const switchSite = async (choice: SiteChoice) => {
+    if (viewer === null) return;
+    setSwitching(true);
+    siteKeys.current ??= requestKeys(newCreateKey);
+    try {
+      const address = await siteKeys.current(`site ${choice.url.href}`, (key) => siteReviewUrl(backend, viewer, choice.url, key));
+      if (!present.current) return;
+      if (address === null) {
+        setProblem(copy.review.noSiteLink);
+        setSwitching(false);
+        return;
+      }
+      window.location.assign(address);
+    } catch (failure) {
+      if (!present.current) return;
+      setProblem(failureMessage(failure, copy.review.siteFailed));
+      setSwitching(false);
+    }
+  };
+  useEffect(() => {
+    const shown = (event: PageTransitionEvent) => {
+      if (event.persisted) setSwitching(false);
+    };
+    window.addEventListener("pageshow", shown);
+    return () => window.removeEventListener("pageshow", shown);
+  }, []);
   const share = async () => {
     const copied = await copyText(`${window.location.origin}/r/${linkKey}#${path}`);
     setShared(copied);
@@ -535,14 +576,46 @@ function ReviewCanvas({
   const bannerLine = partialNotice ? (isBuild ? copy.review.partial : copy.review.partialBanner) : copy.review.extension;
   // A site that blocked Critiqs: its project's owners can let review links in (Allow Critiqs), so they are shown the way there.
   const blockedSite = notice?.kind === "failed" && notice.reason === "blocked" && source.kind === "site" && backend.reviewLinks?.allowCritiqs === true;
-  const project = backend.useProject(blockedSite ? projectId : null);
+  // The project's other sites, for its owners and its organization's members; a shared build is no site.
+  const sites = backend.useSites(source.kind === "site" ? projectId : null);
+  const siteList = sites.status === "ready" ? sites.data : null;
+  const project = backend.useProject(blockedSite || (siteList !== null && siteList.length > 0) ? projectId : null);
+  // Until the project loads, the person gets only the sites a link is served to them on, as a member does.
+  const viewer = projectId === null ? null : { _id: projectId, isOwner: project.status === "ready" && project.data.isOwner };
+  const siteChoices = source.kind === "site" && viewer !== null ? reviewPageSites(siteList, viewer, source.origin, path) : [];
   const allowHref = blockedSite && projectId !== null && project.status === "ready" && project.data.isOwner ? `/allow-critiqs?project=${encodeURIComponent(projectId)}&origin=${encodeURIComponent(source.origin)}` : null;
   const widthLabel = (value: FrameWidth) => copy.review.widths[String(value)] ?? copy.review.customWidth(value as number);
 
   const source_ = (
     <span className={source.kind === "share" ? "review-source shared" : "review-source"} title={source.kind === "share" ? sourceHost : `${source.origin}${path}`}>
-      <strong>{source.kind === "share" ? sourceHost : breakableHost(sourceHost)}</strong>
-      <span>{path}</span>
+      {siteChoices.length > 1 ? (
+        // The site's name stays whole, as on a phone it always is; the menu beside it lists the others.
+        <span className="review-site">
+          <strong>{breakableHost(sourceHost)}</strong>
+          <button type="button" className="review-site-menu" aria-label={copy.review.chooseSite} aria-haspopup="menu" aria-expanded={siteMenu.open} disabled={switching} onClick={siteMenu.toggle}>
+            <ChevronDownIcon />
+          </button>
+          {siteMenu.open && (
+            <Menu anchor={siteMenu.anchor!} onClose={siteMenu.close} matchWidth>
+              {siteChoices.map((choice) => (
+                <MenuItem
+                  key={choice.origin}
+                  selected={choice.origin === source.origin}
+                  onSelect={() => {
+                    siteMenu.close();
+                    if (choice.origin !== source.origin) void switchSite(choice);
+                  }}
+                >
+                  {choice.name}
+                </MenuItem>
+              ))}
+            </Menu>
+          )}
+        </span>
+      ) : (
+        <strong>{source.kind === "share" ? sourceHost : breakableHost(sourceHost)}</strong>
+      )}
+      <span className="review-path">{path}</span>
     </span>
   );
   const modes = (

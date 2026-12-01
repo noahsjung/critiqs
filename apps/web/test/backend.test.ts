@@ -43,3 +43,10 @@ test("the workspace comes from the same read, and only a backend that reports it
     expect((await resolveBackend(BACKEND, configServer(config).fetchFn)).workspace).toBe(false);
   }
 });
+
+test("sites come from the same read, and only a backend that reports them gets them", async () => {
+  expect((await resolveBackend(BACKEND, configServer({ sites: true }).fetchFn)).sites).toBe(true);
+  for (const config of [{}, { sites: "yes" }, { sites: false }]) {
+    expect((await resolveBackend(BACKEND, configServer(config).fetchFn)).sites).toBe(false);
+  }
+});

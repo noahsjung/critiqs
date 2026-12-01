@@ -94,11 +94,12 @@ a.link-btn:hover { text-decoration: underline; }
 .toolbar .hint { padding: 0 8px; color: #c7c9cf; font-size: 12px; }
 .toolbar.collapsed { padding: 4px; border-radius: 22px; }
 
-.menu { position: fixed; min-width: 220px; background: var(--surface); color: var(--text); border: 1px solid var(--border);
+/* Never larger than the window: a long item, such as a site's 60-character name, wraps, and a long list scrolls. */
+.menu { position: fixed; min-width: 220px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow-y: auto; background: var(--surface); color: var(--text); border: 1px solid var(--border);
   border-radius: 10px; box-shadow: var(--shadow); padding: 6px; z-index: 2; }
 .menu .menu-label { padding: 6px 8px 4px; font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
 .menu .menu-item { display: flex; width: 100%; align-items: center; gap: 8px; border: 0; background: none; text-align: left;
-  padding: 6px 8px; border-radius: 6px; }
+  padding: 6px 8px; border-radius: 6px; overflow-wrap: anywhere; }
 .menu .menu-item:hover { background: var(--hover); }
 .menu .menu-item .check { width: 14px; color: var(--accent); }
 .menu .menu-item .detail { margin-left: auto; padding-left: var(--space-4); color: var(--muted); font-size: var(--text-s); white-space: nowrap; }

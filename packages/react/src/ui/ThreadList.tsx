@@ -10,7 +10,7 @@ import {
   tagKey,
   type ThreadPlacement,
 } from "@critiqs/core";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { describeTargetState, type LiveThread, targetState } from "../model.ts";
 import { Avatar, Menu, MenuItem, useMenu } from "./common.tsx";
 import { TicketBadges } from "./Tickets.tsx";
@@ -36,6 +36,7 @@ export function ThreadList({
   threads,
   currentScreen,
   currentSite,
+  siteNames,
   filters,
   defaultFilters,
   onFilters,
@@ -53,6 +54,8 @@ export function ThreadList({
   currentScreen: string;
   /** The page's site; null when its address can't be read, so every thread counts as this site. */
   currentSite: SiteKey | null;
+  /** The owners' names for the project's sites, by origin; a site without one shows its host. */
+  siteNames: ReadonlyMap<string, string>;
   filters: SidebarFilters;
   defaultFilters: SidebarFilters;
   onFilters: (filters: SidebarFilters) => void;
@@ -120,7 +123,7 @@ export function ThreadList({
                 onTag={onTag}
               />
             ));
-          if (group.placement === "other-site") return <OtherSites key={group.placement} threads={group.threads} entries={entries} />;
+          if (group.placement === "other-site") return <OtherSites key={group.placement} threads={group.threads} entries={entries} names={siteNames} selectedId={selectedId} />;
           return (
             <section key={group.placement} aria-label={GROUP_TITLES[group.placement]}>
               <div className="group-title">{GROUP_TITLES[group.placement]}</div>
@@ -135,11 +138,26 @@ export function ThreadList({
 
 /**
  * Threads left on other sites, collapsed behind one button until asked for,
- * then under each site's name. Threads arrive newest first, so each site's
- * stay that way and the site with the newest comment comes first.
+ * then under each site's name (the owners', else its host). Threads arrive
+ * newest first, so each site's stay that way and the site with the newest
+ * comment comes first. Opening one of them opens the list, so its row shows.
  */
-function OtherSites({ threads, entries }: { threads: SidebarThread[]; entries: (threads: SidebarThread[]) => ReactNode }) {
+function OtherSites({
+  threads,
+  entries,
+  names,
+  selectedId,
+}: {
+  threads: SidebarThread[];
+  entries: (threads: SidebarThread[]) => ReactNode;
+  names: ReadonlyMap<string, string>;
+  selectedId: string | null;
+}) {
   const [open, setOpen] = useState(false);
+  const holdsSelected = selectedId !== null && threads.some((thread) => thread.id === selectedId);
+  useEffect(() => {
+    if (holdsSelected) setOpen(true);
+  }, [holdsSelected]);
   const bySite = new Map<SiteKey, SidebarThread[]>();
   for (const thread of threads) {
     // `groupThreads` puts only threads with a known site here.
@@ -154,8 +172,8 @@ function OtherSites({ threads, entries }: { threads: SidebarThread[]; entries: (
       </button>
       {open &&
         [...bySite].map(([site, siteThreads]) => (
-          <section key={site} aria-label={siteLabel(site)}>
-            <div className="site-title">{siteLabel(site)}</div>
+          <section key={site} aria-label={siteLabel(site, names)}>
+            <div className="site-title">{siteLabel(site, names)}</div>
             {entries(siteThreads)}
           </section>
         ))}

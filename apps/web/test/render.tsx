@@ -1,5 +1,5 @@
 import { afterEach } from "bun:test";
-import type { BillingStatus, DeveloperSendSummary, DeveloperSetup, OrganizationSummary, ProjectActivity, ProjectInfo, ProjectSetup, Workspace } from "@critiqs/core";
+import type { BillingStatus, DeveloperSendSummary, DeveloperSetup, OrganizationSummary, ProjectActivity, ProjectInfo, ProjectSetup, ProjectSite, Workspace } from "@critiqs/core";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { type Auth, AuthContext, type Backend, BackendContext, type ThreadPageData } from "../src/backend.ts";
@@ -73,6 +73,8 @@ const loading = { status: "loading" } as const;
  * `loadThreadPageCapture` says otherwise). With `workspace`, the workspace
  * (`workspaceState`) and each project's `activity`; without it, the
  * workspace is the person's own projects (`mine`), with no activity.
+ * With `sites`, each project's sites (`projectSites`, by project ID; none
+ * listed reads as null, as for someone outside the project's organization).
  */
 export function fakeBackend(
   overrides: Partial<Backend> & {
@@ -90,6 +92,7 @@ export function fakeBackend(
     threadPageState?: QueryState<ThreadPageData>;
     workspaceState?: QueryState<Workspace>;
     activity?: Record<string, QueryState<ProjectActivity>>;
+    projectSites?: Record<string, ProjectSite[] | null>;
   } = {},
 ): FakeBackend {
   const calls: FakeBackend["calls"] = [];
@@ -106,6 +109,7 @@ export function fakeBackend(
     addressEdits: overrides.addressEdits ?? false,
     workspace: overrides.workspace ?? false,
     developerResends: overrides.developerResends ?? false,
+    sites: overrides.sites ?? false,
     checkAddress: record("checkAddress", overrides.checkAddress ?? (async () => ({ kind: "public", stack: null }) as const)),
     saveAboutYou: record("saveAboutYou", overrides.saveAboutYou ?? (async () => {})),
     createProject: record("createProject", overrides.createProject ?? (async () => "k57abcdefghijklmnop")),
@@ -122,6 +126,8 @@ export function fakeBackend(
       return { status: "ready", data: { projects: (overrides.mine ?? []).map((project) => ({ ...project, lastActivityAt: null })), complete: true } };
     },
     useProjectActivity: (projectId) => (projectId === null || overrides.workspace !== true ? loading : (overrides.activity?.[projectId] ?? loading)),
+    useSites: (projectId) => (projectId === null ? loading : { status: "ready", data: overrides.sites === true ? (overrides.projectSites?.[projectId] ?? null) : null }),
+    siteReviewLink: record("siteReviewLink", overrides.siteReviewLink ?? (async () => null)),
     findProjectsForOrigin: record("findProjectsForOrigin", overrides.findProjectsForOrigin ?? (async () => ({ status: "none" }) as const)),
     useUpgradeUrl: (enabled) => (enabled ? { status: "ready", data: overrides.upgradeUrl ?? null } : loading),
     useBillingStatus: (organizationId) => (organizationId === null ? loading : (overrides.billing ?? { status: "ready", data: null })),
