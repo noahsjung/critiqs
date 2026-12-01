@@ -110,6 +110,7 @@ test("reports itself as a server in the host app, current with the component", a
     developerResends: true,
     threadMadeWith: true,
     threadMentions: true,
+    sites: true,
   });
   expect((await handler.fetch(new Request(`${SITE}/elsewhere`))).status).toBe(404);
 });
@@ -169,6 +170,31 @@ test("serves adding and removing one address, the projects a person manages, and
   const lee = await signIn(handler, sent, "lee@example.com", "Lee");
   expect((await lee.api("addProjectAddress", { projectId, address: "https://lee.example" })).body.error?.code).toBe("forbidden");
   expect((await lee.api("manageableProjects")).body).toEqual({ value: { projects: [], complete: true } });
+});
+
+test("serves a project's sites and its owners' names for them, none linked, since this server has no review links", async () => {
+  const { handler, sent } = await server();
+  const dana = await signIn(handler, sent, "dana@example.com", "Dana");
+  const projectId = (await dana.api("createProject", { name: "Pilot", reviewUrl: "https://app.acme.com/home" })).body.value;
+  await dana.api("setProjectAddresses", { projectId, addresses: ["https://qa.acme.com", "http://localhost:5173"] });
+  expect((await dana.api("updateProjectAddress", { projectId, address: "https://qa.acme.com", name: "QA", hidden: false })).body).toEqual({
+    value: { address: "https://qa.acme.com", name: "QA", hidden: false, site: true },
+  });
+  expect((await dana.api("updateProjectAddress", { projectId, address: "https://qa.acme.com", name: 7, hidden: false })).body.error?.code).toBe("invalid");
+  expect((await dana.api("updateProjectAddress", { projectId, address: "https://qa.acme.com", name: "QA" })).body.error?.code).toBe("invalid");
+  expect((await dana.api("projectAddressEntries", { projectId })).body.value).toEqual([
+    { address: "https://qa.acme.com", name: "QA", hidden: false, site: true },
+    { address: "http://localhost:5173", name: null, hidden: false, site: false },
+  ]);
+  expect((await dana.api("projectSites", { projectId })).body).toEqual({
+    value: [
+      { origin: "https://app.acme.com", name: null, primary: true, linked: false },
+      { origin: "https://qa.acme.com", name: "QA", primary: false, linked: false },
+    ],
+  });
+  const lee = await signIn(handler, sent, "lee@example.com", "Lee");
+  expect((await lee.api("projectSites", { projectId })).body).toEqual({ value: null });
+  expect((await lee.api("updateProjectAddress", { projectId, address: "https://qa.acme.com", name: null, hidden: true })).body.error?.code).toBe("forbidden");
 });
 
 test("an admin invites someone by email, who joins when they sign in; members can't invite", async () => {

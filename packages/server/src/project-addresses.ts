@@ -3,15 +3,18 @@ import {
   type ManageableProjects,
   MAX_MANAGEABLE_PROJECTS,
   MAX_PROJECT_ADDRESSES,
+  MAX_SITE_NAME_LENGTH,
   originLookupKeys,
   parseProjectAddress,
   patternMatches,
+  type ProjectAddressEntry,
   type ProjectLookup,
 } from "@critiqs/core";
 import { fail } from "./errors.ts";
 import { isPublicSuffix } from "./public-suffix.ts";
 import { currentReviewer, projectInfo, requireProject, requireUser } from "./operations.ts";
 import { adoptProject, canReview, projectAccess } from "./organizations.ts";
+import { type SiteOptions, siteOrigin } from "./sites.ts";
 import type { Identity, ProjectAddressRecord, ProjectRecord, Store } from "./store.ts";
 
 // Address lists, and the browser extension's project lookup. The extension
@@ -55,10 +58,13 @@ export async function setProjectAddresses(
 ): Promise<string[]> {
   const project = await managedProject(store, identity, args.projectId);
   if (args.addresses.length > MAX_PROJECT_ADDRESSES) fail("invalid", TOO_MANY);
+  const current = await listed(store, project._id);
   const next: ListedAddress[] = [];
   for (const value of args.addresses) {
     const parsed = listedAddress(value);
-    if (!next.some((known) => known.address === parsed.address)) next.push(parsed);
+    // An address that stays keeps the name its owners gave it and whether it is hidden.
+    const kept = current.find((row) => row.address === parsed.address);
+    if (!next.some((known) => known.address === parsed.address)) next.push(kept ?? parsed);
   }
   return await saveList(store, project, next);
 }
@@ -99,11 +105,8 @@ export async function removeProjectAddress(
   return await saveList(store, project, current.filter((row) => row.address !== removed.address));
 }
 
-/** An address as a list holds it: normalized, with the key the lookup searches by. */
-interface ListedAddress {
-  address: string;
-  key: string;
-}
+/** An address as a list holds it: normalized, with the key the lookup searches by, and its owners' name and choice to hide it. */
+type ListedAddress = Pick<ProjectAddressRecord, "address" | "key" | "name" | "hidden">;
 
 const TOO_MANY = `A project can list up to ${MAX_PROJECT_ADDRESSES} addresses.`;
 
@@ -178,7 +181,12 @@ export async function getProjectAddressNotes(store: Store, identity: Identity | 
 }
 
 async function listed(store: Store, projectId: string): Promise<ListedAddress[]> {
-  return (await store.projectAddresses.forProject(projectId, MAX_PROJECT_ADDRESSES)).map(({ address, key }) => ({ address, key }));
+  return (await store.projectAddresses.forProject(projectId, MAX_PROJECT_ADDRESSES)).map(({ address, key, name, hidden }) => ({
+    address,
+    key,
+    ...(name === undefined ? {} : { name }),
+    ...(hidden === true ? { hidden } : {}),
+  }));
 }
 
 /** The project, for someone who may change its address list: its owners, as `projectAccess` decides. */
@@ -208,8 +216,8 @@ async function saveList(store: Store, saved: ProjectRecord, next: ListedAddress[
     return row !== undefined && row.address === next[index]?.address && row.organizationId === organizationId && row.position === index;
   };
   for (const [index, row] of current.entries()) if (!inPlace(index)) await store.projectAddresses.delete(row._id);
-  for (const [position, { address, key }] of next.entries()) {
-    if (!inPlace(position)) await store.projectAddresses.insert({ projectId: project._id, organizationId, address, key, position });
+  for (const [position, row] of next.entries()) {
+    if (!inPlace(position)) await store.projectAddresses.insert({ ...row, projectId: project._id, organizationId, position });
   }
   return next.map((row) => row.address);
 }
@@ -255,6 +263,55 @@ export async function getProjectAddresses(store: Store, identity: Identity | nul
   const project = await requireProject(store, user, args.projectId);
   if ((await projectAccess(store, project, user?._id ?? null)) !== "manage") fail("forbidden", OWNERS_ONLY);
   return (await store.projectAddresses.forProject(project._id, MAX_PROJECT_ADDRESSES)).map((row) => row.address);
+}
+
+/**
+ * A project's address list as its owners set it up (`projects:addressEntries`):
+ * each address with the name they gave it, whether Open review leaves it out,
+ * and whether it is a site that can have either (`siteOrigin`).
+ */
+export async function getProjectAddressEntries(
+  store: Store,
+  identity: Identity | null,
+  args: { projectId: string },
+  options: Pick<SiteOptions, "refusedHosts"> = {},
+): Promise<ProjectAddressEntry[]> {
+  const { user } = await currentReviewer(store, identity);
+  const project = await requireProject(store, user, args.projectId);
+  if ((await projectAccess(store, project, user?._id ?? null)) !== "manage") fail("forbidden", OWNERS_ONLY);
+  return (await store.projectAddresses.forProject(project._id, MAX_PROJECT_ADDRESSES)).map((row) => entryOf(row, options.refusedHosts));
+}
+
+function entryOf(row: ProjectAddressRecord, refusedHosts: readonly string[] = []): ProjectAddressEntry {
+  return { address: row.address, name: row.name ?? null, hidden: row.hidden === true, site: siteOrigin(row.address, refusedHosts) !== null };
+}
+
+/**
+ * Names a site on a project's address list and sets whether Open review
+ * leaves it out (`projects:updateAddress`); returns the address as setup
+ * shows it. The name is trimmed, and an empty one clears it. Only the
+ * project's owners may, and only for a site already on the list.
+ */
+export async function updateProjectAddress(
+  store: Store,
+  identity: Identity | null,
+  args: { projectId: string; address: string; name: string | null; hidden: boolean },
+  options: Pick<SiteOptions, "refusedHosts"> = {},
+): Promise<ProjectAddressEntry> {
+  const project = await managedProject(store, identity, args.projectId);
+  const { address } = parsedAddress(args.address);
+  const name = args.name?.trim() ?? "";
+  if (name.length > MAX_SITE_NAME_LENGTH) fail("invalid", `A site's name can have at most ${MAX_SITE_NAME_LENGTH} characters.`);
+  // A name is one line of text people read: no control characters, line breaks, or tabs.
+  if (/\p{Cc}/u.test(name)) fail("invalid", "A site's name can't have line breaks, tabs, or other control characters.");
+  const row = (await store.projectAddresses.forProject(project._id, MAX_PROJECT_ADDRESSES)).find((listed) => listed.address === address);
+  if (row === undefined) fail("invalid", `${JSON.stringify(address)} isn't on this project's address list. Add it first.`);
+  if (siteOrigin(address, options.refusedHosts) === null) {
+    fail("invalid", "Only a public https:// address, such as https://acme-proto.vercel.app, can have a name or be hidden.");
+  }
+  const changes = { name: name === "" ? null : name, hidden: args.hidden };
+  await store.projectAddresses.patch(row._id, changes);
+  return entryOf({ ...row, ...(changes.name === null ? { name: undefined } : { name: changes.name }), hidden: changes.hidden }, options.refusedHosts);
 }
 
 /**

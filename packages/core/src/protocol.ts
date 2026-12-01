@@ -53,6 +53,21 @@ export interface Workspace {
   complete: boolean;
 }
 
+/**
+ * A place the project can be opened in Critiqs's review page (`projects:sites`): its review address's origin, or an
+ * exact public https origin on its address list. Local and private addresses, plain http, and patterns are never sites.
+ */
+export interface ProjectSite {
+  /** An exact origin: https, default port, public host (the rule `parseLiveAddress` applies to review links). */
+  origin: string;
+  /** The owners' name for it, or null (show the host). */
+  name: string | null;
+  /** The review address's origin: what "Open review" opens first. At most one site has it, listed first. */
+  primary: boolean;
+  /** An active review link for this origin exists that the viewer may get (`reviewLinks:forSite` would answer). */
+  linked: boolean;
+}
+
 /** One project's comments as the workspace counts them (`projects:activity`), over its most recently active threads. */
 export interface ProjectActivity {
   /** Open threads. */

@@ -4,6 +4,7 @@ import {
   MAX_PROJECT_NAME_LENGTH,
   type OrganizationSummary,
   parseProjectAddress,
+  type ProjectAddressEntry,
   type ProjectInfo,
   type ReviewAccess,
   type TicketsConfig,
@@ -30,6 +31,7 @@ export function Setup({
   organizations = false,
   addressEdits = false,
   addressNotes = false,
+  sites = false,
   onSignIn,
   configuredProjectId,
   browserProjectId,
@@ -49,6 +51,8 @@ export function Setup({
   addressEdits?: boolean;
   /** The backend says which listed addresses match no site now. */
   addressNotes?: boolean;
+  /** The backend lists a project's sites, so its owners can name each one and hide it from Open review. */
+  sites?: boolean;
   onSignIn: () => void;
   /** Project ID from the prototype's code, if any. */
   configuredProjectId: string | null;
@@ -91,6 +95,7 @@ export function Setup({
       configured={configuredProjectId !== null}
       addressEdits={addressEdits}
       addressNotes={addressNotes}
+      sites={sites}
       onChange={() => onUseProject(null)}
       onDone={onDone}
       backLabel={backLabel}
@@ -212,6 +217,7 @@ function ProjectReady({
   configured,
   addressEdits,
   addressNotes,
+  sites,
   onChange,
   onDone,
   backLabel,
@@ -223,6 +229,7 @@ function ProjectReady({
   configured: boolean;
   addressEdits: boolean;
   addressNotes: boolean;
+  sites: boolean;
   onChange: () => void;
   onDone: () => void;
   backLabel: string;
@@ -304,7 +311,7 @@ function ProjectReady({
       )}
       {project.status === "ready" && <ReviewAddress project={project.data} notify={notify} />}
       {project.status === "ready" && <WhoCanReview project={project.data} notify={notify} />}
-      {project.status === "ready" && project.data.isOwner && addressEdits && <AddressList projectId={projectId} notes={addressNotes} notify={notify} />}
+      {project.status === "ready" && project.data.isOwner && addressEdits && <AddressList projectId={projectId} notes={addressNotes} sites={sites} notify={notify} />}
       {project.status === "ready" && <PlanUsage project={project.data} className="setup-section" />}
       {project.status === "ready" && project.data.isOwner === true && reviewLinksAt !== null && (
         <div className="setup-section">
@@ -511,13 +518,16 @@ function ReviewAddress({ project, notify }: { project: ProjectInfo; notify: (mes
  * origin or a pattern such as `https://*-acme.vercel.app`. Each change saves
  * at once, one address at a time, so two owners changing it at once keep
  * both. With `notes`, an address listed before a rule refused it says that it
- * matches no site now, and what to do.
+ * matches no site now, and what to do. With `sites`, each public https
+ * address can be named and hidden from Open review.
  */
-function AddressList({ projectId, notes, notify }: { projectId: string; notes: boolean; notify: (message: string) => void }) {
+function AddressList({ projectId, notes, sites, notify }: { projectId: string; notes: boolean; sites: boolean; notify: (message: string) => void }) {
   const transport = useTransport();
   const addresses = transport.useProjectAddresses(projectId);
   const noteState = transport.useProjectAddressNotes(notes ? projectId : null);
   const noteOf = (address: string) => (noteState.status === "ready" ? noteState.data.find((note) => note.address === address)?.note : undefined);
+  const entryState = transport.useProjectAddressEntries(sites ? projectId : null);
+  const siteOf = (address: string) => (entryState.status === "ready" ? entryState.data.find((entry) => entry.address === address && entry.site) : undefined);
   const fieldId = useId();
   const [adding, setAdding] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
@@ -570,11 +580,13 @@ function AddressList({ projectId, notes, notify }: { projectId: string; notes: b
         {list.length === 0
           ? "None yet. The Critiqs extension finds this project on the sites listed here, for people who can already open it."
           : "The Critiqs extension finds this project on these sites, for people who can already open it."}
+        {sites && list.length > 0 && " A public site's name labels its comments and its place in Open review."}
       </span>
       {list.length > 0 && (
         <ul className="address-rows">
           {list.map((address) => {
             const note = noteOf(address);
+            const site = siteOf(address);
             return (
               <li key={address} className={note === undefined ? "row between" : "row between inert"}>
                 <code>{address}</code>
@@ -582,6 +594,7 @@ function AddressList({ projectId, notes, notify }: { projectId: string; notes: b
                   {busy === address ? "Removing…" : "Remove"}
                 </button>
                 {note !== undefined && <span className="note address-note">{note}</span>}
+                {site !== undefined && <SiteFields projectId={projectId} entry={site} notify={notify} />}
               </li>
             );
           })}
@@ -632,6 +645,117 @@ function AddressList({ projectId, notes, notify }: { projectId: string; notes: b
         </div>
       )}
     </section>
+  );
+}
+
+/**
+ * A site's name and whether Open review leaves it out, under its address in
+ * the list. The name saves when the field is left or Enter is pressed; the
+ * box saves when ticked. A refused save says why and puts the saved value back.
+ */
+/** A site's saved name and whether it is hidden from Open review. */
+interface SiteSettings {
+  name: string | null;
+  hidden: boolean;
+}
+
+function SiteFields({ projectId, entry, notify }: { projectId: string; entry: ProjectAddressEntry; notify: (message: string) => void }) {
+  const transport = useTransport();
+  const id = useId();
+  // What the backend last said, from the list (which another owner's change reloads) or from this row's own save.
+  const [saved, setSaved] = useState<SiteSettings>({ name: entry.name, hidden: entry.hidden });
+  const savedRef = useRef(saved);
+  savedRef.current = saved;
+  useEffect(() => setSaved({ name: entry.name, hidden: entry.hidden }), [entry.name, entry.hidden]);
+  // What this owner changed and hasn't seen saved yet; null shows the saved value. A reload never replaces them.
+  const [nameDraft, setNameDraft] = useState<string | null>(null);
+  // Counts the owner's edits to the name, so a save's reply clears only the draft it sent, never a newer one with the same text.
+  const nameEdits = useRef(0);
+  const [hiddenDraft, setHiddenDraft] = useState<boolean | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  // Saves run one after another, each from the settings the one before it saved, so a name saved as the box is
+  // ticked (leaving the field saves it) and the tick both arrive.
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  const save = (change: (current: SiteSettings) => SiteSettings, message: string, settled: (ok: boolean) => void) => {
+    queue.current = queue.current.then(async () => {
+      const current = savedRef.current;
+      const next = change(current);
+      if (next.name === current.name && next.hidden === current.hidden) return settled(true);
+      setError(null);
+      try {
+        const result = await transport.updateProjectAddress({ projectId, address: entry.address, ...next });
+        savedRef.current = { name: result.name, hidden: result.hidden };
+        setSaved(savedRef.current);
+        notify(message);
+        settled(true);
+      } catch (failure) {
+        setError(errorMessage(failure));
+        settled(false);
+      }
+    });
+  };
+  const saveName = () => {
+    if (nameDraft === null) return;
+    const edit = nameEdits.current;
+    const trimmed = nameDraft.trim();
+    // Saved or refused, the field shows the saved name again, unless the owner kept typing meanwhile.
+    const done = () => {
+      if (nameEdits.current === edit) setNameDraft(null);
+    };
+    save(
+      (current) => ({ name: trimmed === "" ? null : trimmed, hidden: current.hidden }),
+      trimmed === "" ? `${entry.address} name removed` : `${entry.address} named ${trimmed}`,
+      done,
+    );
+  };
+  return (
+    <div className="site-fields">
+      <form
+        className="row"
+        onSubmit={(event) => {
+          event.preventDefault();
+          saveName();
+        }}
+      >
+        <label htmlFor={`${id}-name`}>Name</label>
+        <input
+          id={`${id}-name`}
+          className="grow"
+          type="text"
+          placeholder="Production"
+          value={nameDraft ?? saved.name ?? ""}
+          aria-invalid={error !== null}
+          aria-describedby={error === null ? undefined : `${id}-error`}
+          onChange={(event) => {
+            nameEdits.current += 1;
+            setNameDraft(event.target.value);
+            setError(null);
+          }}
+          onBlur={saveName}
+        />
+      </form>
+      <label className="row">
+        <input
+          type="checkbox"
+          checked={hiddenDraft ?? saved.hidden}
+          onChange={(event) => {
+            const hidden = event.target.checked;
+            setHiddenDraft(hidden);
+            save(
+              (current) => ({ name: current.name, hidden }),
+              hidden ? `${entry.address} hidden from Open review` : `${entry.address} shown in Open review`,
+              () => setHiddenDraft((draft) => (draft === hidden ? null : draft)),
+            );
+          }}
+        />
+        Hide from Open review
+      </label>
+      {error !== null && (
+        <div className="error" id={`${id}-error`} role="alert">
+          {error}
+        </div>
+      )}
+    </div>
   );
 }
 

@@ -152,6 +152,10 @@ export default defineSchema({
     /** What the lookup searches by: the origin, or a pattern's key such as `https://*.vercel.app`. */
     key: v.string(),
     position: v.number(),
+    /** The name its owners gave it, trimmed; absent when none. Only a site has one. */
+    name: v.optional(v.string()),
+    /** Its owners left it out of Open review (`projects:sites`); absent means shown. */
+    hidden: v.optional(v.boolean()),
   })
     .index("by_project", ["projectId", "position"])
     .index("by_project_key", ["projectId", "key"])

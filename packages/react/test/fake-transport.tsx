@@ -1,4 +1,6 @@
 import type {
+  ProjectAddressEntry,
+  ProjectSite,
   AiChoiceView,
   TrackerDisconnected,
   BillingChange,
@@ -85,6 +87,14 @@ export interface FakeBackend {
   addressesError?: { code: string; message: string };
   /** Answers adding or removing an address in place of the default, which changes `addresses`. */
   changeAddresses?: (change: "add" | "remove", address: string) => Promise<string[]>;
+  /** Each listed address's site name and whether it is hidden, for its owners; by default, every address is a site with none. */
+  addressEntries?: ProjectAddressEntry[];
+  /** Answers naming or hiding a site in place of the default, which changes `addressEntries`. */
+  updateAddress?: (args: { address: string; name: string | null; hidden: boolean }) => Promise<ProjectAddressEntry>;
+  /** The project's sites; null, as for someone outside its organization, by default. */
+  sites?: ProjectSite[] | null;
+  /** The review link `siteReviewLink` answers, by origin; none by default. */
+  siteLinks?: Record<string, string>;
   /** Plan usage shown to the project's owner; none by default, as on a backend without plans. */
   usage?: ProjectUsage | null;
   /** The project's tags and groups; none by default. */
@@ -241,6 +251,23 @@ export function fakeTransport(backend: FakeBackend): CritiqsTransport {
       if (backend.changeAddresses !== undefined) return await backend.changeAddresses("remove", args.address);
       backend.addresses = (backend.addresses ?? []).filter((address) => address !== args.address);
       return backend.addresses;
+    },
+    useProjectAddressEntries: (projectId) =>
+      projectId === null
+        ? { status: "loading" }
+        : ready(backend.addressEntries ?? (backend.addresses ?? []).map((address) => ({ address, name: null, hidden: false, site: true }))),
+    updateProjectAddress: async (args) => {
+      backend.calls?.push({ name: "updateProjectAddress", args });
+      if (backend.updateAddress !== undefined) return await backend.updateAddress(args);
+      const name = args.name?.trim() || null;
+      const entry = { address: args.address, name, hidden: args.hidden, site: true };
+      backend.addressEntries = (backend.addressEntries ?? []).filter((known) => known.address !== args.address).concat(entry);
+      return entry;
+    },
+    useSites: (projectId) => (projectId === null ? { status: "loading" } : ready(backend.sites ?? null)),
+    siteReviewLink: async (projectId, origin, path) => {
+      backend.calls?.push({ name: "siteReviewLink", args: { projectId, origin, path } });
+      return backend.siteLinks?.[origin] ?? null;
     },
     setOverageCap: async (args) => void backend.calls?.push({ name: "setOverageCap", args }),
     syncReviewer: async () => "Dana",

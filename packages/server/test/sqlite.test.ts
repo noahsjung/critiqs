@@ -13,6 +13,7 @@ import { anchor, type ContractBackend, defineContract, reviewer } from "./contra
 import { defineAddressContract } from "./contract-addresses.ts";
 import { defineAiContract } from "./contract-ai.ts";
 import { defineDeveloperEmailContract, defineOnboardingContract } from "./contract-onboarding.ts";
+import { defineSitesContract } from "./contract-sites.ts";
 import { defineWorkspaceContract } from "./contract-workspace.ts";
 
 function sqliteBackend(plans?: Record<string, Plan>): ContractBackend {
@@ -40,6 +41,7 @@ defineOnboardingContract("SQLite", () => sqliteBackend());
 defineDeveloperEmailContract("SQLite", () => sqliteBackend());
 defineAddressContract("SQLite", () => sqliteBackend());
 defineWorkspaceContract("SQLite", () => sqliteBackend());
+defineSitesContract("SQLite", () => sqliteBackend());
 
 test("SQLite: stores no tickets, so threads list and open without a tickets field", async () => {
   const backend = sqliteBackend();
@@ -672,4 +674,28 @@ test("SQLite: upgrading a version 20 database keeps its threads, which say nothi
     return await s.threads.get(id);
   });
   expect(made?.madeWith).toBe("extension");
+});
+
+test("SQLite: upgrading a version 21 database keeps each project's address list, with no names and nothing hidden", async () => {
+  const driver = bunDriver(new Database(":memory:"));
+  for (const migration of MIGRATIONS.slice(0, 21)) {
+    if (typeof migration === "string") driver.exec(migration);
+    else migration(driver);
+  }
+  driver.exec("PRAGMA user_version = 21");
+  const project = `p_${"2".repeat(32)}`;
+  const organization = `o_${"4".repeat(32)}`;
+  const address = `e_${"5".repeat(32)}`;
+  driver.run("INSERT INTO project_addresses (id, project_id, organization_id, address, key, position) VALUES (?, ?, ?, 'https://qa.acme.com', 'https://qa.acme.com', 0)", [
+    address,
+    project,
+    organization,
+  ]);
+  const store = new SqliteStore(driver);
+  expect(driver.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(SCHEMA_VERSION);
+  expect(await store.transaction((s) => s.projectAddresses.forProject(project, 20))).toEqual([
+    { _id: address, projectId: project, organizationId: organization, address: "https://qa.acme.com", key: "https://qa.acme.com", position: 0 },
+  ]);
+  await store.transaction((s) => s.projectAddresses.patch(address, { name: "QA", hidden: true }));
+  expect((await store.transaction((s) => s.projectAddresses.forProject(project, 20)))[0]).toMatchObject({ name: "QA", hidden: true });
 });

@@ -116,6 +116,16 @@ export async function inProjectOrganization(store: Store, project: ProjectRecord
   return await (await projectTeam(store, project))(userId);
 }
 
+/**
+ * Whether a person may be given the project's review links and its sites: its
+ * owners (`projectAccess`) and its organization's members. Anyone else who may
+ * review it, in a project open to anyone, would get a key the owners never
+ * gave them, and with it the site's Allow Critiqs allowance.
+ */
+export async function mayGetReviewLinks(store: Store, project: ProjectRecord, userId: string): Promise<boolean> {
+  return (await projectAccess(store, project, userId)) === "manage" || (await inProjectOrganization(store, project, userId));
+}
+
 /** `inProjectOrganization` for many people: the project's organization is read once. */
 export async function projectTeam(store: Store, project: ProjectRecord): Promise<(userId: string) => Promise<boolean>> {
   const { organization } = await projectOrganization(store, project);

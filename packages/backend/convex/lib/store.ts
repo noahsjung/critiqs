@@ -245,6 +245,8 @@ export function convexStore(ctx: QueryCtx | MutationCtx): Store {
           projectId: address.projectId as Id<"projects">,
           organizationId: address.organizationId as Id<"organizations">,
         }),
+      patch: async (id, changes) =>
+        await writer().patch(id as Id<"projectAddresses">, { name: changes.name ?? undefined, hidden: changes.hidden ? true : undefined }),
       delete: async (id) => await writer().delete(id as Id<"projectAddresses">),
       inOrganization: async (organizationId, key, limit) =>
         await db

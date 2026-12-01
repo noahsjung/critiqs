@@ -19,6 +19,7 @@ export * from "./limits.ts";
 export * from "./organizations.ts";
 export * from "./project-addresses.ts";
 export * from "./workspace.ts";
+export * from "./sites.ts";
 export * from "./plan-alerts.ts";
 export * from "./onboarding.ts";
 export { readBody } from "./http/body.ts";
