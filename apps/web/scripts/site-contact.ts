@@ -28,8 +28,9 @@ export function contactFrom(env: Record<string, string | undefined>): { email: s
 /** `html` with each placeholder replaced: the value, HTML-escaped, or a note where it is missing. */
 export function fillContact(html: string, contact: { email: string | null; address: string | null }): string {
   return html
-    .replaceAll(CONTACT_PLACEHOLDERS.email, escape(contact.email ?? MISSING))
-    .replaceAll(CONTACT_PLACEHOLDERS.address, escape(contact.address ?? MISSING));
+    // A function, so `$&` and the like in a value are kept as written, not read as replacement patterns.
+    .replaceAll(CONTACT_PLACEHOLDERS.email, () => escape(contact.email ?? MISSING))
+    .replaceAll(CONTACT_PLACEHOLDERS.address, () => escape(contact.address ?? MISSING));
 }
 
 if (import.meta.main) {

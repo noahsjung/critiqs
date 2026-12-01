@@ -15,3 +15,10 @@ test("a missing or malformed setting shows a note, never the placeholder or mark
   expect(filled).not.toContain("CRITIQS_CONTACT");
   expect(filled).toContain("(set on the live site)");
 });
+
+test("a value with dollar signs is written as given", () => {
+  const filled = fillContact(page, contactFrom({ CRITIQS_CONTACT_EMAIL: "a$$b@example.com", CRITIQS_CONTACT_ADDRESS: "Box $& 5, $' Lane" }));
+  expect(filled).toContain("mailto:a$$b@example.com");
+  expect(filled).toContain("Box $&amp; 5, $' Lane");
+  expect(filled).not.toContain("CRITIQS_CONTACT");
+});
