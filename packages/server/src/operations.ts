@@ -1163,7 +1163,7 @@ async function markReadThrough(store: Store, userId: string, threadId: string, t
 }
 
 /** Status of a thread already checked not to be deleted. */
-function visibleStatus(thread: ThreadRecord): "open" | "resolved" {
+export function visibleStatus(thread: ThreadRecord): "open" | "resolved" {
   return thread.status === "resolved" ? "resolved" : "open";
 }
 

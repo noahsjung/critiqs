@@ -168,6 +168,8 @@ http.route({
       // with how each connects. Absent until the operator sets CRITIQS_AI_ENCRYPTION_KEY, which encrypts tracker tokens.
       // Its `ticketStatus`: opening a thread checks its tickets (`ticketStatus:checkStatus`), and projects' Resolve when
       // done (`ticketStatus:settings`, `ticketStatus:setResolveWhenDone`).
+      // `workspace`: the signed-in person's projects across their organizations, newest activity first
+      // (`projects:workspace`), and each one's open and unread threads (`projects:activity`).
       {
         signInUrl: signInUrl(),
         protocol: 5,
@@ -198,6 +200,7 @@ http.route({
         developerResends: true,
         threadMadeWith: true,
         threadMentions: true,
+        workspace: true,
         ...(reviewLinksCapability() === null ? {} : { reviewLinks: reviewLinksCapability() }),
         ...tickets(),
       },

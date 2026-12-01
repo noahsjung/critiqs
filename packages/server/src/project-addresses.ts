@@ -36,11 +36,11 @@ export const MAX_LOOKUP_CHOICES = 20;
 /** Matches checked in full, so one lookup stays within a transaction's reads however many projects list an origin. */
 const MAX_CANDIDATES = 50;
 /**
- * Organizations the manageable list reads. A membership where the person
- * manages nothing costs one indexed read that returns nothing, so this can be
- * far above what the lookup searches.
+ * Organizations the manageable list and the workspace read. A membership
+ * where the person manages nothing costs one indexed read that returns
+ * nothing, so this can be far above what the lookup searches.
  */
-const MAX_MEMBERSHIPS_LISTED = 500;
+export const MAX_MEMBERSHIPS_LISTED = 500;
 
 const OWNERS_ONLY = "Only the project's owners can change or see its address list.";
 

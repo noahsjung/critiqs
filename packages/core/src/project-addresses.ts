@@ -151,6 +151,12 @@ export type ProjectLookup =
 /** Most projects `projects:manageable` (`manageableProjects`) returns. */
 export const MAX_MANAGEABLE_PROJECTS = 200;
 
+/** Most projects `projects:workspace` returns. */
+export const MAX_WORKSPACE_PROJECTS = 200;
+
+/** Most recently active threads `projects:activity` counts in one project. */
+export const MAX_ACTIVITY_THREADS = 100;
+
 /**
  * The projects whose address lists a person may change, by name, for adding a
  * site to one: those in organizations they're an admin of, and those they
