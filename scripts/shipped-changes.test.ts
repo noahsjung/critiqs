@@ -62,6 +62,8 @@ const lockEntry = (name: string) => new RegExp(`^(    "${name.replace(/[/@.]/g, 
 const bumpLock = (name: string) => swap(lockEntry(name), "$1$2-next$3$4$5$6$7");
 const reHashLock = (name: string) => swap(lockEntry(name), "$1$2$3$4$5AAAA$6$7");
 const moveLock = (name: string) => swap(lockEntry(name), "$1$2$3https://registry.example.com/$5$6$7");
+/** A dependency range changed from whatever it is now, so a case stays a change after the range is updated. */
+const nextRange = (range: string) => `${range}-next`;
 const manifestEdit = (edit: (manifest: Record<string, any>) => void) => (text: string) => {
   const manifest = JSON.parse(text);
   edit(manifest);
@@ -97,7 +99,7 @@ const cases: [string, Record<string, Edit>, Expect, string[]?][] = [
   ["a new peer dependency of the private @critiqs/server", { "packages/server/package.json": manifestEdit((m) => { m.peerDependencies = { "left-pad": "^1.3.0" }; }) }, "patch", ["critiqs"]],
   ["convex moved from critiqs's dependencies to its devDependencies", { "packages/critiqs/package.json": manifestEdit((m) => { m.devDependencies.convex = m.dependencies.convex; delete m.dependencies.convex; }) }, "patch", ["critiqs"]],
   ["critiqs's convex range widened, not bumped", { "packages/critiqs/package.json": manifestEdit((m) => { m.dependencies.convex = ">=1.46.0"; }) }, "patch", ["critiqs"]],
-  ["the backend's convex range, which critiqs bundles though its users install convex", { "packages/backend/package.json": manifestEdit((m) => { m.dependencies.convex = "^1.51.0"; }) }, "patch", ["critiqs"]],
+  ["the backend's convex range, which critiqs bundles though its users install convex", { "packages/backend/package.json": manifestEdit((m) => { m.dependencies.convex = nextRange(m.dependencies.convex); }) }, "patch", ["critiqs"]],
   ["root overrides only", { "package.json": manifestEdit((m) => { m.overrides = { react: "19.3.1" }; }) }, "note"],
   ["root resolutions only", { "package.json": manifestEdit((m) => { m.resolutions = { react: "19.3.1" }; }) }, "note"],
   ["root overrides with the lockfile change they make", { "package.json": manifestEdit((m) => { m.overrides = { convex: "1.51.0" }; }), "bun.lock": bumpLock("convex") }, "patch", ["critiqs"]],
@@ -105,7 +107,7 @@ const cases: [string, Record<string, Edit>, Expect, string[]?][] = [
   ["bun.lock's patchedDependencies only, with no patch file", { "bun.lock": swap(/^  "workspaces": \{/m, '  "patchedDependencies": {\n    "react@19.3.0": "patches/react.patch",\n  },\n  "workspaces": {') }, "patch", ["critiqs"]],
   ["bun.lock's trustedDependencies, which lets an install script run", { "bun.lock": swap(/^  "workspaces": \{/m, '  "trustedDependencies": ["esbuild"],\n  "workspaces": {') }, "note"],
   ["bun.lock's overrides only", { "bun.lock": swap(/^  "workspaces": \{/m, '  "overrides": {\n    "react": "19.3.1",\n  },\n  "workspaces": {') }, "note"],
-  ["bun.lock's record of critiqs's convex range only", { "bun.lock": swap(/("packages\/critiqs": \{[\s\S]*?"convex": )"[^"]+"/, '$1"^1.51.0"') }, "patch", ["critiqs"]],
+  ["bun.lock's record of critiqs's convex range only", { "bun.lock": swap(/("packages\/critiqs": \{[\s\S]*?"convex": )"([^"]+)"/, '$1"$2-next"') }, "patch", ["critiqs"]],
   ["bun.lock's record of a workspace's name", { "bun.lock": swap('"name": "critiqs",', '"name": "critiqs-renamed",') }, "note"],
   ["bun.lock: a bundled workspace resolved from the registry instead", { "bun.lock": swap('"@critiqs/core": ["@critiqs/core@workspace:packages/core"]', '"@critiqs/core": ["@critiqs/core@1.0.0", "", {}, "sha512-AAAA"]') }, "patch", ["critiqs"]],
   ["bun.lock: the website's workspace entry", { "bun.lock": swap('"@critiqs/web": ["@critiqs/web@workspace:apps/web"]', '"@critiqs/web": ["@critiqs/web@workspace:apps/other"]') }, "note"],
@@ -120,8 +122,8 @@ const cases: [string, Record<string, Edit>, Expect, string[]?][] = [
   ["the record removed beside an update of something nothing bundles", { "scripts/bundled-dependencies.json": null, "bun.lock": bumpLock("esbuild") }, "patch"],
   // New, removed, and other workspaces' dependencies.
   ["a new dependency under the AI SDK beside its update", { "bun.lock": all(swap(/("ai": \["ai@[^"]+", "", \{ "dependencies": \{ )/, '$1"brand-new-dependency": "1.0.0", '), swap(/^  "packages": \{\n/m, '  "packages": {\n    "brand-new-dependency": ["brand-new-dependency@1.0.0", "", {}, "sha512-AAAA"],\n')) }, "patch", ["critiqs"]],
-  ["a dependency removed from react-dom", { "bun.lock": all(swap('"react-dom@19.3.0", "", { "dependencies": { "scheduler": "^0.28.0" }, ', '"react-dom@19.3.0", "", { '), swap(lockEntry("scheduler"), "")) }, "patch", ["critiqs"]],
-  ["the website's react range and the react it resolves, which critiqs also bundles", { "apps/web/package.json": manifestEdit((m) => { m.dependencies.react = "^19.3.1"; }), "bun.lock": bumpLock("react") }, "patch", ["critiqs"]],
+  ["a dependency removed from react-dom", { "bun.lock": all(swap(/("react-dom@[^"]+", "", \{ )"dependencies": \{ "scheduler": "[^"]+" \}, /, "$1"), swap(lockEntry("scheduler"), "")) }, "patch", ["critiqs"]],
+  ["the website's react range and the react it resolves, which critiqs also bundles", { "apps/web/package.json": manifestEdit((m) => { m.dependencies.react = nextRange(m.dependencies.react); }), "bun.lock": bumpLock("react") }, "patch", ["critiqs"]],
   ["a development tool added to the website", { "apps/web/package.json": manifestEdit((m) => { m.devDependencies["left-pad"] = "^1.3.0"; }), "bun.lock": all(swap(/("apps\/web": \{[\s\S]*?"devDependencies": \{\n)/, '$1        "left-pad": "^1.3.0",\n'), swap(/^  "packages": \{\n/m, '  "packages": {\n    "left-pad": ["left-pad@1.3.0", "", {}, "sha512-AAAA"],\n')) }, "free"],
   ["@types/node in the backend's devDependencies", { "packages/backend/package.json": manifestEdit((m) => { m.devDependencies["@types/node"] = "^26.0.0"; }) }, "free"],
   ["@types/react in critiqs-react's devDependencies", { "packages/react/package.json": manifestEdit((m) => { m.devDependencies["@types/react"] = "^19.9.0"; }) }, "free"],
