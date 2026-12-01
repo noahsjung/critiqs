@@ -1529,6 +1529,25 @@ these three as cards in place, once the address check has answered. A thread pag
 review link for the address the comment was left on
 (`reviewLinks:forThreadPage`), at that page's path.
 
+### The workspace
+
+**Built (backend only):** the backend half of a signed-in workspace page on
+the website. The page itself lands next. `projects:workspace` lists the
+projects a person can review in every organization they belong to, as an
+admin or a member, and those they created before organizations. Each comes
+as `projects:get` reports it, with `lastActivityAt`: when its most recently
+active thread last changed. The newest activity comes first, and projects
+with no threads come last. It returns at most 200 projects (`complete` is
+false when more may exist); past that, it keeps the first 200 it reads, by
+organization and creation order, so the most active ones may be left out. `projects:activity` counts one project's open
+threads, and the open threads the person hasn't read, by the panel's rule.
+It counts the 100 most recently active threads (`partial` is true when there
+are more). It refuses exactly as the thread list does. Neither function
+returns review-link keys or anything else about review links. The page opens
+a project's review page from a link the person pastes. `/critiqs/config`
+reports `workspace` on Convex. The self-hosted server doesn't serve these
+functions yet.
+
 ## Private R2 screenshot storage
 
 **Agreed:** screenshots may live in a private Cloudflare R2 bucket while Convex

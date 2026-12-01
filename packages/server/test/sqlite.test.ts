@@ -13,6 +13,7 @@ import { anchor, type ContractBackend, defineContract, reviewer } from "./contra
 import { defineAddressContract } from "./contract-addresses.ts";
 import { defineAiContract } from "./contract-ai.ts";
 import { defineDeveloperEmailContract, defineOnboardingContract } from "./contract-onboarding.ts";
+import { defineWorkspaceContract } from "./contract-workspace.ts";
 
 function sqliteBackend(plans?: Record<string, Plan>): ContractBackend {
   const live = { ...plans };
@@ -38,6 +39,7 @@ defineAiContract("SQLite", () => sqliteBackend());
 defineOnboardingContract("SQLite", () => sqliteBackend());
 defineDeveloperEmailContract("SQLite", () => sqliteBackend());
 defineAddressContract("SQLite", () => sqliteBackend());
+defineWorkspaceContract("SQLite", () => sqliteBackend());
 
 test("SQLite: stores no tickets, so threads list and open without a tickets field", async () => {
   const backend = sqliteBackend();

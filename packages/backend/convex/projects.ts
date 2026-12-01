@@ -2,9 +2,11 @@ import { shortenProjectName } from "@critiqs/core";
 import {
   addProjectAddress,
   findProjectsForOrigin,
+  getProjectActivity,
   getProjectAddresses,
   getProjectAddressNotes,
   listManageableProjects,
+  listWorkspace,
   operations,
   recordProjectOpened,
   removeProjectAddress,
@@ -139,6 +141,25 @@ export const removeAddress = mutation({
 export const manageable = query({
   args: {},
   handler: async (ctx) => run(async () => listManageableProjects(convexStore(ctx), await identityOf(ctx))),
+});
+
+/**
+ * The signed-in person's workspace: their projects across their
+ * organizations, newest activity first. Empty when signed out.
+ */
+export const workspace = query({
+  args: {},
+  handler: async (ctx) => run(async () => listWorkspace(convexStore(ctx), await identityOf(ctx))),
+});
+
+/**
+ * A project's open threads and how many the signed-in person hasn't read, for
+ * anyone who may list its threads. An ID that isn't a project's answers as a
+ * project that doesn't exist.
+ */
+export const activity = query({
+  args: { projectId: v.string() },
+  handler: async (ctx, args) => run(async () => getProjectActivity(convexStore(ctx), await identityOf(ctx), args)),
 });
 
 /** The project's address list, for its owners. */

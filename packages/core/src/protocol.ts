@@ -38,6 +38,31 @@ export interface ProjectInfo {
   reviewAccess?: ReviewAccess;
 }
 
+/** A project in the signed-in person's workspace: one they can review, in an organization they belong to or created before organizations. */
+export interface WorkspaceProject extends ProjectInfo {
+  /** When the project's most recently active thread last changed (`lastMessageAt`); null before its first thread. */
+  lastActivityAt: number | null;
+}
+
+/**
+ * The signed-in person's workspace (`projects:workspace`): newest activity first. `complete` is false when a limit left
+ * projects out; then the projects kept are the first read, by organization and creation order, not the most active.
+ */
+export interface Workspace {
+  projects: WorkspaceProject[];
+  complete: boolean;
+}
+
+/** One project's comments as the workspace counts them (`projects:activity`), over its most recently active threads. */
+export interface ProjectActivity {
+  /** Open threads. */
+  open: number;
+  /** Open threads unread by the signed-in person (`isUnread`, as the panel decides it). */
+  unread: number;
+  /** More threads exist than were counted, so the counts are at least these. */
+  partial: boolean;
+}
+
 /**
  * Who can review a project: read, add to, and download its feedback.
  * `anyone`: anyone who signs in, so the project ID alone grants access (the
