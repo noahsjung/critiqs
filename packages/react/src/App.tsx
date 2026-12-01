@@ -57,7 +57,7 @@ import { connectedTrackers } from "./ui/Tickets.tsx";
 import { type ReplyState, type RevealState, ThreadView } from "./ui/ThreadView.tsx";
 import { ThreadWindow } from "./ui/ThreadWindow.tsx";
 import { SidebarResizer, sidebarWidth, useSidebarWidth, useWindowWidth } from "./ui/sidebar-width.tsx";
-import { type Mode, Toolbar } from "./ui/Toolbar.tsx";
+import { ACCOUNT_ITEMS, type AccountItemId, type Mode, Toolbar } from "./ui/Toolbar.tsx";
 import { type MockupRequest, MockupMode, type ShowPage } from "./ui/mockup/MockupMode.tsx";
 import { pickingHint as pickingHintFor, touchScreen } from "./hints.ts";
 
@@ -116,7 +116,9 @@ export type MockupPlace = { kind: "elsewhere"; open: (request: MockupOpen) => vo
  * first comment, keeping what they picked and wrote. The panel then shows no
  * toolbar of its own. On a wide screen its sidebar stays open beside the
  * frame; on a narrow one it is a sheet over the frame's lower part, which the
- * review page opens and the sheet's own Close button closes (`panel`).
+ * review page opens and the sheet's own Close button closes (`panel`). Its
+ * own open menu or dialog, such as its account menu, gets keys before the
+ * panel's shortcuts, as the panel's own do.
  */
 export interface ReviewSurface {
   mode: "browse" | "comment";
@@ -131,6 +133,22 @@ export interface ReviewSurface {
   onThreadOpened?(viewportWidth: number): Promise<void> | void;
   /** Where the sidebar shows: beside the frame, always open (the default), or as a sheet over its lower part, shown while `open`. */
   panel?: ReviewPanel;
+  /** Critiqs was hidden or shown again (Ctrl or Cmd + \): while hidden, the review page gives the frame the sidebar's space. */
+  onHiddenChange?(hidden: boolean): void;
+  /**
+   * The account menu's items the panel can open now, in its toolbar's order,
+   * for the review page's own account menu, which adds Sign out. Sent once
+   * mounted and again whenever they change; opening one shows Critiqs if it
+   * was hidden.
+   */
+  onAccountItems?(items: readonly ReviewAccountItem[]): void;
+}
+
+/** One of the panel's account menu items, for a review page's menu: what it says, and what opens it in the panel. */
+export interface ReviewAccountItem {
+  id: AccountItemId;
+  label: string;
+  open(): void;
 }
 
 export type ReviewPanel = { layout: "side" } | { layout: "sheet"; open: boolean; onClose(): void };
@@ -961,9 +979,12 @@ function PanelApp({
       const current = keys.current;
       const picking = current.mode === "comment" || current.reattaching !== null;
       const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
-      // An open Critiqs menu or dialog handles its own Escape first; while
-      // picking, C and V are still kept from the prototype but change nothing.
-      if (openLayer(shadow)) {
+      // An open Critiqs menu, dialog, or confirmation handles its own Escape
+      // first, as does one of a review page's own around the panel, such as
+      // its account menu (the website draws in a shadow root of its own, the
+      // panel's host's root); while picking, C and V are still kept from the
+      // prototype but change nothing.
+      if (openLayer(shadow) || (reviewRef.current !== undefined && openLayer(host.getRootNode() as ParentNode))) {
         if (picking && (key === "c" || key === "v")) {
           event.preventDefault();
           event.stopImmediatePropagation();
@@ -1053,6 +1074,38 @@ function PanelApp({
     focusBeforeHide.current = null;
     if (previous?.isConnected) previous.focus({ preventScroll: true });
   }, [hidden, host]);
+  // A review link's page gives the frame the sidebar's space while Critiqs is hidden.
+  useEffect(() => reviewRef.current?.onHiddenChange?.(hidden), [hidden]);
+
+  // A review link's page has no toolbar of the panel's: its bar's account menu
+  // offers what this one would, from these. Project setup needs the project read.
+  const projectReadable = signedIn && projectQuery.status === "ready";
+  const accountActions: Partial<Record<AccountItemId, () => void>> = {
+    ...(projectReadable ? { setup: () => setPanel("setup") } : {}),
+    ...(reviewer !== null ? { rename: () => setRenaming(true) } : {}),
+    ...(openYourAi === null ? {} : { "your-ai": openYourAi }),
+    ...(openYourTrackers === null ? {} : { "your-trackers": openYourTrackers }),
+    ...(openOrganization === null ? {} : { organization: openOrganization }),
+    ...(openBilling === null ? {} : { billing: () => openBilling.open() }),
+    ...(projectReadable ? { notifications: () => setNotificationsOpen(true) } : {}),
+  };
+  const accountActionsRef = useRef(accountActions);
+  accountActionsRef.current = accountActions;
+  const offeredAccountItems = (Object.keys(ACCOUNT_ITEMS) as AccountItemId[]).filter((id) => accountActions[id] !== undefined).join(" ");
+  useEffect(() => {
+    if (reviewRef.current?.onAccountItems === undefined) return;
+    const ids = offeredAccountItems === "" ? [] : (offeredAccountItems.split(" ") as AccountItemId[]);
+    reviewRef.current.onAccountItems(
+      ids.map((id) => ({
+        id,
+        label: ACCOUNT_ITEMS[id],
+        open: () => {
+          setHidden(false);
+          accountActionsRef.current[id]?.();
+        },
+      })),
+    );
+  }, [offeredAccountItems]);
 
   // Mockup mode covers the prototype with its copy, so a thread open beside the prototype closes.
   useEffect(() => {

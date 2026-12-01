@@ -48,7 +48,11 @@ export const APP_STYLES = `
 .brand { display: inline-flex; align-items: center; gap: 8px; color: var(--text); text-decoration: none; font-weight: 600; font-size: 16px; }
 .brand .logo { width: 24px; height: 24px; }
 .account { display: flex; align-items: center; gap: 12px; min-width: 0; font-size: 14px; color: var(--muted); }
-.account-email { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The account button: avatar and name, as the panel's toolbar shows who is signed in; it opens the account menu. */
+.account-button { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 220px; min-height: 32px; padding: 2px 10px 2px 4px; border: 0; border-radius: 999px;
+  background: none; color: var(--text); font: inherit; font-size: 14px; cursor: pointer; }
+.account-button:hover, .account-button[aria-expanded="true"] { background: var(--surface-2); }
+.account-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .page { box-sizing: border-box; flex: 1; width: 100%; max-width: 1120px; margin: 0 auto; padding: 40px 32px 96px; display: flex; flex-direction: column; gap: 20px; }
 .page.narrow { max-width: 600px; }
@@ -329,7 +333,8 @@ a.ticket-chip:hover { border-color: var(--line-strong); background: var(--surfac
   .thread-page .message { padding: 12px 16px; }
   .reply { padding: 12px 16px 16px; }
   .reply-actions .btn { width: 100%; height: 44px; }
-  .account-email { display: none; }
+  .account-name { display: none; }
+  .account-button { padding: 4px; }
   /* Phones zoom into fields with smaller text. */
   .field { font-size: 16px; }
   .field.large { font-size: 17px; }
@@ -383,6 +388,8 @@ a.menu-item { box-sizing: border-box; color: var(--text); text-decoration: none;
 .review-bar { display: flex; align-items: center; gap: 12px; height: 52px; padding: 0 12px 0 16px; box-sizing: border-box; flex: none;
   background: var(--surface); border-bottom: 1px solid var(--line); }
 .review-bar .brand .logo { width: 22px; height: 22px; }
+/* The bar's menus open above Critiqs's panel, as the review page's own dialogs do, so a phone's Comments sheet covers none of their items. */
+.review-bar .menu { z-index: 2147483646; }
 .review-source { display: flex; align-items: baseline; gap: 6px; min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; }
 .review-path { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
 /* The site's name with the menu of the project's other sites beside it. */
@@ -397,7 +404,11 @@ a.menu-item { box-sizing: border-box; color: var(--text); text-decoration: none;
 .review-modes button[aria-pressed="true"], .segmented button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgb(0 0 0 / 0.08); }
 .review-width select { height: 32px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); font-size: 13px; }
 .review-account { display: inline-flex; align-items: center; gap: 8px; min-width: 0; flex: none; max-width: 200px; color: var(--muted); }
-.review-account .account-email { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.review-account .account-button { max-width: 100%; }
+/* Back to Projects, at the bar's far left; icon-only on a narrow screen. */
+.review-back { display: inline-flex; align-items: center; gap: 4px; flex: none; height: 32px; padding: 0 10px 0 6px; border-radius: 8px; color: var(--muted); text-decoration: none; font-size: 13px; font-weight: 500; }
+.review-back:hover { background: var(--surface-2); color: var(--text); }
+.review.narrow .review-back { width: 32px; padding: 0; justify-content: center; }
 .review-strip { margin: 0; padding: 8px 16px; font-size: 13px; line-height: 18px; background: var(--accent-soft); color: var(--text); border-bottom: 1px solid var(--line); flex: none; }
 .review-strip.extension { background: #fff7e0; }
 .review-strip.problem { background: #fdecea; color: var(--danger); }

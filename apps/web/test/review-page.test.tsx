@@ -4,7 +4,8 @@ import { act, type ReactNode } from "react";
 import { type Backend, type ReviewOpen, reviewLinksOf } from "../src/backend.ts";
 import { reviewPathOf } from "@critiqs/core";
 import { routeOf } from "../src/route.ts";
-import type { PanelOptions } from "../src/shared.ts";
+import { type PanelOptions, STYLES } from "../src/shared.ts";
+import { APP_STYLES } from "../src/styles.ts";
 import { type ReviewHost, ReviewHostContext, leaseOrigin, ReviewPage, prototypeUrl } from "../src/ui/ReviewPage.tsx";
 import { button, click, fakeAuth, fakeBackend, render, settle, text, type } from "./render.tsx";
 
@@ -193,3 +194,18 @@ describe("the review page", () => {
 
 // Keeps `Backend` in this file's types, for the fake's overrides.
 export type { Backend };
+
+test("the bar's menus, such as the account menu, sit above the panel, so on a phone its Comments sheet covers none of their items", () => {
+  // The panel's layer, in its shadow root, and the bar's menus share the review page's stacking context.
+  const style = document.head.appendChild(Object.assign(document.createElement("style"), { textContent: STYLES + APP_STYLES }));
+  const page = document.body.appendChild(Object.assign(document.createElement("div"), { className: "review narrow" }));
+  page.innerHTML = '<header class="review-bar"><span class="review-account"><div class="menu" role="menu"></div></span></header><div class="review-panel"><div class="layer"></div></div>';
+  try {
+    const layer = (selector: string) => Number(getComputedStyle(page.querySelector(selector)!).zIndex);
+    expect(layer(".layer")).toBeGreaterThan(0);
+    expect(layer(".menu")).toBeGreaterThan(layer(".layer"));
+  } finally {
+    style.remove();
+    page.remove();
+  }
+});
