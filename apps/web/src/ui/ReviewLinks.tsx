@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 import { failureMessage, type ReviewLinkSummary, useAuth, useBackend } from "../backend.ts";
-import { copyText } from "../clipboard.ts";
+import { copyPending } from "../clipboard.ts";
 import { copy } from "../copy.ts";
 import { CopyButton, Heading, SignInButton } from "./parts.tsx";
 import { ShareBuildPanel } from "./Ways.tsx";
@@ -106,28 +106,16 @@ function LinkRow({ link }: { link: ReviewLinkSummary }) {
   /** Asks the backend for the link and copies it, in the one click: the list never holds keys. */
   const copyLink = async () => {
     setError(null);
-    const asked = backend.copyReviewLink(link.linkId);
-    let done = false;
-    // Where the browser takes a clipboard item whose text is still coming, the click's permission covers the backend's answer.
-    if (typeof ClipboardItem === "function" && typeof navigator.clipboard?.write === "function") {
-      try {
-        await navigator.clipboard.write([new ClipboardItem({ "text/plain": asked.then((value) => new Blob([value], { type: "text/plain" })) })]);
-        done = true;
-      } catch {
-        // Copied below, once the address is here.
-      }
-    }
-    let address: string;
+    let result: { text: string; copied: boolean };
     try {
-      address = await asked;
+      result = await copyPending(backend.copyReviewLink(link.linkId));
     } catch (failure) {
       setError(failureMessage(failure, copy.review.failed));
       return;
     }
-    setUrl(address);
-    if (!done) done = await copyText(address);
-    setCopied(done ? "copied" : "failed");
-    if (done) setTimeout(() => setCopied("idle"), 2000);
+    setUrl(result.text);
+    setCopied(result.copied ? "copied" : "failed");
+    if (result.copied) setTimeout(() => setCopied("idle"), 2000);
   };
   return (
     <li className="review-link-row">

@@ -214,12 +214,17 @@ export function SignInButton({ label = copy.signIn.button }: { label?: string })
   );
 }
 
-/** Who is signed in, with Sign out, for the top bar. */
-export function Account() {
+/** Who is signed in, with Sign out, for the top bar; with `workspaceLink`, a link to their workspace first. */
+export function Account({ workspaceLink = false }: { workspaceLink?: boolean }) {
   const auth = useAuth();
   if (auth.reviewer === null || !auth.ready) return null;
   return (
     <div className="account">
+      {workspaceLink && (
+        <a className="quiet" href="/workspace">
+          {copy.workspace.nav}
+        </a>
+      )}
       <span className="account-email" title={copy.signIn.signedInAs(auth.reviewer.email)}>
         {auth.reviewer.email}
       </span>

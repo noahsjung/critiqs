@@ -1531,10 +1531,10 @@ review link for the address the comment was left on
 
 ### The workspace
 
-**Built (backend only):** the backend half of a signed-in workspace page on
-the website. The page itself lands next. `projects:workspace` lists the
-projects a person can review in every organization they belong to, as an
-admin or a member, and those they created before organizations. Each comes
+**Built:** the backend half of a signed-in workspace page on the website.
+`projects:workspace` lists the projects a person can review in every
+organization they belong to, as an admin or a member, and those they created
+before organizations. Each comes
 as `projects:get` reports it, with `lastActivityAt`: when its most recently
 active thread last changed. The newest activity comes first, and projects
 with no threads come last. It returns at most 200 projects (`complete` is
@@ -1547,6 +1547,26 @@ returns review-link keys or anything else about review links. The page opens
 a project's review page from a link the person pastes. `/critiqs/config`
 reports `workspace` on Convex. The self-hosted server doesn't serve these
 functions yet.
+
+**Built:** the page, at `/workspace` on the website (the top bar links to it
+once signed in). A pasted link finds the person's projects for its origin, by
+review address and by address list (`projects:findForOrigin`); one opens, several
+ask which (as does one, for an address the lookup says to ask about, such as
+`localhost`), and none creates a project in the organization the person picks. An
+owner lands on the review page through the project's active or checking review
+link for that origin (one that starts at exactly the pasted address first, else
+the newest) with the pasted path after `#`, or through a new link for the exact
+address when there is none, or when the pasted address has a query the reused link
+doesn't start at, since `#` carries only a path. A Critiqs review link pasted
+there, from this website or the one the backend names, opens as it is and never
+becomes a project's address. A late answer opens nothing once the person signed
+out or the tab already left. A
+local or non-https address, a deployment without live links, or a member's
+project says why, with the extension, the install steps, and the prototype.
+Below it, the projects are rows with their open and unread comments and last
+activity, searchable and grouped by organization. On a backend without
+`workspace` the page lists the person's own projects (`projects:listMine`),
+without counts.
 
 ## Private R2 screenshot storage
 

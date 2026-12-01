@@ -35,6 +35,10 @@
     {
       "source": "/allow-critiqs",
       "destination": "/app"
+    },
+    {
+      "source": "/workspace",
+      "destination": "/app"
     }
   ],
   "headers": [

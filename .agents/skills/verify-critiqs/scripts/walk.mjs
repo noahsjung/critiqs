@@ -1,13 +1,13 @@
 // Browser walks for one verify-critiqs instance. Run through walk.sh, which sets Node 24 and the tools path.
-//   walk.sh --data DIR --feature onboarding|comment|access|all --out DIR
+//   walk.sh --data DIR --feature onboarding|comment|access|workspace|all --out DIR
 // Each step saves a screenshot to OUT and a line to OUT/results.json: { step, ok, file, shown }.
 // Exit code 1 when any step fails. Steps assert on visible text, never on rendered elements themselves.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-const FEATURES = ["onboarding", "comment", "access"];
-const usage = "usage: walk.sh --data DIR --feature onboarding|comment|access|all --out DIR";
+const FEATURES = ["onboarding", "comment", "access", "workspace"];
+const usage = "usage: walk.sh --data DIR --feature onboarding|comment|access|workspace|all --out DIR";
 const argv = process.argv.slice(2);
 const args = {};
 for (let i = 0; i < argv.length; i += 2) {
@@ -337,10 +337,49 @@ async function access(context) {
 
 }
 
+/** Waits until the page's visible text (shadow roots included) has `words`. */
+async function waitForText(page, words, timeout = 30_000) {
+  for (let waited = 0; waited < timeout; waited += 500) {
+    if ((await textOf(page).catch(() => "")).includes(words)) return;
+    await sleep(500);
+  }
+  throw new Error(`the page never showed "${words}": ${(await textOf(page).catch(() => "")).slice(0, 200)}`);
+}
+
+async function workspace(context) {
+  const page = await context.newPage();
+  const email = `workspace-${run}@walk.example`;
+  await step("workspace-sign-in", page, async () => {
+    await page.goto(`${WEB}/workspace`);
+    await waitForText(page, "Sign in to see your projects and their comments.");
+    await signInThrough(context, () => page.getByRole("button", { name: "Sign in with email" }).click(), email, "Walk Workspace");
+    await waitForText(page, "No projects yet. Paste a link above to start reviewing it.");
+    return { signedInAs: email, shows: "No projects yet" };
+  });
+  await step("workspace-paste-opens-review", page, async () => {
+    await page.getByLabel("Prototype link").fill("https://example.com/");
+    await page.getByRole("button", { name: "Review", exact: true }).click();
+    // Needs live review links: the deployment's review proxy (CRITIQS_REVIEW_PROXY_URL, CRITIQS_PROXY_SECRET) and CRITIQS_WEB_URL.
+    await page.waitForURL(/\/r\/[a-z2-7]{26}(#.*)?$/, { timeout: 30_000 }).catch(async () => {
+      throw new Error(`stayed on ${new URL(page.url()).pathname}: ${(await textOf(page)).slice(0, 200)}`);
+    });
+    await waitForText(page, "example.com");
+    // The key opens the prototype for anyone the project lets in, so the evidence never records it.
+    return { url: "/r/<key>", shows: "example.com" };
+  });
+  return step("workspace-project-row", page, async () => {
+    await page.goto(`${WEB}/workspace`);
+    await waitForText(page, "Open review");
+    const text = await textOf(page);
+    for (const words of ["example", "example.com", "No comments yet"]) if (!text.includes(words)) throw new Error(`the project row doesn't show "${words}": ${text.slice(0, 300)}`);
+    return { row: "example · example.com · No comments yet", action: "Open review" };
+  });
+}
+
 const browser = await chromium.launch({ executablePath: process.env.CRITIQS_CHROME, chromiumSandbox: false });
 let failed = false;
 try {
-  for (const [name, walk] of [["onboarding", onboarding], ["comment", comment], ["access", access]]) {
+  for (const [name, walk] of [["onboarding", onboarding], ["comment", comment], ["access", access], ["workspace", workspace]]) {
     if (FEATURE !== "all" && FEATURE !== name) continue;
     const context = await browser.newContext({ viewport: { width: 1280, height: 860 } });
     try {

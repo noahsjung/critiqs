@@ -36,3 +36,10 @@ test("address edits come from the same read, and only a backend that reports the
     expect((await resolveBackend(BACKEND, configServer(config).fetchFn)).addressEdits).toBe(false);
   }
 });
+
+test("the workspace comes from the same read, and only a backend that reports it gets it", async () => {
+  expect((await resolveBackend(BACKEND, configServer({ workspace: true }).fetchFn)).workspace).toBe(true);
+  for (const config of [{}, { workspace: "yes" }, { workspace: false }]) {
+    expect((await resolveBackend(BACKEND, configServer(config).fetchFn)).workspace).toBe(false);
+  }
+});

@@ -1,5 +1,5 @@
 import { afterEach } from "bun:test";
-import type { BillingStatus, DeveloperSendSummary, DeveloperSetup, OrganizationSummary, ProjectInfo, ProjectSetup } from "@critiqs/core";
+import type { BillingStatus, DeveloperSendSummary, DeveloperSetup, OrganizationSummary, ProjectActivity, ProjectInfo, ProjectSetup, Workspace } from "@critiqs/core";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { type Auth, AuthContext, type Backend, BackendContext, type ThreadPageData } from "../src/backend.ts";
@@ -70,7 +70,9 @@ const loading = { status: "loading" } as const;
  * the person's own projects (`mine`), the deployment's `upgradeUrl`, and a
  * setup link's send (`sendSetup`) or project (`projectSetupState`), and a
  * thread page (`threadPageState`; its image is a 1-byte PNG unless
- * `loadThreadPageCapture` says otherwise).
+ * `loadThreadPageCapture` says otherwise). With `workspace`, the workspace
+ * (`workspaceState`) and each project's `activity`; without it, the
+ * workspace is the person's own projects (`mine`), with no activity.
  */
 export function fakeBackend(
   overrides: Partial<Backend> & {
@@ -86,6 +88,8 @@ export function fakeBackend(
     projectSetupState?: QueryState<ProjectSetup>;
     projectState?: QueryState<ProjectInfo>;
     threadPageState?: QueryState<ThreadPageData>;
+    workspaceState?: QueryState<Workspace>;
+    activity?: Record<string, QueryState<ProjectActivity>>;
   } = {},
 ): FakeBackend {
   const calls: FakeBackend["calls"] = [];
@@ -100,6 +104,7 @@ export function fakeBackend(
     componentBackend: overrides.componentBackend ?? null,
     createKeys: overrides.createKeys ?? false,
     addressEdits: overrides.addressEdits ?? false,
+    workspace: overrides.workspace ?? false,
     developerResends: overrides.developerResends ?? false,
     checkAddress: record("checkAddress", overrides.checkAddress ?? (async () => ({ kind: "public", stack: null }) as const)),
     saveAboutYou: record("saveAboutYou", overrides.saveAboutYou ?? (async () => {})),
@@ -111,6 +116,13 @@ export function fakeBackend(
     useOrganizations: () => overrides.organizationsState ?? { status: "ready", data: overrides.organizations ?? [] },
     useProject: (projectId) => (projectId === null ? loading : (overrides.projectState ?? (overrides.project === undefined ? loading : { status: "ready", data: overrides.project }))),
     useMyProjects: (enabled) => (enabled ? { status: "ready", data: overrides.mine ?? [] } : loading),
+    useWorkspace: (enabled) => {
+      if (!enabled) return loading;
+      if (overrides.workspace === true) return overrides.workspaceState ?? loading;
+      return { status: "ready", data: { projects: (overrides.mine ?? []).map((project) => ({ ...project, lastActivityAt: null })), complete: true } };
+    },
+    useProjectActivity: (projectId) => (projectId === null || overrides.workspace !== true ? loading : (overrides.activity?.[projectId] ?? loading)),
+    findProjectsForOrigin: record("findProjectsForOrigin", overrides.findProjectsForOrigin ?? (async () => ({ status: "none" }) as const)),
     useUpgradeUrl: (enabled) => (enabled ? { status: "ready", data: overrides.upgradeUrl ?? null } : loading),
     useBillingStatus: (organizationId) => (organizationId === null ? loading : (overrides.billing ?? { status: "ready", data: null })),
     useDeveloperSends: () => overrides.sendsState ?? { status: "ready", data: overrides.sends ?? [] },
@@ -130,6 +142,7 @@ export function fakeBackend(
     useReviewLease: overrides.useReviewLease ?? (() => ({ status: "ready", data: { kind: "live" } }) as const),
     adoptReviewLease: record("adoptReviewLease", overrides.adoptReviewLease ?? (async () => ({ kind: "ended" }) as const)),
     useReviewLinks: (projectId) => (projectId === null ? loading : (overrides.useReviewLinks?.(projectId) ?? { status: "ready", data: [] })),
+    listReviewLinks: record("listReviewLinks", overrides.listReviewLinks ?? (async () => [])),
     createReviewLink: record("createReviewLink", overrides.createReviewLink ?? (async () => { throw new Error("Not offered"); })),
     copyReviewLink: record("copyReviewLink", overrides.copyReviewLink ?? (async () => "http://localhost/r/key")),
     revokeReviewLink: record("revokeReviewLink", overrides.revokeReviewLink ?? (async () => {})),

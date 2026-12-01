@@ -335,6 +335,25 @@ a.ticket-chip:hover { border-color: var(--line-strong); background: var(--surfac
   .field.large { font-size: 17px; }
 }
 
+/* The workspace: the paste bar, then the person's projects as rows, grouped by organization. */
+.workspace-paste { display: flex; flex-direction: column; gap: var(--space-2); }
+.workspace-paste .field-row .btn { flex: none; }
+.workspace-step { display: flex; flex-direction: column; gap: var(--space-3); padding-top: var(--space-1); }
+.workspace-step .actions { margin-top: 0; gap: var(--space-2); }
+.workspace-projects { display: flex; flex-direction: column; gap: var(--space-3); margin-top: var(--space-6); }
+.workspace-tools { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-3); }
+.workspace-tools .field { flex: 1 1 240px; width: auto; min-width: 0; }
+.workspace-group-label { margin: var(--space-4) 0 0; font-size: 13px; line-height: 18px; font-weight: 600; color: var(--muted); }
+.workspace-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+.workspace-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-4); padding: var(--space-3) 0; border-bottom: 1px solid var(--line); }
+.workspace-row-text { display: flex; flex-direction: column; gap: 2px; flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
+.workspace-row-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.workspace-row-notice { flex-basis: 100%; display: flex; flex-direction: column; gap: var(--space-2); }
+.workspace-row-notice .actions { margin-top: 0; gap: var(--space-2); }
+@media (max-width: 520px) {
+  .workspace-paste .field-row { flex-direction: column; align-items: stretch; }
+}
+
 /* A review link's page: its bar and the prototype's frame on the left, Critiqs's panel (fixed, drawn by the panel) on the right. */
 .review { position: fixed; top: 0; bottom: 0; left: 0; display: flex; flex-direction: column; min-width: 0;
   font: 14px/20px var(--font); color: var(--text); background: var(--surface-2); -webkit-font-smoothing: antialiased; }
