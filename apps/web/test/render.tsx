@@ -12,13 +12,17 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 let root: Root | null = null;
 let container: HTMLElement | null = null;
-afterEach(async () => {
+async function cleanup() {
   await act(async () => root?.unmount());
   container?.remove();
   root = null;
-});
+  container = null;
+}
+afterEach(cleanup);
 
 export async function render(node: ReactNode, { backend = fakeBackend(), auth = fakeAuth() }: { backend?: Backend; auth?: Auth } = {}) {
+  // Bun runs a module's afterEach only in the first test file that imports it, so in a run of several files the last page is still up here: a page left open, such as a dialog listening for Escape, would answer for this one.
+  await cleanup();
   container = document.body.appendChild(document.createElement("div"));
   root = createRoot(container);
   await act(async () =>
@@ -33,8 +37,6 @@ export async function render(node: ReactNode, { backend = fakeBackend(), auth = 
 
 /** A reload of the page: the page now showing goes away, with whatever it was waiting on, and `node` renders fresh. Storage stays. */
 export async function reload(node: ReactNode, options: { backend?: Backend; auth?: Auth } = {}) {
-  await act(async () => root?.unmount());
-  container?.remove();
   return await render(node, options);
 }
 

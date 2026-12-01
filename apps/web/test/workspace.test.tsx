@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { OrganizationSummary, ProjectInfo, ProjectSite, WorkspaceProject } from "@critiqs/core";
 import type { NewProject, ReviewLinkSummary } from "../src/backend.ts";
+import { readHostConfig, rewriteFor } from "../../../site-src/host-rules.ts";
 import { routeOf } from "../src/route.ts";
 import { Workspace } from "../src/ui/Workspace.tsx";
 import { act } from "react";
-import { button, click, fakeAuth, fakeBackend, fakeClipboard, labelled, refusingClipboard, render, rerender, settle, text, type } from "./render.tsx";
+import { button, click, fakeAuth, fakeBackend, fakeClipboard, labelled, refusingClipboard, reload, render, rerender, settle, text, type } from "./render.tsx";
 
 // The workspace at /workspace: paste a link to land on its review page, or
 // pick up a project below, with its open and unread comments.
@@ -17,6 +18,7 @@ let assigned: string[] = [];
 const realLocation = window.location;
 beforeEach(() => {
   assigned = [];
+  localStorage.clear();
   Object.defineProperty(window, "location", { configurable: true, value: { ...realLocation, origin: "https://critiqs.app", assign: (url: string) => void assigned.push(url) } });
 });
 afterEach(() => {
@@ -46,14 +48,39 @@ function link(overrides: Partial<ReviewLinkSummary>): ReviewLinkSummary {
   } as ReviewLinkSummary;
 }
 
-/** A row as people read it: name, details, then each action. */
-const rowParts = (row: Element) => [row.querySelector("strong")?.textContent, text(row.querySelector(".note")!), ...[...row.querySelectorAll(".workspace-row-actions > *")].map((action) => action.textContent)];
+/** A row as people read it: its name and details. */
+const rowParts = (row: Element) => [row.querySelector(".workspace-row-name")?.textContent, text(row.querySelector(".note")!)];
+/** A row's name, the button that opens its review; null when the row opens nothing. */
+const opener = (row: Element) => row.querySelector<HTMLButtonElement>("button.workspace-row-open");
+const moreButton = (row: Element) => button(row, /^More actions for /);
+/** The items of the menu open in `scope`, as people read them. */
+const menuItems = (scope: ParentNode) => [...scope.querySelectorAll(".menu .menu-item")].map((item) => text(item));
+/** What a row's More menu offers, read with the menu open, which then closes; empty with no More. */
+async function moreItems(row: Element): Promise<string[]> {
+  const more = moreButton(row);
+  if (more === undefined) return [];
+  await click(more);
+  const items = menuItems(row);
+  await click(more);
+  return items;
+}
+/** Chooses `label` in a row's More menu. */
+async function choose(row: Element, label: string) {
+  await click(moreButton(row));
+  await click([...row.querySelectorAll(".menu .menu-item")].find((item) => text(item) === label));
+}
 const names = (backend: ReturnType<typeof fakeBackend>) => backend.calls.map((call) => call.name).filter((name) => name !== "syncReviewer");
 const creates = (backend: ReturnType<typeof fakeBackend>) => backend.calls.filter((call) => call.name === "createProject").map((call) => call.args[0] as NewProject);
 
+/** Opens Add, unless its dialog is open, and asks for `value`'s review. */
+async function openAdd(page: Element) {
+  if (page.querySelector("[role='dialog']") === null) await click(button(page, "Add"));
+}
+
 async function paste(page: Element, value: string) {
+  await openAdd(page);
   await type(labelled(page, "Prototype link"), value);
-  await click(button(page, "Review"));
+  await click(button(page, "Add and review"));
   await settle();
   await settle();
 }
@@ -69,9 +96,12 @@ function workspaceBackend(overrides: Parameters<typeof fakeBackend>[0] = {}) {
   });
 }
 
-test("/workspace is the workspace, and every other page still resolves", () => {
-  expect(routeOf("/workspace")).toEqual({ page: "workspace" });
-  expect(routeOf("/workspace/")).toEqual({ page: "workspace" });
+test("/projects is the Projects page, /workspace still opens it, and every other page still resolves", () => {
+  expect(routeOf("/projects")).toEqual({ page: "projects" });
+  expect(routeOf("/projects/")).toEqual({ page: "projects" });
+  expect(routeOf("/workspace")).toEqual({ page: "projects" });
+  expect(routeOf("/workspace/")).toEqual({ page: "projects" });
+  expect(routeOf("/projects/more")).toEqual({ page: "start" });
   expect(routeOf("/workspace/more")).toEqual({ page: "start" });
   expect(routeOf("/start")).toEqual({ page: "start" });
   expect(routeOf("/r/abcdefghijklmnopqrstuvwxyz")).toEqual({ page: "review", key: "abcdefghijklmnopqrstuvwxyz" });
@@ -82,15 +112,84 @@ test("/workspace is the workspace, and every other page still resolves", () => {
   expect(routeOf("/allow-critiqs")).toEqual({ page: "allow-critiqs", projectId: null, origin: null });
 });
 
+test("the website's host serves /projects and /workspace from the app", () => {
+  const host = readHostConfig();
+  expect(rewriteFor(host, "/projects")).toBe("/app");
+  expect(rewriteFor(host, "/workspace")).toBe("/app");
+});
+
 test("signed out, it asks to sign in and points newcomers to Get started", async () => {
   const backend = workspaceBackend();
   const page = await render(<Workspace extensionUrl={EXTENSION} />, { backend, auth: fakeAuth(null) });
-  expect(text(page)).toContain("Your workspace");
+  expect(page.querySelector("h1")?.textContent).toBe("Projects");
   expect(text(page)).toContain("Sign in to see your projects and their comments.");
   expect(button(page, "Sign in with email")).toBeDefined();
   expect(page.querySelector("a[href='/start']")?.textContent).toBe("Get started");
-  expect(document.title).toBe("Workspace · Critiqs");
+  expect(document.title).toBe("Projects · Critiqs");
   expect(names(backend)).toEqual([]);
+});
+
+test("Add, the page's one primary action, opens a dialog asking for the prototype's link; Escape closes it", async () => {
+  const page = await render(<Workspace extensionUrl={EXTENSION} />, { backend: workspaceBackend() });
+  const add = button(page, "Add")!;
+  expect(add.className).toContain("primary");
+  expect(page.querySelector("[role='dialog']")).toBeNull();
+  await click(add);
+  const dialog = page.querySelector("[role='dialog']")!;
+  expect(dialog.querySelector("h3")?.textContent).toBe("Add a project");
+  expect(document.activeElement).toBe(labelled(page, "Prototype link")!);
+  // Inside the dialog, Add and review is the one primary button.
+  expect([...dialog.querySelectorAll(".btn.primary")].map((primary) => primary.textContent)).toEqual(["Add and review"]);
+  await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+  expect(page.querySelector("[role='dialog']")).toBeNull();
+  await click(button(page, "Add"));
+  await click(button(page.querySelector("[role='dialog']")!, "Close"));
+  expect(page.querySelector("[role='dialog']")).toBeNull();
+});
+
+test("while Add is open the page behind it is inert, so focus can't leave the dialog; closing it gives the page and focus back to Add", async () => {
+  const backend = workspaceBackend({ workspaceState: { status: "ready", data: { projects: [project("p1", { reviewUrl: "https://acme.com/" })], complete: true } } });
+  const page = await render(<Workspace extensionUrl={EXTENSION} />, { backend });
+  const add = button(page, "Add")!;
+  add.focus();
+  await click(add);
+  const dialog = page.querySelector("[role='dialog']")!;
+  const behind = [add, opener(page.querySelector(".workspace-list li")!)!, ...[...page.querySelectorAll("input")].filter((field) => !dialog.contains(field))];
+  expect(behind.length).toBeGreaterThan(2);
+  for (const element of behind) expect(element.closest("[inert]")).not.toBeNull();
+  expect(dialog.closest("[inert]")).toBeNull();
+  await click(button(dialog, "Close"));
+  expect(document.querySelector("[inert]")).toBeNull();
+  expect(document.activeElement).toBe(add);
+});
+
+test("closing Add while its review link is on the way opens nothing", async () => {
+  const pending = Promise.withResolvers<string>();
+  const backend = workspaceBackend({
+    workspaceState: { status: "ready", data: { projects: [project("p1", { reviewUrl: "https://acme.com/" })], complete: true } },
+    listReviewLinks: async () => [link({})],
+    copyReviewLink: () => pending.promise,
+  });
+  const page = await render(<Workspace extensionUrl={EXTENSION} />, { backend });
+  await paste(page, "https://acme.com/");
+  expect(button(page, "Opening…")?.disabled).toBe(true);
+  await click(button(page.querySelector("[role='dialog']")!, "Close"));
+  await act(async () => pending.resolve("https://critiqs.app/r/late"));
+  await settle();
+  expect(assigned).toEqual([]);
+});
+
+test("closing Add while a new project is being created, then adding the same link again, resends it under the same key", async () => {
+  const pending = Promise.withResolvers<string>();
+  const backend = workspaceBackend({ createKeys: true, createProject: () => pending.promise });
+  const page = await render(<Workspace extensionUrl={EXTENSION} />, { backend });
+  await paste(page, "https://brand-new.example/");
+  expect(button(page, "Creating…")).toBeDefined();
+  await click(button(page.querySelector("[role='dialog']")!, "Close"));
+  await paste(page, "https://brand-new.example/");
+  const keys = creates(backend).map((sent) => sent.idempotencyKey);
+  expect(keys).toHaveLength(2);
+  expect(keys[1]).toBe(keys[0]);
 });
 
 test("an invalid link says so in words, and calls nothing", async () => {
@@ -216,13 +315,34 @@ test("each row shows its address, open and unread comments, and last activity; m
     activity: { p1: { status: "ready", data: { open: 3, unread: 1, partial: false } }, p3: { status: "ready", data: { open: 0, unread: 0, partial: false } }, p4: { status: "ready", data: { open: 0, unread: 0, partial: false } } },
   });
   const page = await render(<Workspace extensionUrl={EXTENSION} />, { backend });
-  const rows = [...page.querySelectorAll(".workspace-row")].map(rowParts);
-  expect(rows[0]).toEqual(["Checkout", "acme.com · 3 open · 1 unread · 3h", "Open review", "Copy link", "Manage", "Open prototype"]);
-  // Counts still loading: the row shows without them.
-  expect(rows[1]).toEqual(["Docs", "No address yet · 5h", "Manage"]);
-  expect(rows[2]).toEqual(["Partner site", "partner.com · No open comments · 2h", "Open prototype"]);
-  // No comments yet says only that.
-  expect(rows[3]).toEqual(["Fresh", "fresh.dev · No comments yet", "Open review", "Copy link", "Manage", "Open prototype"]);
+  const rows = [...page.querySelectorAll(".workspace-row")];
+  expect(rows.map(rowParts)).toEqual([
+    ["Checkout", "acme.com · 3 open · 1 unread · 3h"],
+    // Counts still loading: the row shows without them.
+    ["Docs", "No address yet · 5h"],
+    ["Partner site", "partner.com · No open comments · 2h"],
+    // No comments yet says only that.
+    ["Fresh", "fresh.dev · No comments yet"],
+  ]);
+  // A row with a review to open opens it; one without (no address, or a member's project on a backend without sites) opens nothing.
+  expect(rows.map((row) => opener(row) !== null)).toEqual([true, false, false, true]);
+  expect(moreButton(rows[0]!)?.getAttribute("aria-label")).toBe("More actions for Checkout");
+  expect(await moreItems(rows[0]!)).toEqual(["Copy review link", "Manage review links", "Open prototype"]);
+  expect(await moreItems(rows[1]!)).toEqual(["Manage review links"]);
+  expect(await moreItems(rows[2]!)).toEqual(["Open prototype"]);
+  expect(await moreItems(rows[3]!)).toEqual(["Copy review link", "Manage review links", "Open prototype"]);
+});
+
+test("More's links: Manage review links on this tab, Open prototype in a new one with no referrer", async () => {
+  const backend = workspaceBackend({ workspaceState: { status: "ready", data: { projects: [project("p 1", { reviewUrl: "https://acme.com/cart" })], complete: true } } });
+  const page = await render(<Workspace extensionUrl={EXTENSION} />, { backend });
+  const more = moreButton(page.querySelector(".workspace-row")!);
+  await click(more);
+  const links = Object.fromEntries([...page.querySelectorAll<HTMLAnchorElement>(".menu a.menu-item")].map((anchor) => [anchor.textContent, [anchor.getAttribute("href"), anchor.target, anchor.rel]]));
+  expect(links).toEqual({ "Manage review links": ["/review-links/p%201", "", ""], "Open prototype": ["https://acme.com/cart", "_blank", "noreferrer noopener"] });
+  // Following a link closes the menu.
+  await click(page.querySelector(".menu a.menu-item[target]"));
+  expect(more?.getAttribute("aria-expanded")).toBe("false");
 });
 
 test("counts past what was counted say so with +", async () => {
@@ -242,9 +362,9 @@ test("search filters by name or address; nothing found says so", async () => {
   const page = await render(<Workspace extensionUrl={EXTENSION} />, { backend });
   const search = page.querySelector("input[type='search']");
   await type(search, "EXAMPLE");
-  expect([...page.querySelectorAll(".workspace-row strong")].map((name) => name.textContent)).toEqual(["Docs"]);
+  expect([...page.querySelectorAll(".workspace-row-name")].map((name) => name.textContent)).toEqual(["Docs"]);
   await type(search, "check");
-  expect([...page.querySelectorAll(".workspace-row strong")].map((name) => name.textContent)).toEqual(["Checkout"]);
+  expect([...page.querySelectorAll(".workspace-row-name")].map((name) => name.textContent)).toEqual(["Checkout"]);
   await type(search, "zzz");
   expect(text(page)).toContain("No projects match “zzz”.");
 });
@@ -267,25 +387,26 @@ test("in several organizations, rows group under each one's name, and one organi
   await click(filter);
   await click([...document.querySelectorAll("[role='menuitemradio']")].find((item) => item.textContent?.includes("Client work")));
   expect(groups()).toEqual([]);
-  expect([...page.querySelectorAll(".workspace-row strong")].map((name) => name.textContent)).toEqual(["Client app"]);
+  expect([...page.querySelectorAll(".workspace-row-name")].map((name) => name.textContent)).toEqual(["Client app"]);
 });
 
 test("Copy link gets the project's link, or makes one, and copies it", async () => {
   const clipboard = fakeClipboard();
   const backend = workspaceBackend({ workspaceState: { status: "ready", data: { projects: [project("p1", { reviewUrl: "https://acme.com/" })], complete: true } } });
   const page = await render(<Workspace extensionUrl={EXTENSION} />, { backend });
-  await click(button(page, "Copy link"));
+  await choose(page.querySelector(".workspace-row")!, "Copy review link");
   await settle();
   expect(names(backend)).toEqual(["listReviewLinks", "createReviewLink"]);
   expect(clipboard.text).toBe("https://critiqs.app/r/newkey");
-  expect(button(page, "Copied")).toBeDefined();
+  expect(page.querySelector(".workspace-row [role='status']")?.textContent).toBe("Review link copied");
 });
 
 test("Open review on a row with a local address says why, with the install steps", async () => {
   const backend = workspaceBackend({ workspaceState: { status: "ready", data: { projects: [project("p1", { reviewUrl: "http://localhost:3000/" })], complete: true } } });
   const page = await render(<Workspace extensionUrl={EXTENSION} />, { backend });
-  expect(button(page, "Copy link")).toBeUndefined();
-  await click(button(page, "Open review"));
+  const row = page.querySelector(".workspace-row")!;
+  expect(await moreItems(row)).not.toContain("Copy review link");
+  await click(opener(row));
   expect(text(page.querySelector(".workspace-row")!)).toContain("This address only opens on your computer, so it can't open here.");
   expect(page.querySelector(".workspace-row a[href$='/setup/p1']")?.textContent).toBe("Install Critiqs");
   expect(names(backend)).toEqual([]);
@@ -295,12 +416,18 @@ test("an older backend lists the person's own projects, without counts or activi
   const mine = [{ _id: "p1", name: "Checkout", tags: [], createdAt: 0, reviewUrl: "https://acme.com/", isOwner: true } satisfies ProjectInfo];
   const backend = fakeBackend({ workspace: false, reviewLinks: LIVE, organizations: [org("o1", "Acme", true)], mine });
   const page = await render(<Workspace extensionUrl={EXTENSION} />, { backend });
-  expect(rowParts(page.querySelector(".workspace-row")!)).toEqual(["Checkout", "acme.com", "Open review", "Copy link", "Manage", "Open prototype"]);
+  const row = page.querySelector(".workspace-row")!;
+  expect(rowParts(row)).toEqual(["Checkout", "acme.com"]);
+  expect(opener(row)).not.toBeNull();
+  expect(await moreItems(row)).toEqual(["Copy review link", "Manage review links", "Open prototype"]);
 });
 
-test("no projects yet: says how to start", async () => {
+test("no projects yet: says so and offers Add", async () => {
   const page = await render(<Workspace extensionUrl={EXTENSION} />, { backend: workspaceBackend() });
-  expect(text(page)).toContain("No projects yet. Paste a link above to start reviewing it.");
+  const empty = page.querySelector(".workspace-empty")!;
+  expect(text(empty)).toContain("No projects yet. Add a prototype's link to start reviewing it.");
+  await click(button(empty, "Add"));
+  expect(page.querySelector("[role='dialog']")?.getAttribute("aria-label")).toBe("Add a project");
 });
 
 // Found in review: each case below failed before its fix.
@@ -328,7 +455,7 @@ test("an answer that arrives after signing out opens nothing, from the paste bar
     });
     const page = await render(<Workspace extensionUrl={EXTENSION} />, { backend });
     if (source === "paste") await paste(page, "https://acme.com/");
-    else await click(button(page, "Open review"));
+    else await click(opener(page.querySelector(".workspace-row")!));
     await settle();
     await rerender(<Workspace extensionUrl={EXTENSION} />, { backend, auth: fakeAuth(null) });
     await act(async () => pending.resolve("https://critiqs.app/r/late"));
@@ -348,7 +475,7 @@ test("a retried project create after a lost answer sends the same key, so nothin
   });
   const page = await render(<Workspace extensionUrl={EXTENSION} />, { backend: failing });
   await paste(page, "https://acme.com/");
-  await click(button(page, "Review"));
+  await click(button(page, "Add and review"));
   await settle();
   await settle();
   expect(projectKeys).toHaveLength(2);
@@ -367,7 +494,7 @@ test("a retried review link after a lost answer sends the same request key", asy
   });
   const again = await render(<Workspace extensionUrl={EXTENSION} />, { backend: linkless });
   await paste(again, "https://acme.com/");
-  await click(button(again, "Review"));
+  await click(button(again, "Add and review"));
   await settle();
   await settle();
   expect(linkKeys).toHaveLength(2);
@@ -400,13 +527,15 @@ test("a row stuck opening starts over when the browser shows the page again from
     copyReviewLink: async () => "https://critiqs.app/r/key",
   });
   const page = await render(<Workspace extensionUrl={EXTENSION} />, { backend });
-  await click(button(page, "Open review"));
+  const row = page.querySelector(".workspace-row")!;
+  await click(opener(row));
   await settle();
   expect(assigned).toHaveLength(1);
+  expect(opener(row)?.disabled).toBe(true);
   const shown = new Event("pageshow");
   Object.defineProperty(shown, "persisted", { value: true });
   await act(async () => void window.dispatchEvent(shown));
-  expect(button(page, "Open review")?.disabled).toBe(false);
+  expect(opener(row)?.disabled).toBe(false);
 });
 
 test("a refused copy says so at once and offers the link selected, to copy by hand", async () => {
@@ -417,7 +546,7 @@ test("a refused copy says so at once and offers the link selected, to copy by ha
     copyReviewLink: async () => "https://critiqs.app/r/key",
   });
   const page = await render(<Workspace extensionUrl={EXTENSION} />, { backend });
-  await click(button(page, "Copy link"));
+  await choose(page.querySelector(".workspace-row")!, "Copy review link");
   await settle();
   const notice = page.querySelector(".workspace-row [role='alert']");
   expect(notice?.textContent).toContain("Your browser didn't allow copying.");
@@ -432,7 +561,7 @@ test("after the tab leaves for one review page and comes back, an older answer o
     copyReviewLink: (linkId: string) => (linkId === "p1" ? Promise.resolve("https://critiqs.app/r/first") : later.promise),
   });
   const page = await render(<Workspace extensionUrl={EXTENSION} />, { backend });
-  const [first, second] = [...page.querySelectorAll(".workspace-row")].map((row) => button(row, "Open review"));
+  const [first, second] = [...page.querySelectorAll(".workspace-row")].map(opener);
   await click(second);
   await click(first);
   await settle();
@@ -463,9 +592,10 @@ test("a paste whose lookup is still pending opens nothing once a row's review ha
     copyReviewLink: async (linkId: string) => `https://critiqs.app/r/${linkId}`,
   });
   const page = await render(<Workspace extensionUrl={EXTENSION} />, { backend });
+  await openAdd(page);
   await type(labelled(page, "Prototype link"), "https://beta.com/");
-  await click(button(page, "Review"));
-  await click(button(page.querySelector(".workspace-row")!, "Open review"));
+  await click(button(page, "Add and review"));
+  await click(opener(page.querySelector(".workspace-row")!));
   await settle();
   expect(assigned).toEqual(["https://critiqs.app/r/p1"]);
   await act(async () => lookup.resolve({ status: "none" }));
@@ -493,7 +623,7 @@ test("after a request succeeds, the next one sends a new key, so a paused link's
   const shown = new Event("pageshow");
   Object.defineProperty(shown, "persisted", { value: true });
   await act(async () => void window.dispatchEvent(shown));
-  await click(button(page, "Review"));
+  await click(button(page, "Add and review"));
   await settle();
   await settle();
   expect(assigned).toEqual(["https://critiqs.app/r/made-1", "https://critiqs.app/r/made-2"]);
@@ -505,21 +635,22 @@ const SITES: ProjectSite[] = [
   { origin: "https://qa.acme.com", name: "QA", primary: false, linked: false },
   { origin: "https://admin.acme.com", name: null, primary: false, linked: true },
 ];
-const siteMenu = (page: Element) => button(page, "Choose a site");
-const menuItems = () => [...document.querySelectorAll(".menu .menu-item")].map((item) => text(item));
+const OWNER_ITEMS = ["Copy review link", "Manage review links", "Open prototype"];
 
-test("one site: a plain Open review, with no site menu", async () => {
+test("one site: the row opens it, and More lists no sites", async () => {
   const backend = workspaceBackend({
     sites: true,
     workspaceState: { status: "ready", data: { projects: [project("p1", { reviewUrl: "https://acme.com/" })], complete: true } },
     projectSites: { p1: [SITES[0]!] },
   });
   const page = await render(<Workspace extensionUrl={EXTENSION} />, { backend });
-  expect(rowParts(page.querySelector(".workspace-row")!)).toEqual(["p1", "acme.com · No comments yet", "Open review", "Copy link", "Manage", "Open prototype"]);
-  expect(siteMenu(page)).toBeUndefined();
+  const row = page.querySelector(".workspace-row")!;
+  expect(rowParts(row)).toEqual(["p1", "acme.com · No comments yet"]);
+  expect(opener(row)).not.toBeNull();
+  expect(await moreItems(row)).toEqual(OWNER_ITEMS);
 });
 
-test("an owner's row lists every site, primary first and marked; choosing one opens that site's link at the review address's path", async () => {
+test("an owner's More lists every site, primary first and marked; choosing one opens that site's link at the review address's path", async () => {
   const backend = workspaceBackend({
     sites: true,
     workspaceState: { status: "ready", data: { projects: [project("p1", { reviewUrl: "https://acme.com/app" })], complete: true } },
@@ -527,35 +658,54 @@ test("an owner's row lists every site, primary first and marked; choosing one op
     listReviewLinks: async () => [link({ linkId: "prod", origin: "https://acme.com", startPath: "/app" })],
   });
   const page = await render(<Workspace extensionUrl={EXTENSION} />, { backend });
-  expect(rowParts(page.querySelector(".workspace-row")!)).toEqual(["p1", "acme.com · No comments yet", "Open review", "Copy link", "Manage", "Open prototype"]);
-  const toggle = siteMenu(page)!;
+  expect(rowParts(page.querySelector(".workspace-row")!)).toEqual(["p1", "acme.com · No comments yet"]);
+  const toggle = moreButton(page)!;
   expect(toggle.getAttribute("aria-expanded")).toBe("false");
   await click(toggle);
   expect(toggle.getAttribute("aria-expanded")).toBe("true");
-  expect(menuItems()).toEqual(["Production(default)", "QA", "admin.acme.com"]);
+  expect(menuItems(page)).toEqual(["Open on Production(default)", "Open on QA", "Open on admin.acme.com", ...OWNER_ITEMS]);
 
-  await click([...document.querySelectorAll<HTMLElement>(".menu .menu-item")][1]);
+  await click([...page.querySelectorAll<HTMLElement>(".menu .menu-item")][1]);
   await settle();
   // QA has no link yet, so its owner makes one for the review address's path there.
   expect(names(backend)).toEqual(["listReviewLinks", "createReviewLink"]);
   expect(backend.calls.find((call) => call.name === "createReviewLink")?.args.slice(0, 2)).toEqual(["p1", "https://qa.acme.com/app"]);
   expect(assigned).toEqual(["https://critiqs.app/r/newkey"]);
-  expect(document.querySelector(".menu")).toBeNull();
+  expect(page.querySelector(".menu")).toBeNull();
 });
 
-test("the site menu closes on Escape and gives focus back to its button", async () => {
+test("clicking a row opens its review on the primary site, at the review address's path", async () => {
+  const backend = workspaceBackend({
+    sites: true,
+    workspaceState: { status: "ready", data: { projects: [project("p1", { name: "Checkout", reviewUrl: "https://qa.acme.com/app" })], complete: true } },
+    projectSites: { p1: SITES },
+    listReviewLinks: async () => [link({ linkId: "prod", origin: "https://acme.com", startPath: "/" })],
+    copyReviewLink: async () => "https://critiqs.app/r/prod",
+  });
+  const page = await render(<Workspace extensionUrl={EXTENSION} />, { backend });
+  const row = page.querySelector(".workspace-row")!;
+  // The name is the row's one control besides More; nothing interactive sits inside another.
+  expect([...row.querySelectorAll("button, a")].map((control) => control.getAttribute("aria-label") ?? control.textContent)).toEqual(["Checkout", "More actions for Checkout"]);
+  expect(row.querySelector("button button, button a, a button, a a")).toBeNull();
+  await click(opener(row));
+  await settle();
+  expect(backend.calls.filter((call) => call.name === "listReviewLinks").map((call) => call.args)).toEqual([["p1"]]);
+  expect(assigned).toEqual(["https://critiqs.app/r/prod#/app"]);
+});
+
+test("More closes on Escape and gives focus back to its button", async () => {
   const backend = workspaceBackend({
     sites: true,
     workspaceState: { status: "ready", data: { projects: [project("p1", { reviewUrl: "https://acme.com/" })], complete: true } },
     projectSites: { p1: SITES },
   });
   const page = await render(<Workspace extensionUrl={EXTENSION} />, { backend });
-  const toggle = siteMenu(page)!;
+  const toggle = moreButton(page)!;
   await click(toggle);
   await settle();
   expect(document.activeElement?.textContent).toContain("Production");
   await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
-  expect(document.querySelector(".menu")).toBeNull();
+  expect(page.querySelector(".menu")).toBeNull();
   expect(document.activeElement).toBe(toggle);
 });
 
@@ -567,11 +717,13 @@ test("a member's row opens the sites a link is served to them on, through that l
     siteReviewLink: async (_projectId, origin) => `https://critiqs.app/r/served-${new URL(origin).host}#/app`,
   });
   const page = await render(<Workspace extensionUrl={EXTENSION} />, { backend });
-  // Members still get no Copy link or Manage.
-  expect(rowParts(page.querySelector(".workspace-row")!)).toEqual(["p1", "acme.com · No comments yet", "Open review", "Open prototype"]);
-  await click(siteMenu(page));
-  expect(menuItems()).toEqual(["Production(default)", "admin.acme.com"]);
-  await click([...document.querySelectorAll<HTMLElement>(".menu .menu-item")][1]);
+  const row = page.querySelector(".workspace-row")!;
+  expect(rowParts(row)).toEqual(["p1", "acme.com · No comments yet"]);
+  expect(opener(row)).not.toBeNull();
+  await click(moreButton(row));
+  // Members get no Copy review link or Manage review links.
+  expect(menuItems(page)).toEqual(["Open on Production(default)", "Open on admin.acme.com", "Open prototype"]);
+  await click([...page.querySelectorAll<HTMLElement>(".menu .menu-item")][1]);
   await settle();
   expect(backend.calls.filter((call) => call.name === "siteReviewLink").map((call) => call.args)).toEqual([["p1", "https://admin.acme.com", "/app"]]);
   expect(names(backend)).toEqual(["siteReviewLink"]);
@@ -585,24 +737,22 @@ test("a member whose site's link went away is told so, and nothing opens", async
     projectSites: { p1: [SITES[0]!] },
   });
   const page = await render(<Workspace extensionUrl={EXTENSION} />, { backend });
-  await click(button(page, "Open review"));
+  await click(opener(page.querySelector(".workspace-row")!));
   await settle();
   expect(text(page)).toContain("That site has no review link you can open now.");
   expect(assigned).toEqual([]);
 });
 
-test("a backend without sites keeps today's row: no site menu, and members get no Open review", async () => {
+test("a backend without sites: no sites in More, and members' rows open nothing", async () => {
   const backend = workspaceBackend({
     workspaceState: { status: "ready", data: { projects: [project("p1", { reviewUrl: "https://acme.com/" }), project("p2", { reviewUrl: "https://acme.com/", isOwner: false })], complete: true } },
     projectSites: { p1: SITES, p2: SITES },
   });
   const page = await render(<Workspace extensionUrl={EXTENSION} />, { backend });
-  const rows = [...page.querySelectorAll(".workspace-row")].map(rowParts);
-  expect(rows).toEqual([
-    ["p1", "acme.com · No comments yet", "Open review", "Copy link", "Manage", "Open prototype"],
-    ["p2", "acme.com · No comments yet", "Open prototype"],
-  ]);
-  expect(siteMenu(page)).toBeUndefined();
+  const [owner, member] = [...page.querySelectorAll(".workspace-row")];
+  expect([opener(owner!) !== null, opener(member!) !== null]).toEqual([true, false]);
+  expect(await moreItems(owner!)).toEqual(OWNER_ITEMS);
+  expect(await moreItems(member!)).toEqual(["Open prototype"]);
 });
 
 // A project whose review address is missing, local, or hidden by its owners still opens its other sites.
@@ -611,7 +761,7 @@ for (const [scenario, reviewUrl] of [
   ["a local review address", "http://localhost:3000/home"],
   ["a hidden primary site", "https://app.acme.com/home"],
 ] as const) {
-  test(`Open review and Copy link use the project's listed site with ${scenario}`, async () => {
+  test(`the row and Copy review link use the project's listed site with ${scenario}`, async () => {
     const clipboard = fakeClipboard();
     const backend = workspaceBackend({
       sites: true,
@@ -621,12 +771,88 @@ for (const [scenario, reviewUrl] of [
     });
     const page = await render(<Workspace extensionUrl={EXTENSION} />, { backend });
     const row = page.querySelector(".workspace-row")!;
-    expect(button(row, "Choose a site")).toBeUndefined();
-    await click(button(row, "Copy link"));
+    expect((await moreItems(row)).filter((item) => item.startsWith("Open on"))).toEqual([]);
+    await choose(row, "Copy review link");
     await settle();
     expect(clipboard.text).toBe("https://critiqs.app/r/qa.acme.com");
-    await click(button(row, "Open review"));
+    await click(opener(row));
     await settle();
     expect(assigned).toEqual(["https://critiqs.app/r/qa.acme.com"]);
   });
 }
+
+const layout = (page: Element) => [...page.querySelectorAll(".workspace-list")].map((list) => (list.classList.contains("tiles") ? "tiles" : "rows"));
+const pressed = (page: Element) => [...page.querySelectorAll(".workspace-layout button[aria-pressed='true']")].map((choice) => choice.textContent);
+const twoProjects = () =>
+  workspaceBackend({
+    workspaceState: { status: "ready", data: { projects: [project("p1", { name: "checkout", reviewUrl: "https://acme.com/" }), project("p2", { name: "Docs", reviewUrl: "https://docs.example.org/" })], complete: true } },
+  });
+
+test("Rows or Tiles switches how projects are drawn, and this browser remembers the choice", async () => {
+  const page = await render(<Workspace extensionUrl={EXTENSION} />, { backend: twoProjects() });
+  expect(page.querySelector(".workspace-layout")?.getAttribute("aria-label")).toBe("Layout");
+  expect(layout(page)).toEqual(["rows"]);
+  expect(pressed(page)).toEqual(["Rows"]);
+  await click(button(page, "Tiles"));
+  expect(layout(page)).toEqual(["tiles"]);
+  expect(pressed(page)).toEqual(["Tiles"]);
+  // Every project is still there, and still opens and has its More.
+  expect([...page.querySelectorAll(".workspace-row")].map((row) => [rowParts(row)[0], opener(row) !== null, moreButton(row) !== undefined])).toEqual([
+    ["checkout", true, true],
+    ["Docs", true, true],
+  ]);
+  const again = await reload(<Workspace extensionUrl={EXTENSION} />, { backend: twoProjects() });
+  expect(layout(again)).toEqual(["tiles"]);
+  await click(button(again, "Rows"));
+  const third = await reload(<Workspace extensionUrl={EXTENSION} />, { backend: twoProjects() });
+  expect(layout(third)).toEqual(["rows"]);
+});
+
+test("with storage refused, the page draws rows and Tiles still switches", async () => {
+  const storage = Object.getOwnPropertyDescriptor(globalThis, "localStorage")!;
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    get: () => {
+      throw new DOMException("The operation is insecure.", "SecurityError");
+    },
+  });
+  try {
+    const page = await render(<Workspace extensionUrl={EXTENSION} />, { backend: twoProjects() });
+    expect(layout(page)).toEqual(["rows"]);
+    await click(button(page, "Tiles"));
+    expect(layout(page)).toEqual(["tiles"]);
+  } finally {
+    Object.defineProperty(globalThis, "localStorage", storage);
+  }
+});
+
+test("search and the organization filter work in tiles too", async () => {
+  const organizations = [org("o1", "Acme", true), org("o2", "Client work")];
+  const backend = workspaceBackend({
+    organizations,
+    workspaceState: {
+      status: "ready",
+      data: {
+        projects: [project("p1", { name: "Client app", organization: { id: "o2", name: "Client work", role: "admin" } }), project("p2", { name: "Checkout", organization: { id: "o1", name: "Acme", role: "admin" } })],
+        complete: true,
+      },
+    },
+  });
+  const page = await render(<Workspace extensionUrl={EXTENSION} />, { backend });
+  await click(button(page, "Tiles"));
+  expect([...page.querySelectorAll(".workspace-group-label")].map((label) => label.textContent)).toEqual(["Acme", "Client work"]);
+  expect(layout(page)).toEqual(["tiles", "tiles"]);
+  await type(page.querySelector("input[type='search']"), "client");
+  expect([...page.querySelectorAll(".workspace-row-name")].map((name) => name.textContent)).toEqual(["Client app"]);
+});
+
+test("until a project has a screenshot, its thumbnail is its name's first letter", async () => {
+  const page = await render(<Workspace extensionUrl={EXTENSION} />, { backend: twoProjects() });
+  const thumbs = [...page.querySelectorAll(".workspace-row .workspace-thumb")];
+  expect(thumbs.map((thumb) => [thumb.textContent, thumb.getAttribute("aria-hidden")])).toEqual([
+    ["C", "true"],
+    ["D", "true"],
+  ]);
+  await click(button(page, "Tiles"));
+  expect([...page.querySelectorAll(".workspace-row .workspace-thumb")].map((thumb) => thumb.textContent)).toEqual(["C", "D"]);
+});

@@ -1551,8 +1551,12 @@ a project's review page from a link the person pastes. `/critiqs/config`
 reports `workspace` on Convex. The self-hosted server doesn't serve these
 functions yet.
 
-**Built:** the page, at `/workspace` on the website (the top bar links to it
-once signed in). A pasted link finds the person's projects for its origin, by
+**Built:** the page, **Projects**, at `/projects` on the website (`/workspace`,
+its first address, still opens it; the top bar links to it once signed in). Its
+heading carries **Add**, the page's one primary action, which opens a dialog
+asking for the prototype's link, as does the empty state. While the dialog is
+open the page behind it is inert, so Tab and the pointer stay in it; closing it
+gives focus back to Add. A pasted link finds the person's projects for its origin, by
 review address and by address list (`projects:findForOrigin`); one opens, several
 ask which (as does one, for an address the lookup says to ask about, such as
 `localhost`), and none creates a project in the organization the person picks. An
@@ -1563,14 +1567,20 @@ address when there is none, or when the pasted address has a query the reused li
 doesn't start at, since `#` carries only a path. A Critiqs review link pasted
 there, from this website or the one the backend names, opens as it is and never
 becomes a project's address. A late answer opens nothing once the person signed
-out or the tab already left. A
+out, the tab already left, or the dialog was closed. The page, not the dialog,
+keeps the creates' request keys, so adding the same link again after closing the
+dialog mid-create resends that create under its key and makes one project. A
 local or non-https address, a deployment without live links, or a member's
 project says why, with the extension, the install steps, and the prototype.
-Below it, the projects are rows with their open and unread comments and last
-activity, searchable and grouped by organization; a project open on several
-sites opens on any of them (see [Sites](#sites)). On a backend without
-`workspace` the page lists the person's own projects (`projects:listMine`),
-without counts.
+Below it, the projects show their open and unread comments and last activity,
+searchable and grouped by organization, as rows or as tiles (**Rows** /
+**Tiles**, remembered in the browser's local storage, rows when storage is
+refused). Each has a thumbnail: its name's first letter on a neutral box. A
+project's name is the button that opens its review, and its hit area covers
+the row or tile; its **More** menu holds the rest (see [Sites](#sites)): Copy
+review link and Manage review links for owners, and Open prototype, in a new
+tab with no referrer. On a backend without `workspace` the page lists the
+person's own projects (`projects:listMine`), without counts.
 
 ## Private R2 screenshot storage
 
@@ -2268,22 +2278,22 @@ a Name field and "Hide from Open review" under each site in the address list.
 version 22), which has no review links, so its sites are never `linked`.
 
 **Built:** opening any site, on the website (`apps/web/src/workspace.ts`
-decides it; the workspace and the review page draw it). Owners can open every
+decides it; the Projects page and the review page draw it). Owners can open every
 site: their link for its origin, or a new one, with the path after `#`
 (`reviewUrlFor`). Anyone else gets only `linked` sites, through
-`reviewLinks:forSite`, and never makes a link. A workspace row's **Open
-review** opens the primary site, else the first site the person can open, so
+`reviewLinks:forSite`, and never makes a link. A project's row on the Projects
+page opens the primary site, else the first site the person can open, so
 a project whose review address is missing, local, or hidden by its owners
-still opens one of its sites; **Copy link** copies the same. With no site to
-open, owners' button opens the review address as before, which says why it
-can't open here, and members get none. Where the person can open a site the
-button doesn't, **Choose a site** beside it lists each by name, else host, the
+still opens one of its sites; **Copy review link** copies the same. With no site to
+open, owners' row opens the review address as before, which says why it
+can't open here, and members' row opens nothing. Where the person can open a site the
+row doesn't, the row's **More** menu lists **Open on** each by name, else host, the
 primary first and marked "(default)", each at the review address's path. On
 the review page, **Choose a site** sits beside the bar's site name (a shared
 build has none) and opens the chosen site at the page shown, in the same tab;
 the current site leads the list even when its owners hid it, and an answer
 that arrives after the page has gone opens nothing. A backend without
-`sites` keeps one Open review for owners and none for members.
+`sites` keeps one review for owners' rows to open and none for members'.
 
 ## Locating a comment
 

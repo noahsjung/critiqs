@@ -37,6 +37,10 @@
       "destination": "/app"
     },
     {
+      "source": "/projects",
+      "destination": "/app"
+    },
+    {
       "source": "/workspace",
       "destination": "/app"
     }

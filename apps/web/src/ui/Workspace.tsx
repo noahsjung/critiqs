@@ -1,10 +1,10 @@
 import { type OrganizationSummary, type ProjectLookup, validReviewUrl, type WorkspaceProject } from "@critiqs/core";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useId, useRef, useState } from "react";
 import { failureMessage, type NewProject, useAcceptInvites, useAuth, useBackend } from "../backend.ts";
 import { copyPending } from "../clipboard.ts";
 import { copy } from "../copy.ts";
 import { defaultProjectName, newCreateKey } from "../flow.ts";
-import { ChevronDownIcon, fullTime, Menu, MenuItem, relativeTime, Select, useMenu } from "../shared.ts";
+import { Dialog, DialogHeader, fullTime, Menu, MenuItem, MoreIcon, relativeTime, Select, useMenu } from "../shared.ts";
 import {
   type ElsewhereReason,
   elsewhereReason,
@@ -21,15 +21,15 @@ import {
   type ReviewTarget,
   reviewUrlFor,
   rowReview,
-  type SiteChoice,
   siteReviewUrl,
 } from "../workspace.ts";
 import { Heading, SignInButton } from "./parts.tsx";
 import { projectSetupUrl } from "./Ways.tsx";
 
-// The signed-in person's workspace, at /workspace: paste a prototype's link
-// to land on its review page, or pick up a project below with its open and
-// unread comments. The flow's rules live in workspace.ts; this draws them.
+// The signed-in person's Projects page, at /projects (and /workspace): Add a
+// prototype's link to land on its review page, or pick up a project below
+// with its open and unread comments. The flow's rules live in workspace.ts;
+// this draws them.
 
 /**
  * Which navigation the page is on. Leaving for a review page, and coming back
@@ -126,12 +126,31 @@ function SignedIn({ extensionUrl, website }: { extensionUrl: string; website: st
   const backend = useBackend();
   const workspace = backend.useWorkspace(true);
   const organizations = backend.useOrganizations(true);
+  const [adding, setAdding] = useState(false);
+  // The page's, not Add's: closing Add while a create is on the way and adding the same link again resends it under the same key, making one project.
+  const requestKey = useRequestKeys();
   const projects = workspace.status === "ready" ? workspace.data.projects : [];
   const choices = organizations.status === "ready" ? organizations.data : [];
+  const add = () => setAdding(true);
   return (
     <>
-      <Heading title={copy.workspace.title} />
-      <PasteBar projects={projects} organizations={choices} ready={workspace.status !== "loading" && organizations.status !== "loading"} extensionUrl={extensionUrl} website={website} />
+      <div className="workspace-header">
+        <Heading title={copy.workspace.title} />
+        <button type="button" className="btn primary" onClick={add}>
+          {copy.workspace.add}
+        </button>
+      </div>
+      {adding && (
+        <AddDialog
+          projects={projects}
+          organizations={choices}
+          ready={workspace.status !== "loading" && organizations.status !== "loading"}
+          extensionUrl={extensionUrl}
+          website={website}
+          requestKey={requestKey}
+          onClose={() => setAdding(false)}
+        />
+      )}
       <section className="workspace-projects" aria-label={copy.workspace.projects}>
         {workspace.status === "loading" && <p className="note">{copy.loading}</p>}
         {workspace.status === "error" && (
@@ -139,31 +158,67 @@ function SignedIn({ extensionUrl, website }: { extensionUrl: string; website: st
             {copy.workspace.failed(workspace.message)}
           </p>
         )}
-        {workspace.status === "ready" && <ProjectList projects={workspace.data.projects} complete={workspace.data.complete} organizations={choices} extensionUrl={extensionUrl} />}
+        {workspace.status === "ready" && <ProjectList projects={workspace.data.projects} complete={workspace.data.complete} organizations={choices} extensionUrl={extensionUrl} onAdd={add} />}
       </section>
     </>
   );
 }
 
-/**
- * Paste a link, press Review: the link's project, or a new one, opens on the
- * review page. Several matching projects ask which; a new project asks
- * which organization for someone in several. A link that can't open here
- * says why, with the ways that work.
- */
-function PasteBar({
-  projects,
-  organizations,
-  ready,
-  extensionUrl,
-  website,
-}: {
+interface AddProps {
   projects: readonly WorkspaceProject[];
   organizations: readonly OrganizationSummary[];
   ready: boolean;
   extensionUrl: string;
   website: string | null;
-}) {
+  requestKey: RequestKeys;
+}
+
+/** Add: a dialog asking for a prototype's link, which opens its review page (`PasteForm`). Closing it ends whatever it was doing. */
+function AddDialog({ onClose, ...props }: AddProps & { onClose: () => void }) {
+  const field = useRef<HTMLInputElement>(null);
+  const layer = useRef<HTMLDivElement>(null);
+  // The dialog first focuses its first control, Close; this effect runs after the dialog's, so the link it asks for takes focus.
+  useEffect(() => field.current?.focus(), []);
+  useInertBehind(layer);
+  return (
+    <div ref={layer}>
+      <Dialog label={copy.workspace.addTitle} onClose={onClose}>
+        <DialogHeader title={copy.workspace.addTitle} onClose={onClose} />
+        <PasteForm {...props} field={field} />
+      </Dialog>
+    </div>
+  );
+}
+
+/**
+ * While mounted, makes the whole page outside `layer` inert, so Tab, the
+ * pointer and screen readers stay in the dialog it holds. The page comes
+ * back before the dialog gives focus back to the control that opened it, as
+ * a parent's cleanup runs before its children's.
+ */
+function useInertBehind(layer: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const behind: Element[] = [];
+    for (let node = layer.current; node?.parentElement != null && node !== document.body; node = node.parentElement) {
+      for (const sibling of node.parentElement.children) {
+        if (sibling === node || sibling.hasAttribute("inert")) continue;
+        sibling.setAttribute("inert", "");
+        behind.push(sibling);
+      }
+    }
+    return () => {
+      for (const element of behind) element.removeAttribute("inert");
+    };
+  }, [layer]);
+}
+
+/**
+ * Paste a link, press Add and review: the link's project, or a new one, opens
+ * on the review page. Several matching projects ask which; a new project asks
+ * which organization for someone in several, and the primary button then
+ * creates it. A link that can't open here says why, with the ways that work.
+ */
+function PasteForm({ projects, organizations, ready, extensionUrl, website, requestKey, field }: AddProps & { field: RefObject<HTMLInputElement | null> }) {
   const backend = useBackend();
   const fieldId = useId();
   const errorId = useId();
@@ -179,7 +234,6 @@ function PasteBar({
   const context = { organizations, liveLinks: backend.reviewLinks?.live === true };
   const busy = state.step === "finding" || state.step === "creating" || state.step === "opening";
   const navigate = useNavigate();
-  const requestKey = useRequestKeys();
   const websites = website === null ? [window.location.origin] : [window.location.origin, website];
   const organizationChoice = useRef<HTMLDivElement>(null);
 
@@ -257,41 +311,45 @@ function PasteBar({
   };
 
   const error = state.step === "idle" ? state.error : null;
+  // One primary action: Add and review, or, once a new project's organization is asked, Create and review.
+  const primary =
+    state.step === "organization"
+      ? { label: copy.workspace.createAndReview, run: () => step({ type: "create" }, attempt.current) }
+      : {
+          label: state.step === "finding" ? copy.workspace.finding : state.step === "creating" ? copy.workspace.creating : state.step === "opening" ? copy.workspace.opening : copy.workspace.addAndReview,
+          run: () => void submit(),
+        };
   return (
     <form
       className="workspace-paste"
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
-        void submit();
+        primary.run();
       }}
     >
       <label htmlFor={fieldId} className="note">
         {copy.workspace.link}
       </label>
-      <div className="field-row">
-        <input
-          id={fieldId}
-          className="field"
-          type="url"
-          inputMode="url"
-          autoComplete="url"
-          spellCheck={false}
-          placeholder={copy.workspace.placeholder}
-          value={text}
-          readOnly={busy}
-          aria-invalid={error !== null}
-          aria-describedby={error !== null ? errorId : undefined}
-          onChange={(event) => {
-            setText(event.target.value);
-            // A changed link starts over: a question about the old one no longer applies.
-            if (!busy && state !== PASTE_IDLE) cancel();
-          }}
-        />
-        <button type="submit" className="btn primary" disabled={busy || !ready}>
-          {state.step === "finding" ? copy.workspace.finding : state.step === "creating" ? copy.workspace.creating : state.step === "opening" ? copy.workspace.opening : copy.workspace.review}
-        </button>
-      </div>
+      <input
+        ref={field}
+        id={fieldId}
+        className="field"
+        type="url"
+        inputMode="url"
+        autoComplete="url"
+        spellCheck={false}
+        placeholder={copy.workspace.placeholder}
+        value={text}
+        readOnly={busy}
+        aria-invalid={error !== null}
+        aria-describedby={error !== null ? errorId : undefined}
+        onChange={(event) => {
+          setText(event.target.value);
+          // A changed link starts over: a question about the old one no longer applies.
+          if (!busy && state !== PASTE_IDLE) cancel();
+        }}
+      />
       {error !== null && (
         <p className="error" id={errorId} role="alert">
           {error}
@@ -314,11 +372,6 @@ function PasteBar({
               <span className="note">{copy.workspace.newProjectDetail(state.target.url.host)}</span>
             </button>
           </div>
-          <div className="actions">
-            <button type="button" className="quiet" onClick={cancel}>
-              {copy.workspace.cancel}
-            </button>
-          </div>
         </div>
       )}
       {state.step === "organization" && (
@@ -334,14 +387,6 @@ function PasteBar({
               onChange={(organizationId) => step({ type: "organization", organizationId }, attempt.current)}
             />
           </div>
-          <div className="actions">
-            <button type="button" className="btn" onClick={() => step({ type: "create" }, attempt.current)}>
-              {copy.workspace.createAndReview}
-            </button>
-            <button type="button" className="quiet" onClick={cancel}>
-              {copy.workspace.cancel}
-            </button>
-          </div>
         </div>
       )}
       {state.step === "elsewhere" && (
@@ -349,6 +394,11 @@ function PasteBar({
           <Elsewhere reason={state.reason} projectId={state.project._id} prototype={state.target.url.href} extensionUrl={extensionUrl} />
         </div>
       )}
+      <div className="ds-actions">
+        <button type="submit" className="btn primary" disabled={busy || !ready}>
+          {primary.label}
+        </button>
+      </div>
     </form>
   );
 }
@@ -379,42 +429,58 @@ function Elsewhere({ reason, projectId, prototype, extensionUrl }: { reason: Els
   );
 }
 
-/**
- * A row's Open review, with Choose a site beside it when the person can open
- * the project on more than one site: a menu of each site by name, the
- * primary one first and marked as the default.
- */
-function OpenReview({ label, sites, disabled, onOpen, onSite }: { label: string; sites: readonly SiteChoice[]; disabled: boolean; onOpen: () => void; onSite: (choice: SiteChoice) => void }) {
+/** One item of a row's More menu: an action, or a link (`newTab` opens it in a new tab with no referrer). */
+type RowAction = { label: string; detail?: string; run: () => void } | { label: string; href: string; newTab?: boolean };
+
+/** A row's More (⋯) menu: everything a row does besides opening its review. */
+function RowMenu({ project, actions, disabled }: { project: string; actions: readonly RowAction[]; disabled: boolean }) {
   const menu = useMenu();
-  const open = (
-    <button type="button" className="btn small" disabled={disabled} onClick={onOpen}>
-      {label}
-    </button>
-  );
-  if (sites.length === 0) return open;
+  if (actions.length === 0) return null;
   return (
-    <span className="split-btn">
-      {open}
-      <button type="button" className="btn small split-btn-menu" aria-label={copy.workspace.chooseSite} aria-haspopup="menu" aria-expanded={menu.open} disabled={disabled} onClick={menu.toggle}>
-        <ChevronDownIcon />
+    <>
+      <button
+        type="button"
+        className="icon-btn workspace-row-more"
+        aria-label={copy.workspace.more(project)}
+        aria-haspopup="menu"
+        aria-expanded={menu.open}
+        disabled={disabled}
+        onClick={menu.toggle}
+      >
+        <MoreIcon />
       </button>
       {menu.open && (
         <Menu anchor={menu.anchor!} onClose={menu.close}>
-          {sites.map((choice) => (
-            <MenuItem
-              key={choice.origin}
-              detail={choice.primary ? copy.workspace.defaultSite : undefined}
-              onSelect={() => {
-                menu.close();
-                onSite(choice);
-              }}
-            >
-              {choice.name}
-            </MenuItem>
-          ))}
+          {/* Two sites may share a name, so an item is known by its place. */}
+          {actions.map((action, index) =>
+            "href" in action ? (
+              // An anchor, so the browser treats it as a link; it still navigates once the menu it was in has closed.
+              <a
+                key={index}
+                role="menuitem"
+                className="menu-item"
+                href={action.href}
+                {...(action.newTab ? { target: "_blank", rel: "noreferrer noopener" } : {})}
+                onClick={menu.close}
+              >
+                {action.label}
+              </a>
+            ) : (
+              <MenuItem
+                key={index}
+                detail={action.detail}
+                onSelect={() => {
+                  menu.close();
+                  action.run();
+                }}
+              >
+                {action.label}
+              </MenuItem>
+            ),
+          )}
         </Menu>
       )}
-    </span>
+    </>
   );
 }
 
@@ -430,15 +496,97 @@ function hostOf(address: string | null): string | null {
 
 const ALL = "all";
 
+/** How the list draws projects: rows, or tiles in a grid with a larger thumbnail. */
+type Layout = "rows" | "tiles";
+const LAYOUTS: readonly Layout[] = ["rows", "tiles"];
+/** Where this browser remembers the layout last chosen. */
+const LAYOUT_KEY = "critiqs:projects-layout";
+
+/** The layout last chosen in this browser, remembered when it changes; rows when none is, or storage is refused. */
+function useLayout(): [Layout, (layout: Layout) => void] {
+  const [layout, setLayout] = useState<Layout>(() => {
+    try {
+      return localStorage.getItem(LAYOUT_KEY) === "tiles" ? "tiles" : "rows";
+    } catch {
+      return "rows";
+    }
+  });
+  const choose = (next: Layout) => {
+    setLayout(next);
+    try {
+      localStorage.setItem(LAYOUT_KEY, next);
+    } catch {
+      // Storage refused: the choice holds until the page closes.
+    }
+  };
+  return [layout, choose];
+}
+
+/** Rows or Tiles, as one segmented control. */
+function LayoutSwitch({ layout, onChange }: { layout: Layout; onChange: (layout: Layout) => void }) {
+  return (
+    <div className="segmented workspace-layout" role="group" aria-label={copy.workspace.layout}>
+      {LAYOUTS.map((choice) => (
+        <button key={choice} type="button" aria-pressed={layout === choice} onClick={() => onChange(choice)}>
+          {choice === "rows" ? <RowsIcon /> : <TilesIcon />}
+          {copy.workspace.layouts[choice]}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+const RowsIcon = () => (
+  <svg className="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
+    <path d="M2.5 4h11M2.5 8h11M2.5 12h11" />
+  </svg>
+);
+
+const TilesIcon = () => (
+  <svg className="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+    <rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1" />
+    <rect x="9" y="2.5" width="4.5" height="4.5" rx="1" />
+    <rect x="2.5" y="9" width="4.5" height="4.5" rx="1" />
+    <rect x="9" y="9" width="4.5" height="4.5" rx="1" />
+  </svg>
+);
+
 /**
- * The person's projects, newest activity first, as rows: searched by name or
- * address, and for someone in several organizations, one organization or
- * all of them under each one's name.
+ * A project's picture: its saved screenshot (`image`) when there is one,
+ * else its name's first letter on a neutral box. Decorative: the name is
+ * beside it.
  */
-function ProjectList({ projects, complete, organizations, extensionUrl }: { projects: readonly WorkspaceProject[]; complete: boolean; organizations: readonly OrganizationSummary[]; extensionUrl: string }) {
+function ProjectThumbnail({ name, image = null }: { name: string; image?: string | null }) {
+  if (image !== null) return <img className="workspace-thumb" src={image} alt="" loading="lazy" />;
+  return (
+    <span className="workspace-thumb" aria-hidden="true">
+      {Array.from(name.trim())[0]?.toLocaleUpperCase() ?? ""}
+    </span>
+  );
+}
+
+/**
+ * The person's projects, newest activity first, as rows or tiles: searched
+ * by name or address, and for someone in several organizations, one
+ * organization or all of them under each one's name.
+ */
+function ProjectList({
+  projects,
+  complete,
+  organizations,
+  extensionUrl,
+  onAdd,
+}: {
+  projects: readonly WorkspaceProject[];
+  complete: boolean;
+  organizations: readonly OrganizationSummary[];
+  extensionUrl: string;
+  onAdd: () => void;
+}) {
   const organizationLabel = useId();
   const [search, setSearch] = useState("");
   const [organization, setOrganization] = useState(ALL);
+  const [layout, setLayout] = useLayout();
   const several = organizations.length > 1;
   const query = search.trim().toLowerCase();
   const shown = projects.filter(
@@ -447,7 +595,16 @@ function ProjectList({ projects, complete, organizations, extensionUrl }: { proj
       (query === "" || project.name.toLowerCase().includes(query) || (project.reviewUrl ?? "").toLowerCase().includes(query)),
   );
   const groups = several && organization === ALL ? groupByOrganization(shown, organizations) : [{ id: ALL, name: null, projects: shown }];
-  if (projects.length === 0) return <p className="note">{copy.workspace.none}</p>;
+  if (projects.length === 0) {
+    return (
+      <div className="workspace-empty">
+        <p className="note">{copy.workspace.none}</p>
+        <button type="button" className="btn" onClick={onAdd}>
+          {copy.workspace.add}
+        </button>
+      </div>
+    );
+  }
   return (
     <>
       <div className="workspace-tools">
@@ -465,6 +622,7 @@ function ProjectList({ projects, complete, organizations, extensionUrl }: { proj
             />
           </>
         )}
+        <LayoutSwitch layout={layout} onChange={setLayout} />
       </div>
       {shown.length === 0 ? (
         <p className="note">{query === "" ? copy.workspace.none : copy.workspace.noMatch(search.trim())}</p>
@@ -472,7 +630,7 @@ function ProjectList({ projects, complete, organizations, extensionUrl }: { proj
         groups.map((group) => (
           <div key={group.id}>
             {group.name !== null && <h2 className="workspace-group-label">{group.name}</h2>}
-            <ul className="workspace-list">
+            <ul className={`workspace-list ${layout}`}>
               {group.projects.map((project) => (
                 <ProjectRow key={project._id} project={project} extensionUrl={extensionUrl} />
               ))}
@@ -514,10 +672,12 @@ type RowState =
 
 /**
  * One project: its name, address, open and unread comments, and last
- * activity, which show once they load. Its owners open its review, copy the
- * link, or manage its links; its organization's members open its review on
- * sites a link is served to them on; everyone can open the prototype. Where
- * the person can open more than one site, Choose a site lists them.
+ * activity, which show once they load. The row opens its review (the
+ * primary site, `rowReview`): its name is the button, its hit area the
+ * whole row. Its organization's members open it only on a site a link is
+ * served to them on. More holds the rest: Open on each site, where the
+ * person can open more than one; Copy review link and Manage review links
+ * for its owners; and Open prototype for everyone.
  */
 function ProjectRow({ project, extensionUrl }: { project: WorkspaceProject; extensionUrl: string }) {
   const backend = useBackend();
@@ -527,7 +687,7 @@ function ProjectRow({ project, extensionUrl }: { project: WorkspaceProject; exte
   const [state, setState] = useState<RowState>({ status: "idle" });
   const host = hostOf(project.reviewUrl);
   const liveLinks = backend.reviewLinks?.live === true;
-  // Copy link copies what Open review opens, for owners, who make links.
+  // Copy review link copies what the row opens, for owners, who make links.
   const copyTarget = project.isOwner && review.button !== null ? parseReviewTarget(review.button.href) : null;
   const linkable = copyTarget !== null && elsewhereReason(copyTarget, liveLinks, project) === null;
   const busy = state.status === "busy";
@@ -573,13 +733,28 @@ function ProjectRow({ project, extensionUrl }: { project: WorkspaceProject; exte
     }
   };
 
+  const actions: RowAction[] = [
+    ...review.menu.map((choice) => ({ label: copy.workspace.openOn(choice.name), detail: choice.primary ? copy.workspace.defaultSite : undefined, run: () => void openReview(choice.url) })),
+    ...(project.isOwner && linkable ? [{ label: copy.workspace.copyLink, run: () => void copyLink() }] : []),
+    ...(project.isOwner && backend.reviewLinks !== null ? [{ label: copy.workspace.manage, href: `/review-links/${encodeURIComponent(project._id)}` }] : []),
+    ...(project.reviewUrl !== null ? [{ label: copy.workspace.openPrototype, href: project.reviewUrl, newTab: true }] : []),
+  ];
+
   const details = [host ?? copy.workspace.noAddress];
   // A project with no comments yet says only that.
   if (backend.workspace && activity.status === "ready" && project.lastActivityAt !== null) details.push(copy.workspace.activity(activity.data.open, activity.data.unread, activity.data.partial));
+  const status = state.status === "busy" ? (state.action === "open" ? copy.workspace.opening : copy.workspace.copying) : state.status === "copied" ? copy.workspace.copied : null;
   return (
     <li className="workspace-row">
+      <ProjectThumbnail name={project.name} />
       <div className="workspace-row-text">
-        <strong>{project.name}</strong>
+        {review.button === null ? (
+          <strong className="workspace-row-name">{project.name}</strong>
+        ) : (
+          <button type="button" className="workspace-row-name workspace-row-open" disabled={busy} onClick={() => void openReview(review.button!)}>
+            {project.name}
+          </button>
+        )}
         <span className="note">
           {details.join(" · ")}
           {backend.workspace && (
@@ -590,26 +765,10 @@ function ProjectRow({ project, extensionUrl }: { project: WorkspaceProject; exte
           )}
         </span>
       </div>
-      <div className="workspace-row-actions">
-        {review.button !== null && (
-          <OpenReview label={state.status === "busy" && state.action === "open" ? copy.workspace.opening : copy.workspace.openReview} sites={review.menu} disabled={busy} onOpen={() => void openReview(review.button!)} onSite={(choice) => void openReview(choice.url)} />
-        )}
-        {project.isOwner && linkable && (
-          <button type="button" className={state.status === "copied" ? "btn small copied" : "btn small"} disabled={busy} onClick={() => void copyLink()}>
-            <span aria-live="polite">{state.status === "copied" ? copy.workspace.copied : copy.workspace.copyLink}</span>
-          </button>
-        )}
-        {project.isOwner && backend.reviewLinks !== null && (
-          <a className="btn small" href={`/review-links/${encodeURIComponent(project._id)}`}>
-            {copy.workspace.manage}
-          </a>
-        )}
-        {project.reviewUrl !== null && (
-          <a className="btn small" href={project.reviewUrl} target="_blank" rel="noreferrer noopener">
-            {copy.workspace.openPrototype}
-          </a>
-        )}
-      </div>
+      <RowMenu project={project.name} actions={actions} disabled={busy} />
+      <span className="workspace-row-status note" role="status">
+        {status}
+      </span>
       {state.status === "elsewhere" && (
         <div className="workspace-row-notice" role="status">
           <Elsewhere reason={state.reason} projectId={project._id} prototype={null} extensionUrl={extensionUrl} />

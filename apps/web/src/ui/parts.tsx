@@ -214,14 +214,14 @@ export function SignInButton({ label = copy.signIn.button }: { label?: string })
   );
 }
 
-/** Who is signed in, with Sign out, for the top bar; with `workspaceLink`, a link to their workspace first. */
-export function Account({ workspaceLink = false }: { workspaceLink?: boolean }) {
+/** Who is signed in, with Sign out, for the top bar; with `projectsLink`, a link to their projects first. */
+export function Account({ projectsLink = false }: { projectsLink?: boolean }) {
   const auth = useAuth();
   if (auth.reviewer === null || !auth.ready) return null;
   return (
     <div className="account">
-      {workspaceLink && (
-        <a className="quiet" href="/workspace">
+      {projectsLink && (
+        <a className="quiet" href="/projects">
           {copy.workspace.nav}
         </a>
       )}
