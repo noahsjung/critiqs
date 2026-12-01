@@ -8,7 +8,8 @@ const LOAD_TIMEOUT_MS = 10_000;
  * Shows a page copy with a version's changes in `iframe`, where nothing in the
  * copy can run: the frame is sandboxed without scripts, and the copy is
  * cleaned of scripts, frames, and anything that navigates first
- * (`cleanPageCopy`), whoever made it. The changes are applied before the copy
+ * (`cleanPageCopy`), whoever made it, into HTML that the frame parses back
+ * into exactly the cleaned document. The changes are applied before the copy
  * loads, so the unchanged copy never flashes. The frame stays scrolled where
  * it was unless `scrollY` is given. Resolves once the copy's document is in
  * the frame and has loaded, or 10 seconds after it arrived.
@@ -22,7 +23,7 @@ export async function renderSnapshot(
   // A parsed document has no window, so nothing in it loads or runs; it's parsed outside this window (see `parsePageCopy`).
   const doc = parsePageCopy(html);
   const { skipped } = applyEdits(doc, edits);
-  cleanPageCopy(doc, null);
+  const cleaned = cleanPageCopy(doc, null);
   const top = scrollY ?? iframe.contentWindow?.scrollY ?? 0;
 
   iframe.setAttribute("sandbox", "allow-same-origin");
@@ -35,7 +36,7 @@ export async function renderSnapshot(
       clearTimeout(timer);
       resolve();
     }, { once: true });
-    iframe.srcdoc = `${doc.doctype === null ? "" : "<!DOCTYPE html>"}${doc.documentElement.outerHTML}`;
+    iframe.srcdoc = cleaned;
   });
 
   const shown = iframe.contentDocument;
