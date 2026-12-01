@@ -352,29 +352,37 @@ a.ticket-chip:hover { border-color: var(--line-strong); background: var(--surfac
 .workspace-tools .field { flex: 1 1 240px; width: auto; min-width: 0; }
 .segmented button { display: inline-flex; align-items: center; gap: 6px; }
 .workspace-layout { margin-left: auto; }
+.workspace-layout button { padding: 0 8px; }
 .workspace-group-label { margin: var(--space-4) 0 0; font-size: 13px; line-height: 18px; font-weight: 600; color: var(--muted); }
 .workspace-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border-top: 1px solid var(--line); }
 .workspace-row { position: relative; display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-4); padding: var(--space-3) var(--space-2); border-bottom: 1px solid var(--line); }
-.workspace-row-text { display: flex; flex-direction: column; gap: 2px; flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+.workspace-row-text { display: flex; flex-direction: column; gap: 2px; flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
 .workspace-row-name { font-weight: 600; }
 /* A project's picture: its first letter on a neutral box until it has a screenshot. */
-.workspace-thumb { box-sizing: border-box; display: grid; place-items: center; flex: none; width: 56px; height: 36px; border: 1px solid var(--line); border-radius: var(--radius-s);
-  background: var(--surface-2); color: var(--muted); font-size: 15px; font-weight: 600; object-fit: cover; object-position: top; }
-/* Tiles: a grid of cards, each a thumbnail above the name and details, with More beside them. */
+.workspace-thumb { box-sizing: border-box; display: grid; place-items: center; flex: none; width: 120px; height: 75px; border: 1px solid var(--line); border-radius: var(--radius-s);
+  background: var(--surface-2); color: var(--muted); font-size: 24px; font-weight: 600; object-fit: cover; object-position: top; }
+/* Tiles: a grid of cards, each a thumbnail above the name and details, with Open review and More under them. */
 .workspace-list.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--space-4); border-top: 0; }
 .tiles .workspace-row { align-items: flex-start; align-content: flex-start; padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-l); background: var(--surface); }
 .tiles .workspace-row:has(.workspace-row-open:enabled:hover) { background: var(--surface); border-color: var(--line-strong); }
 .tiles .workspace-row-open::after { border-radius: var(--radius-l); }
 .tiles .workspace-thumb { width: 100%; height: auto; aspect-ratio: 16 / 10; border-radius: var(--radius-m); font-size: 32px; }
-/* The name opens the review; its hit area stretches over the whole row, with More and the notices above it. */
-.workspace-row-open { padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-weight: 600; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.tiles .workspace-row-text { flex-basis: 100%; }
+.tiles .workspace-row-actions { flex-basis: 100%; }
+.tiles .workspace-row-more { margin-left: auto; }
+/* Open review and More sit at the row's end, and on their own line when the row is narrow. */
+.workspace-row-actions { display: flex; align-items: center; gap: var(--space-2); margin-left: auto; }
+.workspace-open { display: inline-flex; }
+/* Open review: its hit area stretches over the whole row (its parents stay unpositioned for that), with the site list, More, and the notices above it. It doesn't shrink when pressed, so a press on the row stays on it. */
 .workspace-row-open::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius-m); }
-.workspace-row-open:focus-visible { outline: none; }
-.workspace-row-open:focus-visible::after { outline: 2px solid var(--accent); outline-offset: -2px; }
-.workspace-row-open:disabled { cursor: default; }
+.workspace-row-open:active { transform: none; }
 .workspace-row:has(.workspace-row-open:enabled:hover) { background: var(--surface-2); }
-.workspace-row-more, .workspace-row-notice, .workspace-row-status { position: relative; z-index: 1; }
+.workspace-open.split .workspace-row-open { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.workspace-open-sites { width: 32px; padding: 0; border-left: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.workspace-open-sites svg { width: 16px; height: 16px; }
+.workspace-row-more, .workspace-open-sites, .workspace-row-notice, .workspace-row-status { position: relative; z-index: 1; }
 .workspace-row-more svg { width: 16px; height: 16px; }
+.menu .menu-item > svg { flex: none; color: var(--muted); }
 .workspace-row-status { flex-basis: 100%; }
 .workspace-row-status:empty { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 a.menu-item { box-sizing: border-box; color: var(--text); text-decoration: none; }

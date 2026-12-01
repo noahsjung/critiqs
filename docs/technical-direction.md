@@ -1622,14 +1622,18 @@ dialog mid-create resends that create under its key and makes one project. A
 local or non-https address, a deployment without live links, or a member's
 project says why, with the extension, the install steps, and the prototype.
 Below it, the projects show their open and unread comments and last activity,
-searchable and grouped by organization, as rows or as tiles (**Rows** /
-**Tiles**, remembered in the browser's local storage, rows when storage is
-refused). Each has a thumbnail: its saved picture (see [Project thumbnails](#project-thumbnails)), or, before
+searchable and grouped by organization, as rows or as tiles (a switch of two
+icons named **Rows** and **Tiles** in their labels and tooltips, remembered in
+the browser's local storage, rows when storage is refused). Each has a
+thumbnail, 120 by 75 px in a row and the tile's width in a tile, its top
+showing: its saved picture (see [Project thumbnails](#project-thumbnails)), or, before
 the first or when it can't be read, its name's first letter on a neutral box. A
-project's name is the button that opens its review, and its hit area covers
-the row or tile; its **More** menu holds the rest (see [Sites](#sites)): Copy
-review link and Manage review links for owners, and Open prototype, in a new
-tab with no referrer. On a backend without `workspace` the page lists the
+project's **Open review** button opens its review on the default site, and its
+hit area covers the row or tile; where the person can open more than one site,
+a chevron beside it lists every site (see [Sites](#sites)). Its **More** menu
+holds the rest: Copy review link and Manage review links for owners, and
+**Open site outside Critiqs**, the default site's address in a new tab with no
+referrer. Every item of both menus starts with an icon. On a backend without `workspace` the page lists the
 person's own projects (`projects:listMine`), without counts.
 
 ### Project thumbnails
@@ -2391,8 +2395,9 @@ a project whose review address is missing, local, or hidden by its owners
 still opens one of its sites; **Copy review link** copies the same. With no site to
 open, owners' row opens the review address as before, which says why it
 can't open here, and members' row opens nothing. Where the person can open a site the
-row doesn't, the row's **More** menu lists **Open on** each by name, else host, the
-primary first and marked "(default)", each at the review address's path. On
+row doesn't, the chevron beside the row's **Open review** lists **Open on** each by
+name, else host, the primary first and marked "(default)", each at the review
+address's path. On
 the review page, **Choose a site** sits beside the bar's site name (a shared
 build has none) and opens the chosen site at the page shown, in the same tab;
 the current site leads the list even when its owners hid it, and an answer

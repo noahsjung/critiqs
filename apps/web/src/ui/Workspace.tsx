@@ -1,10 +1,10 @@
 import { type OrganizationSummary, type ProjectLookup, validReviewUrl, type WorkspaceProject } from "@critiqs/core";
-import { type RefObject, useCallback, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useCallback, useEffect, useId, useRef, useState } from "react";
 import { type Backend, failureMessage, type NewProject, useAcceptInvites, useAuth, useBackend } from "../backend.ts";
 import { copyPending } from "../clipboard.ts";
 import { copy } from "../copy.ts";
 import { defaultProjectName, newCreateKey } from "../flow.ts";
-import { Dialog, DialogHeader, fullTime, Menu, MenuItem, MoreIcon, relativeTime, Select, useMenu } from "../shared.ts";
+import { ChevronDownIcon, Dialog, DialogHeader, fullTime, Menu, MenuItem, MoreIcon, relativeTime, Select, useMenu } from "../shared.ts";
 import {
   type ElsewhereReason,
   elsewhereReason,
@@ -23,6 +23,7 @@ import {
   rowReview,
   siteReviewUrl,
 } from "../workspace.ts";
+import { ExternalIcon, GlobeIcon, LinkIcon, RowsIcon, SettingsIcon, TilesIcon } from "./icons.tsx";
 import { Heading, SignInButton } from "./parts.tsx";
 import { projectSetupUrl } from "./Ways.tsx";
 
@@ -429,25 +430,17 @@ function Elsewhere({ reason, projectId, prototype, extensionUrl }: { reason: Els
   );
 }
 
-/** One item of a row's More menu: an action, or a link (`newTab` opens it in a new tab with no referrer). */
-type RowAction = { label: string; detail?: string; run: () => void } | { label: string; href: string; newTab?: boolean };
+/** One item of a row's menus, with its icon: an action, or a link (`newTab` opens it in a new tab with no referrer). */
+type RowAction = { label: string; icon: ReactNode; detail?: string } & ({ run: () => void } | { href: string; newTab?: boolean });
 
-/** A row's More (⋯) menu: everything a row does besides opening its review. */
-function RowMenu({ project, actions, disabled }: { project: string; actions: readonly RowAction[]; disabled: boolean }) {
+/** A button that opens a menu of a row's actions: More (⋯), or Open review's list of sites. Nothing shows without actions. */
+function RowMenu({ label, className, actions, disabled, children }: { label: string; className: string; actions: readonly RowAction[]; disabled: boolean; children: ReactNode }) {
   const menu = useMenu();
   if (actions.length === 0) return null;
   return (
     <>
-      <button
-        type="button"
-        className="icon-btn workspace-row-more"
-        aria-label={copy.workspace.more(project)}
-        aria-haspopup="menu"
-        aria-expanded={menu.open}
-        disabled={disabled}
-        onClick={menu.toggle}
-      >
-        <MoreIcon />
+      <button type="button" className={className} aria-label={label} aria-haspopup="menu" aria-expanded={menu.open} disabled={disabled} onClick={menu.toggle}>
+        {children}
       </button>
       {menu.open && (
         <Menu anchor={menu.anchor!} onClose={menu.close}>
@@ -463,6 +456,7 @@ function RowMenu({ project, actions, disabled }: { project: string; actions: rea
                 {...(action.newTab ? { target: "_blank", rel: "noreferrer noopener" } : {})}
                 onClick={menu.close}
               >
+                {action.icon}
                 {action.label}
               </a>
             ) : (
@@ -474,6 +468,7 @@ function RowMenu({ project, actions, disabled }: { project: string; actions: rea
                   action.run();
                 }}
               >
+                {action.icon}
                 {action.label}
               </MenuItem>
             ),
@@ -522,34 +517,18 @@ function useLayout(): [Layout, (layout: Layout) => void] {
   return [layout, choose];
 }
 
-/** Rows or Tiles, as one segmented control. */
+/** Rows or Tiles, as one segmented control of icons, each named for screen readers and in its tooltip. */
 function LayoutSwitch({ layout, onChange }: { layout: Layout; onChange: (layout: Layout) => void }) {
   return (
     <div className="segmented workspace-layout" role="group" aria-label={copy.workspace.layout}>
       {LAYOUTS.map((choice) => (
-        <button key={choice} type="button" aria-pressed={layout === choice} onClick={() => onChange(choice)}>
+        <button key={choice} type="button" aria-label={copy.workspace.layouts[choice]} title={copy.workspace.layouts[choice]} aria-pressed={layout === choice} onClick={() => onChange(choice)}>
           {choice === "rows" ? <RowsIcon /> : <TilesIcon />}
-          {copy.workspace.layouts[choice]}
         </button>
       ))}
     </div>
   );
 }
-
-const RowsIcon = () => (
-  <svg className="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
-    <path d="M2.5 4h11M2.5 8h11M2.5 12h11" />
-  </svg>
-);
-
-const TilesIcon = () => (
-  <svg className="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-    <rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1" />
-    <rect x="9" y="2.5" width="4.5" height="4.5" rx="1" />
-    <rect x="2.5" y="9" width="4.5" height="4.5" rx="1" />
-    <rect x="9" y="9" width="4.5" height="4.5" rx="1" />
-  </svg>
-);
 
 /**
  * A project's picture: its saved screenshot (`image`) when there is one the
@@ -712,12 +691,12 @@ type RowState =
 
 /**
  * One project: its name, address, open and unread comments, and last
- * activity, which show once they load. The row opens its review (the
- * primary site, `rowReview`): its name is the button, its hit area the
- * whole row. Its organization's members open it only on a site a link is
- * served to them on. More holds the rest: Open on each site, where the
- * person can open more than one; Copy review link and Manage review links
- * for its owners; and Open prototype for everyone.
+ * activity, which show once they load. Open review opens its review on the
+ * primary site (`rowReview`), and its hit area covers the whole row; where
+ * the person can open more than one site, the chevron beside it lists them
+ * all. Its organization's members open it only on a site a link is served
+ * to them on. More holds the rest: Copy review link and Manage review links
+ * for its owners, and Open site outside Critiqs for everyone.
  */
 function ProjectRow({ project, extensionUrl }: { project: WorkspaceProject; extensionUrl: string }) {
   const backend = useBackend();
@@ -773,11 +752,17 @@ function ProjectRow({ project, extensionUrl }: { project: WorkspaceProject; exte
     }
   };
 
+  const sitesToOpen: RowAction[] = review.menu.map((choice) => ({
+    label: copy.workspace.openOn(choice.name),
+    icon: <GlobeIcon />,
+    detail: choice.primary ? copy.workspace.defaultSite : undefined,
+    run: () => void openReview(choice.url),
+  }));
   const actions: RowAction[] = [
-    ...review.menu.map((choice) => ({ label: copy.workspace.openOn(choice.name), detail: choice.primary ? copy.workspace.defaultSite : undefined, run: () => void openReview(choice.url) })),
-    ...(project.isOwner && linkable ? [{ label: copy.workspace.copyLink, run: () => void copyLink() }] : []),
-    ...(project.isOwner && backend.reviewLinks !== null ? [{ label: copy.workspace.manage, href: `/review-links/${encodeURIComponent(project._id)}` }] : []),
-    ...(project.reviewUrl !== null ? [{ label: copy.workspace.openPrototype, href: project.reviewUrl, newTab: true }] : []),
+    ...(project.isOwner && linkable ? [{ label: copy.workspace.copyLink, icon: <LinkIcon />, run: () => void copyLink() }] : []),
+    ...(project.isOwner && backend.reviewLinks !== null ? [{ label: copy.workspace.manage, icon: <SettingsIcon />, href: `/review-links/${encodeURIComponent(project._id)}` }] : []),
+    // The default site's own address, outside any review link.
+    ...(project.reviewUrl !== null ? [{ label: copy.workspace.openOutside, icon: <ExternalIcon />, href: project.reviewUrl, newTab: true }] : []),
   ];
 
   const image = useThumbnailImage(project.thumbnail?.url ?? null);
@@ -789,13 +774,7 @@ function ProjectRow({ project, extensionUrl }: { project: WorkspaceProject; exte
     <li className="workspace-row">
       <ProjectThumbnail name={project.name} image={image} />
       <div className="workspace-row-text">
-        {review.button === null ? (
-          <strong className="workspace-row-name">{project.name}</strong>
-        ) : (
-          <button type="button" className="workspace-row-name workspace-row-open" disabled={busy} onClick={() => void openReview(review.button!)}>
-            {project.name}
-          </button>
-        )}
+        <strong className="workspace-row-name">{project.name}</strong>
         <span className="note">
           {details.join(" · ")}
           {backend.workspace && (
@@ -806,7 +785,21 @@ function ProjectRow({ project, extensionUrl }: { project: WorkspaceProject; exte
           )}
         </span>
       </div>
-      <RowMenu project={project.name} actions={actions} disabled={busy} />
+      <div className="workspace-row-actions">
+        {review.button !== null && (
+          <span className={`workspace-open${sitesToOpen.length > 0 ? " split" : ""}`}>
+            <button type="button" className="btn small workspace-row-open" aria-label={copy.workspace.openReviewOf(project.name)} disabled={busy} onClick={() => void openReview(review.button!)}>
+              {copy.workspace.openReview}
+            </button>
+            <RowMenu label={copy.workspace.chooseSite(project.name)} className="btn small workspace-open-sites" actions={sitesToOpen} disabled={busy}>
+              <ChevronDownIcon />
+            </RowMenu>
+          </span>
+        )}
+        <RowMenu label={copy.workspace.more(project.name)} className="icon-btn workspace-row-more" actions={actions} disabled={busy}>
+          <MoreIcon />
+        </RowMenu>
+      </div>
       <span className="workspace-row-status note" role="status">
         {status}
       </span>
