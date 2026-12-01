@@ -1,12 +1,12 @@
-import { IMAGE_TYPES, MAX_IMAGE_BYTES, operations, UPLOAD_MINUTES, type Identity } from "@critiqs/server";
+import { authorizedThumbnail as thumbnailFile, IMAGE_TYPES, MAX_IMAGE_BYTES, operations, UPLOAD_MINUTES, type Identity } from "@critiqs/server";
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction, internalMutation, internalQuery, mutation, type MutationCtx } from "./_generated/server";
 import { captureProvider, r2Config, r2Storage } from "./lib/r2";
 import { convexStore, identityOf, run } from "./lib/store";
-import { captureFileValidator } from "./lib/validators";
-import { checkUpload, markUploadAttached, reserveUpload } from "./uploads";
+import { captureFileValidator, imageHeaderValidator } from "./lib/validators";
+import { alreadyUsed, checkUpload, markUploadAttached, reserveUpload } from "./uploads";
 
 const UPLOAD_MS = UPLOAD_MINUTES * 60_000;
 const RETRY_MS = 10 * 60_000;
@@ -74,7 +74,7 @@ export const beginUpload = internalMutation({
  * time, when the object is deleted.
  */
 export const finishUpload = internalMutation({
-  args: { fileId: v.id("captureFiles"), size: v.number() },
+  args: { fileId: v.id("captureFiles"), size: v.number(), image: v.optional(imageHeaderValidator) },
   handler: async (ctx, args): Promise<void> => run(async () => {
     const store = convexStore(ctx);
     const identity = await identityOf(ctx);
@@ -85,7 +85,7 @@ export const finishUpload = internalMutation({
     }
     await operations.authorizeUpload(store, identity, { projectId: file.projectId });
     if (!Number.isSafeInteger(args.size) || args.size <= 0 || args.size > MAX_IMAGE_BYTES) invalid("Images are limited to 10 MB.");
-    await ctx.db.patch(file._id, { status: "ready", size: args.size });
+    await ctx.db.patch(file._id, { status: "ready", size: args.size, image: args.image });
   }),
 });
 
@@ -99,7 +99,7 @@ export async function checkAttachment(ctx: MutationCtx, fileId: string, projectI
     return await checkUpload(ctx, storageId, { projectId, userId: user._id, purpose: "capture" });
   }
   const file = await ctx.db.get(id);
-  if (file?.status === "attached") invalid("This image already belongs to a thread.");
+  if (file?.status === "attached") invalid(await alreadyUsed(ctx, file._id, "capture"));
   if (file === null || file.status !== "ready" || file.projectId !== projectId || file.uploadedBy !== user._id) {
     invalid("This screenshot was not uploaded by you for this project.");
   }
@@ -124,6 +124,13 @@ export const authorizedPageCapture = internalQuery({
   args: { key: v.string() },
   handler: async (ctx, args) => run(async () =>
     await operations.authorizedPageCapture(convexStore(ctx), await identityOf(ctx), args)),
+});
+
+/** File ID of a project's thumbnail, after the same checks as reading the project. */
+export const authorizedThumbnail = internalQuery({
+  args: { projectId: v.string() },
+  handler: async (ctx, args) => run(async () =>
+    await thumbnailFile(convexStore(ctx), await identityOf(ctx), args)),
 });
 
 export const fileLocation = internalQuery({

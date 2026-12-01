@@ -13,6 +13,7 @@ import {
   recordProjectOpened,
   removeProjectAddress,
   setProjectAddresses,
+  setProjectThumbnail,
   updateProjectAddress,
 } from "@critiqs/server";
 import { paginationOptsValidator } from "convex/server";
@@ -20,9 +21,10 @@ import { v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import { internalMutation, mutation, query } from "./_generated/server";
+import { checkAttachment, markAttached } from "./captures";
 import { convexStore, identityOf, run } from "./lib/store";
 import { linkedOrigins, refusedHosts } from "./reviewLinks";
-import { projectAnswersArgs } from "./lib/validators";
+import { captureFileValidator, projectAnswersArgs } from "./lib/validators";
 
 export { DEFAULT_TAGS } from "@critiqs/server";
 
@@ -153,7 +155,40 @@ export const manageable = query({
  */
 export const workspace = query({
   args: {},
-  handler: async (ctx) => run(async () => listWorkspace(convexStore(ctx), await identityOf(ctx))),
+  handler: async (ctx) =>
+    run(async () => {
+      // Convex always sets its site's address; without it, thumbnails are left out rather than given an address that goes nowhere.
+      const site = process.env.CONVEX_SITE_URL;
+      return listWorkspace(convexStore(ctx), await identityOf(ctx), site ? { thumbnailUrl: thumbnailUrl(site) } : {});
+    }),
+});
+
+/**
+ * A thumbnail's protected address: the capture route, which checks the person
+ * may read the project, as it does for a thread's image. `at` changes with
+ * each new thumbnail, so a page holding the old image loads the new one.
+ */
+function thumbnailUrl(site: string) {
+  return (projectId: string, capturedAt: number) => `${site.replace(/\/$/, "")}/capture?thumbnail=${encodeURIComponent(projectId)}&at=${capturedAt}`;
+}
+
+/**
+ * Saves a screenshot the caller just uploaded for this project
+ * (`captures:generateUploadUrl`) as its thumbnail, for its owners and its
+ * organization's members, at most once an hour; the previous thumbnail's file
+ * is deleted (`setProjectThumbnail`). The upload is bound to its uploader and
+ * project and attached once, as a thread's image is.
+ */
+export const setThumbnail = mutation({
+  args: { projectId: v.id("projects"), fileId: captureFileValidator },
+  handler: async (ctx, args): Promise<null> =>
+    run(async () => {
+      const identity = await identityOf(ctx);
+      await checkAttachment(ctx, args.fileId, args.projectId, identity);
+      await setProjectThumbnail(convexStore(ctx), identity, args);
+      await markAttached(ctx, args.fileId);
+      return null;
+    }),
 });
 
 /**

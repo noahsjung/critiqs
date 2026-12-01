@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { resolveBackend } from "../src/backend.ts";
+import { convexBackend, resolveBackend } from "../src/backend.ts";
 
 // Which backend the website talks to, and whether it takes create keys, from one read of its configuration.
 
@@ -48,5 +48,37 @@ test("sites come from the same read, and only a backend that reports them gets t
   expect((await resolveBackend(BACKEND, configServer({ sites: true }).fetchFn)).sites).toBe(true);
   for (const config of [{}, { sites: "yes" }, { sites: false }]) {
     expect((await resolveBackend(BACKEND, configServer(config).fetchFn)).sites).toBe(false);
+  }
+});
+
+test("thumbnails come from the same read, and only a backend that reports them gets them", async () => {
+  expect((await resolveBackend(BACKEND, configServer({ thumbnails: true }).fetchFn)).thumbnails).toBe(true);
+  for (const config of [{}, { thumbnails: "yes" }, { thumbnails: false }]) {
+    expect((await resolveBackend(BACKEND, configServer(config).fetchFn)).thumbnails).toBe(false);
+  }
+});
+
+test("a thumbnail is read with the sign-in only from the backend's own capture route", async () => {
+  const features = { createKeys: false, addressEdits: false, developerResends: false, workspace: false, sites: false, thumbnails: true, reviewLinks: null };
+  const backend = convexBackend({} as never, null, { siteUrl: "https://backend.convex.site", getToken: async () => "token" }, features);
+  const sent: { url: string; authorization: string | null }[] = [];
+  const nativeFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    sent.push({ url: String(input), authorization: new Headers(init?.headers).get("Authorization") });
+    return String(input).includes("p_gone") ? new Response("No capture", { status: 404 }) : new Response(new Blob(["jpeg"], { type: "image/jpeg" }));
+  }) as typeof fetch;
+  try {
+    const image = await backend.loadThumbnail("https://backend.convex.site/capture?thumbnail=p1&at=5");
+    expect(await image?.text()).toBe("jpeg");
+    expect(await backend.loadThumbnail("https://backend.convex.site/capture?thumbnail=p_gone&at=5")).toBeNull();
+    for (const elsewhere of ["https://evil.example/capture?thumbnail=p1", "https://backend.convex.site/other?thumbnail=p1", "https://backend.convex.site/capture?threadId=t1"]) {
+      expect(await backend.loadThumbnail(elsewhere)).toBeNull();
+    }
+    expect(sent).toEqual([
+      { url: "https://backend.convex.site/capture?thumbnail=p1&at=5", authorization: "Bearer token" },
+      { url: "https://backend.convex.site/capture?thumbnail=p_gone&at=5", authorization: "Bearer token" },
+    ]);
+  } finally {
+    globalThis.fetch = nativeFetch;
   }
 });

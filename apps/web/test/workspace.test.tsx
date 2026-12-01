@@ -856,3 +856,71 @@ test("until a project has a screenshot, its thumbnail is its name's first letter
   await click(button(page, "Tiles"));
   expect([...page.querySelectorAll(".workspace-row .workspace-thumb")].map((thumb) => thumb.textContent)).toEqual(["C", "D"]);
 });
+
+test("a project's thumbnail shows in rows and tiles, read once with the sign-in; without one, its letter shows", async () => {
+  const objectUrls: string[] = [];
+  const created = URL.createObjectURL;
+  const revoked = URL.revokeObjectURL;
+  URL.createObjectURL = () => {
+    objectUrls.push(`blob:thumb-${objectUrls.length}`);
+    return objectUrls.at(-1)!;
+  };
+  URL.revokeObjectURL = () => {};
+  try {
+    const url = "https://backend.convex.site/capture?thumbnail=p1&at=5";
+    const backend = workspaceBackend({
+      thumbnails: true,
+      workspaceState: {
+        status: "ready",
+        data: { projects: [project("p1", { name: "checkout", reviewUrl: "https://acme.com/", thumbnail: { url, capturedAt: 5 } }), project("p2", { name: "Docs", reviewUrl: "https://docs.example.org/", thumbnail: null })], complete: true },
+      },
+    });
+    const page = await render(<Workspace extensionUrl={EXTENSION} />, { backend });
+    await settle();
+    const thumbs = () => [...page.querySelectorAll(".workspace-row .workspace-thumb")].map((thumb) => (thumb instanceof HTMLImageElement ? `img ${thumb.getAttribute("src")} alt="${thumb.alt}"` : `letter ${thumb.textContent}`));
+    expect(thumbs()).toEqual(['img blob:thumb-0 alt=""', "letter D"]);
+    await click(button(page, "Tiles"));
+    await settle();
+    expect(layout(page)).toEqual(["tiles"]);
+    expect(thumbs()).toEqual([expect.stringMatching(/^img blob:thumb-\d alt=""$/), "letter D"]);
+    expect(backend.calls.filter((call) => call.name === "loadThumbnail").map((call) => call.args)).toEqual([[url]]);
+  } finally {
+    URL.createObjectURL = created;
+    URL.revokeObjectURL = revoked;
+  }
+});
+
+test("an image the browser can't decode gives way to the letter", async () => {
+  const created = URL.createObjectURL;
+  URL.createObjectURL = () => "blob:thumbnail";
+  try {
+    const backend = workspaceBackend({
+      thumbnails: true,
+      loadThumbnail: async () => new Blob(["not a picture"], { type: "image/jpeg" }),
+      workspaceState: { status: "ready", data: { projects: [project("p1", { name: "checkout", thumbnail: { url: "https://backend.convex.site/capture?thumbnail=p1&at=5", capturedAt: 5 } })], complete: true } },
+    });
+    const page = await render(<Workspace extensionUrl={EXTENSION} />, { backend });
+    await settle();
+    const image = page.querySelector<HTMLImageElement>("img.workspace-thumb")!;
+    expect(image.getAttribute("src")).toBe("blob:thumbnail");
+    await act(async () => image.dispatchEvent(new Event("error")));
+    expect([...page.querySelectorAll(".workspace-row .workspace-thumb")].map((thumb) => [thumb.tagName, thumb.textContent])).toEqual([["SPAN", "C"]]);
+  } finally {
+    URL.createObjectURL = created;
+  }
+});
+
+test("an image that can't be read, or a backend without thumbnails, leaves the letter", async () => {
+  const backend = workspaceBackend({
+    thumbnails: true,
+    loadThumbnail: async () => null,
+    workspaceState: { status: "ready", data: { projects: [project("p1", { name: "checkout", thumbnail: { url: "https://backend.convex.site/capture?thumbnail=p1&at=5", capturedAt: 5 } }), project("p2", { name: "Docs" })], complete: true } },
+  });
+  const page = await render(<Workspace extensionUrl={EXTENSION} />, { backend });
+  await settle();
+  expect([...page.querySelectorAll(".workspace-row .workspace-thumb")].map((thumb) => [thumb.tagName, thumb.textContent])).toEqual([
+    ["SPAN", "C"],
+    ["SPAN", "D"],
+  ]);
+  expect(backend.calls.filter((call) => call.name === "loadThumbnail")).toHaveLength(1);
+});

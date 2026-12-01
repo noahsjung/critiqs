@@ -1,6 +1,6 @@
 import { type OrganizationSummary, type ProjectLookup, validReviewUrl, type WorkspaceProject } from "@critiqs/core";
 import { type RefObject, useCallback, useEffect, useId, useRef, useState } from "react";
-import { failureMessage, type NewProject, useAcceptInvites, useAuth, useBackend } from "../backend.ts";
+import { type Backend, failureMessage, type NewProject, useAcceptInvites, useAuth, useBackend } from "../backend.ts";
 import { copyPending } from "../clipboard.ts";
 import { copy } from "../copy.ts";
 import { defaultProjectName, newCreateKey } from "../flow.ts";
@@ -552,17 +552,57 @@ const TilesIcon = () => (
 );
 
 /**
- * A project's picture: its saved screenshot (`image`) when there is one,
- * else its name's first letter on a neutral box. Decorative: the name is
- * beside it.
+ * A project's picture: its saved screenshot (`image`) when there is one the
+ * browser can show, else its name's first letter on a neutral box.
+ * Decorative: the name is beside it.
  */
 function ProjectThumbnail({ name, image = null }: { name: string; image?: string | null }) {
-  if (image !== null) return <img className="workspace-thumb" src={image} alt="" loading="lazy" />;
+  // The image that failed to decode, if any: the letter shows in its place.
+  const [broken, setBroken] = useState<string | null>(null);
+  if (image !== null && image !== broken) return <img className="workspace-thumb" src={image} alt="" loading="lazy" onError={() => setBroken(image)} />;
   return (
     <span className="workspace-thumb" aria-hidden="true">
       {Array.from(name.trim())[0]?.toLocaleUpperCase() ?? ""}
     </span>
   );
+}
+
+/** Thumbnail images read on this page, by backend and address: a row that leaves the list and comes back, as a search changes, reads none again. */
+const thumbnails = new WeakMap<Backend, Map<string, Promise<Blob | null>>>();
+
+/**
+ * A project's thumbnail as an address the page can show (an object URL of its
+ * image, read with the person's sign-in), or null while it loads, when it has
+ * none, and when it can't be read: the letter shows instead.
+ */
+function useThumbnailImage(url: string | null): string | null {
+  const backend = useBackend();
+  const [image, setImage] = useState<string | null>(null);
+  useEffect(() => {
+    setImage(null);
+    if (url === null) return;
+    const read = thumbnails.get(backend) ?? new Map<string, Promise<Blob | null>>();
+    thumbnails.set(backend, read);
+    let loading = read.get(url);
+    if (loading === undefined) {
+      loading = backend.loadThumbnail(url).catch(() => null);
+      read.set(url, loading);
+    }
+    let shown: string | null = null;
+    let cancelled = false;
+    void loading.then((blob) => {
+      // A failed read is tried again the next time the row shows.
+      if (blob === null) read.delete(url);
+      if (cancelled || blob === null) return;
+      shown = URL.createObjectURL(blob);
+      setImage(shown);
+    });
+    return () => {
+      cancelled = true;
+      if (shown !== null) URL.revokeObjectURL(shown);
+    };
+  }, [backend, url]);
+  return image;
 }
 
 /**
@@ -740,13 +780,14 @@ function ProjectRow({ project, extensionUrl }: { project: WorkspaceProject; exte
     ...(project.reviewUrl !== null ? [{ label: copy.workspace.openPrototype, href: project.reviewUrl, newTab: true }] : []),
   ];
 
+  const image = useThumbnailImage(project.thumbnail?.url ?? null);
   const details = [host ?? copy.workspace.noAddress];
   // A project with no comments yet says only that.
   if (backend.workspace && activity.status === "ready" && project.lastActivityAt !== null) details.push(copy.workspace.activity(activity.data.open, activity.data.unread, activity.data.partial));
   const status = state.status === "busy" ? (state.action === "open" ? copy.workspace.opening : copy.workspace.copying) : state.status === "copied" ? copy.workspace.copied : null;
   return (
     <li className="workspace-row">
-      <ProjectThumbnail name={project.name} />
+      <ProjectThumbnail name={project.name} image={image} />
       <div className="workspace-row-text">
         {review.button === null ? (
           <strong className="workspace-row-name">{project.name}</strong>

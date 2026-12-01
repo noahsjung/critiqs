@@ -14,6 +14,7 @@ import { defineAddressContract } from "./contract-addresses.ts";
 import { defineAiContract } from "./contract-ai.ts";
 import { defineDeveloperEmailContract, defineOnboardingContract } from "./contract-onboarding.ts";
 import { defineSitesContract } from "./contract-sites.ts";
+import { defineThumbnailsContract } from "./contract-thumbnails.ts";
 import { defineWorkspaceContract } from "./contract-workspace.ts";
 
 function sqliteBackend(plans?: Record<string, Plan>): ContractBackend {
@@ -21,7 +22,7 @@ function sqliteBackend(plans?: Record<string, Plan>): ContractBackend {
   const store = new SqliteStore(bunDriver(new Database(":memory:")), plans === undefined ? {} : { plans: live });
   return {
     run: (operation) => store.transaction(operation),
-    saveFile: (contentType, bytes = 64) => store.saveFile(new Uint8Array(bytes), contentType),
+    saveFile: (contentType, content = 64) => store.saveFile(typeof content === "number" ? new Uint8Array(content) : content, contentType),
     storeFile: async (data) => await store.saveFile(new Uint8Array(await data.arrayBuffer()), data.type === "" ? null : data.type),
     readFile: async (fileId) => {
       const file = store.readFile(fileId);
@@ -42,6 +43,7 @@ defineDeveloperEmailContract("SQLite", () => sqliteBackend());
 defineAddressContract("SQLite", () => sqliteBackend());
 defineWorkspaceContract("SQLite", () => sqliteBackend());
 defineSitesContract("SQLite", () => sqliteBackend());
+defineThumbnailsContract("SQLite", () => sqliteBackend());
 
 test("SQLite: stores no tickets, so threads list and open without a tickets field", async () => {
   const backend = sqliteBackend();

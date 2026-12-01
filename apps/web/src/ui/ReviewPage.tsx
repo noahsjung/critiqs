@@ -1,5 +1,16 @@
-import { type PanelSignedIn, type PanelSignIn, panelSignIn, parseReviewFrameMessage, type ReviewFrameMessage, reviewPathOf, shownPathOf, windowTransport } from "@critiqs/core";
-import { createContext, Fragment, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  type PanelSignedIn,
+  type PanelSignIn,
+  panelSignIn,
+  parseReviewFrameMessage,
+  type ReviewFrameMessage,
+  reviewPathOf,
+  shownPathOf,
+  THUMBNAIL_RULES,
+  thumbnailStale,
+  windowTransport,
+} from "@critiqs/core";
+import { createContext, Fragment, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { failureMessage, type ReviewReady, useAuth, useBackend } from "../backend.ts";
 import { copyText } from "../clipboard.ts";
 import { copy } from "../copy.ts";
@@ -299,6 +310,46 @@ function meta(name: string, content: string): () => void {
   };
 }
 
+/** How long the frame's first page must go without changing before its thumbnail is taken, and the longest a busy page is waited for. */
+const SETTLE_MS = 1_500;
+const SETTLE_LIMIT_MS = 6_000;
+
+/** An address's path, or null when it can't be read. */
+function pathOf(address: string): string | null {
+  try {
+    return new URL(address).pathname;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The first page the frame shows, from what the panel reports of it (`onState`): its path and width, and whether it
+ * has settled, gone `SETTLE_MS` without a change, or shown for `SETTLE_LIMIT_MS`. Null before the first report, and
+ * for good once the frame shows another path.
+ */
+function useFirstPage() {
+  type Shown = { path: string; width: number; since: number; changedAt: number; settled: boolean };
+  const [page, setPage] = useState<Shown | "left" | null>(null);
+  const onState = useCallback((path: string, width: number) => {
+    const now = Date.now();
+    setPage((before) => {
+      if (before === "left") return before;
+      if (before === null) return { path, width, since: now, changedAt: now, settled: false };
+      if (before.path !== path) return "left";
+      return { ...before, width, changedAt: now };
+    });
+  }, []);
+  const waiting = page !== null && page !== "left" && !page.settled ? page : null;
+  useEffect(() => {
+    if (waiting === null) return;
+    const wait = Math.max(0, Math.min(waiting.changedAt + SETTLE_MS, waiting.since + SETTLE_LIMIT_MS) - Date.now());
+    const timer = setTimeout(() => setPage((before) => (before === null || before === "left" ? before : { ...before, settled: true })), wait);
+    return () => clearTimeout(timer);
+  }, [waiting]);
+  return { page: page === "left" ? null : page, onState };
+}
+
 function ReviewCanvas({
   linkKey,
   ready,
@@ -358,6 +409,13 @@ function ReviewCanvas({
   const panelBox = useRef<HTMLDivElement>(null);
   const mounted = useRef<MountedPanel | null>(null);
   const viewport = useRef<number | null>(null);
+  const firstPage = useFirstPage();
+  // The iframe's width as the browser lays it out, measured after each change: a chosen phone width narrows it before the frame reports it.
+  const [laidOutWidth, setLaidOutWidth] = useState(0);
+  useLayoutEffect(() => {
+    const measured = frame.current?.getBoundingClientRect().width ?? 0;
+    setLaidOutWidth((before) => (before === measured ? before : measured));
+  });
   const sideWidth = useSidebarWidth();
   // The frame opens once at the path the link or its address names; afterwards it navigates itself.
   const [src] = useState(() => `${entry.origin}${path.startsWith("/") ? path : `/${path}`}`);
@@ -457,6 +515,7 @@ function ReviewCanvas({
   const onState = useCallback(
     (state: { url: string; viewport: { width: number } }) => {
       viewport.current = state.viewport.width;
+      firstPage.onState(new URL(state.url).pathname, state.viewport.width);
       const shownPath = shownPathOf(new URL(state.url).pathname);
       // The proxy's own pages, or a path no review address can hold: the bar keeps the last one.
       if (shownPath === null) return;
@@ -470,7 +529,7 @@ function ReviewCanvas({
         // Kept as it was.
       }
     },
-    [linkKey],
+    [linkKey, firstPage.onState],
   );
 
   /** Browse or Comment, from the bar or the panel. Commenting picks on the frame, so a sheet over it goes down. */
@@ -478,6 +537,41 @@ function ReviewCanvas({
     setMode(next);
     if (next === "comment") setSheetOpen(false);
   }, []);
+
+  // A site that blocked Critiqs: its project's owners can let review links in (Allow Critiqs), so they are shown the way there.
+  const blockedSite = notice?.kind === "failed" && notice.reason === "blocked" && source.kind === "site" && backend.reviewLinks?.allowCritiqs === true;
+  // The project's other sites, for its owners and its organization's members; a shared build is no site.
+  const sites = backend.useSites(source.kind === "site" ? projectId : null);
+  const siteList = sites.status === "ready" ? sites.data : null;
+  const project = backend.useProject(blockedSite || (siteList !== null && siteList.length > 0) ? projectId : null);
+  // The project's thumbnail is taken here (`captureThumbnail`) by its owners and its organization's members (those who get its
+  // sites), on its primary site at its review address's path, once the frame has settled on the first page it showed, at least
+  // `THUMBNAIL_RULES.minFrameWidth` wide and not in the narrow layout, when the project has none or only an old one. The workspace
+  // says how old; it is read only for those who could take one. The panel takes only that page, and asks `frameSuits` again right
+  // before the capture and before saving: choosing a phone width narrows the frame at once, before the frame reports it.
+  const primarySite = siteList?.find((site) => site.primary)?.origin ?? null;
+  const thumbnailTaker = backend.thumbnails && backend.workspace && source.kind === "site" && auth.reviewer !== null && projectId !== null && primarySite === source.origin;
+  const workspace = backend.useWorkspace(thumbnailTaker);
+  const listed = workspace.status === "ready" ? workspace.data.projects.find((entry) => entry._id === projectId) : undefined;
+  const reviewPath = project.status === "ready" && project.data.reviewUrl !== null ? pathOf(project.data.reviewUrl) : null;
+  const shown = firstPage.page;
+  const narrowRef = useRef(narrow);
+  narrowRef.current = narrow;
+  /** Whether a frame laid out this wide suits a thumbnail: so is the width it last reported, outside the narrow layout. */
+  const wideEnough = useCallback((laidOut: number) => !narrowRef.current && Math.min(laidOut, viewport.current ?? 0) >= THUMBNAIL_RULES.minFrameWidth, []);
+  /** Whether the frame suits a thumbnail right now, as the browser lays the iframe out this moment. */
+  const frameSuits = useCallback(() => wideEnough(frame.current?.getBoundingClientRect().width ?? 0), [wideEnough]);
+  const thumbnailPage =
+    thumbnailTaker &&
+    listed !== undefined &&
+    thumbnailStale(listed.thumbnail ?? null, Date.now()) &&
+    shown !== null &&
+    shown.settled &&
+    shown.path === reviewPath &&
+    wideEnough(laidOutWidth)
+      ? `${source.origin}${reviewPath}`
+      : null;
+  const captureThumbnail = useMemo(() => (thumbnailPage === null ? undefined : { page: thumbnailPage, ready: frameSuits }), [thumbnailPage, frameSuits]);
 
   const surface = useCallback(
     (currentMode: "browse" | "comment") => ({
@@ -491,8 +585,9 @@ function ReviewCanvas({
       panel: narrow ? { layout: "sheet" as const, open: sheetOpen, onClose: () => setSheetOpen(false) } : { layout: "side" as const },
       onHiddenChange,
       onAccountItems: setAccountItems,
+      captureThumbnail,
     }),
-    [entry.origin, source.origin, onState, chooseMode, ensureReviewer, onThreadOpened, narrow, sheetOpen, onHiddenChange],
+    [entry.origin, source.origin, onState, chooseMode, ensureReviewer, onThreadOpened, narrow, sheetOpen, onHiddenChange, captureThumbnail],
   );
 
   // Critiqs's panel, for this lease's frame.
@@ -585,12 +680,6 @@ function ReviewCanvas({
           : copy.review.unsupportedForm;
   // Part of the page didn't load: one quiet line with the extension as the way to see it all.
   const bannerLine = partialNotice ? (isBuild ? copy.review.partial : copy.review.partialBanner) : copy.review.extension;
-  // A site that blocked Critiqs: its project's owners can let review links in (Allow Critiqs), so they are shown the way there.
-  const blockedSite = notice?.kind === "failed" && notice.reason === "blocked" && source.kind === "site" && backend.reviewLinks?.allowCritiqs === true;
-  // The project's other sites, for its owners and its organization's members; a shared build is no site.
-  const sites = backend.useSites(source.kind === "site" ? projectId : null);
-  const siteList = sites.status === "ready" ? sites.data : null;
-  const project = backend.useProject(blockedSite || (siteList !== null && siteList.length > 0) ? projectId : null);
   // Until the project loads, the person gets only the sites a link is served to them on, as a member does.
   const viewer = projectId === null ? null : { _id: projectId, isOwner: project.status === "ready" && project.data.isOwner };
   const siteChoices = source.kind === "site" && viewer !== null ? reviewPageSites(siteList, viewer, source.origin, path) : [];

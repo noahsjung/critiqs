@@ -112,6 +112,8 @@ export function fakeBackend(
     workspace: overrides.workspace ?? false,
     developerResends: overrides.developerResends ?? false,
     sites: overrides.sites ?? false,
+    thumbnails: overrides.thumbnails ?? false,
+    loadThumbnail: record("loadThumbnail", overrides.loadThumbnail ?? (async () => new Blob([new Uint8Array([255, 216])], { type: "image/jpeg" }))),
     checkAddress: record("checkAddress", overrides.checkAddress ?? (async () => ({ kind: "public", stack: null }) as const)),
     saveAboutYou: record("saveAboutYou", overrides.saveAboutYou ?? (async () => {})),
     createProject: record("createProject", overrides.createProject ?? (async () => "k57abcdefghijklmnop")),

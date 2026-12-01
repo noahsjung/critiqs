@@ -12,7 +12,7 @@ comments and last activity.
   review**) and open its newest active review link, or a new one, at the pasted path.
 - `elsewhere`: a local or non-https address, a deployment without live review links, or a member's project
   says why in one line, with Get the extension, Install Critiqs (`/setup/<id>`) and Open prototype.
-- `projects`: each row (or tile) shows a thumbnail (the name's first letter), name, host, "3 open · 1 unread"
+- `projects`: each row (or tile) shows a thumbnail (the saved picture from the review page, `thumbnail.url` read with the sign-in; the name's first letter before one exists), name, host, "3 open · 1 unread"
   (or "No open comments"), and last activity ("No comments yet" alone before the first comment). The name
   opens the review on the primary site, with the whole row as its hit area. **More** (`More actions for
   <project>`) lists Open on each site where there are several, Copy review link and Manage review links for

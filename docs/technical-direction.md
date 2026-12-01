@@ -1600,12 +1600,67 @@ project says why, with the extension, the install steps, and the prototype.
 Below it, the projects show their open and unread comments and last activity,
 searchable and grouped by organization, as rows or as tiles (**Rows** /
 **Tiles**, remembered in the browser's local storage, rows when storage is
-refused). Each has a thumbnail: its name's first letter on a neutral box. A
+refused). Each has a thumbnail: its saved picture (see [Project thumbnails](#project-thumbnails)), or, before
+the first or when it can't be read, its name's first letter on a neutral box. A
 project's name is the button that opens its review, and its hit area covers
 the row or tile; its **More** menu holds the rest (see [Sites](#sites)): Copy
 review link and Manage review links for owners, and Open prototype, in a new
 tab with no referrer. On a backend without `workspace` the page lists the
 person's own projects (`projects:listMine`), without counts.
+
+### Project thumbnails
+
+**Built:** a picture of each project's landing page for the Projects page.
+The review page takes it: when an owner or organization member (the people
+who get the project's sites, `mayGetReviewLinks`) has the project's primary
+site open at its review address's path, in a frame at least 1024 px wide and
+not in the narrow layout, once the frame has settled on the first page it
+showed (1.5 s without a change, or 6 s at most), and the workspace says the
+project has no thumbnail or one over 24 hours old. The frame's width is the
+smaller of what the frame last reported and the iframe's width as the browser
+lays it out, measured after each render, so choosing a phone width stops a
+thumbnail at once, before the frame reports its new width. The page then sets
+`captureThumbnail` on the panel's review surface: the approved page (the
+primary site's origin and the review address's path) and `ready()`, which
+measures the frame again. The panel takes it once: the frame's view through
+the page layer's `capture`, as a comment's screenshot is taken, scaled to at
+most 1280 by 4096 px as a JPEG of at most 500 KB, uploaded as a screenshot
+(`captures:generateUploadUrl` and the upload route, so R2 or Convex storage
+as configured), and saved with `projects:setThumbnail`. Right before the
+capture, once it is back, and again right before saving, the frame's mapped
+address must show the approved page (its origin and path; the query doesn't
+matter) and `ready()` be true; otherwise nothing is captured or saved, and a
+file already uploaded is left for upload cleanup. Nothing is said when any
+step fails.
+
+`projects:setThumbnail({ projectId, fileId })` takes only an upload its
+caller made for that project, attached once, as a thread's image is. It
+allows the project's owners and organization members, at most once an hour
+per project (`limit` otherwise), an image of at most 500 KB that no thread or
+other project uses, and deletes the previous thumbnail's file (R2 files
+through the cleanup job). A thumbnail never becomes a thread's image, and
+trying says it is already a project's thumbnail. The image's bytes decide
+what it is, not the type its upload declared: each store reports a file's
+header (`FileInfo.image`, from `readImageHeader` in `packages/server`: a PNG's
+IHDR or a JPEG's start of frame within its first 64 KB), and a thumbnail must
+be a PNG or JPEG with a readable size of at most 1280 by 4096 px, served as
+the type it is. Convex can't read file bytes in a mutation, so both upload
+routes record the header while they hold the body (`image` on the `uploads`
+reservation for Convex storage, on `captureFiles` for R2); SQLite reads it
+from the stored bytes. Files uploaded before routes recorded it can't become
+thumbnails, which only ever take a fresh upload anyway.
+`projects:workspace` reports each project's `thumbnail` as
+`{ url, capturedAt }` or null; the `url` is the capture route
+(`/capture?thumbnail=<projectId>&at=<capturedAt>`), which serves the image
+to anyone who may read the project, with the same headers as a thread's
+image, and names no storage key. The website reads it with the person's
+sign-in, only from its backend's own capture route, and shows it as an
+object URL; an image the browser can't decode gives way to the project's
+first letter. `/critiqs/config` reports `thumbnails` on Convex; the website
+reads and takes thumbnails only then. The self-hosted server stores
+thumbnails (SQLite migration 23) and shares the rules, but serves neither
+the workspace nor `projects:setThumbnail` yet. Thumbnails don't count toward
+a plan's screenshot storage.
 
 ## Private R2 screenshot storage
 

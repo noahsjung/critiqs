@@ -1,4 +1,4 @@
-import { isUnread, MAX_ACTIVITY_THREADS, MAX_WORKSPACE_PROJECTS, type ProjectActivity, type Workspace } from "@critiqs/core";
+import { isUnread, MAX_ACTIVITY_THREADS, MAX_WORKSPACE_PROJECTS, type ProjectActivity, type Workspace, type WorkspaceProject } from "@critiqs/core";
 import { currentReviewer, projectInfo, requireProject, visibleStatus } from "./operations.ts";
 import { canReview } from "./organizations.ts";
 import { MAX_MEMBERSHIPS_LISTED } from "./project-addresses.ts";
@@ -16,8 +16,10 @@ import type { Identity, ProjectRecord, Store } from "./store.ts";
  * `isOwner` and `organization` as every other read reports them. Signed out,
  * or before their first change, it is empty. At most
  * `MAX_WORKSPACE_PROJECTS`; `complete` is false when there may be more.
+ * With `thumbnailUrl`, each project carries its thumbnail: that protected
+ * address for its image (the backend's own capture route), or null.
  */
-export async function listWorkspace(store: Store, identity: Identity | null): Promise<Workspace> {
+export async function listWorkspace(store: Store, identity: Identity | null, options: { thumbnailUrl?: (projectId: string, capturedAt: number) => string } = {}): Promise<Workspace> {
   if (identity === null) return { projects: [], complete: true };
   const { user } = await currentReviewer(store, identity);
   if (user === null) return { projects: [], complete: true };
@@ -47,7 +49,15 @@ export async function listWorkspace(store: Store, identity: Identity | null): Pr
     .filter((entry) => entry !== null)
     .sort(newestActivityFirst)
     .slice(0, MAX_WORKSPACE_PROJECTS);
-  const projects = await Promise.all(kept.map(async ({ project, lastActivityAt }) => ({ ...(await projectInfo(store, project, user._id)), lastActivityAt })));
+  const { thumbnailUrl } = options;
+  const projects = await Promise.all(
+    kept.map(async ({ project, lastActivityAt }): Promise<WorkspaceProject> => {
+      const listed = { ...(await projectInfo(store, project, user._id)), lastActivityAt };
+      if (thumbnailUrl === undefined) return listed;
+      const { thumbnail } = project;
+      return { ...listed, thumbnail: thumbnail === undefined ? null : { url: thumbnailUrl(project._id, thumbnail.capturedAt), capturedAt: thumbnail.capturedAt } };
+    }),
+  );
   return { projects, complete };
 }
 

@@ -90,6 +90,14 @@ export interface Backend {
   addressEdits: boolean;
   /** The backend lists a project's sites (`projects:sites`) and the review link for each (`reviewLinks:forSite`). */
   sites: boolean;
+  /** The backend keeps a thumbnail of each project (`projects:setThumbnail`), which the workspace reports and the review page takes. */
+  thumbnails: boolean;
+  /**
+   * A thumbnail's image, from the address the workspace gave, read with the
+   * person's sign-in; null when it's gone, or the address isn't the backend's
+   * own capture route (the sign-in goes nowhere else).
+   */
+  loadThumbnail(url: string): Promise<Blob | null>;
   checkAddress(address: string): Promise<AddressCheck>;
   saveAboutYou(answers: { role?: Role; teamSize?: TeamSize }): Promise<void>;
   createProject(project: NewProject): Promise<string>;
@@ -274,11 +282,11 @@ export function failureCode(error: unknown): string {
 export type InviteAnswer = { status: "invited"; email?: "pending" | "not-sent" } | { status: "member" } | { status: "pending" };
 
 /** What a backend reports it can do, beyond what every backend the website works with does. */
-export type BackendFeatures = Pick<Backend, "createKeys" | "addressEdits" | "developerResends" | "workspace" | "sites" | "reviewLinks">;
+export type BackendFeatures = Pick<Backend, "createKeys" | "addressEdits" | "developerResends" | "workspace" | "sites" | "thumbnails" | "reviewLinks">;
 
 /**
  * The deployment at `given`, as critiqs-react's `resolveDeployment` finds
- * it, and what it can do: `createKeys`, `addressEdits`, `developerResends`, `workspace`, `sites`, and `reviewLinks` in the same
+ * it, and what it can do: `createKeys`, `addressEdits`, `developerResends`, `workspace`, `sites`, `thumbnails`, and `reviewLinks` in the same
  * reading of its `/critiqs/config`, so a backend that reports one is never
  * treated as one that doesn't. Backends that don't say get neither, so an
  * older one is never sent a call or an argument it refuses.
@@ -300,6 +308,7 @@ export async function resolveBackend(given: string, fetchFn: typeof fetch = fetc
     developerResends: config?.developerResends === true,
     workspace: config?.workspace === true,
     sites: config?.sites === true,
+    thumbnails: config?.thumbnails === true,
     reviewLinks: reviewLinksOf(config?.reviewLinks),
   };
 }
@@ -405,6 +414,14 @@ export function convexBackend(client: ConvexReactClient, componentBackend: strin
     },
     replyOnThreadPage: async (threadId, body, mentions = []) => {
       await client.mutation(api.threads.reply, { threadId: threadId as Id<"threads">, body, revision: null, threadPage: true, ...(mentions.length === 0 ? {} : { mentions: mentions.map(({ userId, label }) => ({ userId: userId as Id<"users">, label })) }) });
+    },
+    loadThumbnail: async (url) => {
+      const address = new URL(url);
+      if (address.origin !== new URL(captures.siteUrl).origin || address.pathname !== "/capture" || !address.searchParams.has("thumbnail")) return null;
+      const token = await captures.getToken();
+      if (token === null) return null;
+      const response = await fetch(address, { headers: { Authorization: `Bearer ${token}` }, redirect: "error" });
+      return response.ok ? await response.blob() : null;
     },
     // Convex file URLs alone would bypass the page's check, so the image comes through Critiqs's route, as in the panel.
     loadThreadPageCapture: async (key) => {

@@ -18,7 +18,12 @@ import type { Identity, Store } from "../src/store.ts";
  */
 export interface ContractBackend {
   run<T>(operation: (store: Store) => Promise<T>): Promise<T>;
-  saveFile(contentType: string | null, bytes?: number): Promise<string>;
+  /**
+   * Stores an upload as its upload route would, recording what its bytes are
+   * (`FileInfo.image`): `content` is the file, or how many zero bytes it has
+   * (64 when left out).
+   */
+  saveFile(contentType: string | null, content?: number | Uint8Array<ArrayBuffer>): Promise<string>;
   /** Stores a file's content, as a worker stores a prepared email. */
   storeFile(data: Blob): Promise<string>;
   readFile(fileId: string): Promise<Blob | null>;

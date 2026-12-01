@@ -37,6 +37,7 @@ import type {
   ThreadTagRecord,
   UserRecord,
 } from "../store.ts";
+import { IMAGE_HEADER_BYTES, readImageHeader } from "../image-header.ts";
 import { connectionFromThread } from "../onboarding.ts";
 import { backfillHashtags, STARTER_GROUPS, groupNameKey, threadTags, updateTextTags } from "../tags.ts";
 import type { Plan } from "../limits.ts";
@@ -47,7 +48,7 @@ import type { SqlDriver, SqlValue } from "./driver.ts";
 // transaction, and operations on one database run one at a time.
 
 /** Schema version this code writes. Each migration below moves one version forward. */
-export const SCHEMA_VERSION = 22;
+export const SCHEMA_VERSION = 23;
 
 /** A migration: SQL, or a step that needs code, such as reading hashtags from existing messages. */
 type Migration = string | ((sql: SqlDriver) => void);
@@ -565,6 +566,12 @@ export const MIGRATIONS: Migration[] = [
   ALTER TABLE project_addresses ADD COLUMN name TEXT;
   ALTER TABLE project_addresses ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
   `,
+  // Thumbnails: a picture of each project's landing page, as a stored file, and when it was saved.
+  `
+  ALTER TABLE projects ADD COLUMN thumbnail_file TEXT;
+  ALTER TABLE projects ADD COLUMN thumbnail_at INTEGER;
+  CREATE INDEX projects_by_thumbnail_file ON projects (thumbnail_file);
+  `,
 ];
 
 /**
@@ -999,6 +1006,7 @@ function sqliteStore(sql: SqlDriver, options: SqliteOptions): Store {
     reviewAccess: row.review_access === "organization" ? "organization" : "anyone",
     ...(row.connected_at === null ? {} : { connectedAt: row.connected_at }),
     ...(row.connected_origin === null ? {} : { connectedOrigin: row.connected_origin }),
+    ...(row.thumbnail_file === null || row.thumbnail_at === null ? {} : { thumbnail: { fileId: row.thumbnail_file, capturedAt: row.thumbnail_at } }),
   });
   const thread = (row: ThreadRow): ThreadRecord => ({
     _id: row.id,
@@ -1419,6 +1427,8 @@ function sqliteStore(sql: SqlDriver, options: SqliteOptions): Store {
           tags: changes.tags === undefined ? undefined : JSON.stringify(changes.tags),
           connected_at: changes.connection === undefined ? undefined : (changes.connection?.at ?? null),
           connected_origin: changes.connection === undefined ? undefined : (changes.connection?.origin ?? null),
+          thumbnail_file: changes.thumbnail?.fileId,
+          thumbnail_at: changes.thumbnail?.capturedAt,
         }),
       listByCreator: async (userId, request) =>
         page<ProjectRow, ProjectRecord>("SELECT * FROM projects WHERE created_by = ?", [userId], request, project),
@@ -1428,6 +1438,10 @@ function sqliteStore(sql: SqlDriver, options: SqliteOptions): Store {
           .map(project),
       inOrganization: async (organizationId, limit) =>
         sql.all<ProjectRow>("SELECT * FROM projects WHERE organization_id = ? ORDER BY seq LIMIT ?", [organizationId, limit]).map(project),
+      byThumbnailFile: async (fileId) => {
+        const row = sql.get<ProjectRow>("SELECT * FROM projects WHERE thumbnail_file = ? LIMIT 1", [fileId]);
+        return row === undefined ? null : project(row);
+      },
     },
     projectCreations: {
       find: async (userId, key) => {
@@ -2105,13 +2119,19 @@ function sqliteStore(sql: SqlDriver, options: SqliteOptions): Store {
 
     files: {
       info: async (fileId) => {
-        const row = sql.get<{ content_type: string | null; size: number; created_at: number }>(
-          "SELECT content_type, size, created_at FROM files WHERE id = ?",
-          [fileId],
+        // Its header, read from the stored bytes themselves.
+        const row = sql.get<{ content_type: string | null; size: number; created_at: number; head: Uint8Array | null }>(
+          "SELECT content_type, size, created_at, substr(data, 1, ?) AS head FROM files WHERE id = ?",
+          [IMAGE_HEADER_BYTES, fileId],
         );
-        return row === undefined
-          ? null
-          : { ...(row.content_type === null ? {} : { contentType: row.content_type }), size: row.size, createdAt: row.created_at };
+        if (row === undefined) return null;
+        const image = row.head === null ? null : readImageHeader(row.head);
+        return {
+          ...(row.content_type === null ? {} : { contentType: row.content_type }),
+          size: row.size,
+          createdAt: row.created_at,
+          ...(image === null ? {} : { image }),
+        };
       },
       delete: async (fileId) => sql.run("DELETE FROM files WHERE id = ?", [fileId]),
     },
@@ -2185,6 +2205,8 @@ interface ProjectRow {
   review_access: string;
   connected_at: number | null;
   connected_origin: string | null;
+  thumbnail_file: string | null;
+  thumbnail_at: number | null;
 }
 interface ProjectAddressRow {
   seq: number;
