@@ -2,6 +2,7 @@ import type {
   AddressNote,
   ProjectAddressEntry,
   ProjectSite,
+  ProjectThumbnail,
   ReviewAccess,
   AiChoiceView,
   BillingChange,
@@ -184,6 +185,12 @@ export interface CritiqsTransport {
   uploadImage(projectId: string, image: Blob): Promise<string>;
   /** Saves an uploaded image as the project's thumbnail (`projects:setThumbnail`); absent from transports whose backends keep none. */
   setThumbnail?(projectId: string, fileId: string): Promise<void>;
+  /**
+   * The project's thumbnail as the workspace reports it, read once: null
+   * before its first; rejects when the workspace doesn't list the project.
+   * Present with `setThumbnail`.
+   */
+  projectThumbnail?(projectId: string): Promise<ProjectThumbnail | null>;
   createThread(thread: NewThread): Promise<string>;
   reply(args: { threadId: string; body: string; revision: Revision; mentions: NewMention[] }): Promise<string>;
   editMessage(args: { messageId: string; body: string; mentions: NewMention[] }): Promise<void>;

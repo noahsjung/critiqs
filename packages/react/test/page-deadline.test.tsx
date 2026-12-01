@@ -7,7 +7,7 @@ import { act } from "react";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 mock.module("../src/page-layer/deadlines.ts", () => ({ PAGE_ANSWER_MS: 30, PAGE_CAPTURE_MS: 30 }));
-const { saveCommentOnScriptedPage, unmountPanel } = await import("./scripted-page.tsx");
+const { measured, saveCommentOnScriptedPage, unmountPanel } = await import("./scripted-page.tsx");
 afterEach(unmountPanel);
 
 test("a page that never answers ends the save with an error the reviewer can act on", async () => {
@@ -17,4 +17,13 @@ test("a page that never answers ends the save with an error the reviewer can act
   expect(form.textContent).toContain("The prototype's page didn't answer");
   expect(form.querySelector<HTMLButtonElement>('button[type="submit"]')!.textContent).toBe("Comment");
   expect(created).toEqual([]);
+});
+
+test("once the comment's place is measured, a page that stops answering while it is captured saves it without a picture", async () => {
+  let measures = 0;
+  const { created } = await saveCommentOnScriptedPage({ measure: () => (++measures === 1 ? measured() : new Promise(() => {})) });
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 120)));
+  expect(created).toHaveLength(1);
+  expect(created[0]!.anchor.evidence.url).toBe("https://prototype.example/pilot");
+  expect(created[0]!.capture.status).toBe("failed");
 });

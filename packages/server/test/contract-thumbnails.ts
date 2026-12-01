@@ -35,7 +35,7 @@ export function defineThumbnailsContract(name: string, fresh: () => ContractBack
     return projectId;
   }
 
-  test(`${name}: owners and organization members save a thumbnail, which the workspace reports; other reviewers may not`, async () => {
+  test(`${name}: owners and organization members save a thumbnail and read it, which the workspace reports; other reviewers do neither`, async () => {
     const backend = fresh();
     setSystemTime(new Date("2026-11-29T12:00:00Z"));
     const projectId = await project(backend);
@@ -53,9 +53,14 @@ export function defineThumbnailsContract(name: string, fresh: () => ContractBack
     const capturedAt = Date.now();
     expect((await listed(backend, dana, projectId))!.thumbnail).toEqual({ url: thumbnailUrl(projectId, capturedAt), capturedAt });
     expect((await listed(backend, lee, projectId))!.thumbnail).toEqual({ url: thumbnailUrl(projectId, capturedAt), capturedAt });
-    // Anyone who may read the project gets its image through the capture route; the file ID never leaves the backend otherwise.
-    expect(await backend.run((store) => authorizedThumbnail(store, riley, { projectId }))).toBe(first);
+    // Its owners and organization members get its image through the capture route; the file ID never leaves the backend otherwise.
+    expect(await backend.run((store) => authorizedThumbnail(store, dana, { projectId }))).toBe(first);
+    expect(await backend.run((store) => authorizedThumbnail(store, lee, { projectId }))).toBe(first);
     expect(JSON.stringify(await listed(backend, dana, projectId))).not.toContain(first);
+    // Riley may review the project, open to anyone, but never reads its thumbnail: not by its address, nor in a workspace.
+    await expect(backend.run((store) => authorizedThumbnail(store, riley, { projectId }))).rejects.toMatchObject({ code: "forbidden" });
+    await expect(backend.run((store) => authorizedThumbnail(store, null, { projectId }))).rejects.toThrow();
+    expect(await listed(backend, riley, projectId)).toBeUndefined();
 
     setSystemTime(new Date(capturedAt + hour));
     await save(backend, dana, projectId, await backend.saveFile("image/png", pngFile()));
