@@ -6,8 +6,9 @@ import { CritiqsRequestError, TransportContext } from "../src/transport.ts";
 import { Setup } from "../src/ui/Setup.tsx";
 import { type FakeBackend, fakeTransport } from "./fake-transport.tsx";
 
-// The project's address list in project setup: its owners see the sites the
-// browser extension finds the project on, remove one, and add an origin or a
+// The project's address list in project setup, as its Sites where no website
+// manages them (such as a self-hosted server): its owners see the addresses the
+// browser extension finds the project at, remove one, and add an origin or a
 // pattern, one change at a time, on backends that take single edits.
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -46,7 +47,7 @@ async function renderSetup(
       ),
     );
   await render();
-  const section = () => host.querySelector<HTMLElement>("[aria-label='Extension addresses']");
+  const section = () => host.querySelector<HTMLElement>("[aria-label='Sites']");
   const button = (label: string) => Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find((entry) => (entry.getAttribute("aria-label") ?? entry.textContent?.trim()) === label);
   const input = () => host.querySelector<HTMLInputElement>("input[aria-label='Address or pattern to add']");
   return {
@@ -76,7 +77,7 @@ async function renderSetup(
 
 test("an owner sees the list, removes an address, and adds a pattern; each saves at once", async () => {
   const view = await renderSetup({ addresses: ["https://pilot.example", "http://localhost:5173"] });
-  expect(view.section()?.textContent).toContain("The Critiqs extension finds this project on these sites");
+  expect(view.section()?.textContent).toContain("The Critiqs extension finds this project at these addresses.");
   expect(view.rows()).toEqual(["https://pilot.example", "http://localhost:5173"]);
   await view.click(view.button("Remove http://localhost:5173"));
   await view.render();
@@ -112,13 +113,14 @@ test("an address the list can't hold says why and sends nothing; the server's re
   await view.done();
 });
 
-test("a full list offers no field; people who aren't owners, and backends without single edits, see no list", async () => {
+test("a full list offers no field; people who aren't owners, and backends without single edits, can't edit the list", async () => {
   const full = await renderSetup({ addresses: Array.from({ length: 20 }, (_, index) => `https://site-${index}.example`) });
   expect(full.input()).toBeNull();
   expect(full.section()?.textContent).toContain("A project can list up to 20 addresses. Remove one to add another.");
   await full.done();
   const reviewer = await renderSetup({ addresses: ["https://pilot.example"] }, { project: { ...owned, isOwner: false } });
-  expect(reviewer.section()).toBeNull();
+  expect(reviewer.rows()).toEqual([]);
+  expect(reviewer.input()).toBeNull();
   await reviewer.done();
   const older = await renderSetup({ addresses: ["https://pilot.example"] }, { addressEdits: false });
   expect(older.section()).toBeNull();

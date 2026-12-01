@@ -6,6 +6,7 @@ import {
   parseProjectAddress,
   type ProjectAddressEntry,
   type ProjectInfo,
+  type ProjectSite,
   type ReviewAccess,
   type TicketsConfig,
   TRACKERS,
@@ -16,7 +17,7 @@ import type { Reviewer } from "../session.ts";
 import { errorMessage, useTransport } from "../transport.ts";
 import { copyText } from "./common.tsx";
 import { OpenBillingContext } from "./BillingDialog.tsx";
-import { Meter, NavRow, NEAR_LIMIT, Select, type SelectOption, SettingRow } from "./ds.tsx";
+import { Meter, NavRow, NEAR_LIMIT, Select, type SelectOption } from "./ds.tsx";
 import { amount, ceilingOf, type UsageRow, usageName, usageText } from "./usage.ts";
 import { useCritiqsRoot } from "../root.ts";
 
@@ -172,7 +173,7 @@ function CreateProject({ organizations, onCreated }: { organizations: boolean; o
               onChange={(event) => setName(event.target.value)}
             />
           </label>
-          <ReviewAddressField label="Review address (optional)" value={address} onChange={setAddress} owner />
+          <ReviewAddressField label="Review address (optional)" value={address} onChange={setAddress} />
           {choices.length > 1 && organizationId !== undefined && (
             <div className="stacked">
               <span className="note" id={organizationLabel}>
@@ -309,27 +310,25 @@ function ProjectReady({
           </Step>
         </>
       )}
-      {project.status === "ready" && <ReviewAddress project={project.data} notify={notify} />}
+      {project.status === "ready" &&
+        (project.data.isOwner && (reviewLinksAt === null || !sites) ? (
+          // No Sites page to manage them on (no website, such as a self-hosted server, or a backend without sites): its owners edit them here.
+          <>
+            <ReviewAddress project={project.data} notify={notify} />
+            {addressEdits && <AddressList projectId={projectId} notes={addressNotes} sites={sites} notify={notify} />}
+          </>
+        ) : (
+          <SitesSummary
+            project={project.data}
+            manageAt={project.data.isOwner && reviewLinksAt !== null ? reviewLinksAt(projectId) : null}
+            moreAddresses={project.data.isOwner && addressEdits}
+            notes={addressNotes}
+            notify={notify}
+          />
+        ))}
       {project.status === "ready" && <WhoCanReview project={project.data} notify={notify} />}
-      {project.status === "ready" && project.data.isOwner && addressEdits && <AddressList projectId={projectId} notes={addressNotes} sites={sites} notify={notify} />}
       {project.status === "ready" && <PlanUsage project={project.data} className="setup-section" />}
-      {project.status === "ready" && project.data.isOwner === true && reviewLinksAt !== null && (
-        <div className="setup-section">
-          <strong>Review links</strong>
-          <span className="note">Send reviewers a link that opens the prototype with Critiqs, with nothing to install. The project's owners create and remove them.</span>
-          <div>
-            <a className="btn small" href={reviewLinksAt(projectId)} target="_blank" rel="noreferrer noopener">
-              Manage review links
-            </a>
-          </div>
-        </div>
-      )}
       {project.status === "ready" && trackers !== undefined && <YourTrackersRow offered={trackers.offered} onOpen={trackers.onOpen} />}
-      <p className="note">
-        {project.status === "ready" && project.data.reviewAccess === "organization"
-          ? "Only members of the project's organization see its feedback."
-          : "Anyone who can open the prototype and sign in sees its feedback."}
-      </p>
       <div>
         <button type="button" className="btn primary" onClick={onDone}>
           {configured ? backLabel : "Start commenting"}
@@ -382,13 +381,12 @@ function savedAddress(value: string): string | null | undefined {
   return trimmed === "" ? null : (validReviewUrl(trimmed) ?? undefined);
 }
 
-/** Says who can open a private review address; informs without blocking it. */
-function PrivateAddressWarning({ owner }: { owner: boolean }) {
+/** Tells the owner who can open a private review address; informs without blocking it. */
+function PrivateAddressWarning() {
   return (
     <div className="warning" role="note">
       Only people on this computer or its private network (such as a Tailscale network) can open this address, so
-      reviewers elsewhere can't follow mention emails to it.
-      {owner ? " If reviewers use a deployed copy, enter that address instead." : " The project's owner can change it."}
+      reviewers elsewhere can't follow mention emails to it. If reviewers use a deployed copy, enter that address instead.
     </div>
   );
 }
@@ -398,13 +396,11 @@ function ReviewAddressField({
   label,
   value,
   onChange,
-  owner,
   autoFocus,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
-  owner: boolean;
   autoFocus?: boolean;
 }) {
   const saved = savedAddress(value);
@@ -437,13 +433,17 @@ function ReviewAddressField({
         </span>
       )}
       {saved === undefined && <div className="error">Enter the full address, starting with https:// (or http://localhost while testing).</div>}
-      {typeof saved === "string" && isPrivateReviewAddress(saved) && <PrivateAddressWarning owner={owner} />}
+      {typeof saved === "string" && isPrivateReviewAddress(saved) && <PrivateAddressWarning />}
     </div>
   );
 }
 
-/** The project's review address, which only its owner can change. */
-function ReviewAddress({ project, notify }: { project: ProjectInfo; notify: (message: string) => void }) {
+/**
+ * The project's review address, for its owners to change: its own section where no website manages the project's
+ * sites, else (`inSites`) one line under Sites, since a review address can be what no site is, such as a path or a
+ * local address.
+ */
+function ReviewAddress({ project, notify, inSites = false }: { project: ProjectInfo; notify: (message: string) => void; inSites?: boolean }) {
   const transport = useTransport();
   const [editing, setEditing] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -470,22 +470,33 @@ function ReviewAddress({ project, notify }: { project: ProjectInfo; notify: (mes
       setSaving(false);
     }
   };
+  const change = (
+    <button ref={opener} type="button" className="link-btn" onClick={() => setEditing(project.reviewUrl ?? "")}>
+      {project.reviewUrl === null ? "Add the address" : "Change"}
+    </button>
+  );
+  const Wrapper = inSites ? "div" : "section";
   return (
-    <section className="setup-section review-address-section" aria-label="Review address">
-      <div className="row between">
-        <strong>Review address</strong>
-        {project.isOwner && editing === null && (
-          <button ref={opener} type="button" className="link-btn" onClick={() => setEditing(project.reviewUrl ?? "")}>
-            {project.reviewUrl === null ? "Add the address" : "Change"}
-          </button>
-        )}
-      </div>
+    <Wrapper className={inSites ? "review-address-line" : "setup-section review-address-section"} role={inSites ? "group" : undefined} aria-label="Review address">
+      {!inSites && (
+        <div className="row between">
+          <strong>Review address</strong>
+          {editing === null && change}
+        </div>
+      )}
       {editing === null ? (
         <>
-          <span className="note">
-            {project.reviewUrl === null ? "None yet, so mention emails can't link to comments." : `Mention emails open ${project.reviewUrl}`}
-          </span>
-          {project.reviewUrl !== null && isPrivateReviewAddress(project.reviewUrl) && <PrivateAddressWarning owner={project.isOwner} />}
+          <div className="row between">
+            <span className="note">
+              {project.reviewUrl !== null
+                ? `Mention emails open ${project.reviewUrl}`
+                : inSites
+                  ? "No review address yet, so mention emails can't link to comments."
+                  : "None yet, so mention emails can't link to comments."}
+            </span>
+            {inSites && change}
+          </div>
+          {project.reviewUrl !== null && isPrivateReviewAddress(project.reviewUrl) && <PrivateAddressWarning />}
         </>
       ) : (
         <form
@@ -495,7 +506,7 @@ function ReviewAddress({ project, notify }: { project: ProjectInfo; notify: (mes
             void save();
           }}
         >
-          <ReviewAddressField label="Address" value={editing} onChange={setEditing} owner autoFocus />
+          <ReviewAddressField label="Address" value={editing} onChange={setEditing} autoFocus />
           <span className="note">Emails sent from now on use it; links in emails already sent don't change.</span>
           <div className="row">
             <button type="submit" className="btn small primary" disabled={saving || typeof reviewUrl !== "string"}>
@@ -508,15 +519,153 @@ function ReviewAddress({ project, notify }: { project: ProjectInfo; notify: (mes
         </form>
       )}
       {error !== null && <div className="error">{error}</div>}
+    </Wrapper>
+  );
+}
+
+/** A place in the Sites list: its owners' name for it, else its host; the host beside a name; and whether reviews open there first. */
+interface SiteRow {
+  origin: string;
+  label: string;
+  host: string | null;
+  primary: boolean;
+}
+
+/**
+ * The project's sites as those who get them see them (`projects:sites`). For anyone else, and on backends without
+ * sites, the review address's origin alone, since reviews and mention emails open it.
+ */
+function siteRows(sites: readonly ProjectSite[] | null, reviewUrl: string | null): SiteRow[] {
+  if (sites === null) {
+    if (reviewUrl === null) return [];
+    const { origin, host } = new URL(reviewUrl);
+    return [{ origin, label: host, host: null, primary: true }];
+  }
+  return sites.map(({ origin, name, primary }) => {
+    const { host } = new URL(origin);
+    return name === null ? { origin, label: host, host: null, primary } : { origin, label: name, host, primary };
+  });
+}
+
+/**
+ * The project's sites, short: each by name, else host, with the default marked. Its owners manage them on the
+ * website's Sites page (`manageAt`), change the review address in one line under them, and with `moreAddresses`
+ * see the address list's addresses that can't be sites too.
+ */
+function SitesSummary({
+  project,
+  manageAt,
+  moreAddresses,
+  notes,
+  notify,
+}: {
+  project: ProjectInfo;
+  manageAt: string | null;
+  moreAddresses: boolean;
+  notes: boolean;
+  notify: (message: string) => void;
+}) {
+  const sites = useTransport().useSites(project._id);
+  // A failed read shows what every reviewer may know: the review address.
+  const rows = sites.status === "loading" ? null : siteRows(sites.status === "ready" ? sites.data : null, project.reviewUrl);
+  return (
+    <section className="setup-section" aria-label="Sites">
+      <div className="row between">
+        <strong>Sites</strong>
+        {manageAt !== null && (
+          <a className="link-btn" href={manageAt} target="_blank" rel="noreferrer noopener">
+            Manage sites
+          </a>
+        )}
+      </div>
+      {rows !== null && rows.length === 0 && <span className="note">None yet.</span>}
+      {rows !== null && rows.length > 0 && (
+        <ul className="site-rows">
+          {rows.map((row) => (
+            <li key={row.origin} className="row between">
+              <span className="site-name">
+                {row.label}
+                {row.host !== null && <span className="note"> {row.host}</span>}
+              </span>
+              {row.primary && <span className="badge basic">Default</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {project.isOwner && <ReviewAddress project={project} notify={notify} inSites />}
+      {moreAddresses && <MoreAddresses projectId={project._id} notes={notes} notify={notify} />}
     </section>
   );
 }
 
 /**
- * The project's address list, for its owners: the sites where the browser
- * extension finds this project, each with Remove, and a field to add an
- * origin or a pattern such as `https://*-acme.vercel.app`. Each change saves
- * at once, one address at a time, so two owners changing it at once keep
+ * The address list's addresses that can't be sites (`ProjectAddressEntry.site`), such as patterns, local and
+ * private addresses, plain http, and other ports, behind one button, for its owners to remove. Nothing when there
+ * are none. Every site, hidden ones included, is managed on the Sites page, whose Remove also revokes its review
+ * links.
+ */
+function MoreAddresses({ projectId, notes, notify }: { projectId: string; notes: boolean; notify: (message: string) => void }) {
+  const transport = useTransport();
+  const entries = transport.useProjectAddressEntries(projectId);
+  const noteState = transport.useProjectAddressNotes(notes ? projectId : null);
+  const noteOf = (address: string) => (noteState.status === "ready" ? noteState.data.find((note) => note.address === address)?.note : undefined);
+  const listId = useId();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  if (entries.status !== "ready") return null;
+  const more = entries.data.filter((entry) => !entry.site).map((entry) => entry.address);
+  if (more.length === 0) return null;
+  const remove = async (address: string) => {
+    setBusy(address);
+    setError(null);
+    try {
+      await transport.removeProjectAddress({ projectId, address });
+      notify(`${address} removed`);
+    } catch (failure) {
+      setError(errorMessage(failure));
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <>
+      <div>
+        <button type="button" className="link-btn" aria-expanded={open} aria-controls={open ? listId : undefined} onClick={() => setOpen(!open)}>
+          More addresses ({more.length})
+        </button>
+      </div>
+      {open && (
+        <ul id={listId} className="address-rows">
+          {more.map((address) => {
+            const note = noteOf(address);
+            return (
+              <li key={address} className={note === undefined ? "row between" : "row between inert"}>
+                <code>{address}</code>
+                <button type="button" className="link-btn" disabled={busy !== null} aria-label={`Remove ${address}`} onClick={() => void remove(address)}>
+                  {busy === address ? "Removing…" : "Remove"}
+                </button>
+                {note !== undefined && <span className="note address-note">{note}</span>}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {error !== null && (
+        <div className="error" role="alert">
+          {error}
+        </div>
+      )}
+    </>
+  );
+}
+
+/**
+ * The project's sites where no website manages them, for its owners: the
+ * address list the browser extension finds this project by, each with
+ * Remove, and a field to add an origin or a pattern such as
+ * `https://*-acme.vercel.app`. Each change saves at once, one address at a
+ * time, so two owners changing it at once keep
  * both. With `notes`, an address listed before a rule refused it says that it
  * matches no site now, and what to do. With `sites`, each public https
  * address can be named and hidden from Open review.
@@ -536,8 +685,8 @@ function AddressList({ projectId, notes, sites, notify }: { projectId: string; n
   if (addresses.status === "loading") return null;
   if (addresses.status === "error") {
     return (
-      <section className="setup-section" aria-label="Extension addresses">
-        <strong>Extension addresses</strong>
+      <section className="setup-section" aria-label="Sites">
+        <strong>Sites</strong>
         <div className="error">{addresses.message}</div>
       </section>
     );
@@ -574,14 +723,9 @@ function AddressList({ projectId, notes, sites, notify }: { projectId: string; n
     }
   };
   return (
-    <section className="setup-section address-list" aria-label="Extension addresses">
-      <strong>Extension addresses</strong>
-      <span className="note">
-        {list.length === 0
-          ? "None yet. The Critiqs extension finds this project on the sites listed here, for people who can already open it."
-          : "The Critiqs extension finds this project on these sites, for people who can already open it."}
-        {sites && list.length > 0 && " A public site's name labels its comments and its place in Open review."}
-      </span>
+    <section className="setup-section address-list" aria-label="Sites">
+      <strong>Sites</strong>
+      <span className="note">{list.length === 0 ? "None yet. The Critiqs extension finds this project at the addresses listed here." : "The Critiqs extension finds this project at these addresses."}</span>
       {list.length > 0 && (
         <ul className="address-rows">
           {list.map((address) => {
@@ -760,31 +904,33 @@ function SiteFields({ projectId, entry, notify }: { projectId: string; entry: Pr
 }
 
 const REVIEW_ACCESS_LABELS: Record<ReviewAccess, string> = {
-  anyone: "Anyone who signs in",
-  organization: "Organization members",
+  organization: "Your organization only",
+  anyone: "Anyone signed in with the link",
 };
 
 /**
  * Who can review the project. Its owners choose, and the choice saves at
  * once; everyone else sees it. Backends before the setting report none, so
- * the row isn't shown.
+ * the section isn't shown. The organization's members can review either way.
  */
 function WhoCanReview({ project, notify }: { project: ProjectInfo; notify: (message: string) => void }) {
   const transport = useTransport();
   const [saving, setSaving] = useState<ReviewAccess | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const labelId = useId();
   if (project.reviewAccess === undefined) return null;
   const value = saving ?? project.reviewAccess;
+  const organization = project.organization?.name;
   const options: SelectOption[] = [
-    { value: "anyone", label: REVIEW_ACCESS_LABELS.anyone, detail: "Anyone with the project ID" },
-    { value: "organization", label: REVIEW_ACCESS_LABELS.organization, detail: project.organization?.name ?? "Invite reviewers to it" },
+    { value: "organization", label: REVIEW_ACCESS_LABELS.organization, detail: organization === undefined ? "Members of its organization" : `Members of ${organization}` },
+    { value: "anyone", label: REVIEW_ACCESS_LABELS.anyone },
   ];
   const choose = async (next: ReviewAccess) => {
     setSaving(next);
     setError(null);
     try {
       await transport.setReviewAccess({ projectId: project._id, reviewAccess: next });
-      notify(next === "organization" ? "Only organization members can review now" : "Anyone who signs in can review now");
+      notify(next === "organization" ? `Only members of ${organization ?? "the organization"} can review now` : "Anyone signed in with the link can review now");
     } catch (failure) {
       setError(errorMessage(failure));
     } finally {
@@ -792,19 +938,18 @@ function WhoCanReview({ project, notify }: { project: ProjectInfo; notify: (mess
     }
   };
   return (
-    <section className="setup-section" aria-label="Who can review">
+    // The choices' names are long for a row beside the label, so the menu sits under it, as wide as the panel.
+    <section className="setup-section who-can-review" aria-label="Who can review">
+      <strong id={labelId}>Who can review</strong>
       {error !== null && <div className="error">{error}</div>}
-      <div className="ds-group">
-        <SettingRow label="Who can review">
-          {(labelId) =>
-            project.isOwner ? (
-              <Select value={value} options={options} labelledBy={labelId} disabled={saving !== null} onChange={(next) => void choose(next as ReviewAccess)} />
-            ) : (
-              <span aria-labelledby={labelId}>{REVIEW_ACCESS_LABELS[value]}</span>
-            )
-          }
-        </SettingRow>
-      </div>
+      {project.isOwner ? (
+        <Select value={value} options={options} labelledBy={labelId} disabled={saving !== null} onChange={(next) => void choose(next as ReviewAccess)} />
+      ) : (
+        <span className="review-access" aria-labelledby={labelId}>
+          {REVIEW_ACCESS_LABELS[value]}
+        </span>
+      )}
+      {organization !== undefined && <span className="note">Members of {organization} can always review its projects.</span>}
     </section>
   );
 }
