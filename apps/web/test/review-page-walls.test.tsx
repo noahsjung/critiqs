@@ -120,8 +120,10 @@ describe("a link that ends while its tab is open", () => {
     await settle();
     expect(container.querySelector("iframe")).not.toBeNull();
     state = { kind: "ended" };
-    // The watch's next answer re-renders the page.
-    await click(button(container, "Browse"));
+    // The watch's next answer re-renders the page, as choosing another width does.
+    const width = container.querySelector<HTMLSelectElement>(".review-width select")!;
+    width.value = "390";
+    await act(async () => void width.dispatchEvent(new Event("change", { bubbles: true })));
     await settle();
     expect(text(container)).toContain("This review session ended");
     expect(container.querySelector("iframe") === null).toBe(true);
@@ -129,12 +131,11 @@ describe("a link that ends while its tab is open", () => {
 });
 
 describe("the bar on a phone", () => {
-  test("the sheet's button says what it opens: the project in Browse, the comments in Comment", async () => {
+  test("the logo, the site, the width and Share, and nothing for the panel: its toolbar opens the sheet", async () => {
     window.matchMedia = ((query: string) => ({ matches: query.includes("max-width"), addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
     const container = await openReview(fakeHost());
-    expect(container.querySelector(".review-comments")?.textContent).toBe("Comments");
-    await click(button(container, "Browse"));
-    expect(container.querySelector(".review-comments")?.textContent).toBe("Project");
+    const bar = container.querySelector(".review-bar")!;
+    expect([...bar.children].map((child) => child.className)).toEqual(["brand", "review-source", "review-width", "btn small"]);
   });
 });
 

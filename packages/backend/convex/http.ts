@@ -170,9 +170,14 @@ http.route({
       // done (`ticketStatus:settings`, `ticketStatus:setResolveWhenDone`).
       // `workspace`: the signed-in person's projects across their organizations, newest activity first
       // (`projects:workspace`), and each one's open and unread threads (`projects:activity`).
+      // `insights`: the website's insights page reads a project's threads newest created first (`order: "newest"` on
+      // `threads:list`) and every screen's mockups newest created first (`scope: { all: true }` on `mockups:listPage`), and mockups say
+      // which comments were added to them (`linkedThreadCount`, and `linkedThreads` on `mockups:get`).
       // `sites`: a project's sites for its owners and its organization's members (`projects:sites`), the review link
       // that opens one (`reviewLinks:forSite`), and its owners name or hide each one (`projects:addressEntries`,
       // `projects:updateAddress`).
+      // `siteLookup`: the website's lookup for a pasted link (`projects:findForSite`), which finds projects listing any form
+      // of the link's site (`www.` or not) and returns those forms.
       {
         signInUrl: signInUrl(),
         protocol: 5,
@@ -205,7 +210,10 @@ http.route({
         threadMentions: true,
         workspace: true,
         sites: true,
+        siteLookup: true,
         thumbnails: true,
+        customThumbnails: true,
+        insights: true,
         ...(reviewLinksCapability() === null ? {} : { reviewLinks: reviewLinksCapability() }),
         ...tickets(),
       },

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { getFunctionName } from "convex/server";
 import { convexBackend, resolveBackend } from "../src/backend.ts";
 
 // Which backend the website talks to, and whether it takes create keys, from one read of its configuration.
@@ -51,6 +52,23 @@ test("sites come from the same read, and only a backend that reports them gets t
   }
 });
 
+test("the site lookup comes from the same read, and only a backend that reports it gets it", async () => {
+  expect((await resolveBackend(BACKEND, configServer({ siteLookup: true }).fetchFn)).siteLookup).toBe(true);
+  for (const config of [{}, { siteLookup: "yes" }, { siteLookup: false }]) {
+    expect((await resolveBackend(BACKEND, configServer(config).fetchFn)).siteLookup).toBe(false);
+  }
+});
+
+test("a pasted link's lookup asks for the whole site only of a backend with the site lookup", async () => {
+  const asked: string[] = [];
+  const client = { query: async (fn: unknown, args: unknown) => (asked.push(`${getFunctionName(fn as never)} ${JSON.stringify(args)}`), { status: "none" }) };
+  const features = { createKeys: false, addressEdits: false, developerResends: false, workspace: true, sites: true, siteLookup: false, thumbnails: false, customThumbnails: false, mockups: false, insights: false, reviewLinks: null };
+  const captures = { siteUrl: "https://backend.convex.site", getToken: async () => null };
+  await convexBackend(client as never, null, captures, { ...features, siteLookup: true }).findProjectsForOrigin("https://acme.com");
+  await convexBackend(client as never, null, captures, { ...features, siteLookup: false }).findProjectsForOrigin("https://acme.com");
+  expect(asked).toEqual(['projects:findForSite {"origin":"https://acme.com"}', 'projects:findForOrigin {"origin":"https://acme.com"}']);
+});
+
 test("thumbnails come from the same read, and only a backend that reports them gets them", async () => {
   expect((await resolveBackend(BACKEND, configServer({ thumbnails: true }).fetchFn)).thumbnails).toBe(true);
   for (const config of [{}, { thumbnails: "yes" }, { thumbnails: false }]) {
@@ -58,8 +76,48 @@ test("thumbnails come from the same read, and only a backend that reports them g
   }
 });
 
+test("mockups come from the same read, and only a backend that reports them gets them", async () => {
+  expect((await resolveBackend(BACKEND, configServer({ mockups: true }).fetchFn)).mockups).toBe(true);
+  for (const config of [{}, { mockups: "yes" }, { mockups: false }]) {
+    expect((await resolveBackend(BACKEND, configServer(config).fetchFn)).mockups).toBe(false);
+  }
+});
+
+test("the insights page's reads come from the same read, and only a backend that reports them gets them", async () => {
+  expect((await resolveBackend(BACKEND, configServer({ insights: true }).fetchFn)).insights).toBe(true);
+  for (const config of [{}, { insights: "yes" }, { insights: false }, { mockups: true, sites: true }]) {
+    expect((await resolveBackend(BACKEND, configServer(config).fetchFn)).insights).toBe(false);
+  }
+});
+
+test("a comment's image and a mockup's page copy are read with the sign-in from the backend's own routes", async () => {
+  const features = { createKeys: false, addressEdits: false, developerResends: false, workspace: false, sites: false, siteLookup: false, thumbnails: false, customThumbnails: false, mockups: true, insights: true, reviewLinks: null };
+  const backend = convexBackend({} as never, null, { siteUrl: "https://backend.convex.site", getToken: async () => "token" }, features);
+  const sent: { url: string; authorization: string | null; redirect: string | undefined }[] = [];
+  const nativeFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    sent.push({ url: String(input), authorization: new Headers(init?.headers).get("Authorization"), redirect: init?.redirect });
+    if (String(input).includes("gone")) return new Response("No", { status: 404 });
+    return String(input).includes("/capture") ? new Response(new Blob(["png"], { type: "image/png" })) : new Response("<p>Copy</p>", { headers: { "Content-Type": "text/html" } });
+  }) as typeof fetch;
+  try {
+    expect(await (await backend.loadThreadCapture("t 1"))?.text()).toBe("png");
+    expect(await backend.loadThreadCapture("gone")).toBeNull();
+    expect(await backend.loadMockupCopy("s1")).toBe("<p>Copy</p>");
+    await expect(backend.loadMockupCopy("gone")).rejects.toThrow("(404)");
+    expect(sent).toEqual([
+      { url: "https://backend.convex.site/capture?threadId=t%201", authorization: "Bearer token", redirect: "error" },
+      { url: "https://backend.convex.site/capture?threadId=gone", authorization: "Bearer token", redirect: "error" },
+      { url: "https://backend.convex.site/mockup/snapshot?snapshotId=s1", authorization: "Bearer token", redirect: "error" },
+      { url: "https://backend.convex.site/mockup/snapshot?snapshotId=gone", authorization: "Bearer token", redirect: "error" },
+    ]);
+  } finally {
+    globalThis.fetch = nativeFetch;
+  }
+});
+
 test("a thumbnail is read with the sign-in only from the backend's own capture route", async () => {
-  const features = { createKeys: false, addressEdits: false, developerResends: false, workspace: false, sites: false, thumbnails: true, reviewLinks: null };
+  const features = { createKeys: false, addressEdits: false, developerResends: false, workspace: false, sites: false, siteLookup: false, thumbnails: true, customThumbnails: false, mockups: false, insights: false, reviewLinks: null };
   const backend = convexBackend({} as never, null, { siteUrl: "https://backend.convex.site", getToken: async () => "token" }, features);
   const sent: { url: string; authorization: string | null }[] = [];
   const nativeFetch = globalThis.fetch;
@@ -80,5 +138,68 @@ test("a thumbnail is read with the sign-in only from the backend's own capture r
     ]);
   } finally {
     globalThis.fetch = nativeFetch;
+  }
+});
+
+test("custom thumbnails come from the same read, only with thumbnails", async () => {
+  expect((await resolveBackend(BACKEND, configServer({ thumbnails: true, customThumbnails: true }).fetchFn)).customThumbnails).toBe(true);
+  for (const config of [{}, { customThumbnails: true }, { thumbnails: true }, { thumbnails: true, customThumbnails: "yes" }]) {
+    expect((await resolveBackend(BACKEND, configServer(config).fetchFn)).customThumbnails).toBe(false);
+  }
+});
+
+test("a custom thumbnail is scaled, uploaded to the backend's own route with the sign-in, and saved as custom; one the browser can't draw sends nothing", async () => {
+  const features = { createKeys: false, addressEdits: false, developerResends: false, workspace: false, sites: false, siteLookup: false, thumbnails: true, customThumbnails: true, mockups: false, insights: false, reviewLinks: null };
+  const calls: [string, unknown][] = [];
+  const client = {
+    mutation: async (ref: unknown, args: unknown) => {
+      const name = getFunctionName(ref as never);
+      calls.push([name, args]);
+      return name === "captures:generateUploadUrl" ? "https://backend.convex.site/capture/upload?fileId=f1" : null;
+    },
+  };
+  const backend = convexBackend(client as never, null, { siteUrl: "https://backend.convex.site", getToken: async () => "token" }, features);
+  const globals = globalThis as Record<string, unknown>;
+  const saved = { createImageBitmap: globals.createImageBitmap, document: globals.document, fetch: globalThis.fetch };
+  const sent: { url: string; authorization: string | null; type: string | null }[] = [];
+  try {
+    // A browser without drawing gives no thumbnail: nothing is uploaded or saved.
+    globals.createImageBitmap = undefined;
+    await expect(backend.chooseThumbnail("p1", new Blob(["png"], { type: "image/png" }))).rejects.toThrow("couldn't be read");
+    expect(calls).toEqual([]);
+
+    // A 2560 by 1600 picture is drawn at 1280 by 800 and sent as a JPEG.
+    const drawn: number[][] = [];
+    globals.createImageBitmap = async () => ({ width: 2560, height: 1600, close() {} });
+    globals.document = {
+      createElement: () => {
+        const canvas = {
+          width: 0,
+          height: 0,
+          getContext: () => ({ fillRect() {}, drawImage: (_image: unknown, ...box: number[]) => drawn.push(box) }),
+          toBlob: (done: (blob: Blob) => void, type: string) => done(new Blob(["jpeg"], { type })),
+        };
+        return canvas;
+      },
+    };
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      sent.push({ url: String(input), authorization: headers.get("Authorization"), type: headers.get("Content-Type") });
+      return Response.json({ storageId: "f1" });
+    }) as typeof fetch;
+    await backend.chooseThumbnail("p1", new Blob(["png"], { type: "image/png" }));
+    expect(drawn).toEqual([[0, 0, 1280, 800]]);
+    expect(sent).toEqual([{ url: "https://backend.convex.site/capture/upload?fileId=f1", authorization: "Bearer token", type: "image/jpeg" }]);
+    expect(calls).toEqual([
+      ["captures:generateUploadUrl", { projectId: "p1" }],
+      ["projects:setThumbnail", { projectId: "p1", fileId: "f1", source: "custom" }],
+    ]);
+
+    await backend.resetThumbnail("p1");
+    expect(calls.at(-1)).toEqual(["projects:resetThumbnail", { projectId: "p1" }]);
+  } finally {
+    globals.createImageBitmap = saved.createImageBitmap;
+    globals.document = saved.document;
+    globalThis.fetch = saved.fetch;
   }
 });

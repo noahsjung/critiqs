@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { type ElementRef, type NewThread, PageLayerError, type PageMessage, type PageState, type ThreadSummary } from "@critiqs/core";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { type ReviewAccountItem, App, type ReviewSurface } from "../src/App.tsx";
+import { App, type ReviewSurface } from "../src/App.tsx";
 import type { ThumbnailRequest } from "../src/thumbnail.ts";
 import { PageLink } from "../src/page-layer/link.ts";
 import { mapFrameUrl, reviewEndpoint } from "../src/page-layer/review.ts";
@@ -73,9 +73,10 @@ async function reviewPanel(
     answers?: Parameters<typeof scriptedPage>[0];
     panel?: ReviewSurface["panel"];
     connections?: boolean;
+    website?: string;
     withoutReview?: boolean;
     /** The review page's other callbacks, such as `onHiddenChange`. */
-    surface?: Pick<ReviewSurface, "onHiddenChange" | "onAccountItems">;
+    surface?: Partial<Pick<ReviewSurface, "onHiddenChange" | "onToolbarShown">>;
     /** The review page's own root, holding the panel's host, as the website draws in a shadow root of its own; the document without it. */
     pageRoot?: ShadowRoot;
     transport?: Partial<CritiqsTransport>;
@@ -98,7 +99,18 @@ async function reviewPanel(
   let finishSignIn: (signedIn: boolean) => void = () => {};
   let mode: Mode = "comment";
   let projectId: string | null = options.signedIn ? "project" : null;
-  const review: ReviewSurface = {
+  // Without `panel`, the page's side panel: open, and opened or closed as the panel asks.
+  let sideOpen = true;
+  const sidePanel = (): ReviewSurface["panel"] => ({
+    layout: "side",
+    open: sideOpen,
+    onOpenChange: (open) => {
+      calls.push(open ? "panel:open" : "panel:close");
+      sideOpen = open;
+      render();
+    },
+  });
+  const review: Omit<ReviewSurface, "panel"> = {
     get mode() {
       return mode;
     },
@@ -114,7 +126,7 @@ async function reviewPanel(
     onThreadOpened: async (width) => {
       calls.push(`width:${width}`);
     },
-    ...(options.panel === undefined ? {} : { panel: options.panel }),
+    signOut: () => void calls.push("signOut"),
     ...options.surface,
   };
   host = document.createElement("div");
@@ -128,11 +140,11 @@ async function reviewPanel(
       <TransportContext.Provider value={transport}>
         <App
           props={{ projectId: projectId ?? undefined }}
-          deployment={{ ...deployment, connections: options.connections === true }}
+          deployment={{ ...deployment, connections: options.connections === true, ...(options.website === undefined ? {} : { website: options.website }) }}
           session={session}
           host={host!} shadow={host!.shadowRoot!}
           page={link}
-          review={options.withoutReview === true ? undefined : { ...review, mode, ...(captureThumbnail === undefined ? {} : { captureThumbnail }) }}
+          review={options.withoutReview === true ? undefined : { ...review, mode, panel: options.panel ?? sidePanel(), ...(captureThumbnail === undefined ? {} : { captureThumbnail }) }}
         />
       </TransportContext.Provider>,
     );
@@ -190,8 +202,8 @@ async function reviewPanel(
 
 test("signed out, the reviewer picks and writes; posting signs them in and keeps the draft, which is then posted", async () => {
   const panel = await reviewPanel();
-  // No toolbar of the panel's own, and no sign-in popup on entering Comment mode.
-  expect(panel.shadow.querySelector('button[aria-label="Comment mode"]') === null).toBe(true);
+  // No sign-in popup in Comment mode.
+  expect(panel.calls).toEqual([]);
   await panel.pick();
   const form = panel.shadow.querySelector<HTMLFormElement>('form[aria-label="New comment"]')!;
   expect(form.textContent).toContain("You'll sign in with your email when you post");
@@ -245,20 +257,78 @@ test("opening a thread from the list shows the frame at its width first", async 
   expect(panel.calls).toContain("width:390");
 });
 
-test("the sidebar stays open with no close button", async () => {
+/** The panel's floating toolbar and its buttons, by name. */
+const toolbar = (shadow: ShadowRoot) => shadow.querySelector<HTMLElement>('[role="toolbar"][aria-label="Critiqs"]');
+const toolbarButton = (shadow: ShadowRoot, name: string) => toolbar(shadow)?.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`) ?? null;
+
+test("the panel's own toolbar shows on the review page; its modes ask the page, which owns the mode", async () => {
+  const panel = await reviewPanel();
+  expect(toolbar(panel.shadow)).not.toBeNull();
+  expect(toolbarButton(panel.shadow, "Comment mode")!.getAttribute("aria-pressed")).toBe("true");
+  // Mockup shows only while it is offered (review-mockups.test.tsx); signed out it isn't.
+  expect(toolbarButton(panel.shadow, "Mockup mode")).toBeNull();
+  await act(async () => toolbarButton(panel.shadow, "Browse mode")!.click());
+  expect(panel.calls).toEqual(["mode:browse"]);
+  expect(toolbarButton(panel.shadow, "Browse mode")!.getAttribute("aria-pressed")).toBe("true");
+  await act(async () => toolbarButton(panel.shadow, "Comment mode")!.click());
+  expect(panel.calls).toEqual(["mode:browse", "mode:comment"]);
+});
+
+test("the panel tells the review page its toolbar is up while it shows, so the page's bar leaves the account to it", async () => {
+  const shown: boolean[] = [];
+  const panel = await reviewPanel({ surface: { onToolbarShown: (up) => void shown.push(up) } });
+  expect(toolbar(panel.shadow)).not.toBeNull();
+  expect(shown).toEqual([true]);
+  await act(async () => root!.unmount());
+  root = null;
+  expect(shown).toEqual([true, false]);
+});
+
+test("the toolbar's sidebar button closes and opens the side panel, as its Close does", async () => {
   const panel = await reviewPanel();
   expect(panel.shadow.querySelector("aside.sidebar")).not.toBeNull();
-  expect(panel.shadow.querySelector('button[aria-label="Close sidebar"]') === null).toBe(true);
+  const sidebarButton = () => toolbarButton(panel.shadow, "Comments")!;
+  expect(sidebarButton().getAttribute("aria-pressed")).toBe("true");
+  await act(async () => sidebarButton().click());
+  expect(panel.calls).toEqual(["panel:close"]);
+  expect(panel.shadow.querySelector("aside.sidebar")).toBeNull();
+  expect(sidebarButton().getAttribute("aria-pressed")).toBe("false");
+  await act(async () => sidebarButton().click());
+  expect(panel.calls).toEqual(["panel:close", "panel:open"]);
+  await act(async () => panel.shadow.querySelector<HTMLButtonElement>('aside.sidebar button[aria-label="Close sidebar"]')!.click());
+  expect(panel.calls).toEqual(["panel:close", "panel:open", "panel:close"]);
+});
+
+test("on a narrow screen the toolbar's sidebar button opens the sheet, and the toolbar sits above it", async () => {
+  const asked: boolean[] = [];
+  const shut = await reviewPanel({ panel: { layout: "sheet", open: false, onOpenChange: (open) => void asked.push(open) } });
+  expect(toolbar(shut.shadow)!.style.bottom).toBe("16px");
+  await act(async () => toolbarButton(shut.shadow, "Comments")!.click());
+  expect(asked).toEqual([true]);
+  await act(async () => root?.unmount());
+  root = null;
+  host?.remove();
+  const open = await reviewPanel({ panel: { layout: "sheet", open: true, onOpenChange: (open) => void asked.push(open) } });
+  expect(toolbar(open.shadow)!.style.bottom).toBe("calc(var(--sheet-height) + 16px)");
+  await act(async () => toolbarButton(open.shadow, "Comments")!.click());
+  expect(asked).toEqual([true, false]);
+});
+
+test("signed out, the toolbar's Sign in signs in inside the page, the way posting does", async () => {
+  const panel = await reviewPanel();
+  const signIn = [...toolbar(panel.shadow)!.querySelectorAll("button")].find((button) => button.textContent === "Sign in")!;
+  await act(async () => signIn.click());
+  expect(panel.calls).toEqual(["ensureReviewer"]);
 });
 
 test("on a narrow screen the sidebar is a sheet: shown while the page opens it, closed by its own button", async () => {
   const closed: string[] = [];
-  const shut = await reviewPanel({ panel: { layout: "sheet", open: false, onClose: () => void closed.push("close") } });
+  const shut = await reviewPanel({ panel: { layout: "sheet", open: false, onOpenChange: (open) => void closed.push(open ? "open" : "close") } });
   expect(shut.shadow.querySelector("aside.sidebar") === null).toBe(true);
   await act(async () => root?.unmount());
   root = null;
   host?.remove();
-  const open = await reviewPanel({ panel: { layout: "sheet", open: true, onClose: () => void closed.push("close") } });
+  const open = await reviewPanel({ panel: { layout: "sheet", open: true, onOpenChange: (open) => void closed.push(open ? "open" : "close") } });
   const sheet = open.shadow.querySelector<HTMLElement>("aside.sidebar.sheet")!;
   expect(sheet).not.toBeNull();
   // The full width of the window, not the side panel's: no width of its own and no edge to drag.
@@ -280,18 +350,24 @@ test("the hide shortcut tells the review page Critiqs is hidden, and shown again
   expect(hidden.at(-1)).toBe(false);
 });
 
-test("the review page's account menu gets the toolbar's items; Project setup only once the project is read, and it opens the panel's setup", async () => {
-  let items: readonly ReviewAccountItem[] = [];
-  const signedOut = await reviewPanel({ surface: { onAccountItems: (next) => void (items = next) } });
-  expect(items.map((item) => item.id)).not.toContain("setup");
-  await signedOut.signIn();
-  await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
-  expect(items.map((item) => item.label).slice(0, 2)).toEqual(["Project setup", "Change display name…"]);
-  // Opening an item shows Critiqs first if it was hidden.
-  await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "\\", code: "Backslash", ctrlKey: true, bubbles: true })));
-  await act(async () => items.find((item) => item.id === "setup")!.open());
-  expect((signedOut.shadow.host as HTMLElement).style.display).toBe("");
-  expect(signedOut.shadow.querySelector("aside.sidebar")!.textContent).toContain("Project setup");
+test("the toolbar's account menu: name and email, the panel's items with Project setup, and Sign out, which asks the page", async () => {
+  const panel = await reviewPanel();
+  await panel.signIn();
+  const openMenu = () => act(async () => toolbarButton(panel.shadow, "Signed in as Dana")!.click());
+  const items = () => [...panel.shadow.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')];
+  const choose = (name: string) => act(async () => items().find((item) => item.textContent?.trim() === name)!.click());
+  await openMenu();
+  const menu = panel.shadow.querySelector('[role="menu"]')!;
+  expect([menu.querySelector(".identity .name")?.textContent, menu.querySelector(".identity .email")?.textContent]).toEqual(["Dana", "dana@example.com"]);
+  expect(items().map((item) => item.textContent?.trim()).slice(0, 2)).toEqual(["Project setup", "Change display name…"]);
+  expect(items().at(-1)?.textContent?.trim()).toBe("Sign out");
+  // Project setup shows in the sidebar, which the page is asked to open (on a narrow screen, its sheet).
+  await choose("Project setup");
+  expect(panel.calls).toContain("panel:open");
+  expect(panel.shadow.querySelector("aside.sidebar")!.textContent).toContain("Project setup");
+  await openMenu();
+  await choose("Sign out");
+  expect(panel.calls.at(-1)).toBe("signOut");
 });
 
 test("an open menu of the review page's own gets Escape before the panel, in Comment mode too", async () => {
@@ -321,7 +397,7 @@ test("an open menu of the review page's own gets Escape before the panel, in Com
 });
 
 test("with the sheet down, a comment's composer has the window's whole width", async () => {
-  const panel = await reviewPanel({ panel: { layout: "sheet", open: false, onClose: () => undefined } });
+  const panel = await reviewPanel({ panel: { layout: "sheet", open: false, onOpenChange: () => undefined } });
   await panel.pick();
   const composer = panel.shadow.querySelector<HTMLElement>('form[aria-label="New comment"]')!;
   expect(composer).not.toBeNull();
@@ -417,7 +493,7 @@ test("AT-16 in the review page: a review frame always gets the untrusted limits"
       transport: answeringTransport(20_000),
       channel: "review-link",
       backend: "https://backend.invalid",
-      ...(review ? { review: { frameOrigin: FRAME, mapUrl: (url: URL) => `https://shop.example.com${url.pathname}`, mode: "comment" as const, onModeChange() {}, ensureReviewer: async () => false } } : {}),
+      ...(review ? { review: { frameOrigin: FRAME, mapUrl: (url: URL) => `https://shop.example.com${url.pathname}`, mode: "comment" as const, onModeChange() {}, ensureReviewer: async () => false, signOut() {}, panel: { layout: "side" as const, open: true, onOpenChange() {} } } } : {}),
     });
     const shown = await Promise.race([mounted.ready.then(() => true), new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 150))]);
     mounted.destroy();
@@ -620,4 +696,12 @@ test("a frame that stops suiting a thumbnail, as a phone width does, takes none,
   } finally {
     browser.restore();
   }
+});
+
+test("on a review page, the toolbar's Your projects opens the website's Projects page in the same tab", async () => {
+  const panel = await reviewPanel({ website: "https://critiqs.example" });
+  await panel.signIn();
+  await act(async () => toolbarButton(panel.shadow, "Signed in as Dana")!.click());
+  const link = panel.shadow.querySelector<HTMLAnchorElement>('[role="menu"] a[role="menuitem"]');
+  expect([link?.textContent, link?.getAttribute("href"), link?.hasAttribute("target")]).toEqual(["Your projects", "https://critiqs.example/projects", false]);
 });

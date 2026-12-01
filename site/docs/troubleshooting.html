@@ -297,7 +297,7 @@
 </div>
 <h2 id="mention-and-reply-emails">Mention and reply emails<a class="anchor" href="#mention-and-reply-emails"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
 <ul>
-<li><strong>Emails do not open the deployed build (or doctor warns about a missing or local review address):</strong> Run <code>npx critiqs init --review-url https://&lt;your-staging-url&gt;</code> or update <strong>Review address</strong> in <strong>Project setup</strong>. Addresses like <code>localhost</code> or <code>.ts.net</code> only open on one computer or private network.</li>
+<li><strong>Emails do not open the deployed build (or doctor warns about a missing or local review address):</strong> Run <code>npx critiqs init --review-url https://&lt;your-staging-url&gt;</code> or update the review address from <strong>Project setup</strong>. Addresses like <code>localhost</code> or <code>.ts.net</code> only open on one computer or private network.</li>
 <li><strong>No emails arrive on a self-hosted Convex deployment:</strong> Check that <code>RESEND_API_KEY</code> and <code>CRITIQS_EMAIL_FROM</code> are set on the backend and that the sender domain is verified in Resend. Run <code>npx critiqs doctor</code> to see whether the last email failed or scheduled sending is overdue.</li>
 <li><strong>One reviewer stopped getting emails:</strong> Check <strong>Email notifications…</strong> in their avatar menu or the Project panel. Muting a project turns off both mention and reply emails for that project.</li>
 </ul>

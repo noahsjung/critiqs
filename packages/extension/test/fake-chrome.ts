@@ -58,6 +58,7 @@ export interface FakeChrome extends ChromeApi {
   runtime: ChromeApi["runtime"] & {
     onMessage: ReturnType<typeof fakeEvent<(message: unknown, sender: MessageSender, respond: (answer: unknown) => void) => boolean | void>>;
     onStartup: ReturnType<typeof fakeEvent<() => void>>;
+    onMessageExternal: ReturnType<typeof fakeEvent<(message: unknown, sender: MessageSender, respond: (answer: unknown) => void) => boolean | void>>;
     onConnect: ReturnType<typeof fakeEvent<(port: Port) => void>>;
   };
   storage: ChromeApi["storage"] & { local: ChromeApi["storage"]["local"] & { items: Map<string, unknown> }; session: StorageArea & { items: Map<string, unknown> } };
@@ -108,9 +109,12 @@ export function fakeChrome(): FakeChrome {
     runtime: {
       id: "pfdpnmmiemejphfghkalofichdcoandg",
       getURL: (path) => `chrome-extension://pfdpnmmiemejphfghkalofichdcoandg/${path}`,
+      // The parts of the built manifest the worker reads.
+      getManifest: () => ({ version: "0.9.0", externally_connectable: { matches: ["https://critiqs.app/*", "http://127.0.0.1:5173/*"] } }),
       sendMessage: async (message) => (calls.push(`runtime.sendMessage ${JSON.stringify(message)}`), undefined),
       onMessage: fakeEvent(),
       onStartup: fakeEvent(),
+      onMessageExternal: fakeEvent(),
       onConnect: fakeEvent(),
     },
     tabs: {

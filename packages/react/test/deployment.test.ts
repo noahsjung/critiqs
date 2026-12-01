@@ -36,6 +36,7 @@ test("reads the sign-in service the deployment trusts, checking it is current to
     threadMentions: false,
     reviewLinks: false,
     sites: false,
+    thumbnails: false,
     tickets: null,
   });
   expect(asked).toEqual(["https://team.convex.site/critiqs/config", "https://critiqs-hosted.convex.site/critiqs/config"]);
@@ -103,6 +104,7 @@ test("a server in the host app answers at its path, with its own sign-in", async
     threadMentions: false,
     reviewLinks: false,
     sites: false,
+    thumbnails: false,
     tickets: null,
   });
   expect(asked).toEqual(["https://app.example/critiqs/critiqs/config"]);
@@ -171,6 +173,14 @@ test("a new thread says it was left with the extension only from the extension's
   expect(madeWithArg(records)).toEqual({});
   // An older backend would refuse an argument it doesn't know.
   expect(madeWithArg({ threadMadeWith: false } as Deployment, "extension")).toEqual({});
+});
+
+test("reads thumbnails only where the backend reports them", async () => {
+  const config = (thumbnails: unknown) =>
+    (async () => Response.json({ signInUrl: "https://team.convex.site", protocol: 5, thumbnails })) as unknown as typeof fetch;
+  expect((await resolveDeployment("https://team.convex.cloud", config(true))).thumbnails).toBe(true);
+  expect((await resolveDeployment("https://team.convex.cloud", config("yes"))).thumbnails).toBe(false);
+  expect((await resolveDeployment("https://team.convex.cloud", config(undefined))).thumbnails).toBe(false);
 });
 
 test("reads sites only where the backend reports them", async () => {

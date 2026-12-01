@@ -2,6 +2,7 @@ import { shortenProjectName } from "@critiqs/core";
 import {
   addProjectAddress,
   findProjectsForOrigin,
+  findProjectsForSite,
   getProjectActivity,
   getProjectAddressEntries,
   getProjectAddresses,
@@ -12,6 +13,7 @@ import {
   operations,
   recordProjectOpened,
   removeProjectAddress,
+  resetProjectThumbnail,
   setProjectAddresses,
   setProjectThumbnail,
   updateProjectAddress,
@@ -165,28 +167,44 @@ export const workspace = query({
 
 /**
  * A thumbnail's protected address: the capture route, which checks the person
- * may read the project, as it does for a thread's image. `at` changes with
- * each new thumbnail, so a page holding the old image loads the new one.
+ * may read the project, as it does for a thread's image. `v`, the stored
+ * file's `thumbnailVersion`, changes with each new thumbnail, so a page
+ * holding the old image loads the new one.
  */
 function thumbnailUrl(site: string) {
-  return (projectId: string, capturedAt: number) => `${site.replace(/\/$/, "")}/capture?thumbnail=${encodeURIComponent(projectId)}&at=${capturedAt}`;
+  return (projectId: string, version: string) => `${site.replace(/\/$/, "")}/capture?thumbnail=${encodeURIComponent(projectId)}&v=${version}`;
 }
 
 /**
  * Saves a screenshot the caller just uploaded for this project
- * (`captures:generateUploadUrl`) as its thumbnail, for its owners and its
- * organization's members, at most once an hour; the previous thumbnail's file
+ * (`captures:generateUploadUrl`) as its thumbnail: the panel's capture
+ * (`source` `auto`, the default) for its owners and its organization's
+ * members, at most once an hour and never over a custom one; or an image its
+ * owners chose (`custom`), which replaces any. The previous thumbnail's file
  * is deleted (`setProjectThumbnail`). The upload is bound to its uploader and
  * project and attached once, as a thread's image is.
  */
 export const setThumbnail = mutation({
-  args: { projectId: v.id("projects"), fileId: captureFileValidator },
+  args: { projectId: v.id("projects"), fileId: captureFileValidator, source: v.optional(v.union(v.literal("auto"), v.literal("custom"))) },
   handler: async (ctx, args): Promise<null> =>
     run(async () => {
       const identity = await identityOf(ctx);
       await checkAttachment(ctx, args.fileId, args.projectId, identity);
       await setProjectThumbnail(convexStore(ctx), identity, args);
       await markAttached(ctx, args.fileId);
+      return null;
+    }),
+});
+
+/**
+ * Removes the project's custom thumbnail and deletes its file, for its
+ * owners; the next automatic capture replaces it (`resetProjectThumbnail`).
+ */
+export const resetThumbnail = mutation({
+  args: { projectId: v.id("projects") },
+  handler: async (ctx, args): Promise<null> =>
+    run(async () => {
+      await resetProjectThumbnail(convexStore(ctx), await identityOf(ctx), args);
       return null;
     }),
 });
@@ -260,4 +278,13 @@ export const recordOpened = mutation({
 export const findForOrigin = query({
   args: { origin: v.string() },
   handler: async (ctx, args) => run(async () => findProjectsForOrigin(convexStore(ctx), await identityOf(ctx), args)),
+});
+
+/**
+ * The website's lookup for a pasted link: as `findForOrigin`, with every form
+ * of the link's site (`www.` or not, by the server's rule), and those forms.
+ */
+export const findForSite = query({
+  args: { origin: v.string() },
+  handler: async (ctx, args) => run(async () => findProjectsForSite(convexStore(ctx), await identityOf(ctx), args)),
 });

@@ -362,14 +362,16 @@ test("an R2 thumbnail is served through the capture route, and the one it replac
   const f = await fixture();
   const png = (height: number) => pngFile(1280, height);
   const uploadPng = async (height: number) => (await (await f.upload(await f.reserve(), png(height))).json()).storageId as Id<"captureFiles">;
-  const served = async () => new Uint8Array(await (await f.lee.fetch(`/capture?thumbnail=${f.projectId}`)).arrayBuffer());
+  const served = async () => new Uint8Array(await (await f.dana.fetch(`/capture?thumbnail=${f.projectId}`)).arrayBuffer());
   const first = await uploadPng(800);
   await f.dana.mutation(api.projects.setThumbnail, { projectId: f.projectId, fileId: first });
   const attached = (await f.t.run(ctx => ctx.db.get(first)))!;
   expect(attached.status).toBe("attached");
   expect(attached.cleanupAt).toBeUndefined();
-  expect((await f.lee.fetch(`/capture?thumbnail=${f.projectId}`)).status).toBe(200);
+  expect((await f.dana.fetch(`/capture?thumbnail=${f.projectId}`)).status).toBe(200);
   expect(await served()).toEqual(png(800));
+  // Lee reviews the project but isn't in its organization, so never reads its thumbnail.
+  expect((await f.lee.fetch(`/capture?thumbnail=${f.projectId}`)).status).toBe(403);
   // Cleanup never removes the attached thumbnail.
   await f.t.action(internal.captures.cleanUp, {});
   expect(f.objects.size).toBe(1);

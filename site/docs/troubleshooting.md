@@ -74,7 +74,7 @@ If your host app sends a strict `Content-Security-Policy` header, allow Critiqs'
 
 ## Mention and reply emails
 
-- **Emails do not open the deployed build (or doctor warns about a missing or local review address):** Run `npx critiqs init --review-url https://<your-staging-url>` or update **Review address** in **Project setup**. Addresses like `localhost` or `.ts.net` only open on one computer or private network.
+- **Emails do not open the deployed build (or doctor warns about a missing or local review address):** Run `npx critiqs init --review-url https://<your-staging-url>` or update the review address from **Project setup**. Addresses like `localhost` or `.ts.net` only open on one computer or private network.
 - **No emails arrive on a self-hosted Convex deployment:** Check that `RESEND_API_KEY` and `CRITIQS_EMAIL_FROM` are set on the backend and that the sender domain is verified in Resend. Run `npx critiqs doctor` to see whether the last email failed or scheduled sending is overdue.
 - **One reviewer stopped getting emails:** Check **Email notifications…** in their avatar menu or the Project panel. Muting a project turns off both mention and reply emails for that project.
 

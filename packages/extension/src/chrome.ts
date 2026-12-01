@@ -78,7 +78,10 @@ export interface ChromeApi {
   runtime: {
     id: string;
     getURL(path: string): string;
+    getManifest(): { version: string; externally_connectable?: { matches?: string[] } };
     sendMessage(message: unknown): Promise<unknown>;
+    /** Messages from web pages, which Chrome passes on only from the sites the manifest's `externally_connectable` lists. */
+    onMessageExternal: ChromeEvent<(message: unknown, sender: MessageSender, respond: (answer: unknown) => void) => boolean | void>;
     /** Opens a port to the worker; Chrome starts the worker for it when it is stopped. */
     connect?(info: { name: string }): Port;
     onConnect?: ChromeEvent<(port: Port) => void>;

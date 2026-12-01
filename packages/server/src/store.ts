@@ -11,6 +11,7 @@ import type {
   StackId,
   TargetLocation,
   TeamSize,
+  ThumbnailSource,
   ThreadMockup,
   TicketStatus,
   TrackerId,
@@ -76,8 +77,23 @@ export interface ProjectRecord {
   connectedAt?: number;
   /** That page's origin, as its browser sent it; absent when a thread from before Connected stands for the load and its page can't be read. */
   connectedOrigin?: string;
-  /** A picture of its landing page (`setProjectThumbnail`): the stored image and when it was saved; absent before the first. */
-  thumbnail?: { fileId: string; capturedAt: number };
+  /** A picture of its landing page (`setProjectThumbnail`): the stored image, when it was saved, and where it came from; absent before the first and once its owners clear a custom one. */
+  thumbnail?: ProjectThumbnailRecord;
+  /** When Critiqs last loaded on each of its sites (`reportConnected`), one entry per site; absent until the first, or once its owners clear Connected. */
+  installs?: SiteInstall[];
+}
+
+/** A project's saved thumbnail. `source` is absent on those saved before custom thumbnails, which are all automatic. */
+export interface ProjectThumbnailRecord {
+  fileId: string;
+  capturedAt: number;
+  source?: ThumbnailSource;
+}
+
+/** That Critiqs loaded on one of a project's sites: the site (`siteOf` its origin, so `www.` and the bare host are one) and when. */
+export interface SiteInstall {
+  site: string;
+  at: number;
 }
 
 /**
@@ -791,9 +807,13 @@ export type AiSettingsChanges = Partial<Pick<AiSettingsRecord, "enabled" | "mode
 export type PersonalAiSettingsChanges = Partial<Pick<PersonalAiSettingsRecord, "enabled" | "mode" | "epoch" | "updatedAt">> & {
   [K in ConnectionField]?: PersonalAiSettingsRecord[K] | null;
 };
-export type ProjectChanges = Partial<Pick<ProjectRecord, "reviewUrl" | "organizationId" | "reviewAccess" | "tags" | "thumbnail">> & {
+export type ProjectChanges = Partial<Pick<ProjectRecord, "reviewUrl" | "organizationId" | "reviewAccess" | "tags">> & {
+  /** Replaces `thumbnail`; null clears it. */
+  thumbnail?: ProjectThumbnailRecord | null;
   /** Sets `connectedAt` and `connectedOrigin` together; null clears both. */
   connection?: { at: number; origin: string | null } | null;
+  /** Replaces `installs`; null clears it. */
+  installs?: SiteInstall[] | null;
 };
 export type DeliveryChanges = Partial<
   Pick<DeliveryRecord, "status" | "attempts" | "dueAt" | "claimToken" | "leaseUntil" | "message" | "payload" | "finishedAt" | "reason">
@@ -811,6 +831,12 @@ export type TicketLinkChanges = Partial<Pick<TicketLinkRecord, "externalId" | "k
   [K in "site" | "creationId" | "creatorAccountId" | "linkBack" | "claimToken" | "leaseUntil" | "parked" | "status" | "statusCheckedAt" | "statusChangedAt" | "statusAsOf" | "statusDeleted" | "statusCheckStartedAt" | "statusStale" | "statusCheckQueued" | "webhookScope" | "accountId"]?: TicketLinkRecord[K] | null;
 };
 export type TicketSettingsChanges = Partial<Pick<TicketSettingsRecord, "templatesOn" | "templates" | "resolveWhenDone" | "defaults" | "updatedBy" | "updatedAt">>;
+
+/**
+ * The order a project's threads are listed in: oldest first (the default), or `newest`, newest created first. Both are
+ * by creation, which never changes, so a reply or a new thread never moves a thread across a page's cursor.
+ */
+export type ThreadOrder = "oldest" | "newest";
 
 export interface Store {
   /** The ID if `raw` is a well-formed ID for that table in this backend, else null. */
@@ -913,8 +939,11 @@ export interface Store {
     get(id: string): Promise<ThreadRecord | null>;
     insert(thread: New<ThreadRecord>): Promise<string>;
     patch(id: string, changes: ThreadChanges): Promise<void>;
-    /** A project's threads that are not deleted and not about a mockup, oldest first. */
-    listVisible(projectId: string, request: PageRequest): Promise<PageResult<ThreadRecord>>;
+    /**
+     * A project's threads that are not deleted and not about a mockup: oldest
+     * created first, or with `order: "newest"` newest created first.
+     */
+    listVisible(projectId: string, request: PageRequest, order?: ThreadOrder): Promise<PageResult<ThreadRecord>>;
     /** The thread whose image is this file, if any. */
     byCaptureFile(fileId: string): Promise<ThreadRecord | null>;
     /** The thread whose page key this is, if any. */

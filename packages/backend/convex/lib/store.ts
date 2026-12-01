@@ -188,13 +188,16 @@ export function convexStore(ctx: QueryCtx | MutationCtx): Store {
       // A new project has no thumbnail yet; `setProjectThumbnail` gives it one.
       insert: async ({ organizationId, thumbnail: _none, ...project }) =>
         await writer().insert("projects", { ...project, createdBy: project.createdBy as Id<"users">, ...organizationRef("organizationId", organizationId) }),
-      patch: async (id, { organizationId, connection, thumbnail, ...changes }) =>
+      patch: async (id, { organizationId, connection, thumbnail, installs, ...changes }) =>
         await writer().patch(id as Id<"projects">, {
           ...defined(changes),
           ...organizationRef("organizationId", organizationId),
-          ...(thumbnail === undefined ? {} : { thumbnail: { fileId: thumbnail.fileId as Id<"captureFiles"> | Id<"_storage">, capturedAt: thumbnail.capturedAt } }),
           // Convex removes a field patched to undefined, which clears it.
+          ...(thumbnail === undefined
+            ? {}
+            : { thumbnail: thumbnail === null ? undefined : { fileId: thumbnail.fileId as Id<"captureFiles"> | Id<"_storage">, capturedAt: thumbnail.capturedAt, ...(thumbnail.source === undefined ? {} : { source: thumbnail.source }) } }),
           ...(connection === undefined ? {} : { connectedAt: connection?.at, connectedOrigin: connection?.origin ?? undefined }),
+          ...(installs === undefined ? {} : { installs: installs ?? undefined }),
         }),
       listByCreator: async (userId, request) =>
         page(
@@ -289,11 +292,14 @@ export function convexStore(ctx: QueryCtx | MutationCtx): Store {
       },
       insert: async (thread) => await writer().insert("threads", threadDoc(thread)),
       patch: async (id, changes) => await writer().patch(id as Id<"threads">, threadDoc(defined(changes))),
-      listVisible: async (projectId, request) =>
+      listVisible: async (projectId, request, order = "oldest") =>
         page(
+          // By creation either way (`by_project` is in `_creationTime` order), which never changes, so a reply or a new
+          // thread never moves a thread across a page's cursor.
           await db
             .query("threads")
             .withIndex("by_project", (q) => q.eq("projectId", projectId as Id<"projects">))
+            .order(order === "newest" ? "desc" : "asc")
             .filter((q) => q.and(q.neq(q.field("status"), "deleted"), q.eq(q.field("mockup"), undefined)))
             .paginate(bounded(request)),
           threadRecord,

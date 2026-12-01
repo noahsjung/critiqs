@@ -17,9 +17,11 @@ import type { Identity, ProjectRecord, Store } from "./store.ts";
  * or before their first change, it is empty. At most
  * `MAX_WORKSPACE_PROJECTS`; `complete` is false when there may be more.
  * With `thumbnailUrl`, each project carries its thumbnail: that protected
- * address for its image (the backend's own capture route), or null.
+ * address for its image (the backend's own capture route, given the
+ * thumbnail's `thumbnailVersion`), when it was saved and where it came from,
+ * or null.
  */
-export async function listWorkspace(store: Store, identity: Identity | null, options: { thumbnailUrl?: (projectId: string, capturedAt: number) => string } = {}): Promise<Workspace> {
+export async function listWorkspace(store: Store, identity: Identity | null, options: { thumbnailUrl?: (projectId: string, version: string) => string } = {}): Promise<Workspace> {
   if (identity === null) return { projects: [], complete: true };
   const { user } = await currentReviewer(store, identity);
   if (user === null) return { projects: [], complete: true };
@@ -55,10 +57,26 @@ export async function listWorkspace(store: Store, identity: Identity | null, opt
       const listed = { ...(await projectInfo(store, project, user._id)), lastActivityAt };
       if (thumbnailUrl === undefined) return listed;
       const { thumbnail } = project;
-      return { ...listed, thumbnail: thumbnail === undefined ? null : { url: thumbnailUrl(project._id, thumbnail.capturedAt), capturedAt: thumbnail.capturedAt } };
+      return {
+        ...listed,
+        thumbnail:
+          thumbnail === undefined
+            ? null
+            : { url: thumbnailUrl(project._id, await thumbnailVersion(thumbnail.fileId)), capturedAt: thumbnail.capturedAt, source: thumbnail.source ?? "auto" },
+      };
     }),
   );
   return { projects, complete };
+}
+
+/**
+ * A tag for a thumbnail's stored file, for its address: it changes whenever
+ * the file does, even two saved in the same millisecond, so a page holding the
+ * old image loads the new one. A digest, so the address never names the file.
+ */
+export async function thumbnailVersion(fileId: string): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`critiqs-thumbnail:${fileId}`)));
+  return Array.from(digest.subarray(0, 8), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 /** Newest activity first; projects without threads last, newest first; then by ID, so the order is stable. */

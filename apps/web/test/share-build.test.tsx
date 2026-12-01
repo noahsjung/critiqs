@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { ReactNode } from "react";
 import type { ReviewLinkSummary, ReviewOpen } from "../src/backend.ts";
 import { type ReviewHost, ReviewHostContext, ReviewPage } from "../src/ui/ReviewPage.tsx";
-import { ReviewLinksPage } from "../src/ui/ReviewLinks.tsx";
+import { SitesPage } from "../src/ui/Sites.tsx";
 import { ShareBuildPanel } from "../src/ui/Ways.tsx";
 import { act } from "react";
 import { fakeAuth, fakeBackend, reload, render, settle, text } from "./render.tsx";
@@ -129,10 +129,10 @@ describe("what a shared build's review page says", () => {
   });
 });
 
-describe("owners' review links page", () => {
+describe("owners' Sites page", () => {
   test("with shared builds only, owners see their builds and the command to share one, without a live link form", async () => {
     const backend = fakeBackend({ reviewLinks: { version: 1, live: false, builds: true, allowCritiqs: false }, useReviewLinks: () => ({ status: "ready", data: [BUILD_LINK] }), project: { _id: "p1", name: "Pilot", reviewUrl: null } as never });
-    const container = await render(<ReviewLinksPage projectId="p1" />, { backend, auth: fakeAuth() });
+    const container = await render(<SitesPage projectId="p1" />, { backend, auth: fakeAuth() });
     await settle();
     expect(container.querySelector("form") === null).toBe(true);
     expect(container.querySelector(".review-link-row strong")?.textContent).toBe("Shared build · 12 files, 300 KB · until Dec 2");
@@ -140,7 +140,7 @@ describe("owners' review links page", () => {
   });
 
   test("nothing is offered where the deployment has neither", async () => {
-    const container = await render(<ReviewLinksPage projectId="p1" />, { backend: fakeBackend({ reviewLinks: null }), auth: fakeAuth() });
+    const container = await render(<SitesPage projectId="p1" />, { backend: fakeBackend({ reviewLinks: null }), auth: fakeAuth() });
     expect(text(container)).toContain("doesn't offer review links");
     expect(container.querySelector(".share-build") === null).toBe(true);
   });

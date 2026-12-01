@@ -10,7 +10,10 @@ export { BackIcon, ChevronDownIcon, MoreIcon } from "../../../packages/react/src
 export { convexClient } from "../../../packages/react/src/convex/client.ts";
 export { useAllPages, useQueryState } from "../../../packages/react/src/convex/queries.ts";
 export { useUtcDay } from "../../../packages/react/src/hooks.ts";
-export { describeError, type QueryState } from "../../../packages/react/src/transport.ts";
+export { CritiqsRequestError, describeError, type QueryState } from "../../../packages/react/src/transport.ts";
+// A project's custom thumbnail: scaled and uploaded as the panel's own thumbnails are.
+export { scaleThumbnail } from "../../../packages/react/src/thumbnail.ts";
+export { uploadCapture } from "../../../packages/react/src/capture-upload.ts";
 // The installed panel's thread pieces, for the thread page: avatars, times,
 // and message text with its mentions and hashtags drawn as the panel draws them.
 export { Avatar, Dialog, Menu, MenuItem, useMenu } from "../../../packages/react/src/ui/common.tsx";
@@ -24,3 +27,6 @@ export { useSidebarWidth } from "../../../packages/react/src/ui/sidebar-width.ts
 export type PanelMount = () => Promise<(container: Element, options: import("../../../packages/react/src/page-layer/mount.tsx").PanelOptions) => import("../../../packages/react/src/page-layer/mount.tsx").MountedPanel>;
 export const loadPanel: PanelMount = async () => (await import("../../../packages/react/src/page-layer/mount.tsx")).mountPanel;
 export { keepThreadWindowsBelow } from "../../../packages/react/src/ui/ThreadWindow.tsx";
+// A mockup's page: its page copy shown with a version's changes, as Mockup mode shows it.
+export { renderSnapshot } from "../../../packages/react/src/mockup/render.ts";
+export { closestCopy, editsAt, headVersion } from "../../../packages/react/src/mockup/state.ts";

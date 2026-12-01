@@ -106,7 +106,11 @@ export const APP_STYLES = `
   transition: background-color 300ms var(--ease), border-color 300ms var(--ease), transform 500ms var(--ease); }
 .btn:hover { border-color: var(--line-strong); background: var(--surface-2); }
 .btn:active { transform: scale(0.98); }
-.btn:disabled { opacity: 0.45; cursor: default; transform: none; }
+.btn:disabled, .btn[aria-disabled="true"] { opacity: 0.45; cursor: default; transform: none; }
+/* Busy but still focusable, so focus stays where it was: clicks reach it (and do nothing), with no hover or press. */
+.btn[aria-disabled="true"]:hover { border-color: var(--line); background: var(--surface); }
+.btn.primary[aria-disabled="true"]:hover { border-color: var(--text); background: var(--text); }
+.btn[aria-disabled="true"]:active { transform: none; }
 .btn.primary { border-color: var(--text); background: var(--text); color: #fff; }
 .btn.primary:hover { border-color: #2b2b2b; background: #2b2b2b; }
 .btn.large { height: 48px; padding: 0 22px; border-radius: 10px; font-size: 15px; }
@@ -352,34 +356,76 @@ a.ticket-chip:hover { border-color: var(--line-strong); background: var(--surfac
 .workspace-tools .field { flex: 1 1 240px; width: auto; min-width: 0; }
 .segmented button { display: inline-flex; align-items: center; gap: 6px; }
 .workspace-layout { margin-left: auto; }
+.workspace-layout button { padding: 0 8px; }
 .workspace-group-label { margin: var(--space-4) 0 0; font-size: 13px; line-height: 18px; font-weight: 600; color: var(--muted); }
 .workspace-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border-top: 1px solid var(--line); }
 .workspace-row { position: relative; display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-4); padding: var(--space-3) var(--space-2); border-bottom: 1px solid var(--line); }
-.workspace-row-text { display: flex; flex-direction: column; gap: 2px; flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
-.workspace-row-name { font-weight: 600; }
+.workspace-row-text { display: flex; flex-direction: column; gap: 2px; flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
+.workspace-row-name { font-weight: 600; color: var(--text); text-decoration: none; }
+/* A row that opens a page: its link's hit area stretches over the whole row (the row is the positioned parent), with the row's own controls above it. */
+.row-link::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius-m); }
+.row-link:focus-visible { outline: none; }
+.row-link:focus-visible::after { outline: 2px solid var(--accent); outline-offset: -2px; }
+.workspace-row:has(.row-link:hover) { background: var(--surface-2); }
 /* A project's picture: its first letter on a neutral box until it has a screenshot. */
-.workspace-thumb { box-sizing: border-box; display: grid; place-items: center; flex: none; width: 56px; height: 36px; border: 1px solid var(--line); border-radius: var(--radius-s);
-  background: var(--surface-2); color: var(--muted); font-size: 15px; font-weight: 600; object-fit: cover; object-position: top; }
-/* Tiles: a grid of cards, each a thumbnail above the name and details, with More beside them. */
+.workspace-thumb { box-sizing: border-box; display: grid; place-items: center; flex: none; width: 120px; height: 75px; border: 1px solid var(--line); border-radius: var(--radius-s);
+  background: var(--surface-2); color: var(--muted); font-size: 24px; font-weight: 600; object-fit: cover; object-position: top; }
+/* Tiles: a grid of cards, each a thumbnail above the name and details, with Open site and More under them. */
 .workspace-list.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--space-4); border-top: 0; }
 .tiles .workspace-row { align-items: flex-start; align-content: flex-start; padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-l); background: var(--surface); }
-.tiles .workspace-row:has(.workspace-row-open:enabled:hover) { background: var(--surface); border-color: var(--line-strong); }
-.tiles .workspace-row-open::after { border-radius: var(--radius-l); }
+.tiles .workspace-row:has(.row-link:hover) { background: var(--surface); border-color: var(--line-strong); }
+.tiles .row-link::after { border-radius: var(--radius-l); }
 .tiles .workspace-thumb { width: 100%; height: auto; aspect-ratio: 16 / 10; border-radius: var(--radius-m); font-size: 32px; }
-/* The name opens the review; its hit area stretches over the whole row, with More and the notices above it. */
-.workspace-row-open { padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-weight: 600; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
-.workspace-row-open::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius-m); }
-.workspace-row-open:focus-visible { outline: none; }
-.workspace-row-open:focus-visible::after { outline: 2px solid var(--accent); outline-offset: -2px; }
-.workspace-row-open:disabled { cursor: default; }
-.workspace-row:has(.workspace-row-open:enabled:hover) { background: var(--surface-2); }
-.workspace-row-more, .workspace-row-notice, .workspace-row-status { position: relative; z-index: 1; }
+.tiles .workspace-row-text { flex-basis: 100%; }
+.tiles .workspace-row-actions { flex-basis: 100%; }
+.tiles .workspace-row-more { margin-left: auto; }
+/* Open site and More sit at the row's end, and on their own line when the row is narrow. */
+.workspace-row-actions { display: flex; align-items: center; gap: var(--space-2); margin-left: auto; }
+.workspace-open { display: inline-flex; }
+.workspace-open.split .workspace-row-open { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.workspace-open-sites { width: 32px; padding: 0; border-left: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.workspace-open-sites svg { width: 16px; height: 16px; }
+.workspace-row-open, .workspace-row-more, .workspace-open-sites { position: relative; z-index: 1; }
 .workspace-row-more svg { width: 16px; height: 16px; }
-.workspace-row-status { flex-basis: 100%; }
-.workspace-row-status:empty { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+/* A project's insights page (and a mockup's): the back link, the name with its sites and Open site, then comments and mockups as rows. */
+.project-header { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: var(--space-3) var(--space-4); }
+.project-header .heading { flex: 1 1 320px; min-width: 0; }
+.project-header .heading h1 { overflow-wrap: anywhere; }
+.project-actions { display: flex; align-items: center; gap: var(--space-2); }
+.project-sites { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-4); }
+.project-site { display: inline-flex; align-items: center; gap: var(--space-2); }
+.project-section { display: flex; flex-direction: column; gap: var(--space-3); margin-top: var(--space-6); }
+.project-section h2 { margin: 0; font-size: 18px; line-height: 26px; font-weight: 600; }
+.insight-row { flex-wrap: nowrap; }
+.insight-thumb { width: 96px; height: 60px; }
+.insight-row-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; padding: 0; border: 0; background: none; font: inherit; font-weight: 500;
+  color: var(--text); text-align: left; text-decoration: none; cursor: pointer; }
+.insight-status { flex: none; padding: 0 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 12px; line-height: 20px; font-weight: 500; }
+.insight-status.resolved { background: var(--surface-2); color: var(--muted); }
+.insight-more { align-self: flex-start; }
+.load-failed { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
+.load-failed .error { margin: 0; }
+/* A mockup's page copy: drawn at its own width, scaled to the column, scrolling inside its frame. */
+.mockup-copy { display: flex; flex-direction: column; gap: var(--space-2); margin: 0; }
+.mockup-stage { position: relative; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-m); background: var(--surface); }
+.mockup-frame { display: block; border: 0; transform-origin: 0 0; background: #fff; }
+.mockup-cover { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-2); background: var(--surface); }
+.thread-status-error { flex-basis: 100%; margin: 0; }
+@media (max-width: 600px) {
+  .insight-thumb { width: 72px; height: 45px; }
+  .insight-row { flex-wrap: wrap; }
+}
+.menu .menu-item > svg { flex: none; color: var(--muted); }
 a.menu-item { box-sizing: border-box; color: var(--text); text-decoration: none; }
-.workspace-row-notice { flex-basis: 100%; display: flex; flex-direction: column; gap: var(--space-2); }
-.workspace-row-notice .actions { margin-top: 0; gap: var(--space-2); }
+/* Opening a site where Critiqs may not be: one line, Install on the site and Get the extension, then Open site anyway as a quiet link under them. */
+.open-site-lead { margin: 0 0 var(--space-4); color: var(--muted); }
+.open-site-actions { flex-wrap: wrap; }
+.open-site-anyway { display: block; width: fit-content; margin: var(--space-3) 0 0 auto; font-size: 13px; }
+/* Change thumbnail: the current picture at the tile's shape, one line of help, then Use automatic and Upload image. */
+.thumbnail-preview { display: block; margin: 0 0 var(--space-3); }
+.thumbnail-preview .workspace-thumb { width: 100%; height: auto; aspect-ratio: 16 / 10; border-radius: var(--radius-m); font-size: 32px; }
+.thumbnail-lead { margin: 0 0 var(--space-4); color: var(--muted); }
+.thumbnail-dialog .error { margin: 0 0 var(--space-3); }
 
 /* A review link's page: its bar and the prototype's frame on the left, Critiqs's panel (fixed, drawn by the panel) on the right. */
 .review { position: fixed; top: 0; bottom: 0; left: 0; display: flex; flex-direction: column; min-width: 0;
@@ -388,24 +434,25 @@ a.menu-item { box-sizing: border-box; color: var(--text); text-decoration: none;
 .review-bar { display: flex; align-items: center; gap: 12px; height: 52px; padding: 0 12px 0 16px; box-sizing: border-box; flex: none;
   background: var(--surface); border-bottom: 1px solid var(--line); }
 .review-bar .brand .logo { width: 22px; height: 22px; }
-/* The bar's menus open above Critiqs's panel, as the review page's own dialogs do, so a phone's Comments sheet covers none of their items. */
+/* The bar's menus open above Critiqs's panel, as the review page's own dialogs do, so a phone's sheet covers none of their items. */
 .review-bar .menu { z-index: 2147483646; }
-.review-source { display: flex; align-items: baseline; gap: 6px; min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; }
+.review-source { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; }
 .review-path { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
-/* The site's name with the menu of the project's other sites beside it. */
-.review-site { display: inline-flex; align-items: center; gap: 2px; min-width: 0; }
+/* The site's name and its chevron: one button that opens the menu of the project's sites. */
+.review-site { display: inline-flex; align-items: center; gap: 4px; min-width: 0; height: 32px; padding: 0 6px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--text); font: inherit; align-self: center; cursor: pointer; }
+.review-site:hover, .review-site[aria-expanded="true"] { background: var(--surface-2); }
+.review-site:disabled { opacity: 0.45; cursor: default; }
 .review-site strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.review-site-menu { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
-.review-site-menu:hover, .review-site-menu[aria-expanded="true"] { background: var(--surface-2); color: var(--text); }
-.review-site-menu:disabled { opacity: 0.45; cursor: default; }
-.review-site-menu svg { width: 14px; height: 14px; }
-.review-modes, .segmented { display: inline-flex; padding: 2px; border-radius: 9px; background: var(--surface-2); border: 1px solid var(--line); flex: none; }
-.review-modes button, .segmented button { height: 30px; padding: 0 14px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-size: 13px; font-weight: 500; cursor: pointer; }
-.review-modes button[aria-pressed="true"], .segmented button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgb(0 0 0 / 0.08); }
+.review-site svg { flex: none; width: 14px; height: 14px; color: var(--muted); }
+.segmented { display: inline-flex; padding: 2px; border-radius: 9px; background: var(--surface-2); border: 1px solid var(--line); flex: none; }
+.segmented button { height: 30px; padding: 0 14px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-size: 13px; font-weight: 500; cursor: pointer; }
+.segmented button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgb(0 0 0 / 0.08); }
 .review-width select { height: 32px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); font-size: 13px; }
+/* The account, on the bar only while the panel's toolbar that holds it isn't shown. */
 .review-account { display: inline-flex; align-items: center; gap: 8px; min-width: 0; flex: none; max-width: 200px; color: var(--muted); }
 .review-account .account-button { max-width: 100%; }
-/* Back to Projects, at the bar's far left; icon-only on a narrow screen. */
+/* Back to Projects, after the logo; icon-only on a narrow screen. */
 .review-back { display: inline-flex; align-items: center; gap: 4px; flex: none; height: 32px; padding: 0 10px 0 6px; border-radius: 8px; color: var(--muted); text-decoration: none; font-size: 13px; font-weight: 500; }
 .review-back:hover { background: var(--surface-2); color: var(--text); }
 .review.narrow .review-back { width: 32px; padding: 0; justify-content: center; }
@@ -430,7 +477,27 @@ a.menu-item { box-sizing: border-box; color: var(--text); text-decoration: none;
 .review-link-row { display: flex; align-items: center; gap: 16px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .review-link-text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .review-link-actions { display: flex; gap: 8px; flex: none; }
-.review-links-create { display: flex; gap: 8px; }
+/* A project's Sites page: the back link, the title with Add site, then one row per site, and sharing a build folded below. */
+.sites-back { align-self: flex-start; margin: -8px 0 4px -2px; text-decoration: none; }
+.sites-back svg { width: 16px; height: 16px; }
+.sites-header { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: var(--space-3) var(--space-4); }
+.site-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+.site-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-4); padding: var(--space-3) var(--space-2); border-bottom: 1px solid var(--line); }
+.site-row-text { display: flex; flex-direction: column; gap: 2px; flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
+.site-row-name { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
+.site-default { padding: 0 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 12px; line-height: 20px; font-weight: 500; }
+.site-installed { background: var(--surface-2); color: var(--muted); }
+.site-row-actions { display: flex; align-items: center; gap: var(--space-2); flex: none; margin-left: auto; }
+.site-row-more svg { width: 16px; height: 16px; }
+.site-row-error, .site-row .copy-fallback { flex-basis: 100%; margin: 0; }
+.sites-notice:empty { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.share-build summary { cursor: pointer; font-weight: 600; }
+.share-build summary .note { font-weight: 400; }
+.share-build > .stacked { margin-top: var(--space-4); }
+.site-form { display: flex; flex-direction: column; gap: var(--space-3); padding-top: var(--space-1); }
+.site-field { display: flex; flex-direction: column; gap: 6px; }
+.site-field label { font-size: 13px; line-height: 18px; font-weight: 500; }
+.site-field .hint { color: var(--muted); font-weight: 400; }
 .share-build, .allow-explainer { margin-top: 32px; padding-top: 24px; border-top: 1px solid var(--line); }
 .share-build h2, .allow-setup h2, .allow-explainer h2 { font-size: 18px; line-height: 26px; font-weight: 600; margin: 8px 0 0; }
 .allow-explainer ol, .allow-rule-notes { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
@@ -443,25 +510,21 @@ a.menu-item { box-sizing: border-box; color: var(--text); text-decoration: none;
 .way-card h2 { margin: 0; font-size: 16px; line-height: 24px; font-weight: 600; }
 /* A way shown in place among the other ways: as wide as the screen's column. */
 .other-ways .way-card { align-self: stretch; margin: 8px 0; }
-.review-break { display: none; }
-/* Narrow screens (NARROW_QUERY in ReviewPage.tsx): the panel is a sheet the bar opens; the frame takes the width. */
+/* Narrow screens (NARROW_QUERY in ReviewPage.tsx): the panel is a sheet the toolbar opens; the frame takes the width. */
 .review.narrow .review-bar { gap: 8px; padding: 0 8px; }
-.review.narrow .review-comments[aria-expanded="true"] { background: var(--accent-soft); border-color: var(--accent); }
-/* A phone: the bar takes two rows, Browse and Comment first, so every control stays on screen. */
+/* A phone: one row whose site takes what's left, so every control stays on screen. */
 @media (max-width: 600px) {
-  .review.narrow .review-bar { flex-wrap: wrap; height: auto; padding: 6px 8px; row-gap: 6px; }
-  .review.narrow .review-break { display: block; flex-basis: 100%; height: 0; }
-  .review.narrow .review-modes { flex: 1; }
-  .review.narrow .review-modes button { flex: 1; height: 34px; }
-  .review.narrow .review-comments { margin-left: auto; height: 36px; }
+  .review.narrow .review-bar { height: auto; min-height: 52px; padding: 6px 8px; }
   /* The site's name is never cut: it wraps if it must, with the path below it on one line. */
   .review.narrow .review-source { flex: 1 1 60px; flex-direction: column; align-items: flex-start; gap: 0; white-space: normal; }
   .review.narrow .review-source strong { overflow-wrap: break-word; line-height: 18px; }
-  /* The menu stays beside the name's first line; a long name wraps beside it rather than pushing it to a line of its own. */
-  .review.narrow .review-site { display: flex; align-items: flex-start; max-width: 100%; }
-  .review.narrow .review-site strong { min-width: 0; overflow: visible; }
-  .review.narrow .review-site-menu { margin: -3px 0 0 2px; }
+  /* The chevron stays beside the name's first line; a long name wraps beside it rather than pushing it to a line of its own. */
+  .review.narrow .review-site { align-items: flex-start; align-self: flex-start; height: auto; max-width: 100%; padding: 2px 6px; text-align: left; }
+  .review.narrow .review-site strong { overflow: visible; }
+  .review.narrow .review-site svg { margin-top: 2px; }
   .review.narrow .review-path { max-width: 100%; white-space: nowrap; font-size: 12px; line-height: 16px; }
+  /* The width keeps to its chosen label, leaving the site's name the room. */
+  .review.narrow .review-width select { width: 96px; }
   .review.narrow .review-account { max-width: 120px; }
   /* A shared build's label carries its end date: on a phone it wraps rather than losing it. */
   .review.narrow .review-source.shared { flex-wrap: wrap; white-space: normal; row-gap: 0; line-height: 18px; }

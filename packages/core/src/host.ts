@@ -35,6 +35,18 @@ export function hostOf(url: URL): string | null {
   return canonicalHost(url.hostname);
 }
 
+/**
+ * `url`'s origin in the one form every comparison of origins uses: the URL
+ * parser's (lowercase host, no default port), without the host's final dot,
+ * so `https://WWW.Acme.com.:443` and `https://www.acme.com` are one origin.
+ */
+export function canonicalOrigin(url: URL): string {
+  if (!url.hostname.endsWith(".")) return url.origin;
+  const copy = new URL(url.origin);
+  copy.hostname = url.hostname.slice(0, -1);
+  return copy.origin;
+}
+
 /** Whether `host` is `parent` or a name under it, both canonical. */
 export function isHostWithin(host: string, parent: string): boolean {
   return parent !== "" && (host === parent || host.endsWith(`.${parent}`));

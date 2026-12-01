@@ -130,7 +130,7 @@ export const ARGUMENTS: Record<string, Check> = {
   revokeInvite: object({ inviteId: string }),
   setMemberRole: object({ organizationId: string, userId: string, role: literal("admin", "member") }),
   removeMember: object({ organizationId: string, userId: string }),
-  threads: object({ projectId: string }),
+  threads: object({ projectId: string, "order?": literal("newest") }),
   thread: object({ threadId: string }),
   threadPage: object({ key: string }),
   threadPageKey: object({ threadId: string }),

@@ -354,33 +354,44 @@ async function workspace(context) {
     await page.goto(`${WEB}/workspace`);
     await waitForText(page, "Sign in to see your projects and their comments.");
     await signInThrough(context, () => page.getByRole("button", { name: "Sign in with email" }).click(), email, "Walk Workspace");
-    await waitForText(page, "No projects yet. Add a prototype's link to start reviewing it.");
+    await waitForText(page, "No projects yet. Add your prototype's link to start.");
     return { signedInAs: email, shows: "No projects yet" };
   });
-  await step("workspace-paste-opens-review", page, async () => {
+  await step("workspace-add-opens-setup", page, async () => {
     await page.getByRole("button", { name: "Add", exact: true }).first().click();
     await page.getByRole("dialog", { name: "Add a project" }).getByLabel("Prototype link").fill("https://example.com/");
-    await page.getByRole("button", { name: "Add and review", exact: true }).click();
-    // Needs live review links: the deployment's review proxy (CRITIQS_REVIEW_PROXY_URL, CRITIQS_PROXY_SECRET) and CRITIQS_WEB_URL.
-    await page.waitForURL(/\/r\/[a-z2-7]{26}(#.*)?$/, { timeout: 30_000 }).catch(async () => {
+    await page.getByRole("button", { name: "Add project", exact: true }).click();
+    // Add project makes the project and opens its setup page, where Critiqs is installed; no review link is made.
+    await page.waitForURL(/\/setup\/[^/]+$/, { timeout: 30_000 }).catch(async () => {
       throw new Error(`stayed on ${new URL(page.url()).pathname}: ${(await textOf(page)).slice(0, 200)}`);
     });
-    await waitForText(page, "example.com");
-    // The key opens the prototype for anyone the project lets in, so the evidence never records it.
-    return { url: "/r/<key>", shows: "example.com" };
+    return { url: "/setup/<project>" };
   });
   return step("workspace-project-row", page, async () => {
     await page.goto(`${WEB}/projects`);
     await waitForText(page, "No comments yet");
     const text = await textOf(page);
     for (const words of ["Projects", "example", "example.com", "No comments yet"]) if (!text.includes(words)) throw new Error(`the project row doesn't show "${words}": ${text.slice(0, 300)}`);
-    // Its name opens the review; More holds the rest.
-    await page.getByRole("button", { name: "More actions for example" }).click();
-    await waitForText(page, "Copy review link");
-    const menu = await textOf(page);
-    for (const words of ["Manage review links", "Open prototype"]) if (!menu.includes(words)) throw new Error(`More doesn't offer "${words}": ${menu.slice(0, 300)}`);
+    // Open site opens the default site live, in a new tab with no referrer.
+    const open = page.getByRole("link", { name: "Open example's site", exact: true });
+    if ((await open.count()) !== 1) throw new Error("the row has no Open site link");
+    const target = [await open.getAttribute("href"), await open.getAttribute("target"), await open.getAttribute("rel")];
+    if (target[0] !== "https://example.com/" || target[1] !== "_blank" || target[2] !== "noopener noreferrer") throw new Error(`Open site goes elsewhere: ${target.join(" ")}`);
+    // Critiqs isn't installed on example.com and the extension isn't known here: the setup dialog asks first.
+    await open.click();
+    const dialog = page.getByRole("dialog", { name: "Comment on example.com" });
+    await dialog.waitFor({ timeout: 10_000 });
+    const actions = await dialog.locator("a").allTextContents();
+    if (actions.join(", ") !== "Install on the site, Get the extension, Open site anyway") throw new Error(`the setup dialog offers: ${actions.join(", ")}`);
     await page.keyboard.press("Escape");
-    return { row: "example · example.com · No comments yet", more: ["Copy review link", "Manage review links", "Open prototype"] };
+    // More holds, for an owner and in this order, Manage sites where the backend has live review links and
+    // Change thumbnail… where it keeps custom thumbnails: never anything else, never empty.
+    await page.getByRole("button", { name: "More actions for example" }).click();
+    await page.getByRole("menuitem").first().waitFor({ timeout: 10_000 });
+    const more = await page.getByRole("menuitem").allTextContents();
+    if (!["Manage sites", "Change thumbnail…", "Manage sites, Change thumbnail…"].includes(more.join(", "))) throw new Error(`More offers: ${more.join(", ")}`);
+    await page.keyboard.press("Escape");
+    return { row: "example · example.com · No comments yet", openSite: target[0], dialog: actions, more };
   });
 }
 

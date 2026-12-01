@@ -230,18 +230,8 @@ export function Account({ projectsLink = false }: { projectsLink?: boolean }) {
   );
 }
 
-/** An item the account menu offers above Sign out, such as the panel's own (`AccountItem` in packages/react). */
-export interface AccountMenuItem {
-  id: string;
-  label: string;
-  open(): void;
-}
-
-/**
- * The account button (avatar and name) and its menu, as the panel's toolbar
- * has them: name and email at the top, then `items`, then Sign out last.
- */
-export function AccountMenu({ reviewer, items = [], onSignOut }: { reviewer: Reviewer; items?: readonly AccountMenuItem[]; onSignOut: () => unknown }) {
+/** The account button (avatar and name) and its menu: name and email at the top, then Sign out. */
+export function AccountMenu({ reviewer, onSignOut }: { reviewer: Reviewer; onSignOut: () => unknown }) {
   const menu = useMenu();
   return (
     <>
@@ -256,17 +246,6 @@ export function AccountMenu({ reviewer, items = [], onSignOut }: { reviewer: Rev
             <div className="email">{reviewer.email}</div>
           </div>
           <hr />
-          {items.map((item) => (
-            <MenuItem
-              key={item.id}
-              onSelect={() => {
-                menu.close();
-                item.open();
-              }}
-            >
-              {item.label}
-            </MenuItem>
-          ))}
           <MenuItem
             onSelect={() => {
               menu.close();

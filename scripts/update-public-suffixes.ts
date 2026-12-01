@@ -1,5 +1,5 @@
 // Refreshes the public suffixes address patterns are checked against
-// (packages/server/src/public-suffixes.ts) from the Public Suffix List,
+// (packages/core/src/public-suffixes.ts) from the Public Suffix List,
 // including its private section, where shared hosts such as vercel.app and
 // github.io are listed. Run before each release, and commit the result:
 //
@@ -11,14 +11,14 @@
 // `xn--` form, as hosts are compared after the URL parser has converted them.
 //
 // Shared hosts the list misses are kept by hand in
-// packages/server/src/public-suffix-supplement.ts, which this leaves alone; it
+// packages/core/src/public-suffix-supplement.ts, which this leaves alone; it
 // names any of them the list has since added, so they can be removed there.
 import { domainToASCII } from "node:url";
 import { join } from "node:path";
-import { PUBLIC_SUFFIX_SUPPLEMENT } from "../packages/server/src/public-suffix-supplement.ts";
+import { PUBLIC_SUFFIX_SUPPLEMENT } from "../packages/core/src/public-suffix-supplement.ts";
 
 const SOURCE = "https://publicsuffix.org/list/public_suffix_list.dat";
-const OUT = join(import.meta.dir, "../packages/server/src/public-suffixes.ts");
+const OUT = join(import.meta.dir, "../packages/core/src/public-suffixes.ts");
 
 /** The list's multi-label rules, grouped by their last label: `tld:rest,rest;…`, each rest with its own `*.` or `!`. */
 export function compactRules(list: string): { version: string; rules: string; count: number } {
@@ -76,5 +76,5 @@ export const PUBLIC_SUFFIX_RULES =
   );
   console.log(`Wrote ${count} rules from version ${version} (${rules.length} characters) to ${OUT}.`);
   const listed = supplementNowListed(list);
-  if (listed.length > 0) console.log(`The list now has ${listed.join(", ")}: remove them from packages/server/src/public-suffix-supplement.ts.`);
+  if (listed.length > 0) console.log(`The list now has ${listed.join(", ")}: remove them from packages/core/src/public-suffix-supplement.ts.`);
 }

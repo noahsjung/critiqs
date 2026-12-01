@@ -261,8 +261,9 @@ project to a verified company email domain, and enterprise sign-in such as
 Okta, come later.
 
 **Built (2026-11-25):** who can review. Each project has a review access
-setting (`reviewAccess`, labeled **Who can review** in Project setup), which
-only its owners change (`setReviewAccess`):
+setting (`reviewAccess`, labeled **Who can review** in Project setup, with
+the choices **Your organization only** and **Anyone signed in with the
+link**), which only its owners change (`setReviewAccess`):
 
 | Setting | What the project ID grants someone signed in |
 | --- | --- |
@@ -488,22 +489,34 @@ the website (`apps/web`) shows it at `/t/<key>` for Convex.
   being replied in or edited (`threadId`, to backends reporting
   `threadMentions`), so two people outside the team in one thread are offered
   each other. The browser tab's title names
-  no project, since browsers keep titles in history.
-- **Open in prototype.** It opens the page the thread was left on at the
-  project's review address (`buildLink`: the review address's origin, the
-  saved page's path), with `?critiqs=<threadId>` so installed Critiqs opens
-  the thread there, in a new tab without a referrer. Only someone who may
+  no project, since browsers keep titles in history. **Resolve**, or
+  **Reopen** once resolved, changes the thread's status (`threads:setStatus`)
+  as the panel does, for anyone who may review the project; the page shows the
+  new status when the live page does, and a refusal says so beside the
+  button. A mockup thread links to its mockup's page (**Open its mockup**,
+  see [A project's insights](#a-projects-insights)) for the people who get the
+  project's sites; anyone else sees no link.
+- **Open on <host>** (first **Open in prototype**). It opens the page the thread was left on,
+  its saved address (`evidence.url`), with `?critiqs=<threadId>` so installed
+  Critiqs opens the thread there (`threadPlace`), in a new tab without a
+  referrer, when that is a public `http(s)` address, whatever the review
+  address. A thread left on a local or private address shows plain text
+  instead, "Left on a local address, <address>", with no link; one left on a
+  shared build opens its build link as before. Where Critiqs isn't installed
+  on the thread's own site (`prototype.installed` on the thread page's data,
+  decided by the backend for that site: an install on another of the
+  project's sites says nothing about it) and the browser isn't known to have
+  the extension, it first shows the same setup dialog as the Projects page's
+  Open site, for anyone who may open the page. Only someone who may
   open the page sees it, and the ID gives a prototype link nothing beyond
   the prototype itself: in a project anyone may review, the prototype
   carries the project ID, which already opens its threads; limited to its
   organization, `requireThread` refuses outsiders. A saved page address that
-  can't be read opens the review address itself, as email links do. Without
-  a review address it isn't offered, and the page says the comment was left on its saved
-  address. Each thread records how it was left (`madeWith`): the panel sends
-  `extension` when its surface is the browser extension's (`surface:
-  "extension"`, which the extension passes because it draws the panel inside
-  the reviewed page, whose address can't say so), and anything else, including
-  every older component, is an install. The page offers the
+  can't be read opens nothing, and the page says so. Each thread records how
+  it was left (`madeWith`): the panel sends `extension` when its surface is
+  the browser extension's (`surface: "extension"`, which the extension passes
+  because it draws the panel inside the reviewed page, whose address can't say
+  so), and anything else, including every older component, is an install. The page offers the
   browser extension only for a thread left with it, saying whether the
   project is installed now (`connectedAt`). A thread left with an install,
   or from before this was recorded (when the extension wasn't published, so
@@ -512,8 +525,10 @@ the website (`apps/web`) shows it at `/t/<key>` for Convex.
   components send `madeWith` only to those. The extension reads `?critiqs=`
   on the page once Critiqs is open there (after a click on its icon, or by
   itself on a site whose comments show automatically), as an install does, so
-  the page says to click Critiqs on the opened page. Where the project has a review link for that address, the page
-  offers it too (see Review links).
+  the page says to click Critiqs on the opened page. The page no longer offers
+  a review link for a live address; a comment left on a shared build still
+  opens through the build's review link (`reviewLinks:forThreadPage`),
+  labelled **Open in prototype**.
 - **Where pages are served.** A page link names no deployment, so the website
   at the configured address must reach the backend that holds the thread.
   Critiqs Cloud's website serves Critiqs Cloud's threads. Not decided yet:
@@ -768,8 +783,9 @@ opens, as an install does, for teams that installed nothing.
     and leaves if the tab no longer counts as one Critiqs is open in.
   - Critiqs isn't printed.
 
-  The page can't reach the extension (no `externally_connectable`, no window
-  message listener, and two web-accessible pages, `allow.html` and
+  The page can't reach the extension (`externally_connectable` lists only
+  Critiqs Cloud's website, which may ask only whether the extension is here; no
+  window message listener; and two web-accessible pages, `allow.html` and
   `signin.html`, behind addresses Chrome changes each session), read the
   session, call Critiqs as the reviewer, or reach
   projects that don't list its site.
@@ -1135,7 +1151,33 @@ the browser extension, which never reports it, doesn't count. It keeps the lates
 `connectedAt` and that origin (`connectedOrigin`), writing at most once every
 ten minutes per project and inserting nothing, so a wrong record is replaced
 by the next real load and no table grows. It keeps the origin as the lookup
-compares it, so a host written with its final dot is kept without it. A
+compares it, so a host written with its final dot is kept without it.
+**Built: installs per site.** The same report also records when Critiqs loaded
+on each of the project's sites (`installs` on the project, one `{ site, at }`
+per site key): the review address's origin or an exact site on the address
+list, `www.` and the bare host as one (unless the rest is a public suffix:
+`www.github.io` is not `github.io`), with its own ten-minute write limit per
+site; a pattern on the list matches for Connected but is no site. Each write
+keeps only the project's current sites, so the list never grows past them.
+`projects:sites` reports `installed` for a site that loaded within 30 days
+(`siteLoads`, `installedOn` in `packages/server/src/installs.ts`), counting
+the Connected record's origin too, so a project connected before installs
+per site counts as installed on that site for the same 30 days, on both
+stores, with no backfill. The first report that writes installs, or replaces
+such a project's Connected record, carries that record's load into the list
+(`installsOf`), so a load on another site never drops it. The thread page's
+data carries the same answer for the thread's own site
+(`prototype.installed`). Only an `https:` origin can be a site, so a report
+from a local address, a shared build, or plain `http:` reads nothing for
+installs; another origin looks for its site's forms on the list by index
+(`inProject`), unless it is the review address's or its site loaded within
+ten minutes, so a stranger's origin never reads the whole address list. That
+bounds what an https origin off the list costs: at most two indexed lookups
+per report on top of Connected's own check (at most two more, and none within
+its ten minutes), so two per report within that window and four outside it.
+Clearing Connected clears the installs too. `connectedAt` and
+`connectedOrigin` are written as before for older callers. SQLite schema
+version 24 adds the column. A
 report that can't count whatever the project (no origin, one that isn't a
 web page's, or a body that can't be a project ID) is dropped by the route
 itself (`connectionReport`) before anything reads the database; on Convex
@@ -1194,7 +1236,9 @@ Synchronizing multiple stores is outside the first release.
 **Proposed, built:** address lists and the project lookup for the planned
 browser extension, which has no project ID in the page. A project's owners
 see the list in project setup, remove an address, and add an origin or a
-pattern, on backends that report `addressEdits`; the extension's **Add to a
+pattern, on backends that report `addressEdits` (on a deployment with a
+website, setup shows only the addresses that aren't sites, under **More
+addresses**, to remove; see [Sites](#sites)); the extension's **Add to a
 project** and onboarding's extension way add the page's origin.
 
 - **Address lists.** A project's owners set up to 20 addresses
@@ -1207,11 +1251,11 @@ project** and onboarding's extension way add the page's origin.
   are refused, because each covers many unrelated people's sites, while
   `https://*-acme.vercel.app` and `https://*.acme.com` are fine
   (`addressRefusal`). The backends decide this from the Public Suffix List,
-  its ICANN and private sections (`packages/server/src/public-suffixes.ts`,
+  its ICANN and private sections (`packages/core/src/public-suffixes.ts`,
   refreshed before each release with `bun scripts/update-public-suffixes.ts`),
   plus a short hand-kept supplement of shared hosts the list misses, such as
   `glitch.me` and `koyeb.app`
-  (`packages/server/src/public-suffix-supplement.ts`; the update script
+  (`packages/core/src/public-suffix-supplement.ts`; the update script
   leaves it alone and names any entry the list has since added). Only the
   list's rules of two or more labels are kept, about 110 KB, and only in
   `@critiqs/server`, so the browser bundles don't carry it. A pattern listed
@@ -1244,8 +1288,9 @@ project** and onboarding's extension way add the page's origin.
   such an origin, because the same `localhost` address is a different app on
   each computer.
 - **Bounds.** One lookup searches up to 100 organizations and the 100
-  projects the person opened most recently, reads up to 50 exact and 100
-  pattern addresses per organization, checks at most 50 matching projects
+  projects the person opened most recently, reads up to 50 exact addresses
+  per form of the site (one form, or two for the website's
+  `projects:findForSite`) and 100 pattern addresses per organization, checks at most 50 matching projects
   in full, and offers up to 20 choices, so it stays within a Convex
   transaction's reads. When a read stops at its limit, a single match is
   offered as a choice rather than shown, since another may be missing.
@@ -1376,38 +1421,60 @@ apart from the website's and the backend's (siblings such as
 `/r/<key>` on the website (`apps/web/src/ui/ReviewPage.tsx`) opens the link and
 shows the prototype in a frame on its lease host,
 `sandbox="allow-scripts allow-same-origin"`, with Critiqs's panel beside it
-(`mountPanel` with its `review` option). Its own bar holds Browse and Comment
-(Comment first), and Mockup while the panel offers it (see Mockup mode
-below), the frame's width (Fit, 1440, 1280, 768, 390), Share (this
-page's address, with the prototype's path after `#`), and the account. Beside
-the site's name, **Choose a site** switches to another of the project's sites
-at the same path (see [Sites](#sites)); on a phone it follows the name's last
-line, so the name keeps its width.
+(`mountPanel` with its `review` option). Its own bar holds, left to right,
+the Critiqs logo, **Projects**, the site (its name and the page's path), the
+frame's width (Fit, 1440, 1280, 768, 390), and Share (this page's address,
+with the prototype's path after `#`). When the project has more than one
+site the person can open, the site's name and its chevron are one button
+(`aria-haspopup="menu"`, named by the name it shows) whose menu switches to
+another site at the same path (see [Sites](#sites)); with one site the name
+is plain text. On a phone the bar stays one row: the width select keeps to
+its chosen label and the site's name wraps after its dots, never inside a
+word, with the path below it.
 
-- **Back to Projects.** Signed in, the bar starts with **Projects** and a back
-  arrow, a link to `/projects` in the same tab; below 960 pixels it is the
+- **The panel's toolbar.** The modes, the panel and the account are on the
+  panel's own floating toolbar (`Toolbar.tsx`), the same dark pill installed
+  Critiqs and the extension show, at the bottom center of the frame's part
+  of the window, left of the side panel. The page still owns the mode, the
+  panel's place and sign-in (`ReviewSurface`): the toolbar's Browse, Comment
+  and Mockup (only while the panel offers it) ask the page
+  (`onModeChange`); its sidebar button opens and closes the side panel, as
+  the panel's own Close and Escape do (`panel.onOpenChange`), and the frame
+  takes the panel's width while it is closed; signed out, its **Sign in**
+  signs in inside the page as posting does (`ensureReviewer`, which, asked
+  again while it is signing in, waits for the same answer; its dialog is
+  modal, the page and toolbar behind it inert, and an answer for a dialog
+  no longer showing, such as one cancelled while its code was checked, is
+  ignored and keeps no session); signed in,
+  its avatar menu has name and email, **Your projects** (the website's
+  Projects page, here in the same tab), the panel's items (Project setup once
+  the project is read, Change display name, Your AI, Your trackers,
+  Organization, Plan and billing, Email notifications, each where the
+  backend offers it), Sign out, and the shortcuts. Sign out is the page's
+  (`ReviewSurface.signOut`): it signs out of the website's session and opens
+  the link again for someone signed out. The bar has no account button while
+  the toolbar shows; the panel says when its toolbar is up and when it goes
+  (`ReviewSurface.onToolbarShown`). Until it is up, as when the site blocked
+  Critiqs and no page layer answers the panel, and while Critiqs is hidden,
+  the bar offers the account itself (name, email and Sign out, or **Sign in**
+  signed out): at once when the frame says it failed, else after 5 seconds,
+  as long as the panel waits for the page layer. The website's other pages
+  keep their account button (name, email and Sign out: they have no project
+  and no panel). Installed Critiqs and the extension show **Your
+  projects** too wherever the deployment has a website, opening it in a new
+  tab so the prototype stays open. The bar's own menus, such as the site menu, open
+  above the panel, as the review page's own dialogs do, and an open one gets
+  Escape before the panel's shortcuts, in Comment mode too (the panel counts
+  the review page's open menus and dialogs, in its host's root, as its own),
+  giving focus back to its button.
+- **Back to Projects.** Signed in, **Projects** with a back arrow follows the
+  logo, a link to `/projects` in the same tab; below 960 pixels it is the
   arrow alone, named Projects. Signed out there is no Projects page to go
   back to, so it isn't shown.
-- **The account menu.** Signed in, the account is one button (avatar and
-  name) whose menu mirrors the panel toolbar's: name and email, then the
-  panel's items, then **Sign out** last. The panel has no toolbar here, so it
-  reports the items it can open now through `ReviewSurface.onAccountItems`
-  (Project setup once the project is read, Change display name, Your AI, Your
-  trackers, Organization, Plan and billing, Email notifications, each where
-  the toolbar would offer it), and choosing one opens it in the panel,
-  showing Critiqs first if it was hidden; Project setup brings a narrow
-  screen's sheet up. The bar's menus open above the panel, as the review
-  page's own dialogs do, so a narrow screen's sheet covers none of their
-  items, and an open one gets Escape before the panel's shortcuts, in Comment
-  mode too (the panel counts the review page's open menus and dialogs, in
-  its host's root, as its own), giving focus back to its button. The
-  website's other pages have the same account button with name, email and
-  Sign out only: they have no project and no panel.
-- **Hiding Critiqs.** Ctrl or Cmd with `\` hides the panel as anywhere else;
-  the panel says so (`ReviewSurface.onHiddenChange`) and the frame takes the
-  sidebar's width until it is shown again. On a narrow screen the sheet goes
-  down and the bar's Comments button waits for Critiqs to come back. The bar
-  stays.
+- **Hiding Critiqs.** Ctrl or Cmd with `\` hides the panel and its toolbar as
+  anywhere else; the panel says so (`ReviewSurface.onHiddenChange`) and the
+  frame takes the sidebar's width until it is shown again. On a narrow
+  screen the sheet goes down. The bar stays, with the account.
 
 - **Sign-in at the first comment.** Someone signed out picks and writes as
   anyone else does; posting asks for an email code inside the page
@@ -1425,18 +1492,26 @@ line, so the name keeps its width.
   emails, thread IDs and the project ID never enter the frame. Its own
   messages (`critiqs:review-frame`) only choose what the page says, such as
   the extension banner after a sign-in redirect.
+- **A link to another site.** When the prototype links to another site, the
+  frame stays on the review proxy and the page says so in a quiet line, not
+  an error: "This link goes to iana.org, a different site, so it can't open
+  here." with **Open iana.org in a new tab** (`rel="noreferrer noopener"`;
+  the frame reports only the other site's origin) and **Back to** the site
+  by its name, which takes the frame back to the last page it showed on the
+  site (on a shared build, **Back to the prototype**). A sign-in elsewhere
+  gets the extension banner instead.
 - **Widths.** Opening a thread from the list shows the frame at the width the
   comment was left at, with a way back.
 - **Mockup mode.** The panel reports when it offers Mockup mode
   (`onMockupOffered`): the backend stores mockups and the reviewer is signed
   in with the project known, since the page signs people in only to post.
-  The bar shows **Mockup** only then, and M toggles it; leaving it with M, or
-  its being no longer offered (such as after signing out), returns to
+  The toolbar shows **Mockup** only then, and M toggles it; leaving it with
+  M, or its being no longer offered (such as after signing out), returns to
   Comment. The page gives the panel the frame as Mockup mode's place
   (`mockups: { kind: "frame" }`): the frame's page copy shows over the frame
   in the page's own document, clipped to what the frame's container shows,
-  so the bar, the panel and the live frame beneath (for holding O) stay in
-  place. The copy is other people's HTML and is treated as the frame's other
+  so the bar, the panel, its toolbar and the live frame beneath (for
+  holding O) stay in place. The copy is other people's HTML and is treated as the frame's other
   claims are: its address must be on the lease origin (`reviewEndpoint`),
   its size is within the untrusted limits (10 MB), and it is parsed outside
   the page's window (`parsePageCopy`, so it can't change the page's referrer
@@ -1448,16 +1523,17 @@ line, so the name keeps its width.
   `srcdoc` frame isn't fetched, and a copy that navigated itself could only
   reach the lease hosts `frame-src` names. Mockups made here keep their
   copies' addresses on the lease host, so their images and cross-site
-  stylesheets stop loading once the lease ends. On a narrow screen Mockup
-  mode's panel is the page's sheet, opened from the bar's **Mockups**.
+  stylesheets stop loading once the lease ends. Mockup mode's panel opens and
+  closes with the side panel; on a narrow screen it is the page's sheet,
+  opened from the toolbar's sidebar button.
 - **Narrow screens.** Below 960 pixels a sidebar beside the frame would leave
   the prototype too little room, so the frame takes the whole width and the
-  panel is a sheet over its lower part: **Comments** in the bar opens it
-  (**Project** in Browse, as the panel's own title says), its own Close
-  button closes it, and choosing Comment or opening a thread puts it down so
-  the frame can be picked from. On a phone the bar takes two rows and the
-  site's name is never cut. On a touch screen Comment mode's hint names a tap,
-  not a key.
+  panel is a sheet over its lower part: the toolbar's sidebar button opens
+  and closes it (named **Comments**, or **Project** in Browse, as the
+  panel's own title says), with the toolbar sitting just above it; its own
+  Close button closes it, and choosing Comment or opening a thread puts it
+  down so the frame can be picked from. The site's name is never cut. On a
+  touch screen Comment mode's hint names a tap, not a key.
 - **When part of the page can't load.** The proxy's runtime tells the page
   once when something on the prototype couldn't load through the link (a web
   socket, another site the frame's policy refuses, a file the proxy refused
@@ -1469,8 +1545,8 @@ line, so the name keeps its width.
 - **When the link ends.** The page watches its lease: a link removed, paused
   or closed to the viewer ends the session on the page as soon as it
   happens, while the proxy stops serving it within five seconds.
-- **Headers.** Whatever serves the website sends, for `/r/*` and
-  `/review-links/*`: `Content-Security-Policy: frame-ancestors 'none';
+- **Headers.** Whatever serves the website sends, for `/r/*`, `/sites/*`
+  and `/review-links/*`: `Content-Security-Policy: frame-ancestors 'none';
   frame-src <lease hosts>`, `Referrer-Policy: no-referrer` and
   `X-Robots-Tag: noindex, nofollow`. `apps/web/vite.config.ts` sets them for
   `vite` and `vite preview` (with `CRITIQS_REVIEW_FRAMES` such as
@@ -1484,8 +1560,9 @@ line, so the name keeps its width.
   the operator, unless some policy allows frames only from host sources that
   name the lease's origin (`apps/web/src/frame-policy.ts`). The page also
   refuses to show inside another site's frame.
-- **Owners** create, copy, open and remove a project's links at
-  `/review-links/<project ID>`.
+- **Owners** create, copy and remove a project's links on its Sites page,
+  `/sites/<project ID>` (see [Sites](#sites)); `/review-links/<project ID>`,
+  its first address, opens the same page.
 
 ### Shared builds
 
@@ -1526,7 +1603,7 @@ the web, so it needs no reputation provider.
   `https://<publicId>.build.invalid/<path>`, which never resolves and never
   contains the link's key or a frame host.
 - **Expiry and deletion.** A build is served for 7 days (`--expires`, 1 to
-  30). `critiqs share delete <id or link>`, Remove on the review-links page,
+  30). `critiqs share delete <id or link>`, Remove on the Sites page,
   or expiry stop it at once; cleanup then removes its stored files. Its
   comments stay in the project.
 
@@ -1569,17 +1646,43 @@ Allow Critiqs is a per-project, per-origin token instead.
 
 ### The ways in, on the website
 
-Onboarding offers the ways that need nothing installed through `recommend()`
-in `@critiqs/core`, with `availableWays()` built from what the deployment's
-`/critiqs/config` reports: a review link where it serves live links, sharing a
-build where it serves shared builds (even before the prototype has an
-address), and Allow Critiqs where it serves both live links and Allow
-Critiqs. They sit in the one list of ways under the chosen one, where
-`recommend()` places them: the ways with a screen of their own (installing,
-sending the steps to a developer, the extension) as choices to switch to, and
-these three as cards in place, once the address check has answered. A thread page's **Open in prototype** also offers the project's
-review link for the address the comment was left on
-(`reviewLinks:forThreadPage`), at that page's path.
+Onboarding offers the ways in through `recommend()` in `@critiqs/core`, with
+`availableWays()` built from what the deployment's `/critiqs/config` reports:
+installing, sending the steps to a developer, the extension, and sharing a
+build where the deployment serves shared builds (even before the prototype has
+an address). People review on the live site, so since round 4 it offers no
+review link, nor Allow Critiqs, which only lets review links past a wall; the
+review link and Allow Critiqs pages still open for links made before. The ways
+sit in the one list under the chosen one, where `recommend()` places them: the
+ways with a screen of their own as choices to switch to, and sharing a build as
+a card in place, once the address check has answered.
+
+### Whether this browser has the extension
+
+**Built (2026-11-30):** the website asks the extension itself, so it can offer
+the extension only to people without it. The extension's manifest lists Critiqs
+Cloud's website (`https://critiqs.app`) in `externally_connectable.matches`,
+exact hosts only and no extension IDs, so other extensions can't message it
+and Chrome passes on messages only from pages on those hosts (on any port,
+since a pattern without one matches every port). A local build adds the
+websites `CRITIQS_WEBSITE` names (exact origins, HTTPS or HTTP on this
+computer); the store's build refuses it. The worker answers
+`chrome.runtime.onMessageExternal` only for a sender whose `origin` is exactly
+one the manifest lists (so not `https://critiqs.app:8443`), and only
+`{ type: "critiqs:presence" }` with no other field, with
+`{ present: true, version }`: nothing about a session, a person, or sites.
+
+`useExtensionPresence()` in `apps/web/src/extension.ts` returns `"present"`,
+`"absent"`, or `"unknown"` while asking. It sends that message with
+`chrome.runtime.sendMessage` to the extension `VITE_CRITIQS_EXTENSION_ID` names
+(the Chrome Web Store's ID on Critiqs Cloud), or, on a website for another
+backend that names none, the development build's ID. Chromium gives a page
+`chrome.runtime` only while an installed extension lists it, so its absence,
+another browser, Chrome's error, no answer within 1.5 seconds, or any other
+answer is `"absent"`. Critiqs Cloud's website asks nothing until its store ID
+is set. The page keeps one answer and asks again whenever it comes back into
+view, as after installing the extension in another tab. Cloud users get this
+once the store's listing is republished with this manifest.
 
 ### The workspace
 
@@ -1596,66 +1699,266 @@ threads, and the open threads the person hasn't read, by the panel's rule.
 It counts the 100 most recently active threads (`partial` is true when there
 are more). It refuses exactly as the thread list does. Neither function
 returns review-link keys or anything else about review links. The page opens
-a project's review page from a link the person pastes. `/critiqs/config`
+a project from a link the person pastes. `/critiqs/config`
 reports `workspace` on Convex. The self-hosted server doesn't serve these
-functions yet.
+functions yet. For a pasted link, `projects:findForSite` (`siteLookup` in
+`/critiqs/config`, Convex only) answers as the lookup (`projects:findForOrigin`)
+does, under the same rules and bounds, with every form of the link's site
+(`acme.com` and `www.acme.com`, never `github.io` for `www.github.io`; see
+`siteForms`) listed exactly counting as the origin itself, and returns those
+`forms`. A pattern still matches only the pasted origin. The extension's lookup
+stays exact.
 
 **Built:** the page, **Projects**, at `/projects` on the website (`/workspace`,
 its first address, still opens it; the top bar links to it once signed in). Its
 heading carries **Add**, the page's one primary action, which opens a dialog
 asking for the prototype's link, as does the empty state. While the dialog is
 open the page behind it is inert, so Tab and the pointer stay in it; closing it
-gives focus back to Add. A pasted link finds the person's projects for its origin, by
-review address and by address list (`projects:findForOrigin`); one opens, several
-ask which (as does one, for an address the lookup says to ask about, such as
-`localhost`), and none creates a project in the organization the person picks. An
-owner lands on the review page through the project's active or checking review
-link for that origin (one that starts at exactly the pasted address first, else
-the newest) with the pasted path after `#`, or through a new link for the exact
-address when there is none, or when the pasted address has a query the reused link
-doesn't start at, since `#` carries only a path. A Critiqs review link pasted
-there, from this website or the one the backend names, opens as it is and never
-becomes a project's address. A late answer opens nothing once the person signed
-out, the tab already left, or the dialog was closed. The page, not the dialog,
-keeps the creates' request keys, so adding the same link again after closing the
-dialog mid-create resends that create under its key and makes one project. A
-local or non-https address, a deployment without live links, or a member's
-project says why, with the extension, the install steps, and the prototype.
+gives focus back to Add. **Add project** finds the person's projects for the
+link's site, by review address (on any of the site's `forms` from
+`projects:findForSite`; exactly the link's origin with an older backend, which
+the website then asks `projects:findForOrigin`; origins compared as
+`canonicalOrigin` writes them, without a host's final dot) and by address list;
+one opens, several ask which (as does one, for an address the lookup says to
+ask about, such as `localhost`), and none creates a project in the organization
+the person picks (**Create project**). Only a lookup that answers creates
+one: when it fails, the person's projects on the link's exact origin still
+open, and with none Add says the projects couldn't be checked, so **Add
+project** tries again. The page then goes to that project's
+setup page (`/setup/<id>`), where Critiqs is installed on the site; no review
+link is made. A page of Critiqs's own website, a review link included, is no
+prototype and never becomes a project's address. A late answer opens nothing
+once the person signed out, the tab already left, or the dialog was closed. The
+page, not the dialog, keeps the creates' request keys, so adding the same link
+again after closing the dialog mid-create resends that create under its key and
+makes one project.
 Below it, the projects show their open and unread comments and last activity,
-searchable and grouped by organization, as rows or as tiles (**Rows** /
-**Tiles**, remembered in the browser's local storage, rows when storage is
-refused). Each has a thumbnail: its saved picture (see [Project thumbnails](#project-thumbnails)), or, before
+searchable and grouped by organization, as rows or as tiles (a switch of two
+icons named **Rows** and **Tiles** in their labels and tooltips, remembered in
+the browser's local storage, rows when storage is refused). Each has a
+thumbnail, 120 by 75 px in a row and the tile's width in a tile, its top
+showing: its saved picture (see [Project thumbnails](#project-thumbnails)), or, before
 the first or when it can't be read, its name's first letter on a neutral box. A
-project's name is the button that opens its review, and its hit area covers
-the row or tile; its **More** menu holds the rest (see [Sites](#sites)): Copy
-review link and Manage review links for owners, and Open prototype, in a new
-tab with no referrer. On a backend without `workspace` the page lists the
+project's **Open site** opens its default site live, in a new tab with no
+referrer; where the project has more
+than one site, a chevron beside it lists every site (see [Sites](#sites)). Every
+member of the project's Projects list opens every site; no review link is
+involved. The project's name links to its insights page (`/projects/<id>`,
+see [A project's insights](#a-projects-insights)), and that link's hit area
+covers the row or tile, with Open site, its chevron and More above it. Its **More** menu holds Manage sites and **Change thumbnail…** (see [Project thumbnails](#project-thumbnails)), for owners. Every item of both
+menus starts with an icon. On a backend without `workspace` the page lists the
 person's own projects (`projects:listMine`), without counts.
+
+**Built:** opening a site asks first where Critiqs may not be
+(`apps/web/src/ui/OpenSite.tsx`, used by the Projects page, the thread page and
+the Sites page). A site with `installed`, or a browser where
+`useExtensionPresence()` (`apps/web/src/extension.ts`) says `present`, opens at
+once. Otherwise (`unknown` counts as not present) a dialog, **Comment on
+<host>**, says "Critiqs needs to be on the page. Use the extension, or install
+Critiqs on the site." with **Get the extension** (the store listing from
+`VITE_CRITIQS_EXTENSION_URL`, else the build guide, in a new tab), **Install on
+the site** (the project's setup page, for owners only), and **Open site
+anyway**. `useExtensionPresence()` asks the extension (see "Whether this
+browser has the extension"); on Critiqs Cloud it says `absent` until the store
+listing ships that answer and the website's build names the store's ID, so
+until then everyone without an install sees the dialog.
+
+### A project's insights
+
+**Built:** the page where people review what was left on a project, at
+`/projects/<project ID>` on the website (`apps/web/src/ui/ProjectPage.tsx`,
+its rules in `apps/web/src/insights.ts`). Browsing and commenting happen on
+the live site (Open site); this page is for reading back. A project's row or
+tile on the Projects page opens it.
+
+- **Who.** The people who see the project on the Projects page: its owners
+  and its organization's members, the people `projects:sites` answers.
+  Everyone else, signed in, and an ID that is no project, get one page, "This
+  project isn't available", that never names the project. On a backend
+  without `sites`, the project as `projects:get` gives it decides: its owners
+  (`isOwner`) and the members of its organization (`organization`, given only
+  to them); reading the project is no answer, since anyone signed in may read
+  a project anyone may review. Signed out, it asks to sign in. A page that
+  fails to load says so with **Try again**, which reads it again.
+- **Header.** **‹ Projects**, the project's name, its sites on one line (the
+  default and those with Critiqs installed marked), **Open site** as the
+  page's one primary action (the Projects page's split button and setup
+  dialog), and More with **Manage sites** and **Project setup** for owners.
+- **Comments.** `threads:list` newest first (`order: "newest"`), by
+  creation, a page of 20 at a time: only the pages shown are subscribed, and
+  **Show more** reads the next. Creation never changes, so a reply or a new
+  comment while someone pages never moves a comment across a page's cursor:
+  none is skipped or listed twice. (Newest activity first would let a reply
+  lift an unread comment above the cursor, out of every page.) Mockup threads are left out,
+  as in the panel. A summary line counts only rows that show: with a status
+  other than **All**, a site or a search, how many show of those read ("1
+  shown of 20 loaded", or "of 20" once every comment is read); without,
+  how many are read ("20 shown so far") until every comment is, then open
+  and resolved counts. Then the last activity and the order ("newest
+  first"). **Open** / **Resolved** / **All**,
+  a site filter once comments were left on more than one site (each thread's
+  `evidence.url` through `siteKeyIn`, so a site's forms the server lists are
+  one site, named with `siteLabel` and the owners' names), and a search through each comment's first message, author, page,
+  site and tags look through the comments read so far; when none match and
+  more remain, the page says **Show more** looks further. A chosen site that
+  is no longer offered (its comments went, or only one site is left) stops
+  filtering, so no filter is ever in effect without showing. A list that
+  fails to load says so with **Try again**; it never shows as empty or
+  shorter. When a later page fails, the rows read before it stay and the
+  failure with **Try again** takes **Show more**'s place. **Try again**
+  keeps the person's place (the chosen status, site and search, and the
+  pages shown) and reads only the failed page again: `useFirstPages`
+  (`apps/web/src/pages.ts`) leaves that page out for one render so Convex
+  subscribes it afresh, while the pages before it stay subscribed. A backend without `insights` lists oldest first only, so the
+  website reads it whole and orders it newest created first. Each row shows the comment's
+  screenshot (`/capture?threadId=`, read with the person's sign-in; a plain
+  box when it has none), first message, author, page path, site, replies,
+  last activity and status. Its text opens the thread page: the page asks
+  for the thread's page key (`threads:pageKey`, as the panel's **Copy link**
+  does) and goes to `/t#<key>`. With no comments it says "No comments yet.
+  Open the site and press C to comment."
+- **Mockups.** Where `/critiqs/config` reports `mockups`: `mockups:listPage`
+  across all screens (scope `{ all: true }`), newest created first (the page
+  says "newest first"), a page of 20 at a time with **Show more**, and **Try
+  again** when it fails, as for comments. Creation never changes, so a mockup
+  changed or made while someone pages is never skipped or repeated; by last
+  activity (`listedAt`, which the Mockup panel's screens still use) a change
+  would lift a mockup not yet read above the page's cursor.
+  Each row shows its title, author, page, site, how many comments its page
+  lists (its own threads and the comments added to it, `threadCount +
+  linkedThreadCount`) and when it last changed, and opens its mockup's page
+  with a full page load. A backend without `insights` has no scope for every
+  screen and doesn't say what was added to a mockup: the website reads it whole as
+  every screen but one named exactly `"\u0000"` (`scope: { otherThan:
+  "\u0000" }`), so on such a backend a mockup whose screen is named exactly
+  `"\u0000"` is left out, the rows are ordered by last activity, and the
+  row counts only the mockup's own ("1 mockup comment").
+- **A mockup's page,** `/projects/<project ID>/mockups/<mockup ID>`
+  (`apps/web/src/ui/MockupPage.tsx`), for the same people (a mockup of
+  another project answers as none): the page copy closest to the window's
+  width with the latest version's changes (`renderSnapshot`, `editsAt`,
+  `headVersion` from `packages/react`), **Original** for the copy as taken, a
+  width picker when there are several copies, its comments (its mockup
+  thread, then the comments added to it for Critiqs AI, both from
+  `mockups:get`'s `threads` and `linkedThreads`, so the page reads no other
+  comments), and **Open on <host>**: the project's site the copy was taken
+  on (else the review address's origin) at its page, with `?critiqs=<its
+  thread>`, through the same setup dialog. A copy taken on a shared build
+  (`https://<id>.build.invalid`) never opens the project's live site at the
+  build's path: it offers **Open the shared build**, the build's review link
+  at its page (`reviewLinks:forSite`) for those who may be given it. When the
+  backend answers that there is none for them (no link, or a not-found or
+  forbidden refusal) a line says only the build's review link opens it; when
+  the link can't be read (offline, a backend error) the page says so with
+  **Try again**, never that the build ended. On a backend
+  without `insights`, the comments added to it are found among the project's
+  comments, read whole; while they load or when they fail the page says so
+  (with **Try again**), never listing its own as if that were all. The copy
+  is read through `/mockup/snapshot` with the
+  person's sign-in and drawn at its own width, scaled to the column, scrolling
+  inside its frame.
+- **Other people's HTML on the website's origin.** The copy shows only in an
+  `<iframe sandbox="allow-same-origin">` (set before the copy arrives, never
+  `allow-scripts`, `allow-forms`, `allow-popups` or `allow-top-navigation`),
+  after `cleanPageCopy`, as in Mockup mode. Its links, buttons and forms do
+  nothing: clicks, submissions and drags are stopped once the copy's document
+  is in the frame, and until then the frame takes no pointer. The page has
+  its own Content-Security-Policy, which a `srcdoc` frame inherits:
+  `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'
+  http: https:; img-src 'self' http: https: data: blob:; font-src 'self'
+  http: https: data:; connect-src 'self' http: https: ws: wss:; base-uri
+  'self' http: https:; object-src 'none'; form-action 'none';
+  frame-ancestors 'none'`. Images, fonts and styles (and the copy's `base`)
+  may come from any web address, as a copy's do; connections from any, since
+  the build names the backend; scripts, frames and everything else only from
+  the website. `mockupPagePolicy` in `apps/web/vite.config.ts` writes it, the
+  dev and preview servers send it on that path alone (`MOCKUP_PATH`, which
+  matches every path `routeOf` shows a mockup at), and `site/vercel.json`
+  sends the same, checked equal by `test/project-page.test.tsx`. Vite's dev
+  server also allows inline scripts there for its React refresh preamble, so
+  in development only the sandbox and the cleaning keep the copy's scripts
+  from running. Links to a mockup's page are full page loads, so it always
+  has its policy. A copy takes the referrer policy of the page showing it,
+  the app's `strict-origin` (the frame's `referrerpolicy` attribute doesn't
+  cover a `srcdoc` copy), and cleaning removes whatever in the copy sets its
+  own, so its requests carry at most the website's origin, never the
+  mockup's address. By design, a copy's images, fonts and styles still load
+  from the hosts it names, as the page it was taken from did, so whoever
+  controls those hosts (the copy's author can choose them) can learn each
+  viewer's IP address and when they looked. Checked in Chrome against a copy that
+  tries scripts, handlers, `javascript:` links, a form post, `_top` and
+  `_blank` links, a meta refresh, frames, plugins and another base: nothing
+  ran, navigated, posted or opened, and each layer alone (the policy in an
+  unsandboxed `srcdoc` frame, the sandbox under a policy that allows inline
+  scripts) refused it.
+- **Backend.** No new functions: `threads:list`, `threads:pageKey`,
+  `threads:setStatus`, `mockups:listPage`, `mockups:get`,
+  `reviewLinks:forSite`, `/capture` and `/mockup/snapshot`, each with its own
+  access check. Added for this page, reported as `insights` in
+  `/critiqs/config`: `order: "newest"` on `threads:list` (Convex's
+  `by_project` index descending, in `_creationTime` order; SQLite's `seq`
+  descending; the same in both by the shared contract test, which replies to
+  and adds comments between pages; the self-hosted server's `threads` call
+  takes the same `order`), `scope: { all: true }` on
+  `mockups:listPage` (newest created first: the mockups' `by_project` index
+  descending, leaving out those without a thread; a Convex test changes and
+  adds mockups between pages), `linkedThreadCount` on mockup summaries and
+  `linkedThreads` on `mockups:get` (Convex; SQLite has no mockups). The
+  website reads `mockups` and `insights` from `/critiqs/config`, and an older
+  backend is never sent an argument it refuses.
 
 ### Project thumbnails
 
 **Built:** a picture of each project's landing page for the Projects page.
-The review page takes it: when an owner or organization member (the people
-who get the project's sites, `mayGetReviewLinks`) has the project's primary
-site open at its review address's path, in a frame at least 1024 px wide and
-not in the narrow layout, once the frame has settled on the first page it
-showed (1.5 s without a change, or 6 s at most), and the workspace says the
-project has no thumbnail or one over 24 hours old. The frame's width is the
-smaller of what the frame last reported and the iframe's width as the browser
-lays it out, measured after each render, so choosing a phone width stops a
-thumbnail at once, before the frame reports its new width. The page then sets
-`captureThumbnail` on the panel's review surface: the approved page (the
-primary site's origin and the review address's path) and `ready()`, which
-measures the frame again. The panel takes it once: the frame's view through
-the page layer's `capture`, as a comment's screenshot is taken, scaled to at
-most 1280 by 4096 px as a JPEG of at most 500 KB, uploaded as a screenshot
-(`captures:generateUploadUrl` and the upload route, so R2 or Convex storage
-as configured), and saved with `projects:setThumbnail`. Right before the
-capture, once it is back, and again right before saving, the frame's mapped
-address must show the approved page (its origin and path; the query doesn't
-matter) and `ready()` be true; otherwise nothing is captured or saved, and a
-file already uploaded is left for upload cleanup. Nothing is said when any
-step fails.
+The panel takes it for an owner or organization member (the people who get
+the project's sites, `mayGetReviewLinks`) on the project's primary site at
+its review address's path, once the first page it showed there has settled
+(1.5 s without a change, or 6 s at most), in a view at least 1024 px wide,
+when the project has no thumbnail or one over 24 hours old.
+
+- **Live** (installed Critiqs, or the extension's Critiqs on the page): the panel
+  decides itself (`useLiveThumbnail` in `packages/react`). Its project's
+  `projects:sites` must list sites for the signed-in person, the primary one
+  the page's origin; the page's path must be the review address's; and the
+  first page the panel saw (its origin and path, whatever the query) must
+  have settled there, judged from the page layer's states, never shown
+  another path in between. Then it reads the workspace once
+  (`projectThumbnail`, from `projects:workspace`; a project the workspace
+  leaves out gets none), and asks for the thumbnail while the page layer's
+  viewport is at least 1024 px wide, so a window widened later still gets
+  one. A panel that runs Mockup mode alone in a window of its own
+  (`mockups.kind` `window`) takes none.
+- **Review link's page:** the page decides and the panel takes none of its
+  own. The frame's width is the smaller of what the frame last reported and
+  the iframe's width as the browser lays it out, measured after each render,
+  and the page must not be in the narrow layout, so choosing a phone width
+  stops a thumbnail at once, before the frame reports its new width. The
+  page then sets `captureThumbnail` on the panel's review surface: the
+  approved page (the primary site's origin and the review address's path)
+  and `ready()`, which measures the frame again.
+
+Either way the panel takes it once per load, as a comment's screenshot is
+taken with no marker: the extension's `captureVisibleTab` where Chrome
+allows it, with Critiqs's pins hidden and, since the extension draws Critiqs
+on the page Chrome copies, Critiqs's own element unpainted for that moment
+(`withoutCritiqs`, opacity 0), else the page layer's `capture`. Nobody asked
+for it, so it is taken quietly: a refused screenshot shows nothing (the
+extension's is silent for comments too). Captures run one at a time, in the
+order asked, so a thumbnail's never starts inside a comment's: the page layer
+checks a screenshot against the view it kept when it hid the pins. The
+extension waits at most 5 s for Chrome's screenshot, then leaves the capture
+to the page layer. Right before the capture the
+panel reads the project's thumbnail once more (`projectThumbnail`), so one
+saved meanwhile, such as from another tab, stops it while fresh, and so
+does a failed read. It is
+scaled to at most 1280 by 4096 px as a JPEG of at most 500 KB, uploaded as a
+screenshot (`captures:generateUploadUrl` and the upload route, so R2 or
+Convex storage as configured), and saved with `projects:setThumbnail`.
+Right before the capture, once it is back, and again right before saving,
+the page's address must show the approved page (its origin and path; the
+query doesn't matter) and the view still suit it; otherwise nothing is
+captured or saved, and a file already uploaded is left for upload cleanup.
+Nothing is said when any step fails.
 
 `projects:setThumbnail({ projectId, fileId })` takes only an upload its
 caller made for that project, attached once, as a thread's image is. It
@@ -1675,16 +1978,92 @@ from the stored bytes. Files uploaded before routes recorded it can't become
 thumbnails, which only ever take a fresh upload anyway.
 `projects:workspace` reports each project's `thumbnail` as
 `{ url, capturedAt }` or null; the `url` is the capture route
-(`/capture?thumbnail=<projectId>&at=<capturedAt>`), which serves the image
-to anyone who may read the project, with the same headers as a thread's
-image, and names no storage key. The website reads it with the person's
+(`/capture?thumbnail=<projectId>&v=<version>`, where `version` is
+`thumbnailVersion`, a digest of the stored file's ID, so it changes whenever
+the file does, even within a millisecond), which serves the image
+only to the project's owners and organization members (`authorizedThumbnail`,
+the rule `projects:sites` uses), never to every reviewer of a project open to
+anyone, with the same headers as a thread's image, and names no storage key.
+The workspace lists only its person's organizations' projects and those
+they created, so it reports thumbnails to no one else either. The website reads it with the person's
 sign-in, only from its backend's own capture route, and shows it as an
 object URL; an image the browser can't decode gives way to the project's
 first letter. `/critiqs/config` reports `thumbnails` on Convex; the website
-reads and takes thumbnails only then. The self-hosted server stores
-thumbnails (SQLite migration 23) and shares the rules, but serves neither
+reads and takes thumbnails only then, and so does the panel: its Convex
+transport offers `projectThumbnail` and `setThumbnail` only when the
+deployment reports `thumbnails` (`Deployment.thumbnails`), and a workspace
+whose projects leave the `thumbnail` field out counts as keeping none, so an
+older backend is never sent a capture. The self-hosted server stores
+thumbnails (SQLite migrations 23 and 25) and shares the rules, but serves neither
 the workspace nor `projects:setThumbnail` yet. Thumbnails don't count toward
 a plan's screenshot storage.
+
+**Custom thumbnails (built):** a project's owners can replace the picture
+with an image of their own. Each saved thumbnail records its `source`, `auto`
+(the panel's capture) or `custom`; thumbnails saved before custom ones have
+none and count as `auto`. `projects:workspace` reports it with the thumbnail
+(`{ url, capturedAt, source }`).
+
+- `projects:setThumbnail({ projectId, fileId, source: "custom" })` is for the
+  project's owners only (`projectAccess` `manage`; organization members still
+  take automatic ones but don't choose). It takes the same upload and runs
+  the same checks on the image's bytes as an automatic one (a PNG or JPEG by
+  its header, of the type it is served as, at most 1280 by 4096 px and 500
+  KB, fresh, used by nothing else; an SVG, GIF, WebP, or HTML file is refused
+  whatever its upload declared, and the upload route refuses SVG outright).
+  It skips the hourly rule, replaces any thumbnail at once, and deletes the
+  previous file. Its own limit is 10 per project an hour
+  (`thumbnail-custom:<projectId>` in `rateLimits`), counted only once an
+  image has passed the checks.
+- While the thumbnail is custom, an automatic `setThumbnail` is refused
+  (`invalid`, "This project's owners chose its thumbnail."), whoever sends it
+  and however old the custom one is. The panel never sends one:
+  `thumbnailStale` counts a custom thumbnail as fresh, so both
+  `useLiveThumbnail` and the read right before the capture stop. An older
+  panel that doesn't know `source` may still capture once the custom one is a
+  day old; the backend refuses it and the panel drops the failure quietly,
+  leaving its upload for upload cleanup.
+- `projects:resetThumbnail({ projectId })`, for owners, removes a custom
+  thumbnail and deletes its file; the next owner or member who opens the
+  landing page takes an automatic one (no hourly wait, since none is saved).
+  An automatic thumbnail, or none, is left as it is.
+- The image is served as every thumbnail is: through `/capture?thumbnail=`,
+  to owners and organization members only, with a capture's headers
+  (`nosniff`, `default-src 'none'; sandbox`, `private, no-store`).
+
+On the website, a project row's or tile's More menu offers **Change
+thumbnail…** to the project's owners when `/critiqs/config` reports
+`customThumbnails` (only alongside `thumbnails`). The dialog shows the
+current picture (named "<project>'s thumbnail" for screen readers), one line
+of help, **Upload image** (the primary action; it opens the browser's file
+picker, which accepts PNG, JPEG, and WebP), and, while the thumbnail is
+custom, **Use automatic**. A picked file of another type or over 20 MB is
+refused in words before anything is sent; otherwise the browser scales it
+with the panel's `scaleThumbnail` (at most 1280 by 4096 px, a JPEG of at most
+500 KB; when no quality fits, it draws the picture smaller, keeping its
+shape, until one does, so any image the browser can draw gives a thumbnail;
+one it can't decode, such as a cut-off PNG or HTML named `.png`, says "This
+image couldn't be read. Choose another image." and sends nothing), uploads it through
+`captures:generateUploadUrl` and the upload route with the person's sign-in
+(`uploadCapture`), and saves it with `source: "custom"`. Either action closes
+the dialog once saved and gives focus back to More; a failure shows the
+backend's reason (or, for a failed upload, "The image couldn't be uploaded.
+Try again.") and keeps the dialog open. While either runs, both buttons stay
+focusable but do nothing (`aria-disabled`, and `aria-busy` on the one
+running), so focus never drops out of the dialog; after a failure, focus that
+left the dialog, as for the browser's file picker, goes back to the button
+that started it. Closing the dialog meanwhile doesn't stop the action, but
+when it ends it touches nothing, not even a Change thumbnail opened since. The
+row's picture changes with the workspace, whose `v` changes with each new
+thumbnail.
+
+The backend checks a custom thumbnail's header and size (type, width and
+height, bytes), not whether the whole image decodes; it has no image decoder
+and adds none. The website always re-encodes the picked image in the
+browser, so what it uploads decodes. An owner who uploads a damaged file by
+hand, outside the website, can still save it; it then shows as the project's
+first letter, for that project only, until they choose another image or Use
+automatic.
 
 ## Private R2 screenshot storage
 
@@ -2335,7 +2714,20 @@ except that every address on one computer or private network (`isPrivateHost`)
 is one site, **Local**, whatever its port, and every shared build
 (`https://<publicId>.build.invalid`, a new address for each `critiqs share`)
 is one site, **Shared builds**. A host written with its final dot is the same
-site as without it.
+site as without it. The server alone decides which other origins are one site
+(`siteOf` in `packages/server/src/site-key.ts`): a leading `www.` (`siteHost`)
+is the same site as without it, so `acme.com` and `www.acme.com` are one,
+except that `www.` before a public suffix (`isPublicSuffix` in
+`packages/core/src/public-suffix.ts`, the list address patterns check) names a
+site of its own: `www.github.io` and `github.io` belong to different people.
+Clients never carry that list (36 KB compressed): `projects:sites` and
+`projects:addressEntries` give each site's `forms`, every origin it covers
+(`siteForms`): exactly the origins whose site it is, so no origin is on two
+sites' forms (`www.www.acme.com` is a site of its own, as `www.acme.com` is
+`acme.com`'s). The comments panel and the website group addresses by
+those (`siteKeyIn` in `packages/core/src/sites.ts`). An origin no site
+covers, everything for someone who gets no sites, and everything from a
+backend before `forms`, is a site of its own exact origin.
 
 **Built:** the comments panel. It reads the page's site from the page
 layer's address: the tab's own address with installed Critiqs and the
@@ -2343,7 +2735,10 @@ extension, and the prototype's address on the review page. Threads left on
 another site come last in their own group, decided before screen, under
 **Other sites**, collapsed behind one button ("3 on other sites"); opened, they
 are listed under each site's name, newest activity first: the name its owners
-gave it (`projects:sites`, for those who get sites), else its host. Opening one
+gave it (`projects:sites`, for those who get sites), else its host. Pins, this
+view and **Other sites** use one rule for a thread's site (`siteKeyIn` over the
+project's sites), so `www.` and the bare host are one site in the panel exactly
+where `projects:sites` says so. Opening one
 of them, such as from its link, opens the group so its row shows. Filters still apply
 to them, and **This screen** leaves them out. Their pins stay off the page
 unless the thread is open, since a comment about another site's page can match
@@ -2357,15 +2752,24 @@ and the workspace, still cover the whole project.
 then each exact origin on the address list that a live review link may serve
 (`parseLiveAddress`: `https:` on the default port, a public host, not
 Critiqs's own: its proxy, website, and backend, each once configured, even
-while review links are off), in list order, once each, at most 21. Local and private
+while review links are off), in list order, once per site (`www.` and the
+bare host as one: the review address's form, else the list's first), at most 21.
+A site's `name` is the first one given on any of its rows, and the site is
+hidden when any of its rows is, so the list's two forms of one site never
+disagree. Local and private
 addresses, plain `http:`, other ports, and patterns are never sites. Each site
-carries its owners' `name` (or null, to show the host) and `linked`: whether
+carries `forms`, every origin it covers with its own first (both forms of a
+`www.` site, else the origin alone), its owners' `name` (or null, to show the
+host) and `linked`: whether
 the project has an active review link for that origin still served to the
-viewer. Only the project's owners and its organization's members get sites,
+viewer on either form of the site, and `installed`: whether Critiqs loaded there within 30 days (see
+Connected). Only the project's owners and its organization's members get sites,
 the same people `reviewLinks:forThreadPage` answers (`mayGetReviewLinks`);
 anyone else who may review the project gets null, and someone who may not is
 refused like any project read. `reviewLinks:forSite` returns one key per
-call: the newest served link for exactly that origin, at the given path after
+call: the newest served link for exactly that origin, else for the site's
+other form (`www.` or the bare host) on a public `https:` site, never another
+shared build's or local address's link, at the given path after
 `#` (`shownPathOf`), `/` included so the link's own start never replaces it,
 or null. Neither returns a list of keys.
 
@@ -2373,31 +2777,107 @@ Address-list rows carry an optional `name` (trimmed, at most 60 characters;
 empty clears it; no control characters) and `hidden`. Replacing, adding to, or shortening the list
 keeps both for addresses that stay. `projects:updateAddress` sets them for a
 site already on the list, for owners only; `projects:addressEntries` lists
-each address with them and whether it is a site. `projects:addresses` is
+each address with them, whether it is a site, and, for a site, its `forms`,
+so a hidden site's entries group as the server groups them. `projects:addresses` is
 unchanged for older callers. A hidden address is left out of `projects:sites`,
-even when it is the review address's origin. Project setup in the panel shows
-a Name field and "Hide from Open review" under each site in the address list.
+even when it is the review address's origin. On a deployment without a
+website, such as the self-hosted server, project setup in the panel shows a
+Name field and "Hide from Open review" under each site in the address list.
 `/critiqs/config` reports `sites` on Convex and on the self-hosted server
 (`projectSites`, `projectAddressEntries`, `updateProjectAddress`, schema
 version 22), which has no review links, so its sites are never `linked`.
 
 **Built:** opening any site, on the website (`apps/web/src/workspace.ts`
-decides it; the Projects page and the review page draw it). Owners can open every
-site: their link for its origin, or a new one, with the path after `#`
-(`reviewUrlFor`). Anyone else gets only `linked` sites, through
-`reviewLinks:forSite`, and never makes a link. A project's row on the Projects
-page opens the primary site, else the first site the person can open, so
-a project whose review address is missing, local, or hidden by its owners
-still opens one of its sites; **Copy review link** copies the same. With no site to
-open, owners' row opens the review address as before, which says why it
-can't open here, and members' row opens nothing. Where the person can open a site the
-row doesn't, the row's **More** menu lists **Open on** each by name, else host, the
-primary first and marked "(default)", each at the review address's path. On
-the review page, **Choose a site** sits beside the bar's site name (a shared
-build has none) and opens the chosen site at the page shown, in the same tab;
-the current site leads the list even when its owners hid it, and an answer
-that arrives after the page has gone opens nothing. A backend without
-`sites` keeps one review for owners' rows to open and none for members'.
+decides it; the Projects page draws it). Since round 4 a site opens live, in a
+new tab, for every member of the project's Projects list (`rowSites`): the
+primary site, else the first, so a project whose review address is missing,
+local, or hidden by its owners still opens one of its sites. With no site, the
+review address itself opens only when it can be no site (a local or plain
+`http:` address) or the backend lists no sites: a public `https:` review
+address missing from `projects:sites` is a site its owners hid, so the row
+shows no Open site (owners keep Manage sites), and nothing opens until the
+sites load. Where the project has more than one site, the chevron beside the
+row's **Open site** lists **Open** each by name, else host, the primary first
+and marked "(default)". Each site opens at `siteAddress`, which the Sites
+page shares: the review address on its own origin, its path, query and hash
+on another of the site's `forms` (`www.` or not), else the site's root, since another
+site may not have that page. Opening asks first where Critiqs may not be (see The
+workspace). On the review page, still reached by existing review links, the
+bar's site name with its chevron is one button (a shared build has none) whose
+menu opens the chosen site at the page shown, in the same tab, through its
+review link (`siteReviewUrl`); each site is listed once, whatever the backend
+sends (`siteKeyIn`: an older backend's two forms stay two sites, each once),
+the current one in the form its link is on, under its owners' name, and leads
+the list even when its
+owners hid it, and an answer that arrives after the page has gone opens
+nothing.
+
+**Built:** each project's **Sites** page on the website, at
+`/sites/<project ID>` (`/review-links/<project ID>`, its first address,
+opens it too; `apps/web/src/sites.ts` decides the rows, `ui/Sites.tsx`
+draws them), for its owners, linked as **Manage sites** from each row's
+**More** menu on the Projects page. Under a back link to Projects, it lists
+one row per site, grouped by the server's `forms` (`www.` and the bare host as
+one where it says so; each form its own row on a backend before `forms`): the default (primary)
+site first, marked **Default**, then each site on the address list in list
+order, including those hidden from Open site, which say so, since
+`projects:sites` leaves hidden sites out and `projects:addressEntries` says
+which are hidden; then the site of any open live link that is on neither.
+Each row shows the site's name (the first given on any of its entries), else
+its host, **Installed** where `projects:sites` says so, its address (the
+review address itself for the default) in the default's form, and its other
+form after "Also" when the list or a link names it. **Open** opens the site
+live at `siteAddress`, asking first where Critiqs may not be. It no longer shows review links' status or copies them.
+**More** holds **Rename** and **Hide from Open
+site** / **Show in Open site** (`projects:updateAddress`), **Make
+default**, and **Remove**, the last two only on other sites. Make default
+saves the site's root as the review address (`projects:setReviewUrl`): a
+path belongs to its own origin, and another site may not have it. It first adds the old default's origin to the
+address list when only the review address named it, so it stays a site, and
+shows the new default in Open site if it was hidden. Remove asks first,
+saying comments left on the site stay, then revokes the site's live links
+and takes it off the address list (`projects:removeAddress`). Rename, Hide,
+Show and Remove act on the whole site: every entry of it on the list, and
+Remove every live link on either form. Naming or hiding a default that isn't
+on the list adds it there first. Add site refuses an address whose site is
+already on the page, in either form, naming the site. **Add site**,
+the page's one primary action, asks for an address and an optional name,
+creates the address's review link (`reviewLinks:createLive`, which adds its
+origin to the list) and names it. The add keeps one request key until both
+are done, so a retry after a lost answer or a failed name returns the link
+the first try made. A name that fails after the link exists doesn't fail the
+add: the dialog closes and says the site was added without its name, which
+Rename can save. Shared builds are folded below, under
+**Share a build instead**, with the command and the builds already shared.
+Members and anyone else get the review-links query's refusal and never the
+project's name or sites; someone signed out is asked to sign in.
+
+**Built:** Sites in project setup (`packages/react/src/ui/Setup.tsx`). A
+set-up project's setup holds, top to bottom: the project's status line
+("Connected to <project>", with Details for its ID), **Sites**, **Who can
+review**, the plan and Your trackers where they apply, and the way back; each
+section has at most one short line of text. **Sites** lists the project's
+sites (`projects:sites`) by name, else host, the primary one marked
+**Default**; someone who gets no sites, and a backend without `sites`, see the
+review address's origin alone as the default. Where the deployment has a
+website that serves review links, owners get **Manage sites**, which opens the
+website's Sites page (`/review-links/<projectId>`) in a new tab, where sites
+are named, added, hidden, removed (revoking their review links), and made
+the default. Under the sites, owners change the review address in one line
+("Mention emails open <address>" with **Change**, the same editor and
+private-address warning as the self-hosted section), since a review address
+can be what no site is, such as a path or a local address. The address
+list's addresses that can't be sites (`ProjectAddressEntry.site` false:
+patterns, local and private addresses, plain http, other ports) wait under
+**More addresses**, shown only when there are any, each with Remove; hidden
+sites stay on the Sites page, so removing one always revokes its links.
+Without a website, such as on the self-hosted server, and on a backend
+without `sites`, whose Sites page can't name, hide, or make a site the
+default, owners still change the review address and the address list (with
+each site's Name and "Hide from Open review") in setup. **Who can review** offers **Your organization only**
+(members of the organization, named) and **Anyone signed in with the link**,
+the same `organization` and `anyone` values, with one line under it: "Members
+of <organization> can always review its projects."
 
 ## Locating a comment
 
@@ -2483,7 +2963,19 @@ and can fail when elements it owns are removed.
   `formaction`, `ping`), and whatever sets a referrer policy are removed.
   The copy then takes the referrer policy of the page showing it, which
   matters because a `srcdoc` document sends the showing page's address as
-  its referrer. It keeps one `base`, its own first `http(s)` one or, for a
+  its referrer (the frame's `referrerpolicy` attribute doesn't change that:
+  it covers only a request for the frame's own address, and a `srcdoc`
+  document makes none). What is cleaned is what the frame shows:
+  `cleanPageCopy` returns the HTML to show or store, and some trees don't
+  survive being written out and parsed again (nested forms, a `style`
+  element inside MathML or SVG, text a change set in a `style` element), so
+  text left alone in one parse could be a live `<meta name="referrer">` in
+  the frame's (mutation XSS). The HTML is parsed again the way the frame
+  parses it and cleaned again until a parse gives the same tree, element
+  namespaces and attributes included; a copy that still changes after four
+  rounds is shown blank (in Chrome, a page with `<plaintext>` never settles,
+  since each round adds its closing tags as text, so such a page's copy is
+  blank). It keeps one `base`, its own first `http(s)` one or, for a
   review link's copy, the checked page address. Mockup mode stops clicks,
   submissions and pointer presses in the copy once its own document is in
   the frame and has loaded, or 10 seconds after it arrived if its images are
@@ -2506,7 +2998,13 @@ and can fail when elements it owns are removed.
   that page or the copy makes carries a referrer. Its control parses the
   same copy with the page's own `DOMParser` and must leak; on a Chrome that
   doesn't, the check fails as inconclusive (set `CRITIQS_CHROME` to one that
-  does, such as Chrome for Testing 145).
+  does, such as Chrome for Testing 145). The same check shows each mutation
+  XSS copy in `packages/core/test/mxss-payloads.ts` (nested forms, `style`
+  in SVG and MathML, `noembed`, `noscript`, `noframes`, `xmp`, `template` in
+  `select`) on the review page, as stored and through the endpoint, and on
+  a host app's page, and each shown copy requests a probe image itself; no
+  request may carry the page's path. A second control shows the nested-form
+  copy after one parse, uncleaned, and must leak.
 - **On a review link's page.** The panel offers Mockup mode there too, with
   the copy over the prototype's frame (`MockupPlace` `frame`); see
   [The review page](#the-review-page).

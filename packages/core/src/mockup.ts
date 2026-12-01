@@ -102,6 +102,12 @@ export interface MockupSummary {
   createdByName: string;
   versionCount: number;
   threadCount: number;
+  /**
+   * The comments added to it as instructions that still exist, besides its own
+   * threads: its page lists `threadCount + linkedThreadCount` comments. Absent
+   * from backends before it.
+   */
+  linkedThreadCount?: number;
   /** Each page copy's ID and width, oldest first. */
   snapshots: Pick<MockupSnapshotInfo, "_id" | "width">[];
   /**
@@ -114,7 +120,8 @@ export interface MockupSummary {
 /**
  * Which mockups one list page reads: one screen's, or every other screen's.
  * The Mockup panel reads this page's and the other pages' separately, so each
- * can load more on its own.
+ * can load more on its own. (`mockups:listPage` also takes `{ all: true }`,
+ * every screen's newest created first, for the website's insights page.)
  */
 export type MockupListScope = { screen: string } | { otherThan: string };
 
@@ -122,6 +129,12 @@ export type MockupDetail = Omit<MockupSummary, "snapshots"> & {
   snapshots: MockupSnapshotInfo[];
   /** Existing threads added to the mockup as instructions. */
   linkedThreadIds: string[];
+  /**
+   * Those threads, as lists show them, leaving out the mockup's own: the
+   * comments its page lists after its own threads. Absent from backends
+   * before it.
+   */
+  linkedThreads?: ThreadSummary[];
   /** Oldest first. */
   versions: MockupVersionView[];
 };
@@ -416,23 +429,50 @@ export function parsePageCopy(html: string): Document {
   return parsed;
 }
 
+/** Times a copy is cleaned and parsed again before it counts as one that never settles. */
+const CLEAN_ROUNDS = 4;
+/** What a copy that never settles is shown as. */
+const BLANK_COPY = "<!DOCTYPE html><html><head></head><body></body></html>";
+
 /**
  * Cleans a whole page copy before it's shown or stored, wherever it came
- * from: a copy is HTML the reviewed page made, and a review link's page
- * copies come from a frame that runs other people's scripts. It removes
- * scripts, frames, plugins, `base` elements, `meta` refreshes and other
- * `http-equiv` tags, links other than stylesheets, event attributes, script
- * addresses, the attributes that only act on submitting or navigating
- * (`target`, `action`, …), and anything that sets the copy's referrer policy,
- * so the copy takes the policy of the page showing it. What changes how the
- * copy looks (elements, styles, classes, form values) stays.
+ * from, and returns the HTML to show or store: a copy is HTML the reviewed
+ * page made, and a review link's page copies come from a frame that runs
+ * other people's scripts. It removes scripts, frames, plugins, `base`
+ * elements, `meta` refreshes and other `http-equiv` tags, links other than
+ * stylesheets, event attributes, script addresses, the attributes that only
+ * act on submitting or navigating (`target`, `action`, …), and anything that
+ * sets the copy's referrer policy, so the copy takes the policy of the page
+ * showing it. What changes how the copy looks (elements, styles, classes,
+ * form values) stays.
+ *
+ * The returned HTML parses back into exactly the document that was cleaned.
+ * Some trees don't survive being written out and parsed again (nested forms,
+ * a `style` element moved into MathML), and text in them can come back as
+ * elements: a `<meta name="referrer">` cleaned as text in one parse would be
+ * a live one in the frame. So the HTML is parsed again, the way the frame will
+ * parse it, and cleaned again until a parse gives the same tree; a copy that
+ * still changes after a few rounds is shown blank. Use only the returned HTML;
+ * `doc` is cleaned on the way but is not what is shown.
  *
  * `base` is the address the copy's relative addresses resolve against: the
  * page it was taken from, already checked. Null keeps the copy's own first
  * `http:` or `https:` base, if any. Either way the copy keeps one base at
  * most, first in its head, so nothing resolves against the page showing it.
  */
-export function cleanPageCopy(doc: Document, base: string | null): void {
+export function cleanPageCopy(doc: Document, base: string | null): string {
+  let current = doc;
+  for (let round = 0; round < CLEAN_ROUNDS; round++) {
+    cleanDocument(current, base);
+    const html = `${current.doctype === null ? "" : "<!DOCTYPE html>"}${current.documentElement.outerHTML}`;
+    const shown = parsePageCopy(html);
+    if (sameDocument(current, shown)) return html;
+    current = shown;
+  }
+  return BLANK_COPY;
+}
+
+function cleanDocument(doc: Document, base: string | null): void {
   const kept = base ?? Array.from(doc.querySelectorAll("base[href]")).map((element) => element.getAttribute("href")!).find(isWebAddress) ?? null;
   for (const element of copyElements(doc.documentElement)) {
     const name = element.localName;
@@ -462,6 +502,56 @@ export function cleanPageCopy(doc: Document, base: string | null): void {
     element.setAttribute("href", kept);
     head.prepend(element);
   }
+}
+
+/**
+ * The two documents have the same tree: elements with the same namespace,
+ * name and attributes, the same text and comments, inside templates too.
+ * Adjacent text counts as one, as a parser makes it.
+ */
+function sameDocument(a: Document, b: Document): boolean {
+  if ((a.doctype === null) !== (b.doctype === null)) return false;
+  const pending: [Node, Node][] = [[a.documentElement, b.documentElement]];
+  for (let pair = pending.pop(); pair !== undefined; pair = pending.pop()) {
+    const [left, right] = pair;
+    if (left.nodeType !== right.nodeType) return false;
+    if (left.nodeType === 1) {
+      const [one, other] = [left as Element, right as Element];
+      if (one.namespaceURI !== other.namespaceURI || one.localName !== other.localName || one.attributes.length !== other.attributes.length) return false;
+      for (let index = 0; index < one.attributes.length; index++) {
+        const [mine, theirs] = [one.attributes[index]!, other.attributes[index]!];
+        if (mine.namespaceURI !== theirs.namespaceURI || mine.name !== theirs.name || mine.value !== theirs.value) return false;
+      }
+      if (one.localName === "template" && one.namespaceURI === HTML_NAMESPACE) {
+        pending.push([(one as HTMLTemplateElement).content, (other as HTMLTemplateElement).content]);
+      }
+    } else if (left.nodeType !== 11 && left.nodeValue !== right.nodeValue) return false;
+    const [mine, theirs] = [children(left), children(right)];
+    if (mine.length !== theirs.length) return false;
+    for (let index = 0; index < mine.length; index++) {
+      const [one, other] = [mine[index]!, theirs[index]!];
+      if (typeof one === "string" || typeof other === "string") {
+        if (one !== other) return false;
+      } else pending.push([one, other]);
+    }
+  }
+  return true;
+}
+
+const HTML_NAMESPACE = "http://www.w3.org/1999/xhtml";
+
+/** A node's children, each run of text as one string, empty text left out. */
+function children(node: Node): (Node | string)[] {
+  const list: (Node | string)[] = [];
+  for (const child of Array.from(node.childNodes)) {
+    if (child.nodeType !== 3) list.push(child);
+    else if (child.nodeValue !== "") {
+      const last = list.length - 1;
+      if (typeof list[last] === "string") list[last] += child.nodeValue!;
+      else list.push(child.nodeValue!);
+    }
+  }
+  return list;
 }
 
 /** Every element of a copy, inside templates (declarative shadow roots) too, collected before any is removed. */

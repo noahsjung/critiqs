@@ -4,6 +4,7 @@ import { HOST_TAG } from "../../react/src/constants.ts";
 import type { ChromeApi, MessageSender } from "./chrome.ts";
 import { BACKEND_URL, BUILT_IN } from "./config.ts";
 import { Gate, type Store } from "./overlay/Gate.tsx";
+import { within, withoutCritiqs } from "./overlay/conceal.ts";
 import { type EditGuard, guardEdits } from "./overlay/edits.ts";
 import { COPYABLE, lockSelection, type SelectionLock } from "./overlay/selection-lock.ts";
 import { OVERLAY_STYLES } from "./overlay/styles.ts";
@@ -258,8 +259,9 @@ export function startOverlay(chrome: OverlayChrome, document: Document, { onEnd 
       );
     }
     editGuard = guardEdits(attached.shadow);
+    // Critiqs is on the page Chrome copies, so it leaves the picture: comments and thumbnails show the page alone.
     const supplyCapture = async () => {
-      const answer = await send({ type: "critiqs:capture" });
+      const answer = await withoutCritiqs(attached.host, () => within(send({ type: "critiqs:capture" }), CAPTURE_MS));
       const image = answer !== null && "image" in answer ? answer.image : null;
       return image === null ? null : dataUrlBlob(image);
     };
@@ -361,6 +363,9 @@ export function startOverlay(chrome: OverlayChrome, document: Document, { onEnd 
   }, ALIVE_CHECK_MS);
   return running;
 }
+
+/** How long Chrome may take a tab's screenshot: it takes well under a second; Critiqs is out of sight meanwhile. */
+const CAPTURE_MS = 5_000;
 
 function dataUrlBlob(dataUrl: string): Blob | null {
   const match = /^data:([^;,]+);base64,(.*)$/.exec(dataUrl);

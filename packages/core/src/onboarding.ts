@@ -7,6 +7,8 @@ import { type HtmlElement, type ScannedHtml, scanHtml } from "./html-scan.ts";
 import { hostOf } from "./host.ts";
 import { isPrivateHost } from "./local-host.ts";
 import type { BillingPlan, PlanIncludes } from "./protocol.ts";
+import { isPublicSuffix } from "./public-suffix.ts";
+import { siteHost } from "./sites.ts";
 import { DEFAULT_TAGS } from "./tags.ts";
 
 // Answers. Each list is in the order the question shows its options.
@@ -403,9 +405,9 @@ function parseUrl(value: string, base?: string): URL | null {
   }
 }
 
-/** A host without `www.`, so `example.com` and `www.example.com` are one site. */
+/** A host as its site knows it (`siteHost`), so `example.com` and `www.example.com` are one site. */
 function site(url: URL | null): string | null {
-  return url === null ? null : url.hostname.toLowerCase().replace(/^www\./, "");
+  return url === null ? null : siteHost(url.hostname, isPublicSuffix);
 }
 
 function isRedirect(hop: PageHop): boolean {
@@ -517,16 +519,15 @@ export interface ReviewLinksOffer {
 }
 
 /**
- * The ways this deployment offers: `AVAILABLE_WAYS`, with a review link where
- * it serves live links, sharing a build where it serves shared builds, and
- * Allow Critiqs where it serves both live links and Allow Critiqs. A
- * deployment that reports no review links offers none of them.
+ * The ways this deployment offers: `AVAILABLE_WAYS`, with sharing a build
+ * where it serves shared builds. People review on the live site, through an
+ * install or the extension, so onboarding no longer offers a review link, nor
+ * Allow Critiqs, which only lets review links past a wall; existing review
+ * links still open.
  */
 export function availableWays(reviewLinks: ReviewLinksOffer | null | undefined): ReadonlySet<Way> {
   const ways = new Set<Way>(AVAILABLE_WAYS);
-  if (reviewLinks?.live === true) ways.add("review-link");
   if (reviewLinks?.builds === true) ways.add("share-build");
-  if (reviewLinks?.live === true && reviewLinks.allowCritiqs === true) ways.add("allow-critiqs");
   return ways;
 }
 

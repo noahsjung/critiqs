@@ -500,7 +500,6 @@ function SetupScreen({ state, dispatch, check, checked }: { state: FlowState; di
       <OtherWays
         projectId={project.id}
         who={state.who}
-        url={typeof state.address.url === "string" ? state.address.url : null}
         check={check}
         checked={checked}
         onSwitch={(who) => dispatch({ type: "switch-who", who })}
@@ -531,40 +530,30 @@ function ProjectConnection({ projectId, host }: { projectId: string; host: strin
   return <ConnectionStatus setup={useBackend().useProjectSetup(projectId)} host={host} />;
 }
 
-/** The ways in that need nothing installed and show in place, under the chosen way. */
-const IN_PLACE: readonly Way[] = ["review-link", "share-build", "allow-critiqs"];
-
 /**
  * Every way in under the chosen one, best first, in one list: `waysBelow`,
  * which is `recommend()` for what the choice says about the code and what the
  * address check found, among the ways this deployment offers (`availableWays`
- * from its `/critiqs/config`). A way with a screen of its own is a button that
- * switches to it; a review link, sharing a build, and Allow Critiqs show in
- * place as cards, once the check has answered (`checked`), so they don't come
- * and go while it runs. A deployment without review links offers none of them.
+ * from its `/critiqs/config`: installing, the extension, and sharing a build,
+ * never a review link). A way with a screen of its own is a button that
+ * switches to it; sharing a build shows in place as a card, once the check
+ * has answered (`checked`), so it doesn't come and go while the check runs.
  */
 export function OtherWays({
   projectId,
   who,
-  url,
   check,
   checked,
   onSwitch,
 }: {
   projectId: string;
   who: Who;
-  url: string | null;
   check: AddressCheck;
   checked: boolean;
   onSwitch: (who: Who) => void;
 }) {
   const backend = useBackend();
-  // Once Check again finds the site allowed, the ways are those of a public prototype: the review link takes Allow Critiqs' place.
-  const [allowed, setAllowed] = useState<string | null>(null);
-  const shown: AddressCheck = url !== null && allowed === url ? { kind: "public", stack: null } : check;
-  const ways = waysBelow(who, shown, availableWays(backend.reviewLinks)).filter(
-    (way) => whoOf(way) !== null || (checked && IN_PLACE.includes(way) && (way !== "allow-critiqs" || url !== null)),
-  );
+  const ways = waysBelow(who, check, availableWays(backend.reviewLinks)).filter((way) => whoOf(way) !== null || (checked && way === "share-build"));
   if (ways.length === 0) return null;
   return (
     <div className="other-ways">
@@ -579,60 +568,11 @@ export function OtherWays({
         }
         return (
           <div key={way} className="way-card" data-way={way}>
-            {way === "review-link" && (
-              <>
-                <h2>{copy.ways.reviewLink.title}</h2>
-                <p>{copy.ways.reviewLink.text}</p>
-                <div>
-                  <a className="btn" href={`/review-links/${encodeURIComponent(projectId)}`}>
-                    {copy.ways.reviewLink.action}
-                  </a>
-                </div>
-              </>
-            )}
-            {way === "share-build" && <ShareBuildPanel projectId={projectId} />}
-            {way === "allow-critiqs" && url !== null && <AllowCritiqsWay projectId={projectId} url={url} onAllowed={() => setAllowed(url)} />}
+            <ShareBuildPanel projectId={projectId} />
           </div>
         );
       })}
     </div>
-  );
-}
-
-/** A prototype that refuses Critiqs's server: set up Allow Critiqs, then Check again from here. Allowed, the review link takes its place. */
-function AllowCritiqsWay({ projectId, url, onAllowed }: { projectId: string; url: string; onAllowed: () => void }) {
-  const backend = useBackend();
-  const origin = new URL(url).origin;
-  const [state, setState] = useState<{ status: "idle" | "checking" } | { status: "said"; text: string }>({ status: "idle" });
-  const check = async () => {
-    setState({ status: "checking" });
-    try {
-      await backend.issueAllowCritiqs(projectId, origin);
-      const found = await backend.checkAllowCritiqs(projectId, origin);
-      if (found.verified) onAllowed();
-      else setState({ status: "said", text: copy.allowCritiqs.results[found.result] ?? copy.allowCritiqs.failed });
-    } catch (failure) {
-      setState({ status: "said", text: failureMessage(failure, copy.allowCritiqs.failed) });
-    }
-  };
-  return (
-    <>
-      <h2>{copy.ways.allowCritiqs.title}</h2>
-      <p>{copy.ways.allowCritiqs.text(shownHost(url))}</p>
-      <div className="actions">
-        <a className="btn" href={`/allow-critiqs?project=${encodeURIComponent(projectId)}&origin=${encodeURIComponent(origin)}`}>
-          {copy.ways.allowCritiqs.action}
-        </a>
-        <button type="button" className="btn quiet" disabled={state.status === "checking"} onClick={() => void check()}>
-          {state.status === "checking" ? copy.allowCritiqs.checking : copy.allowCritiqs.check}
-        </button>
-      </div>
-      {state.status === "said" && (
-        <p className="note" role="status">
-          {state.text}
-        </p>
-      )}
-    </>
   );
 }
 

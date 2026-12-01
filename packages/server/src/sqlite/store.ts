@@ -23,6 +23,7 @@ import type {
   ProjectRecord,
   ReactionRecord,
   ReadStateRecord,
+  SiteInstall,
   Store,
   StoredMention,
   AiSettingsRecord,
@@ -48,7 +49,7 @@ import type { SqlDriver, SqlValue } from "./driver.ts";
 // transaction, and operations on one database run one at a time.
 
 /** Schema version this code writes. Each migration below moves one version forward. */
-export const SCHEMA_VERSION = 23;
+export const SCHEMA_VERSION = 25;
 
 /** A migration: SQL, or a step that needs code, such as reading hashtags from existing messages. */
 type Migration = string | ((sql: SqlDriver) => void);
@@ -572,6 +573,14 @@ export const MIGRATIONS: Migration[] = [
   ALTER TABLE projects ADD COLUMN thumbnail_at INTEGER;
   CREATE INDEX projects_by_thumbnail_file ON projects (thumbnail_file);
   `,
+  // Installs per site: when Critiqs last loaded on each of a project's sites, as JSON ([{ site, at }]).
+  `
+  ALTER TABLE projects ADD COLUMN installs TEXT;
+  `,
+  // Custom thumbnails: where each project's thumbnail came from, 'auto' or 'custom'; null on those saved before, all automatic.
+  `
+  ALTER TABLE projects ADD COLUMN thumbnail_source TEXT;
+  `,
 ];
 
 /**
@@ -945,6 +954,34 @@ function sqliteStore(sql: SqlDriver, options: SqliteOptions): Store {
     };
   }
 
+  /**
+   * A page of a project's threads, newest created first: by `seq`, which never changes, so replies and new threads
+   * while paging never move a thread across a cursor. The cursor is the last thread's `seq`.
+   */
+  function newestPage(projectId: string, request: PageRequest): PageResult<ThreadRecord> {
+    const cursor = request.cursor === null || request.cursor === "" ? null : request.cursor;
+    let after = "";
+    let afterParams: SqlValue[] = [];
+    if (cursor !== null) {
+      const seq = Number(cursor);
+      if (!/^\d+$/.test(cursor) || !Number.isSafeInteger(seq)) throw new Error("Invalid page cursor.");
+      after = " AND seq < ?";
+      afterParams = [seq];
+    }
+    const rows = sql.all<ThreadRow>(`SELECT * FROM threads WHERE project_id = ? AND status != 'deleted'${after} ORDER BY seq DESC LIMIT ?`, [
+      projectId,
+      ...afterParams,
+      request.numItems + 1,
+    ]);
+    const shown = rows.slice(0, request.numItems);
+    const last = shown.at(-1);
+    return {
+      page: shown.map(thread),
+      isDone: rows.length <= request.numItems,
+      continueCursor: last === undefined ? (cursor ?? "") : String(last.seq),
+    };
+  }
+
   const user = (row: UserRow): UserRecord => ({
     _id: row.id,
     tokenIdentifier: row.token,
@@ -1006,7 +1043,10 @@ function sqliteStore(sql: SqlDriver, options: SqliteOptions): Store {
     reviewAccess: row.review_access === "organization" ? "organization" : "anyone",
     ...(row.connected_at === null ? {} : { connectedAt: row.connected_at }),
     ...(row.connected_origin === null ? {} : { connectedOrigin: row.connected_origin }),
-    ...(row.thumbnail_file === null || row.thumbnail_at === null ? {} : { thumbnail: { fileId: row.thumbnail_file, capturedAt: row.thumbnail_at } }),
+    ...(row.thumbnail_file === null || row.thumbnail_at === null
+      ? {}
+      : { thumbnail: { fileId: row.thumbnail_file, capturedAt: row.thumbnail_at, ...(row.thumbnail_source === "custom" || row.thumbnail_source === "auto" ? { source: row.thumbnail_source } : {}) } }),
+    ...(row.installs === null ? {} : { installs: JSON.parse(row.installs) as SiteInstall[] }),
   });
   const thread = (row: ThreadRow): ThreadRecord => ({
     _id: row.id,
@@ -1427,8 +1467,11 @@ function sqliteStore(sql: SqlDriver, options: SqliteOptions): Store {
           tags: changes.tags === undefined ? undefined : JSON.stringify(changes.tags),
           connected_at: changes.connection === undefined ? undefined : (changes.connection?.at ?? null),
           connected_origin: changes.connection === undefined ? undefined : (changes.connection?.origin ?? null),
-          thumbnail_file: changes.thumbnail?.fileId,
-          thumbnail_at: changes.thumbnail?.capturedAt,
+          // Null clears all three.
+          thumbnail_file: changes.thumbnail === undefined ? undefined : (changes.thumbnail?.fileId ?? null),
+          thumbnail_at: changes.thumbnail === undefined ? undefined : (changes.thumbnail?.capturedAt ?? null),
+          thumbnail_source: changes.thumbnail === undefined ? undefined : (changes.thumbnail?.source ?? null),
+          installs: changes.installs === undefined ? undefined : changes.installs === null ? null : JSON.stringify(changes.installs),
         }),
       listByCreator: async (userId, request) =>
         page<ProjectRow, ProjectRecord>("SELECT * FROM projects WHERE created_by = ?", [userId], request, project),
@@ -1555,13 +1598,10 @@ function sqliteStore(sql: SqlDriver, options: SqliteOptions): Store {
           followers_ready: changes.followersReady === undefined ? undefined : changes.followersReady ? 1 : 0,
           page_key: changes.pageKey,
         }),
-      listVisible: async (projectId, request) =>
-        page<ThreadRow, ThreadRecord>(
-          "SELECT * FROM threads WHERE project_id = ? AND status != 'deleted'",
-          [projectId],
-          request,
-          thread,
-        ),
+      listVisible: async (projectId, request, order = "oldest") =>
+        order === "newest"
+          ? newestPage(projectId, request)
+          : page<ThreadRow, ThreadRecord>("SELECT * FROM threads WHERE project_id = ? AND status != 'deleted'", [projectId], request, thread),
       byCaptureFile: async (fileId) => {
         const row = sql.get<ThreadRow>("SELECT * FROM threads WHERE capture_file = ? LIMIT 1", [fileId]);
         return row === undefined ? null : thread(row);
@@ -2207,6 +2247,8 @@ interface ProjectRow {
   connected_origin: string | null;
   thumbnail_file: string | null;
   thumbnail_at: number | null;
+  thumbnail_source: string | null;
+  installs: string | null;
 }
 interface ProjectAddressRow {
   seq: number;

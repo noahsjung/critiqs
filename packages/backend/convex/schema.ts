@@ -136,8 +136,13 @@ export default defineSchema({
     /** When Critiqs first loaded on a page with this project's ID, and that page's origin (`projects:reportConnected`). */
     connectedAt: v.optional(v.number()),
     connectedOrigin: v.optional(v.string()),
-    /** A picture of its landing page (`projects:setThumbnail`): an attached capture file, and when it was saved. */
-    thumbnail: v.optional(v.object({ fileId: captureFileValidator, capturedAt: v.number() })),
+    /**
+     * A picture of its landing page (`projects:setThumbnail`): an attached capture file, when it was saved, and
+     * where it came from (absent on those saved before custom thumbnails, all automatic).
+     */
+    thumbnail: v.optional(v.object({ fileId: captureFileValidator, capturedAt: v.number(), source: v.optional(v.union(v.literal("auto"), v.literal("custom"))) })),
+    /** When Critiqs last loaded on each of its sites (`projects:reportConnected`), one entry per site key. */
+    installs: v.optional(v.array(v.object({ site: v.string(), at: v.number() }))),
   })
     .index("by_creator", ["createdBy"])
     .index("by_creator_organization", ["createdBy", "organizationId"])
@@ -502,6 +507,8 @@ export default defineSchema({
     /** Bytes of changes stored across its versions, kept within what one request can read. */
     editBytes: v.number(),
   })
+    /** In `_creationTime` order, which never changes: the insights page pages every screen's mockups by it. */
+    .index("by_project", ["projectId"])
     .index("by_project_updated", ["projectId", "updatedAt"])
     .index("by_project_screen_updated", ["projectId", "source.screen", "updatedAt"])
     .index("by_project_listed", ["projectId", "listedAt"])

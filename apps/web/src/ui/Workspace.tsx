@@ -1,13 +1,10 @@
-import { type OrganizationSummary, type ProjectLookup, validReviewUrl, type WorkspaceProject } from "@critiqs/core";
-import { type RefObject, useCallback, useEffect, useId, useRef, useState } from "react";
+import { type OrganizationSummary, type ProjectLookup, type SiteLookup, validReviewUrl, type WorkspaceProject } from "@critiqs/core";
+import { type ReactNode, type RefObject, useCallback, useEffect, useId, useRef, useState } from "react";
 import { type Backend, failureMessage, type NewProject, useAcceptInvites, useAuth, useBackend } from "../backend.ts";
-import { copyPending } from "../clipboard.ts";
 import { copy } from "../copy.ts";
 import { defaultProjectName, newCreateKey } from "../flow.ts";
-import { Dialog, DialogHeader, fullTime, Menu, MenuItem, MoreIcon, relativeTime, Select, useMenu } from "../shared.ts";
+import { ChevronDownIcon, Dialog, DialogHeader, fullTime, Menu, MenuItem, MoreIcon, relativeTime, Select, useMenu } from "../shared.ts";
 import {
-  type ElsewhereReason,
-  elsewhereReason,
   matchingProjects,
   ownPage,
   PASTE_IDLE,
@@ -19,20 +16,21 @@ import {
   type RequestKeys,
   requestKeys,
   type ReviewTarget,
-  reviewUrlFor,
-  rowReview,
-  siteReviewUrl,
+  rowSites,
 } from "../workspace.ts";
+import { GlobeIcon, ImageIcon, RowsIcon, SettingsIcon, TilesIcon } from "./icons.tsx";
+import { useOpenSite } from "./OpenSite.tsx";
 import { Heading, SignInButton } from "./parts.tsx";
+import { ThumbnailDialog } from "./ThumbnailDialog.tsx";
 import { projectSetupUrl } from "./Ways.tsx";
 
 // The signed-in person's Projects page, at /projects (and /workspace): Add a
-// prototype's link to land on its review page, or pick up a project below
-// with its open and unread comments. The flow's rules live in workspace.ts;
-// this draws them.
+// prototype's link to make its project and install Critiqs on it, or open a
+// project's site below, with its open and unread comments. The flow's rules
+// live in workspace.ts; this draws them.
 
 /**
- * Which navigation the page is on. Leaving for a review page, and coming back
+ * Which navigation the page is on. Leaving for a project's setup page, and coming back
  * to this page from the browser's cache, each start a new one, so an answer
  * asked for before either opens nothing: one click leaves the page once.
  */
@@ -44,7 +42,7 @@ if (typeof window !== "undefined") {
 }
 
 /**
- * Starts a request that may send the tab to a review page: call it when the
+ * Starts a request that may send the tab to another page: call it when the
  * request starts, and call what it returns with the address. The address
  * opens unless, by then, the person who asked has signed out or another
  * person signed in, the page that asked is gone, the tab already left for
@@ -74,7 +72,7 @@ function useNavigate(): () => (address: string) => void {
   }, []);
 }
 
-/** Runs `reset` when the browser shows this page again from its cache, as Back from the review page does, so nothing stays "Opening…". */
+/** Runs `reset` when the browser shows this page again from its cache, as Back from the setup page does, so nothing stays "Opening…". */
 function useRestored(reset: () => void) {
   const latest = useRef(reset);
   latest.current = reset;
@@ -96,10 +94,10 @@ function useRequestKeys(): RequestKeys {
 
 /**
  * `website`: the Critiqs website the backend issues review links on, when it
- * reports one; with the page's own origin, the origins whose review links a
- * pasted link opens directly, never saving one as a project's address.
+ * reports one; with the page's own origin, the origins whose pages a pasted
+ * link never saves as a project's address.
  */
-export function Workspace({ extensionUrl, website = null }: { extensionUrl: string; website?: string | null }) {
+export function Workspace({ website = null }: { website?: string | null }) {
   const auth = useAuth();
   useAcceptInvites();
   useEffect(() => {
@@ -119,10 +117,10 @@ export function Workspace({ extensionUrl, website = null }: { extensionUrl: stri
       </>
     );
   }
-  return <SignedIn extensionUrl={extensionUrl} website={website} />;
+  return <SignedIn website={website} />;
 }
 
-function SignedIn({ extensionUrl, website }: { extensionUrl: string; website: string | null }) {
+function SignedIn({ website }: { website: string | null }) {
   const backend = useBackend();
   const workspace = backend.useWorkspace(true);
   const organizations = backend.useOrganizations(true);
@@ -145,7 +143,6 @@ function SignedIn({ extensionUrl, website }: { extensionUrl: string; website: st
           projects={projects}
           organizations={choices}
           ready={workspace.status !== "loading" && organizations.status !== "loading"}
-          extensionUrl={extensionUrl}
           website={website}
           requestKey={requestKey}
           onClose={() => setAdding(false)}
@@ -158,7 +155,7 @@ function SignedIn({ extensionUrl, website }: { extensionUrl: string; website: st
             {copy.workspace.failed(workspace.message)}
           </p>
         )}
-        {workspace.status === "ready" && <ProjectList projects={workspace.data.projects} complete={workspace.data.complete} organizations={choices} extensionUrl={extensionUrl} onAdd={add} />}
+        {workspace.status === "ready" && <ProjectList projects={workspace.data.projects} complete={workspace.data.complete} organizations={choices} onAdd={add} />}
       </section>
     </>
   );
@@ -168,12 +165,11 @@ interface AddProps {
   projects: readonly WorkspaceProject[];
   organizations: readonly OrganizationSummary[];
   ready: boolean;
-  extensionUrl: string;
   website: string | null;
   requestKey: RequestKeys;
 }
 
-/** Add: a dialog asking for a prototype's link, which opens its review page (`PasteForm`). Closing it ends whatever it was doing. */
+/** Add: a dialog asking for a prototype's link, which makes or finds its project and opens its setup page (`PasteForm`). Closing it ends whatever it was doing. */
 function AddDialog({ onClose, ...props }: AddProps & { onClose: () => void }) {
   const field = useRef<HTMLInputElement>(null);
   const layer = useRef<HTMLDivElement>(null);
@@ -196,7 +192,7 @@ function AddDialog({ onClose, ...props }: AddProps & { onClose: () => void }) {
  * back before the dialog gives focus back to the control that opened it, as
  * a parent's cleanup runs before its children's.
  */
-function useInertBehind(layer: RefObject<HTMLElement | null>) {
+export function useInertBehind(layer: RefObject<HTMLElement | null>) {
   useEffect(() => {
     const behind: Element[] = [];
     for (let node = layer.current; node?.parentElement != null && node !== document.body; node = node.parentElement) {
@@ -213,12 +209,12 @@ function useInertBehind(layer: RefObject<HTMLElement | null>) {
 }
 
 /**
- * Paste a link, press Add and review: the link's project, or a new one, opens
- * on the review page. Several matching projects ask which; a new project asks
- * which organization for someone in several, and the primary button then
- * creates it. A link that can't open here says why, with the ways that work.
+ * Paste a link, press Add project: the link's project, or a new one, and its
+ * setup page, where Critiqs is installed on the site. Several matching
+ * projects ask which; a new project asks which organization for someone in
+ * several, and the primary button then creates it. No review link is made.
  */
-function PasteForm({ projects, organizations, ready, extensionUrl, website, requestKey, field }: AddProps & { field: RefObject<HTMLInputElement | null> }) {
+function PasteForm({ projects, organizations, ready, website, requestKey, field }: AddProps & { field: RefObject<HTMLInputElement | null> }) {
   const backend = useBackend();
   const fieldId = useId();
   const errorId = useId();
@@ -227,19 +223,19 @@ function PasteForm({ projects, organizations, ready, extensionUrl, website, requ
   const [text, setText] = useState("");
   const [state, setState] = useState<PasteState>(PASTE_IDLE);
   const current = useRef(state);
-  // Each Review is one attempt; answers to an earlier one, cancelled or replaced, change nothing.
+  // Each Add project is one attempt; answers to an earlier one, cancelled or replaced, change nothing.
   const attempt = useRef(0);
-  // The navigation an attempt may make, taken when Review is pressed: a row or another tab leaving first ends it.
+  // The navigation an attempt may make, taken when Add project is pressed: another tab leaving first ends it.
   const going = useRef<(address: string) => void>(() => {});
-  const context = { organizations, liveLinks: backend.reviewLinks?.live === true };
+  const context = { organizations };
   const busy = state.step === "finding" || state.step === "creating" || state.step === "opening";
   const navigate = useNavigate();
   const websites = website === null ? [window.location.origin] : [window.location.origin, website];
   const organizationChoice = useRef<HTMLDivElement>(null);
 
-  // Coming back to this page from the review page restores it as it was left, opening: it starts over.
+  // Coming back to this page from the setup page restores it as it was left, opening: it starts over.
   useRestored(() => cancel());
-  // The answer the flow now asks for takes focus, as the control that asked is still on Review.
+  // The answer the flow now asks for takes focus, as the control that asked is still on Add project.
   useEffect(() => {
     if (state.step === "organization") organizationChoice.current?.querySelector<HTMLElement>(".ds-select")?.focus();
   }, [state.step]);
@@ -258,7 +254,7 @@ function PasteForm({ projects, organizations, ready, extensionUrl, website, requ
     current.current = next;
     setState(next);
     if (next.step === "creating") void create(next.target, next.organizationId, mine);
-    else if (next.step === "opening") void open(next.target, next.project, mine);
+    else if (next.step === "opening") going.current(projectSetupUrl(next.project._id));
   };
 
   const submit = async () => {
@@ -266,17 +262,20 @@ function PasteForm({ projects, organizations, ready, extensionUrl, website, requ
     const mine = ++attempt.current;
     going.current = navigate();
     const parsed = parseReviewTarget(text);
-    // A review link pasted here opens as it is; any other page of Critiqs's website is no prototype.
-    const own = parsed === null ? null : ownPage(parsed.url, websites);
-    if (own?.kind === "review") return going.current(own.href);
-    const target = own === null ? parsed : null;
-    step({ type: "submit", target, error: text.trim() === "" ? copy.workspace.empty : own !== null ? copy.workspace.ownSite : copy.workspace.invalid }, mine);
+    // A page of Critiqs's own website, a review link's included, is no prototype.
+    const target = parsed !== null && ownPage(parsed.url, websites) === null ? parsed : null;
+    step({ type: "submit", target, error: text.trim() === "" ? copy.workspace.empty : parsed !== null ? copy.workspace.ownSite : copy.workspace.invalid }, mine);
     if (target === null) return;
-    let lookup: ProjectLookup = { status: "none" };
+    let lookup: ProjectLookup | SiteLookup;
     try {
       lookup = await backend.findProjectsForOrigin(target.url.origin);
-    } catch {
-      // The workspace's own addresses still match.
+    } catch (failure) {
+      // The workspace's own projects on the link's origin still match. With none, the link may still be another
+      // project's, or this site's in its other form, so only a lookup that answers "none" leads to a new project.
+      const listed = matchingProjects(target.url, projects, { status: "none" });
+      if (listed.length > 0) step({ type: "matched", matches: listed, ask: false, unchecked: true }, mine);
+      else step({ type: "failed", error: failureMessage(failure, copy.workspace.findFailed) }, mine);
+      return;
     }
     step({ type: "matched", matches: matchingProjects(target.url, projects, lookup), ask: lookup.status === "choose" }, mine);
   };
@@ -294,16 +293,6 @@ function PasteForm({ projects, organizations, ready, extensionUrl, website, requ
     }
   };
 
-  const open = async (target: ReviewTarget, project: PasteProject, mine: number) => {
-    const go = going.current;
-    try {
-      const address = await requestKey(`link ${project._id} ${target.url.href}`, (key) => reviewUrlFor(backend, project._id, target.url, key));
-      if (mine === attempt.current) go(address);
-    } catch (failure) {
-      step({ type: "failed", error: failureMessage(failure, copy.workspace.openFailed) }, mine);
-    }
-  };
-
   const cancel = () => {
     attempt.current++;
     current.current = PASTE_IDLE;
@@ -311,12 +300,12 @@ function PasteForm({ projects, organizations, ready, extensionUrl, website, requ
   };
 
   const error = state.step === "idle" ? state.error : null;
-  // One primary action: Add and review, or, once a new project's organization is asked, Create and review.
+  // One primary action: Add project, or, once a new project's organization is asked, Create project.
   const primary =
     state.step === "organization"
-      ? { label: copy.workspace.createAndReview, run: () => step({ type: "create" }, attempt.current) }
+      ? { label: copy.workspace.createProject, run: () => step({ type: "create" }, attempt.current) }
       : {
-          label: state.step === "finding" ? copy.workspace.finding : state.step === "creating" ? copy.workspace.creating : state.step === "opening" ? copy.workspace.opening : copy.workspace.addAndReview,
+          label: state.step === "finding" ? copy.workspace.finding : state.step === "creating" ? copy.workspace.creating : state.step === "opening" ? copy.workspace.opening : copy.workspace.addProject,
           run: () => void submit(),
         };
   return (
@@ -367,11 +356,14 @@ function PasteForm({ projects, organizations, ready, extensionUrl, website, requ
                 <span className="note">{hostOf(project.reviewUrl) ?? copy.workspace.noAddress}</span>
               </button>
             ))}
-            <button type="button" onClick={() => step({ type: "new" }, attempt.current)}>
-              <span className="project-name">{copy.workspace.newProject}</span>
-              <span className="note">{copy.workspace.newProjectDetail(state.target.url.host)}</span>
-            </button>
+            {state.unchecked !== true && (
+              <button type="button" onClick={() => step({ type: "new" }, attempt.current)}>
+                <span className="project-name">{copy.workspace.newProject}</span>
+                <span className="note">{copy.workspace.newProjectDetail(state.target.url.host)}</span>
+              </button>
+            )}
           </div>
+          {state.unchecked === true && <p className="note">{copy.workspace.newProjectUnchecked}</p>}
         </div>
       )}
       {state.step === "organization" && (
@@ -389,11 +381,6 @@ function PasteForm({ projects, organizations, ready, extensionUrl, website, requ
           </div>
         </div>
       )}
-      {state.step === "elsewhere" && (
-        <div className="workspace-step" role="status">
-          <Elsewhere reason={state.reason} projectId={state.project._id} prototype={state.target.url.href} extensionUrl={extensionUrl} />
-        </div>
-      )}
       <div className="ds-actions">
         <button type="submit" className="btn primary" disabled={busy || !ready}>
           {primary.label}
@@ -403,51 +390,32 @@ function PasteForm({ projects, organizations, ready, extensionUrl, website, requ
   );
 }
 
-/** Why a prototype can't open in a review link here, and the ways that work: the extension and installing Critiqs, or the prototype itself. */
-function Elsewhere({ reason, projectId, prototype, extensionUrl }: { reason: ElsewhereReason; projectId: string; prototype: string | null; extensionUrl: string }) {
-  return (
-    <>
-      <p>{copy.workspace.elsewhere[reason]}</p>
-      <div className="actions">
-        {reason !== "not-owner" && (
-          <>
-            <a className="btn small" href={extensionUrl} target="_blank" rel="noreferrer noopener">
-              {copy.workspace.getExtension}
-            </a>
-            <a className="btn small" href={projectSetupUrl(projectId)}>
-              {copy.workspace.install}
-            </a>
-          </>
-        )}
-        {prototype !== null && (
-          <a className="btn small" href={prototype} target="_blank" rel="noreferrer noopener">
-            {copy.workspace.openPrototype}
-          </a>
-        )}
-      </div>
-    </>
-  );
-}
+/** One item of a row's menus, with its icon: an action, or a link (`newTab` opens it in a new tab with no referrer). */
+export type RowAction = { label: string; icon: ReactNode; detail?: string } & ({ run: () => void } | { href: string; newTab?: boolean });
 
-/** One item of a row's More menu: an action, or a link (`newTab` opens it in a new tab with no referrer). */
-type RowAction = { label: string; detail?: string; run: () => void } | { label: string; href: string; newTab?: boolean };
-
-/** A row's More (⋯) menu: everything a row does besides opening its review. */
-function RowMenu({ project, actions, disabled }: { project: string; actions: readonly RowAction[]; disabled: boolean }) {
+/** A button that opens a menu of a row's actions: More (⋯), or Open review's list of sites. Nothing shows without actions. */
+export function RowMenu({
+  label,
+  className,
+  actions,
+  disabled,
+  buttonRef,
+  children,
+}: {
+  label: string;
+  className: string;
+  actions: readonly RowAction[];
+  disabled: boolean;
+  /** The menu's button, where a dialog one of its items opened gives focus back. */
+  buttonRef?: RefObject<HTMLButtonElement | null>;
+  children: ReactNode;
+}) {
   const menu = useMenu();
   if (actions.length === 0) return null;
   return (
     <>
-      <button
-        type="button"
-        className="icon-btn workspace-row-more"
-        aria-label={copy.workspace.more(project)}
-        aria-haspopup="menu"
-        aria-expanded={menu.open}
-        disabled={disabled}
-        onClick={menu.toggle}
-      >
-        <MoreIcon />
+      <button ref={buttonRef} type="button" className={className} aria-label={label} aria-haspopup="menu" aria-expanded={menu.open} disabled={disabled} onClick={menu.toggle}>
+        {children}
       </button>
       {menu.open && (
         <Menu anchor={menu.anchor!} onClose={menu.close}>
@@ -463,6 +431,7 @@ function RowMenu({ project, actions, disabled }: { project: string; actions: rea
                 {...(action.newTab ? { target: "_blank", rel: "noreferrer noopener" } : {})}
                 onClick={menu.close}
               >
+                {action.icon}
                 {action.label}
               </a>
             ) : (
@@ -474,6 +443,7 @@ function RowMenu({ project, actions, disabled }: { project: string; actions: rea
                   action.run();
                 }}
               >
+                {action.icon}
                 {action.label}
               </MenuItem>
             ),
@@ -522,46 +492,30 @@ function useLayout(): [Layout, (layout: Layout) => void] {
   return [layout, choose];
 }
 
-/** Rows or Tiles, as one segmented control. */
+/** Rows or Tiles, as one segmented control of icons, each named for screen readers and in its tooltip. */
 function LayoutSwitch({ layout, onChange }: { layout: Layout; onChange: (layout: Layout) => void }) {
   return (
     <div className="segmented workspace-layout" role="group" aria-label={copy.workspace.layout}>
       {LAYOUTS.map((choice) => (
-        <button key={choice} type="button" aria-pressed={layout === choice} onClick={() => onChange(choice)}>
+        <button key={choice} type="button" aria-label={copy.workspace.layouts[choice]} title={copy.workspace.layouts[choice]} aria-pressed={layout === choice} onClick={() => onChange(choice)}>
           {choice === "rows" ? <RowsIcon /> : <TilesIcon />}
-          {copy.workspace.layouts[choice]}
         </button>
       ))}
     </div>
   );
 }
 
-const RowsIcon = () => (
-  <svg className="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
-    <path d="M2.5 4h11M2.5 8h11M2.5 12h11" />
-  </svg>
-);
-
-const TilesIcon = () => (
-  <svg className="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-    <rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1" />
-    <rect x="9" y="2.5" width="4.5" height="4.5" rx="1" />
-    <rect x="2.5" y="9" width="4.5" height="4.5" rx="1" />
-    <rect x="9" y="9" width="4.5" height="4.5" rx="1" />
-  </svg>
-);
-
 /**
  * A project's picture: its saved screenshot (`image`) when there is one the
  * browser can show, else its name's first letter on a neutral box.
- * Decorative: the name is beside it.
+ * Decorative beside the name; with `label`, a picture by that name.
  */
-function ProjectThumbnail({ name, image = null }: { name: string; image?: string | null }) {
+export function ProjectThumbnail({ name, image = null, label }: { name: string; image?: string | null; label?: string }) {
   // The image that failed to decode, if any: the letter shows in its place.
   const [broken, setBroken] = useState<string | null>(null);
-  if (image !== null && image !== broken) return <img className="workspace-thumb" src={image} alt="" loading="lazy" onError={() => setBroken(image)} />;
+  if (image !== null && image !== broken) return <img className="workspace-thumb" src={image} alt={label ?? ""} loading="lazy" onError={() => setBroken(image)} />;
   return (
-    <span className="workspace-thumb" aria-hidden="true">
+    <span className="workspace-thumb" {...(label === undefined ? { "aria-hidden": true } : { role: "img", "aria-label": label })}>
       {Array.from(name.trim())[0]?.toLocaleUpperCase() ?? ""}
     </span>
   );
@@ -614,13 +568,11 @@ function ProjectList({
   projects,
   complete,
   organizations,
-  extensionUrl,
   onAdd,
 }: {
   projects: readonly WorkspaceProject[];
   complete: boolean;
   organizations: readonly OrganizationSummary[];
-  extensionUrl: string;
   onAdd: () => void;
 }) {
   const organizationLabel = useId();
@@ -672,7 +624,7 @@ function ProjectList({
             {group.name !== null && <h2 className="workspace-group-label">{group.name}</h2>}
             <ul className={`workspace-list ${layout}`}>
               {group.projects.map((project) => (
-                <ProjectRow key={project._id} project={project} extensionUrl={extensionUrl} />
+                <ProjectRow key={project._id} project={project} />
               ))}
             </ul>
           </div>
@@ -700,102 +652,39 @@ function groupByOrganization(projects: readonly WorkspaceProject[], organization
   return [...groups.values(), none].filter((group) => group.projects.length > 0);
 }
 
-/** What a row is doing: a row action in flight, a copy's result, why its review can't open here, or a failure. */
-type RowState =
-  | { status: "idle" }
-  | { status: "busy"; action: "open" | "copy" }
-  | { status: "copied" }
-  /** The browser refused the clipboard: the link, selected in a field, to copy by hand. It stays only on this row, for the person who asked. */
-  | { status: "copy-refused"; url: string }
-  | { status: "elsewhere"; reason: ElsewhereReason }
-  | { status: "failed"; message: string };
+const NO_SITES: ReturnType<typeof rowSites> = { button: null, menu: [] };
 
 /**
  * One project: its name, address, open and unread comments, and last
- * activity, which show once they load. The row opens its review (the
- * primary site, `rowReview`): its name is the button, its hit area the
- * whole row. Its organization's members open it only on a site a link is
- * served to them on. More holds the rest: Open on each site, where the
- * person can open more than one; Copy review link and Manage review links
- * for its owners; and Open prototype for everyone.
+ * activity, which show once they load. Its name links to the project's
+ * insights page (`/projects/<id>`), and that link's hit area covers the whole
+ * row or tile. Open site opens its primary site live in a new tab; where the
+ * project has more than one site, the chevron beside it lists them all
+ * (`OpenSiteSplit`). More holds Manage sites and Change thumbnail, for its
+ * owners.
  */
-function ProjectRow({ project, extensionUrl }: { project: WorkspaceProject; extensionUrl: string }) {
+function ProjectRow({ project }: { project: WorkspaceProject }) {
   const backend = useBackend();
   const activity = backend.useProjectActivity(project._id);
-  const sites = backend.useSites(project._id);
-  const review = rowReview(project, sites.status === "ready" ? sites.data : null);
-  const [state, setState] = useState<RowState>({ status: "idle" });
   const host = hostOf(project.reviewUrl);
-  const liveLinks = backend.reviewLinks?.live === true;
-  // Copy review link copies what the row opens, for owners, who make links.
-  const copyTarget = project.isOwner && review.button !== null ? parseReviewTarget(review.button.href) : null;
-  const linkable = copyTarget !== null && elsewhereReason(copyTarget, liveLinks, project) === null;
-  const busy = state.status === "busy";
-  const navigate = useNavigate();
-  const requestKey = useRequestKeys();
-  const refusedField = useRef<HTMLInputElement>(null);
-  useRestored(() => setState((now) => (now.status === "busy" ? { status: "idle" } : now)));
-  useEffect(() => {
-    if (state.status === "copy-refused") refusedField.current?.select();
-  }, [state.status]);
-
-  useEffect(() => {
-    if (state.status !== "copied") return;
-    const timer = setTimeout(() => setState({ status: "idle" }), 2000);
-    return () => clearTimeout(timer);
-  }, [state.status]);
-
-  /** Opens the review at `url`: the review address, or one of the project's sites. */
-  const openReview = async (url: URL) => {
-    // Owners make links, so the address and the deployment decide first, as for a paste.
-    const parsed = parseReviewTarget(url.href);
-    const reason = project.isOwner && parsed !== null ? elsewhereReason(parsed, liveLinks, project) : null;
-    if (reason !== null) return setState({ status: "elsewhere", reason });
-    setState({ status: "busy", action: "open" });
-    const go = navigate();
-    try {
-      const address = await requestKey(`link ${url.href}`, (key) => siteReviewUrl(backend, project, url, key));
-      if (address === null) return setState({ status: "failed", message: copy.workspace.noSiteLink });
-      go(address);
-    } catch (failure) {
-      setState({ status: "failed", message: failureMessage(failure, copy.workspace.openFailed) });
-    }
-  };
-
-  const copyLink = async () => {
-    if (copyTarget === null) return;
-    setState({ status: "busy", action: "copy" });
-    try {
-      const result = await copyPending(requestKey(`link ${copyTarget.url.href}`, (key) => reviewUrlFor(backend, project._id, copyTarget.url, key)));
-      setState(result.copied ? { status: "copied" } : { status: "copy-refused", url: result.text });
-    } catch (failure) {
-      setState({ status: "failed", message: failureMessage(failure, copy.workspace.openFailed) });
-    }
-  };
-
+  const more = useRef<HTMLButtonElement>(null);
+  const [changingThumbnail, setChangingThumbnail] = useState(false);
   const actions: RowAction[] = [
-    ...review.menu.map((choice) => ({ label: copy.workspace.openOn(choice.name), detail: choice.primary ? copy.workspace.defaultSite : undefined, run: () => void openReview(choice.url) })),
-    ...(project.isOwner && linkable ? [{ label: copy.workspace.copyLink, run: () => void copyLink() }] : []),
-    ...(project.isOwner && backend.reviewLinks !== null ? [{ label: copy.workspace.manage, href: `/review-links/${encodeURIComponent(project._id)}` }] : []),
-    ...(project.reviewUrl !== null ? [{ label: copy.workspace.openPrototype, href: project.reviewUrl, newTab: true }] : []),
+    ...(project.isOwner && backend.reviewLinks !== null ? [{ label: copy.workspace.manage, icon: <SettingsIcon />, href: `/sites/${encodeURIComponent(project._id)}` }] : []),
+    ...(project.isOwner && backend.customThumbnails ? [{ label: copy.workspace.changeThumbnail, icon: <ImageIcon />, run: () => setChangingThumbnail(true) }] : []),
   ];
 
   const image = useThumbnailImage(project.thumbnail?.url ?? null);
   const details = [host ?? copy.workspace.noAddress];
   // A project with no comments yet says only that.
   if (backend.workspace && activity.status === "ready" && project.lastActivityAt !== null) details.push(copy.workspace.activity(activity.data.open, activity.data.unread, activity.data.partial));
-  const status = state.status === "busy" ? (state.action === "open" ? copy.workspace.opening : copy.workspace.copying) : state.status === "copied" ? copy.workspace.copied : null;
   return (
     <li className="workspace-row">
       <ProjectThumbnail name={project.name} image={image} />
       <div className="workspace-row-text">
-        {review.button === null ? (
-          <strong className="workspace-row-name">{project.name}</strong>
-        ) : (
-          <button type="button" className="workspace-row-name workspace-row-open" disabled={busy} onClick={() => void openReview(review.button!)}>
-            {project.name}
-          </button>
-        )}
+        <a className="workspace-row-name row-link" href={projectPageUrl(project._id)}>
+          {project.name}
+        </a>
         <span className="note">
           {details.join(" · ")}
           {backend.workspace && (
@@ -806,26 +695,55 @@ function ProjectRow({ project, extensionUrl }: { project: WorkspaceProject; exte
           )}
         </span>
       </div>
-      <RowMenu project={project.name} actions={actions} disabled={busy} />
-      <span className="workspace-row-status note" role="status">
-        {status}
-      </span>
-      {state.status === "elsewhere" && (
-        <div className="workspace-row-notice" role="status">
-          <Elsewhere reason={state.reason} projectId={project._id} prototype={null} extensionUrl={extensionUrl} />
-        </div>
-      )}
-      {state.status === "copy-refused" && (
-        <div className="copy-fallback workspace-row-notice" role="alert">
-          <span className="note">{copy.selectBelowToCopy}</span>
-          <input ref={refusedField} className="field" readOnly value={state.url} aria-label={copy.workspace.copyLink} onFocus={(event) => event.currentTarget.select()} />
-        </div>
-      )}
-      {state.status === "failed" && (
-        <p className="error workspace-row-notice" role="alert">
-          {state.message}
-        </p>
-      )}
+      <div className="workspace-row-actions">
+        <OpenSiteSplit project={project} />
+        <RowMenu label={copy.workspace.more(project.name)} className="icon-btn workspace-row-more" actions={actions} disabled={false} buttonRef={more}>
+          <MoreIcon />
+        </RowMenu>
+      </div>
+      {changingThumbnail && <ThumbnailDialog project={project} image={image} returnFocus={more.current} onClose={() => setChangingThumbnail(false)} />}
     </li>
+  );
+}
+
+/** A project's insights page: its comments and mockups. */
+export function projectPageUrl(projectId: string): string {
+  return `/projects/${encodeURIComponent(projectId)}`;
+}
+
+/**
+ * A project's **Open site**: opens its primary site live in a new tab
+ * (`rowSites`), and where the project has more than one site, the chevron
+ * beside it lists them all. A site without Critiqs installed, in a browser
+ * without the extension, asks first (`useOpenSite`). Nothing shows for a
+ * project with no site to open. `primary`: the page's one primary action, at
+ * full size, as on the project's insights page; else a row's small button.
+ */
+export function OpenSiteSplit({ project, primary = false }: { project: Pick<WorkspaceProject, "_id" | "name" | "reviewUrl" | "isOwner">; primary?: boolean }) {
+  const backend = useBackend();
+  const sites = backend.useSites(project._id);
+  // Until the sites load, nothing opens: the review address may be a site its owners hid.
+  const live = sites.status === "ready" ? rowSites(project, sites.data) : NO_SITES;
+  const opener = useOpenSite(project._id, project.isOwner);
+  if (live.button === null) return null;
+  const sitesToOpen: RowAction[] = live.menu.map((site) => ({
+    label: copy.workspace.openOn(site.name),
+    icon: <GlobeIcon />,
+    detail: site.primary ? copy.workspace.defaultSite : undefined,
+    run: () => opener.open(site),
+  }));
+  const size = primary ? "btn primary" : "btn small";
+  return (
+    <>
+      <span className={`workspace-open${sitesToOpen.length > 0 ? " split" : ""}`}>
+        <a className={`${size} workspace-row-open`} aria-label={copy.workspace.openSiteOf(project.name)} {...opener.link(live.button)}>
+          {copy.workspace.openSite}
+        </a>
+        <RowMenu label={copy.workspace.chooseSite(project.name)} className={`${size} workspace-open-sites`} actions={sitesToOpen} disabled={false}>
+          <ChevronDownIcon />
+        </RowMenu>
+      </span>
+      {opener.dialog}
+    </>
   );
 }

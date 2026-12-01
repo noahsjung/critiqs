@@ -12,3 +12,18 @@ export const BUILT_IN = { type: "critiqs:built-in" } as const;
 export function isBuiltIn(value: unknown): boolean {
   return typeof value === "object" && value !== null && (value as { type?: unknown }).type === BUILT_IN.type;
 }
+
+/**
+ * Exactly what Critiqs's website sends to ask whether this browser has the
+ * extension (apps/web/src/extension.ts), `{ type: "critiqs:presence" }` with
+ * nothing more: the only message the extension takes from a website.
+ */
+export function isPresenceQuestion(message: unknown): boolean {
+  return (
+    typeof message === "object" &&
+    message !== null &&
+    !Array.isArray(message) &&
+    Object.keys(message).length === 1 &&
+    (message as { type?: unknown }).type === "critiqs:presence"
+  );
+}

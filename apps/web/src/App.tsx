@@ -6,11 +6,13 @@ import { clearFlowOnSignOut, sessionStore } from "./flow.ts";
 import { routeOf } from "./route.ts";
 import { convexClient, type Deployment, HOSTED_BACKEND_URL, loadPanel, Session } from "./shared.ts";
 import { AllowCritiqsPage } from "./ui/AllowCritiqs.tsx";
+import { MockupPage } from "./ui/MockupPage.tsx";
 import { Onboarding } from "./ui/Onboarding.tsx";
 import { Account } from "./ui/parts.tsx";
 import { Logo } from "./ui/Preview.tsx";
+import { ProjectPage } from "./ui/ProjectPage.tsx";
 import { ReviewHostContext, ReviewPage } from "./ui/ReviewPage.tsx";
-import { ReviewLinksPage } from "./ui/ReviewLinks.tsx";
+import { SitesPage } from "./ui/Sites.tsx";
 import { SetupPage } from "./ui/SetupPage.tsx";
 import { ThreadPage } from "./ui/ThreadPage.tsx";
 import { extensionLink } from "./ui/Ways.tsx";
@@ -83,12 +85,16 @@ export function App() {
             <SetupPage id={route.id} />
           ) : route.page === "thread" ? (
             <ThreadPage pageKey={route.key} />
-          ) : route.page === "review-links" ? (
-            <ReviewLinksPage projectId={route.projectId} />
+          ) : route.page === "sites" ? (
+            <SitesPage projectId={route.projectId} />
           ) : route.page === "allow-critiqs" ? (
             <AllowCritiqsPage projectId={route.projectId} origin={route.origin} />
           ) : route.page === "projects" ? (
-            <Workspace extensionUrl={EXTENSION_URL} website={deployment.deployment.website ?? null} />
+            <Workspace website={deployment.deployment.website ?? null} />
+          ) : route.page === "project" ? (
+            <ProjectPage projectId={route.projectId} />
+          ) : route.page === "mockup" ? (
+            <MockupPage projectId={route.projectId} mockupId={route.mockupId} />
           ) : (
             <Onboarding />
           )}

@@ -94,6 +94,7 @@ afterEach(async () => {
   page = null;
   backend.thread = undefined;
   backend.sites = undefined;
+  backend.threads = THREADS;
   localStorage.clear();
   (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL(originalUrl);
 });
@@ -194,6 +195,37 @@ test("each other site is headed by the name its owners gave it, else its host", 
   const others = section(shadow, "Other sites")!;
   expect(Array.from(others.querySelectorAll(".site-title")).map((title) => title.textContent)).toEqual(["Production", "Local"]);
   expect(authors(section(others, "Production")!)).toEqual(["Pat"]);
+});
+
+test("www. and the bare host are one site only where the project's sites say so: pins, this view and other sites agree", async () => {
+  // Someone who gets no sites: each origin is its own site, as the server's rule can't be known here.
+  let shadow = await mount("https://www.acme.com/x");
+  expect(authors(section(shadow, "In this view")!)).toEqual(["Bo"]);
+  expect(pinned(shadow)).toEqual(["Open comment by Bo"]);
+  await act(async () => otherSitesButton(shadow).click());
+  expect(authors(section(shadow, "acme.com")!)).toEqual(["Pat"]);
+  await act(async () => root?.unmount());
+  host?.remove();
+  page?.remove();
+
+  // The project's sites list both forms as one site: the bare host's comments are this site's.
+  backend.sites = [{ origin: "https://acme.com", forms: ["https://acme.com", "https://www.acme.com"], name: "Production", primary: true, linked: true }];
+  shadow = await mount("https://www.acme.com/x");
+  expect(authors(section(shadow, "In this view")!)).toEqual(["Pat", "Bo"]);
+  expect(pinned(shadow).sort()).toEqual(["Open comment by Bo", "Open comment by Pat"]);
+  expect(otherSitesButton(shadow).textContent).toBe("3 on other sites");
+});
+
+test("www. before a public suffix stays its own site: the suffix's comments draw no pins there", async () => {
+  backend.threads = [summary("here", "Hana", "https://www.github.io/y", 1), summary("suffix", "Pat", "https://github.io/x", 5)];
+  backend.sites = [
+    { origin: "https://github.io", forms: ["https://github.io"], name: null, primary: true, linked: true },
+    { origin: "https://www.github.io", forms: ["https://www.github.io", "https://www.www.github.io"], name: "Ours", primary: false, linked: true },
+  ];
+  const shadow = await mount("https://www.github.io/x");
+  expect(pinned(shadow)).toEqual(["Open comment by Hana"]);
+  await act(async () => otherSitesButton(shadow).click());
+  expect(authors(section(shadow, "github.io")!)).toEqual(["Pat"]);
 });
 
 test("a comment on another site opened from its link opens the list, so its row shows", async () => {

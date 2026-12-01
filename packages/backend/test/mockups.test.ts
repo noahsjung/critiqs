@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { runMockupTurn } from "@critiqs/server";
 import { createStructuredModel } from "@critiqs/server/ai-providers";
+import type { FunctionReturnType } from "convex/server";
 import type { ConvexError } from "convex/values";
 import { api, internal } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
@@ -179,6 +180,7 @@ async function addMockups(f: Awaited<ReturnType<typeof mockupProject>>, screen: 
     return ids;
   });
 }
+const everyScreen = (f: Awaited<ReturnType<typeof mockupProject>>) => f.lee.query(api.mockups.listPage, { projectId: f.projectId, scope: { all: true }, paginationOpts: { numItems: 40, cursor: null } });
 const listed = (f: Awaited<ReturnType<typeof mockupProject>>, scope: { screen: string } | { otherThan: string }, numItems = 40) =>
   f.lee.query(api.mockups.listPage, { projectId: f.projectId, scope, paginationOpts: { numItems, cursor: null } });
 
@@ -244,6 +246,47 @@ test("the list reads in pages, newest first: one screen's, or every other screen
     return id;
   });
   await expect(f.lee.query(api.mockups.listPage, { ...args, projectId: gone })).rejects.toThrow("This project does not exist");
+});
+
+test("every screen's mockups list in pages with `all`, newest created first, whatever their screens are named", async () => {
+  const f = await mockupProject();
+  await f.mockupThread();
+  const base = (await f.t.run((ctx) => ctx.db.get(f.mockupId)))!.listedAt!;
+  const odd = (await addMockups(f, "\u0000", [base + 2])).reverse();
+  const settings = (await addMockups(f, "settings", Array.from({ length: 25 }, (_, index) => base - 100 + index))).reverse();
+  await addMockups(f, "settings", [undefined]);
+  const result = await pages(f.lee, api.mockups.listPage, { projectId: f.projectId, scope: { all: true } }, 20);
+  expect(result.map((page) => page.page.length)).toEqual([20, 7]);
+  // By creation, whatever their last activity: the first mockup has newer activity than the settings ones.
+  expect(result.flatMap((page) => page.page.map((mockup) => mockup._id))).toEqual([...settings, ...odd, f.mockupId]);
+});
+
+test("every screen's mockups: changes and new mockups while paging never skip or repeat one that was there", async () => {
+  const f = await mockupProject();
+  await f.mockupThread();
+  const base = (await f.t.run((ctx) => ctx.db.get(f.mockupId)))!.listedAt!;
+  // Six older-activity mockups made after the first, and one without a thread, which never shows.
+  const existing = [f.mockupId, ...(await addMockups(f, "settings", Array.from({ length: 6 }, (_, index) => base - 1000 + index)))];
+  await addMockups(f, "settings", [undefined]);
+  const listed: Id<"mockups">[] = [];
+  const sizes: number[] = [];
+  let cursor: string | null = null;
+  for (;;) {
+    const result: FunctionReturnType<typeof api.mockups.listPage> = await f.lee.query(api.mockups.listPage, { projectId: f.projectId, scope: { all: true }, paginationOpts: { numItems: 2, cursor } });
+    listed.push(...result.page.map((mockup) => mockup._id as Id<"mockups">));
+    sizes.push(result.page.length);
+    if (result.isDone) break;
+    cursor = result.continueCursor;
+    // Between pages: a change to the oldest mockup not listed yet, which makes it the most recently active, and a new
+    // mockup with its thread.
+    const waiting = existing.find((id) => !listed.includes(id))!;
+    await f.lee.mutation(api.mockups.rename, { mockupId: waiting, title: "Changed while paging" });
+    const added = await f.dana.action(api.mockups.create, { projectId: f.projectId, title: "Made while paging", source, snapshot: await f.copy() });
+    await f.dana.mutation(api.threads.create, { projectId: f.projectId, anchor, body: "Made while paging", tags: [], capture: failed, mockup: { mockupId: added, snapshotId: null, node: null } });
+  }
+  expect(new Set(listed).size).toBe(listed.length);
+  expect(listed.filter((id) => existing.includes(id))).toEqual([...existing].reverse());
+  expect(sizes.slice(0, 3)).toEqual([2, 2, 2]);
 });
 
 test("other screens' first page reads past many newer mockups of this screen and still returns the older ones", async () => {
@@ -459,6 +502,27 @@ test("existing threads of the mockup's project are linked as instructions", asyn
 
   await f.dana.mutation(api.mockups.unlink, { mockupId: f.mockupId, threadId: normal });
   expect(await f.dana.query(api.mockups.forThread, { threadId: normal })).toEqual([]);
+});
+
+test("a mockup says which comments were added to it, as its page lists them: still there, each once, besides its own threads", async () => {
+  const f = await mockupProject();
+  const own = await f.mockupThread();
+  const comment = (body: string) => f.dana.mutation(api.threads.create, { projectId: f.projectId, anchor, body, tags: [], capture: failed });
+  const kept = await comment("Save is hard to find");
+  const resolved = await comment("Save is grey");
+  const deleted = await comment("Gone");
+  for (const threadId of [kept, resolved, deleted, kept]) await f.lee.mutation(api.mockups.link, { mockupId: f.mockupId, threadId });
+  await f.dana.mutation(api.threads.setStatus, { threadId: resolved, status: "resolved" });
+  await f.dana.mutation(api.threads.remove, { threadId: deleted });
+  const detail = await f.lee.query(api.mockups.get, { mockupId: f.mockupId });
+  expect(detail.threads.map((thread) => thread._id)).toEqual([own]);
+  expect(detail.linkedThreads!.map((thread) => [thread._id, thread.status, thread.preview?.body])).toEqual([
+    [kept, "open", "Save is hard to find"],
+    [resolved, "resolved", "Save is grey"],
+  ]);
+  const [row] = (await everyScreen(f)).page;
+  expect([row!.threadCount, row!.linkedThreadCount]).toEqual([1, 2]);
+  expect(detail.linkedThreadCount).toBe(2);
 });
 
 test("linking another project's thread tells nothing about it: deleted, limited to its organization, or not there, the refusal is the same", async () => {

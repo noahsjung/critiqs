@@ -6,18 +6,23 @@ import type {
   DeveloperSendSummary,
   DeveloperSetup,
   MessageView,
+  MockupDetail,
+  MockupSummary,
   NewMention,
   OnboardingAnswers,
   OrganizationSummary,
   ProjectActivity,
+  ProjectAddressEntry,
   ProjectInfo,
   ProjectLookup,
   ProjectSetup,
   ProjectSite,
   Role,
+  SiteLookup,
   StackId,
   TeamSize,
   ThreadPageDetail,
+  ThreadSummary,
   TicketsConfig,
   TrackerAccountView,
   TrackerId,
@@ -28,7 +33,10 @@ import type { ConvexReactClient } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import type { GenericId as Id } from "convex/values";
 import { createContext, useContext, useEffect } from "react";
-import { type Deployment, describeError, type QueryState, resolveDeployment, type Reviewer, useAllPages, useQueryState, useUtcDay } from "./shared.ts";
+import { copy } from "./copy.ts";
+import { PAGE_SIZE } from "./insights.ts";
+import { type FirstItems, useFirstPages, useWholeNewestFirst } from "./pages.ts";
+import { CritiqsRequestError, type Deployment, describeError, type QueryState, resolveDeployment, type Reviewer, scaleThumbnail, uploadCapture, useAllPages, useQueryState, useUtcDay } from "./shared.ts";
 
 // What the pages need from Critiqs's backend, so they can be tested with a
 // fake one. `convexBackend` is the real one: Critiqs Cloud's Convex functions.
@@ -92,12 +100,32 @@ export interface Backend {
   sites: boolean;
   /** The backend keeps a thumbnail of each project (`projects:setThumbnail`), which the workspace reports and the review page takes. */
   thumbnails: boolean;
+  /** The backend has Mockup mode (`mockups:*` and its `/mockup/snapshot` route), as `/critiqs/config` reports `mockups`. */
+  mockups: boolean;
+  /**
+   * The backend serves the insights page's reads (`insights` in `/critiqs/config`): `threads:list` newest created first
+   * (`order: "newest"`), every screen's mockups newest created first (`scope: { all: true }`), and the comments added to a mockup
+   * (`linkedThreadCount`, `linkedThreads`). Older backends are read whole and ordered here.
+   */
+  insights: boolean;
   /**
    * A thumbnail's image, from the address the workspace gave, read with the
    * person's sign-in; null when it's gone, or the address isn't the backend's
    * own capture route (the sign-in goes nowhere else).
    */
   loadThumbnail(url: string): Promise<Blob | null>;
+  /** The backend takes a custom thumbnail from a project's owners (`source: "custom"` on `projects:setThumbnail`) and removes it (`projects:resetThumbnail`). */
+  customThumbnails: boolean;
+  /**
+   * Makes `image` the project's custom thumbnail, for its owners: scaled in
+   * the browser to a thumbnail (`scaleThumbnail`: at most 1280 by 4096 px, a
+   * JPEG of at most 500 KB), uploaded as a screenshot, and saved. When the
+   * browser can't draw it, nothing is sent and it throws an `invalid` error
+   * that says so (`copy.thumbnail.unreadable`). Only with `customThumbnails`.
+   */
+  chooseThumbnail(projectId: string, image: Blob): Promise<void>;
+  /** Removes the project's custom thumbnail, for its owners, so an automatic one is taken again. Only with `customThumbnails`. */
+  resetThumbnail(projectId: string): Promise<void>;
   checkAddress(address: string): Promise<AddressCheck>;
   saveAboutYou(answers: { role?: Role; teamSize?: TeamSize }): Promise<void>;
   createProject(project: NewProject): Promise<string>;
@@ -132,10 +160,55 @@ export interface Backend {
   useSites(projectId: string | null): QueryState<ProjectSite[] | null>;
   /** The review link that opens one of a project's sites at `path`, read once; null when none serves the person, and from a backend without `sites`. */
   siteReviewLink(projectId: string, origin: string, path: string): Promise<string | null>;
+  /**
+   * A project's address list as its owners set it up (`projects:addressEntries`),
+   * live: each address with its name, whether it is hidden from Open review,
+   * and whether it is a site. Owners only; null from a backend without
+   * `sites`. Null skips it.
+   */
+  useAddressEntries(projectId: string | null): QueryState<ProjectAddressEntry[] | null>;
+  /** Names a site on the address list and sets whether Open review leaves it out (`projects:updateAddress`); owners only, with `sites`. */
+  updateAddress(projectId: string, address: string, name: string | null, hidden: boolean): Promise<void>;
+  /** Removes one address from the project's list (`projects:removeAddress`); returns the list. Owners only, with `addressEdits`. */
+  removeProjectAddress(projectId: string, address: string): Promise<string[]>;
+  /** Sets the project's review address (`projects:setReviewUrl`), whose origin is its default site; owners only. */
+  setReviewUrl(projectId: string, reviewUrl: string): Promise<void>;
   /** A project's open and unread threads; null, or a backend without `workspace`, skips it. */
   useProjectActivity(projectId: string | null): QueryState<ProjectActivity>;
-  /** The projects whose address lists hold `origin`, among those the person can reach, read once. */
-  findProjectsForOrigin(origin: string): Promise<ProjectLookup>;
+  /**
+   * A project's comments, newest created first, at least the first `count`
+   * of them (whole pages), and whether that is all of them: mockup threads
+   * are left out. Only the pages shown are read, on backends with `insights`;
+   * older ones are read whole. A page that fails says so (`failed`, or an
+   * error for the first page), and raising `attempt` (Try again) reads that
+   * page again, keeping those before it. Null skips it.
+   */
+  useThreads(projectId: string | null, count: number, attempt: number): QueryState<FirstItems<ThreadSummary>>;
+  /** A comment's image (`/capture?threadId=`), read with the person's sign-in; null when it has none or it can't be read. */
+  loadThreadCapture(threadId: string): Promise<Blob | null>;
+  /** The key of a thread's page (`threads:pageKey`), made the first time it is asked for, as the panel's Copy link does. */
+  threadPageKey(threadId: string): Promise<string>;
+  /** Resolves or reopens a thread (`threads:setStatus`), for anyone who may review its project, as in the panel. */
+  setThreadStatus(threadId: string, status: "open" | "resolved"): Promise<void>;
+  /**
+   * A project's mockups with threads, every screen's, newest created first
+   * (an older backend's, read whole, most recently active first): at least
+   * the first `count` (whole pages of `mockups:listPage`),
+   * and whether that is all of them; a failed page and `attempt` as in
+   * `useThreads`. Null, or a backend without `mockups`, skips it.
+   */
+  useMockups(projectId: string | null, count: number, attempt: number): QueryState<FirstItems<MockupSummary>>;
+  /** A mockup with its page copies, threads and versions (`mockups:get`); null skips it. */
+  useMockup(mockupId: string | null): QueryState<MockupDetail>;
+  /** A mockup's page copy, its HTML as it was taken (`/mockup/snapshot`), read with the person's sign-in; throws when it can't be read. */
+  loadMockupCopy(snapshotId: string): Promise<string>;
+  /**
+   * The projects whose address lists hold `origin`, among those the person can
+   * reach, read once. A backend with `siteLookup` (`projects:findForSite`) also
+   * finds those listing the site's other form (`www.` or not, by its rule) and
+   * gives the site's `forms`; an older one matches the exact origin only.
+   */
+  findProjectsForOrigin(origin: string): Promise<ProjectLookup | SiteLookup>;
   /** The deployment's upgrade page, as the plan rows' Upgrade opens it; null when it names none. */
   useUpgradeUrl(enabled: boolean): QueryState<string | null>;
   /** An organization's plan, what each plan includes, and their prices; null where the deployment takes no payment. Null skips it. */
@@ -282,11 +355,14 @@ export function failureCode(error: unknown): string {
 export type InviteAnswer = { status: "invited"; email?: "pending" | "not-sent" } | { status: "member" } | { status: "pending" };
 
 /** What a backend reports it can do, beyond what every backend the website works with does. */
-export type BackendFeatures = Pick<Backend, "createKeys" | "addressEdits" | "developerResends" | "workspace" | "sites" | "thumbnails" | "reviewLinks">;
+export type BackendFeatures = Pick<Backend, "createKeys" | "addressEdits" | "developerResends" | "workspace" | "sites" | "thumbnails" | "customThumbnails" | "mockups" | "insights" | "reviewLinks"> & {
+  /** The backend finds a pasted link's projects by every form of its site (`projects:findForSite`). */
+  siteLookup: boolean;
+};
 
 /**
  * The deployment at `given`, as critiqs-react's `resolveDeployment` finds
- * it, and what it can do: `createKeys`, `addressEdits`, `developerResends`, `workspace`, `sites`, `thumbnails`, and `reviewLinks` in the same
+ * it, and what it can do: `createKeys`, `addressEdits`, `developerResends`, `workspace`, `sites`, `siteLookup`, `thumbnails`, `customThumbnails`, `mockups`, `insights`, and `reviewLinks` in the same
  * reading of its `/critiqs/config`, so a backend that reports one is never
  * treated as one that doesn't. Backends that don't say get neither, so an
  * older one is never sent a call or an argument it refuses.
@@ -308,7 +384,11 @@ export async function resolveBackend(given: string, fetchFn: typeof fetch = fetc
     developerResends: config?.developerResends === true,
     workspace: config?.workspace === true,
     sites: config?.sites === true,
+    siteLookup: config?.siteLookup === true,
     thumbnails: config?.thumbnails === true,
+    customThumbnails: config?.thumbnails === true && config?.customThumbnails === true,
+    mockups: config?.mockups === true,
+    insights: config?.insights === true,
     reviewLinks: reviewLinksOf(config?.reviewLinks),
   };
 }
@@ -382,12 +462,64 @@ export function convexBackend(client: ConvexReactClient, componentBackend: strin
           return pages.status === "ready" ? { status: "ready", data: { projects: pages.data.flatMap((page) => page.page).map((project) => ({ ...project, lastActivityAt: null })), complete: true } } : pages;
         },
     useProjectActivity: (projectId) => useQueryState(api.projects.activity, projectId === null || !features.workspace ? "skip" : { projectId }),
+    useThreads: (projectId, count, attempt) => {
+      const args = projectId === null ? "skip" : { projectId: projectId as Id<"projects"> };
+      // Only one of these reads at a time: the other is skipped.
+      const newest = useFirstPages(api.threads.list, features.insights && args !== "skip" ? { ...args, order: "newest" as const } : "skip", Math.ceil(count / PAGE_SIZE), PAGE_SIZE, attempt);
+      // An older backend lists oldest first only, so it is read whole and ordered here, by creation as `order: "newest"` is.
+      const whole = useWholeNewestFirst(api.threads.list, features.insights ? "skip" : args, (thread) => thread.createdAt, count, attempt);
+      return features.insights ? newest : whole;
+    },
+    loadThreadCapture: async (threadId) => {
+      const token = await captures.getToken();
+      if (token === null) return null;
+      const response = await fetch(`${captures.siteUrl}/capture?threadId=${encodeURIComponent(threadId)}`, { headers: { Authorization: `Bearer ${token}` }, redirect: "error" });
+      return response.ok ? await response.blob() : null;
+    },
+    threadPageKey: (threadId) => client.mutation(api.threads.pageKey, { threadId: threadId as Id<"threads"> }),
+    setThreadStatus: async (threadId, status) => {
+      await client.mutation(api.threads.setStatus, { threadId: threadId as Id<"threads">, status });
+    },
+    useMockups: (projectId, count, attempt) => {
+      const args = projectId === null || !features.mockups ? "skip" : { projectId: projectId as Id<"projects"> };
+      const every = useFirstPages(api.mockups.listPage, features.insights && args !== "skip" ? { ...args, scope: { all: true as const } } : "skip", Math.ceil(count / PAGE_SIZE), PAGE_SIZE, attempt);
+      // An older backend has no scope for every screen: it is read whole as every screen but one named exactly "\u0000",
+      // so there a mockup whose screen has that name is left out.
+      const whole = useWholeNewestFirst(
+        api.mockups.listPage,
+        features.insights || args === "skip" ? "skip" : { ...args, scope: { otherThan: "\u0000" } },
+        (mockup) => mockup.listedAt ?? mockup.updatedAt,
+        count,
+        attempt,
+      );
+      if (projectId !== null && !features.mockups) return { status: "ready", data: { items: [], complete: true, loadingMore: false, failed: null } };
+      return features.insights ? every : whole;
+    },
+    useMockup: (mockupId) => useQueryState(api.mockups.get, mockupId === null || !features.mockups ? "skip" : { mockupId: mockupId as Id<"mockups"> }),
+    loadMockupCopy: async (snapshotId) => {
+      const token = await captures.getToken();
+      if (token === null) throw new Error("Couldn't confirm your sign-in to load the page copy.");
+      const response = await fetch(`${captures.siteUrl}/mockup/snapshot?snapshotId=${encodeURIComponent(snapshotId)}`, { headers: { Authorization: `Bearer ${token}` }, redirect: "error" });
+      if (!response.ok) throw new Error(`The page copy couldn't be loaded (${response.status}).`);
+      return await response.text();
+    },
     useSites: (projectId) => {
       const sites = useQueryState(api.projects.sites, projectId === null || !features.sites ? "skip" : { projectId });
       return features.sites ? sites : { status: "ready", data: null };
     },
     siteReviewLink: async (projectId, origin, path) => (features.sites ? await client.query(api.reviewLinks.forSite, { projectId, origin, path }) : null),
-    findProjectsForOrigin: (origin) => client.query(api.projects.findForOrigin, { origin }),
+    useAddressEntries: (projectId) => {
+      const entries = useQueryState(api.projects.addressEntries, projectId === null || !features.sites ? "skip" : { projectId: projectId as Id<"projects"> });
+      return features.sites ? entries : { status: "ready", data: null };
+    },
+    updateAddress: async (projectId, address, name, hidden) => {
+      await client.mutation(api.projects.updateAddress, { projectId: projectId as Id<"projects">, address, name, hidden });
+    },
+    removeProjectAddress: (projectId, address) => client.mutation(api.projects.removeAddress, { projectId: projectId as Id<"projects">, address }),
+    setReviewUrl: async (projectId, reviewUrl) => {
+      await client.mutation(api.projects.setReviewUrl, { projectId: projectId as Id<"projects">, reviewUrl });
+    },
+    findProjectsForOrigin: (origin) => (features.siteLookup ? client.query(api.projects.findForSite, { origin }) : client.query(api.projects.findForOrigin, { origin })),
     useUpgradeUrl: (enabled) => {
       // The deployment's upgrade page comes with plan usage, as on the plan rows in Critiqs; a person's own usage needs no project.
       const day = useUtcDay();
@@ -422,6 +554,16 @@ export function convexBackend(client: ConvexReactClient, componentBackend: strin
       if (token === null) return null;
       const response = await fetch(address, { headers: { Authorization: `Bearer ${token}` }, redirect: "error" });
       return response.ok ? await response.blob() : null;
+    },
+    chooseThumbnail: async (projectId, image) => {
+      const scaled = await scaleThumbnail(image);
+      if (scaled === null) throw new CritiqsRequestError("invalid", copy.thumbnail.unreadable);
+      const uploadUrl = await client.mutation(api.captures.generateUploadUrl, { projectId: projectId as Id<"projects"> });
+      const fileId = await uploadCapture(uploadUrl, captures.siteUrl, scaled, captures.getToken);
+      await client.mutation(api.projects.setThumbnail, { projectId: projectId as Id<"projects">, fileId: fileId as Id<"_storage"> | Id<"captureFiles">, source: "custom" });
+    },
+    resetThumbnail: async (projectId) => {
+      await client.mutation(api.projects.resetThumbnail, { projectId: projectId as Id<"projects"> });
     },
     // Convex file URLs alone would bypass the page's check, so the image comes through Critiqs's route, as in the panel.
     loadThreadPageCapture: async (key) => {

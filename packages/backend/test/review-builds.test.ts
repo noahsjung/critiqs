@@ -417,3 +417,9 @@ test("a file under the proxy's own folder, __critiqs/, is refused at upload: it 
   const f = await fixture();
   expect(await outcome(f.dana.mutation(api.reviewBuilds.begin, { projectId: f.projectId, files: await manifestOf({ ...SITE, "__critiqs/app.js": "x" }), spa: false }))).toContain("__critiqs/");
 });
+
+test("forSite never hands out a shared build for another build's address: builds share one site key, not a link", async () => {
+  const f = await fixture();
+  await share(f);
+  expect(await f.dana.query(api.reviewLinks.forSite, { projectId: f.projectId, origin: `https://b${"a".repeat(20)}.build.invalid`, path: "/" })).toBeNull();
+});

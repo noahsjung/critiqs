@@ -325,10 +325,10 @@ describe("the ways in, best first", () => {
     expect(otherWays("developer", none)).toEqual(["me"]);
   });
 
-  test("a deployment's review links join the same list where recommend places them, and change nothing on the choice screen", () => {
+  test("a deployment's review links add no way of their own; shared builds join the list where recommend places them, and change nothing on the choice screen", () => {
     const all = availableWays({ live: true, builds: true, allowCritiqs: true });
     const online = checkFor("https://acme-proto.vercel.app/", { kind: "public", stack: null });
-    expect(waysBelow("me", online, all)).toEqual(["review-link", "extension", "send-to-developer"]);
+    expect(waysBelow("me", online, all)).toEqual(["extension", "send-to-developer"]);
     expect(otherWays("me", online, all)).toEqual(otherWays("me", online));
     expect(waysBelow("developer", checkFor(null, null), all)).toEqual(["share-build", "install"]);
     expect(waysBelow("developer", checkFor(null, null), availableWays(null))).toEqual(["install"]);

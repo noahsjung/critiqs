@@ -50,9 +50,15 @@ export const create = mutation({
     }),
 });
 
-/** Threads the reviewer may see, with their personal unread state. Filtering and grouping happen in @critiqs/core. */
+/**
+ * Threads the reviewer may see, with their personal unread state: oldest
+ * created first, or newest created first with `order: "newest"` (the
+ * website's insights page; backends whose `/critiqs/config` reports
+ * `insights`).
+ * Filtering and grouping happen in @critiqs/core.
+ */
 export const list = query({
-  args: { projectId: v.id("projects"), paginationOpts: paginationOptsValidator },
+  args: { projectId: v.id("projects"), order: v.optional(v.literal("newest")), paginationOpts: paginationOptsValidator },
   handler: async (ctx, { paginationOpts, ...args }) =>
     run(async () => operations.listThreads(convexStore(ctx), await identityOf(ctx), args, paginationOpts)),
 });

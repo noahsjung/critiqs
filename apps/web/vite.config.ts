@@ -2,10 +2,11 @@ import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
 
 /**
- * The headers a review link's page (/r/<key>) and a project's review links
- * (/review-links/<id>) need from whatever serves the website: never framed by
- * another site, no referrer, kept out of search engines, and frames only from
- * the review proxy's lease hosts when CRITIQS_REVIEW_FRAMES (such as
+ * The headers a review link's page (/r/<key>) and a project's Sites page
+ * (/sites/<id>, also at /review-links/<id>) need from whatever serves the
+ * website: never framed by another site, no referrer, kept out of search
+ * engines, and frames only from the review proxy's lease hosts when
+ * CRITIQS_REVIEW_FRAMES (such as
  * `https://*.critiqs-review.net`) names them. Set here for `vite` and
  * `vite preview`; the website's host sets the same (site/vercel.json, which
  * serves the app on the landing site's origin, checked against this function
@@ -17,23 +18,65 @@ export function reviewPageHeaders(frames: string | undefined): Record<string, st
 }
 
 /** The paths those headers cover. */
-export const REVIEW_PATHS = ["/r/", "/review-links/"] as const;
+export const REVIEW_PATHS = ["/r/", "/review-links/", "/sites/"] as const;
 
 /** The review headers for a request's path, or null for the website's other pages. */
 export function reviewHeadersFor(url: string | undefined, frames: string | undefined): Record<string, string> | null {
   return REVIEW_PATHS.some((prefix) => url?.startsWith(prefix)) ? reviewPageHeaders(frames) : null;
 }
 
+/**
+ * A mockup's page, /projects/<project ID>/mockups/<mockup ID> (`routeOf` in
+ * src/route.ts), with or without a trailing slash or a query: the one page
+ * that shows other people's HTML, a mockup's page copy, on the website's own
+ * origin.
+ */
+export const MOCKUP_PATH = /^\/projects\/[^/?#]+\/mockups\/[^/?#]+\/?(?:[?#]|$)/;
+
+/**
+ * The mockup page's Content-Security-Policy. The page copy shows in a
+ * `srcdoc` frame, which takes this policy too, sandboxed without scripts
+ * (ui/MockupPage.tsx). Scripts come only from the website itself (`dev`, the
+ * Vite dev server, also runs its inline React refresh preamble); the copy's
+ * images, fonts and styles from any web address, with its base address there;
+ * the app's backend is any web address, as the build names it; no plugins, no
+ * form posts, no framing by anyone; anything else only from the website.
+ */
+export function mockupPagePolicy(dev = false): string {
+  const web = "http: https:";
+  return [
+    "default-src 'self'",
+    `script-src 'self'${dev ? " 'unsafe-inline'" : ""}`,
+    `style-src 'self' 'unsafe-inline' ${web}`,
+    `img-src 'self' ${web} data: blob:`,
+    `font-src 'self' ${web} data:`,
+    `connect-src 'self' ${web} ws: wss:`,
+    `base-uri 'self' ${web}`,
+    "object-src 'none'",
+    "form-action 'none'",
+    "frame-ancestors 'none'",
+  ].join("; ");
+}
+
+/** The headers for a request's path when it is a mockup's page, or null. */
+export function mockupHeadersFor(url: string | undefined, dev = false): Record<string, string> | null {
+  return url !== undefined && MOCKUP_PATH.test(url) ? { "Content-Security-Policy": mockupPagePolicy(dev) } : null;
+}
+
+type Server = { middlewares: { use(handler: (req: { url?: string }, res: { setHeader(name: string, value: string): void }, next: () => void) => void): unknown } };
+
 function reviewHeaders(): Plugin {
   const frames = process.env.CRITIQS_REVIEW_FRAMES;
   // Returns nothing: a function returned from these hooks would run after Vite's own middleware.
-  const apply = (server: { middlewares: { use(handler: (req: { url?: string }, res: { setHeader(name: string, value: string): void }, next: () => void) => void): unknown } }): void => {
-    server.middlewares.use((req, res, next) => {
-      for (const [name, value] of Object.entries(reviewHeadersFor(req.url, frames) ?? {})) res.setHeader(name, value);
-      next();
-    });
-  };
-  return { name: "critiqs-review-headers", configureServer: apply, configurePreviewServer: apply };
+  const apply =
+    (dev: boolean) =>
+    (server: Server): void => {
+      server.middlewares.use((req, res, next) => {
+        for (const [name, value] of Object.entries(reviewHeadersFor(req.url, frames) ?? mockupHeadersFor(req.url, dev) ?? {})) res.setHeader(name, value);
+        next();
+      });
+    };
+  return { name: "critiqs-review-headers", configureServer: apply(true), configurePreviewServer: apply(false) };
 }
 
 // Every path serves index.html, so /start and /setup/<id> both load the app.

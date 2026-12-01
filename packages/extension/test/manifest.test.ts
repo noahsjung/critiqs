@@ -23,7 +23,8 @@ test("the icon runs the worker's click, which Chrome grants the page for, rather
 
 test("pages can reach only allow.html and signin.html, framed in Critiqs's card, and only through an address Chrome changes each session", () => {
   expect(manifest.web_accessible_resources).toEqual([{ resources: ["allow.html", "signin.html"], matches: ["<all_urls>"], use_dynamic_url: true }]);
-  expect(manifest.externally_connectable).toBeUndefined();
+  // Websites reach no extension page or port: only Critiqs Cloud's website may send the one presence question (below).
+  expect(manifest.externally_connectable).toEqual({ matches: ["https://critiqs.app/*"] });
 });
 
 test("the manifest key gives the development build a stable ID", () => {
@@ -42,4 +43,9 @@ test("the store listing justifies exactly the manifest's permissions", async () 
   const named = [...table.matchAll(/^\| `([\w.]+)` \|/gm)].map((match) => match[1]);
   expect(named.sort()).toEqual([...manifest.permissions].sort());
   expect(table).toContain("Optional host access (`<all_urls>`)");
+});
+
+test("only Critiqs Cloud's website may message the extension, and no other extension may", () => {
+  // Exact hosts: Chrome passes on a website's messages only from these, and the worker answers only them.
+  expect(manifest.externally_connectable).toEqual({ matches: ["https://critiqs.app/*"] });
 });
