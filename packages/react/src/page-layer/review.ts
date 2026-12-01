@@ -60,9 +60,7 @@ export function mapFrameUrl(frame: Pick<ReviewFrame, "frameOrigin" | "mapUrl">, 
 
 /** A page copy from the frame, cleaned, its relative addresses resolving against `page` (already on the lease origin), never its query. */
 function cleanCopy(html: string, page: URL): string {
-  const doc = parsePageCopy(html);
-  cleanPageCopy(doc, `${page.origin}${page.pathname}`);
-  return `${doc.doctype === null ? "" : "<!DOCTYPE html>"}${doc.documentElement.outerHTML}`;
+  return cleanPageCopy(parsePageCopy(html), `${page.origin}${page.pathname}`);
 }
 
 /** Wraps the panel's endpoint for a review frame (see above). */

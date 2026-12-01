@@ -2586,7 +2586,19 @@ and can fail when elements it owns are removed.
   `formaction`, `ping`), and whatever sets a referrer policy are removed.
   The copy then takes the referrer policy of the page showing it, which
   matters because a `srcdoc` document sends the showing page's address as
-  its referrer. It keeps one `base`, its own first `http(s)` one or, for a
+  its referrer (the frame's `referrerpolicy` attribute doesn't change that:
+  it covers only a request for the frame's own address, and a `srcdoc`
+  document makes none). What is cleaned is what the frame shows:
+  `cleanPageCopy` returns the HTML to show or store, and some trees don't
+  survive being written out and parsed again (nested forms, a `style`
+  element inside MathML or SVG, text a change set in a `style` element), so
+  text left alone in one parse could be a live `<meta name="referrer">` in
+  the frame's (mutation XSS). The HTML is parsed again the way the frame
+  parses it and cleaned again until a parse gives the same tree, element
+  namespaces and attributes included; a copy that still changes after four
+  rounds is shown blank (in Chrome, a page with `<plaintext>` never settles,
+  since each round adds its closing tags as text, so such a page's copy is
+  blank). It keeps one `base`, its own first `http(s)` one or, for a
   review link's copy, the checked page address. Mockup mode stops clicks,
   submissions and pointer presses in the copy once its own document is in
   the frame and has loaded, or 10 seconds after it arrived if its images are
@@ -2609,7 +2621,13 @@ and can fail when elements it owns are removed.
   that page or the copy makes carries a referrer. Its control parses the
   same copy with the page's own `DOMParser` and must leak; on a Chrome that
   doesn't, the check fails as inconclusive (set `CRITIQS_CHROME` to one that
-  does, such as Chrome for Testing 145).
+  does, such as Chrome for Testing 145). The same check shows each mutation
+  XSS copy in `packages/core/test/mxss-payloads.ts` (nested forms, `style`
+  in SVG and MathML, `noembed`, `noscript`, `noframes`, `xmp`, `template` in
+  `select`) on the review page, as stored and through the endpoint, and on
+  a host app's page, and each shown copy requests a probe image itself; no
+  request may carry the page's path. A second control shows the nested-form
+  copy after one parse, uncleaned, and must leak.
 - **On a review link's page.** The panel offers Mockup mode there too, with
   the copy over the prototype's frame (`MockupPlace` `frame`); see
   [The review page](#the-review-page).
