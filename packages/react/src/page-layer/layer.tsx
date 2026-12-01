@@ -372,18 +372,29 @@ export function createPageLayer({
   const observer = new MutationObserver(bump);
   // The whole document, not today's <body>: client routers such as Astro's replace the body on navigation.
   observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, characterData: true });
-  window.addEventListener("popstate", bump);
-  window.addEventListener("hashchange", bump);
+  /**
+   * A new address is reported at once, not in the next frame, so the panel
+   * sees even a moment on another page, as a thumbnail's capture must; then
+   * again once the app has drawn it, so its context follows.
+   */
+  const addressChanged = () => {
+    if (destroyed) return;
+    if (window.location.href !== state.url) changed();
+    bump();
+  };
+  // pushState and replaceState fire no event of their own. The Navigation API reports them as they happen, and
+  // reaches the extension's content script, whose world shares no `history` methods with the page's scripts. Where
+  // a browser lacks it, they are noticed by checking.
+  const navigation = (window as { navigation?: EventTarget }).navigation;
+  navigation?.addEventListener("currententrychange", addressChanged);
+  window.addEventListener("popstate", addressChanged);
+  window.addEventListener("hashchange", addressChanged);
   window.addEventListener("resize", bump);
   // Scrolling moves masked content without changing the page; scroll events from any element reach here while capturing.
   window.addEventListener("scroll", noteMove, true);
   window.addEventListener("resize", noteMove);
-  // pushState and replaceState fire no event, so notice URL changes by checking.
-  let href = window.location.href;
   const poll = setInterval(() => {
-    if (window.location.href === href) return;
-    href = window.location.href;
-    bump();
+    if (window.location.href !== state.url) addressChanged();
   }, 500);
 
   endpoint.emit("ready", { protocol: PAGE_PROTOCOL });
@@ -404,8 +415,9 @@ export function createPageLayer({
       clearInterval(poll);
       cancelAnimationFrame(frame);
       observer.disconnect();
-      window.removeEventListener("popstate", bump);
-      window.removeEventListener("hashchange", bump);
+      navigation?.removeEventListener("currententrychange", addressChanged);
+      window.removeEventListener("popstate", addressChanged);
+      window.removeEventListener("hashchange", addressChanged);
       window.removeEventListener("resize", bump);
       window.removeEventListener("scroll", noteMove, true);
       window.removeEventListener("resize", noteMove);

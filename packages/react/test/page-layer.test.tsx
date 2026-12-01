@@ -13,6 +13,7 @@ import { act } from "react";
 import { createPageLayer, type PageLayer } from "../src/page-layer/layer.tsx";
 import { PageLink } from "../src/page-layer/link.ts";
 import type { HostContext } from "../src/host.ts";
+import { withNavigationApi } from "./navigation-api.ts";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -34,8 +35,10 @@ afterEach(async () => {
   layer = null;
   page?.remove();
   host?.remove();
-  (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL(originalUrl);
+  setURL(originalUrl);
 });
+
+const setURL = (url: string) => (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL(url);
 
 /** A button the page shows, at a fixed place on screen. */
 function button(purposeId: string) {
@@ -249,4 +252,32 @@ test("a panel in another document follows the page, and starts again with a page
   expect(link.getState().located.shown?.status).toBe("found");
   expect(["cancelled", "gone"]).toContain(((await stranded) as { code: string }).code);
   link.close();
+});
+
+test("the page layer tells the panel about each new address as soon as the app changes it, not at its next check", async () => {
+  setURL("https://shop.example/home");
+  const leaveNavigationApi = withNavigationApi();
+  try {
+    const { events } = await start();
+    const before = events.state?.length ?? 0;
+    const addresses = () => (events.state ?? []).slice(before).map((state) => new URL(state.url).pathname);
+    // pushState and replaceState fire no event of their own; the Navigation API reports them.
+    window.history.replaceState(null, "", "/other");
+    window.history.pushState(null, "", "/settings");
+    expect(addresses()).toEqual(["/other", "/settings"]);
+  } finally {
+    leaveNavigationApi();
+  }
+});
+
+test("without the Navigation API, going back or forward and a new fragment are still reported at once", async () => {
+  setURL("https://shop.example/home");
+  const { events } = await start();
+  const before = events.state?.length ?? 0;
+  const addresses = () => (events.state ?? []).slice(before).map((state) => new URL(state.url).pathname + new URL(state.url).hash);
+  window.history.pushState(null, "", "/other");
+  window.dispatchEvent(new Event("popstate"));
+  window.history.pushState(null, "", "/other#reviews");
+  window.dispatchEvent(new Event("hashchange"));
+  expect(addresses()).toEqual(["/other", "/other#reviews"]);
 });

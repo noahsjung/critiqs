@@ -10,6 +10,7 @@ import { Session } from "../src/session.ts";
 import { TransportContext } from "../src/transport.ts";
 import { commentField, typeInto } from "./comment-field.ts";
 import { fakeTransport } from "./fake-transport.tsx";
+import { withNavigationApi } from "./navigation-api.ts";
 
 /** Runs before the page layer's own capture of a thumbnail (no marker) answers, so a test can hold it there. */
 let beforeDOMThumbnail: () => Promise<void> = async () => {};
@@ -255,5 +256,59 @@ test("a comment sent on one route while a thumbnail is being taken is saved on t
     finish.resolve();
     beforeDOMThumbnail = async () => {};
     await f.close();
+  }
+}, 15_000);
+
+test("a thumbnail whose screenshot was taken while the app showed another address, even for a moment, is not saved", async () => {
+  const leaveNavigationApi = withNavigationApi();
+  const f = await fixture({ thumbnail: true });
+  try {
+    await act(async () => f.eligible.resolve(null));
+    await until(() => f.workerReplies.length === 1, "the thumbnail's screenshot");
+    expect(f.workerReplies[0]!.quiet).toBe(true);
+    // An app that draws into a canvas changes only its address, with nothing else on the page: Chrome's screenshot
+    // shows the other page, and the app is back long before the page layer's next check of the address.
+    await act(async () => {
+      window.history.replaceState(null, "", "/other");
+      f.workerReplies[0]!.resolve();
+      window.history.replaceState(null, "", "/home");
+    });
+    await pause(600);
+    expect(f.savedThumbnails).toEqual([]);
+    expect(f.uploads).toEqual([]);
+  } finally {
+    await f.close();
+    leaveNavigationApi();
+  }
+}, 15_000);
+
+test("a thumbnail the page captures itself is not saved when the app showed another address while it was taken", async () => {
+  const leaveNavigationApi = withNavigationApi();
+  const f = await fixture({ thumbnail: true });
+  const started = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  beforeDOMThumbnail = () => {
+    started.resolve();
+    return finish.promise;
+  };
+  try {
+    await act(async () => f.eligible.resolve(null));
+    await until(() => f.workerReplies.length === 1, "the thumbnail's screenshot");
+    // Chrome refuses the screenshot, so the page layer captures the page itself, held here.
+    await act(async () => f.workerReplies[0]!.reject());
+    await started.promise;
+    await act(async () => {
+      window.history.pushState(null, "", "/other");
+      window.history.pushState(null, "", "/home");
+    });
+    await act(async () => finish.resolve());
+    await pause(600);
+    expect(f.savedThumbnails).toEqual([]);
+    expect(f.uploads).toEqual([]);
+  } finally {
+    finish.resolve();
+    beforeDOMThumbnail = async () => {};
+    await f.close();
+    leaveNavigationApi();
   }
 }, 15_000);
