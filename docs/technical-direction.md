@@ -777,8 +777,9 @@ opens, as an install does, for teams that installed nothing.
     and leaves if the tab no longer counts as one Critiqs is open in.
   - Critiqs isn't printed.
 
-  The page can't reach the extension (no `externally_connectable`, no window
-  message listener, and two web-accessible pages, `allow.html` and
+  The page can't reach the extension (`externally_connectable` lists only
+  Critiqs Cloud's website, which may ask only whether the extension is here; no
+  window message listener; and two web-accessible pages, `allow.html` and
   `signin.html`, behind addresses Chrome changes each session), read the
   session, call Critiqs as the reviewer, or reach
   projects that don't list its site.
@@ -1650,6 +1651,33 @@ sit in the one list under the chosen one, where `recommend()` places them: the
 ways with a screen of their own as choices to switch to, and sharing a build as
 a card in place, once the address check has answered.
 
+### Whether this browser has the extension
+
+**Built (2026-11-30):** the website asks the extension itself, so it can offer
+the extension only to people without it. The extension's manifest lists Critiqs
+Cloud's website (`https://critiqs.app`) in `externally_connectable.matches`,
+exact hosts only and no extension IDs, so other extensions can't message it
+and Chrome passes on messages only from pages on those hosts (on any port,
+since a pattern without one matches every port). A local build adds the
+websites `CRITIQS_WEBSITE` names (exact origins, HTTPS or HTTP on this
+computer); the store's build refuses it. The worker answers
+`chrome.runtime.onMessageExternal` only for a sender whose `origin` is exactly
+one the manifest lists (so not `https://critiqs.app:8443`), and only
+`{ type: "critiqs:presence" }` with no other field, with
+`{ present: true, version }`: nothing about a session, a person, or sites.
+
+`useExtensionPresence()` in `apps/web/src/extension.ts` returns `"present"`,
+`"absent"`, or `"unknown"` while asking. It sends that message with
+`chrome.runtime.sendMessage` to the extension `VITE_CRITIQS_EXTENSION_ID` names
+(the Chrome Web Store's ID on Critiqs Cloud), or, on a website for another
+backend that names none, the development build's ID. Chromium gives a page
+`chrome.runtime` only while an installed extension lists it, so its absence,
+another browser, Chrome's error, no answer within 1.5 seconds, or any other
+answer is `"absent"`. Critiqs Cloud's website asks nothing until its store ID
+is set. The page keeps one answer and asks again whenever it comes back into
+view, as after installing the extension in another tab. Cloud users get this
+once the store's listing is republished with this manifest.
+
 ### The workspace
 
 **Built:** the backend half of a signed-in workspace page on the website.
@@ -1722,9 +1750,10 @@ once. Otherwise (`unknown` counts as not present) a dialog, **Comment on
 Critiqs on the site." with **Get the extension** (the store listing from
 `VITE_CRITIQS_EXTENSION_URL`, else the build guide, in a new tab), **Install on
 the site** (the project's setup page, for owners only), and **Open site
-anyway**. `useExtensionPresence()` says `unknown` until the extension answers
-websites it names (`externally_connectable`), so for now everyone without an
-install sees the dialog.
+anyway**. `useExtensionPresence()` asks the extension (see "Whether this
+browser has the extension"); on Critiqs Cloud it says `absent` until the store
+listing ships that answer and the website's build names the store's ID, so
+until then everyone without an install sees the dialog.
 
 ### Project thumbnails
 

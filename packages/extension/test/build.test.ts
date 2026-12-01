@@ -48,6 +48,20 @@ test("only a test build grants sites at install, and names itself so", async () 
   }
 }, 60_000);
 
+test("a local build also lets the local websites it names ask whether the extension is here, by exact origin only", async () => {
+  const out = await build({ CRITIQS_BACKEND: "http://127.0.0.1:3210", CRITIQS_WEBSITE: "http://127.0.0.1:5173, https://critiqs.example" });
+  try {
+    const manifest = await Bun.file(join(out, "manifest.json")).json();
+    expect(manifest.externally_connectable).toEqual({ matches: ["https://critiqs.app/*", "http://127.0.0.1:5173/*", "https://critiqs.example/*"] });
+  } finally {
+    await rm(out, { recursive: true, force: true });
+  }
+  for (const website of ["https://*.critiqs.example", "https://critiqs.example/projects", "http://critiqs.example", "critiqs.example", "*", "<all_urls>"]) {
+    const refused = Bun.spawn(["bun", "scripts/build.ts"], { cwd: join(import.meta.dir, ".."), env: { ...process.env, CRITIQS_TEST: "", CRITIQS_WEBSITE: website, CRITIQS_EXTENSION_OUT: join(process.env.TMPDIR ?? tmpdir(), "critiqs-refused") }, stderr: "pipe" });
+    expect(await refused.exited).not.toBe(0);
+  }
+}, 60_000);
+
 const sharedVersion = (await Bun.file(join(import.meta.dir, "../../critiqs/package.json")).json()).version as string;
 
 test("every build takes the Critiqs packages' shared version; the development build keeps its key", async () => {
@@ -81,10 +95,11 @@ test("the Chrome Web Store's build has no development key and refuses a test bui
     expect(manifest.name).toBe("Critiqs");
     expect(manifest.version).toBe(sharedVersion);
     expect(manifest.host_permissions).toBeUndefined();
+    expect(manifest.externally_connectable).toEqual({ matches: ["https://critiqs.app/*"] });
   } finally {
     await rm(out, { recursive: true, force: true });
   }
-  for (const env of [{ CRITIQS_TEST: "1" }, { CRITIQS_BACKEND: "http://127.0.0.1:3210" }, { CRITIQS_EXTENSION_KEY: "AAAA" }]) {
+  for (const env of [{ CRITIQS_TEST: "1" }, { CRITIQS_BACKEND: "http://127.0.0.1:3210" }, { CRITIQS_EXTENSION_KEY: "AAAA" }, { CRITIQS_WEBSITE: "http://127.0.0.1:5173" }]) {
     const refused = Bun.spawn(["bun", "scripts/build.ts"], { cwd: join(import.meta.dir, ".."), env: { ...process.env, CRITIQS_STORE: "1", ...env, CRITIQS_EXTENSION_OUT: join(process.env.TMPDIR ?? tmpdir(), "critiqs-refused") }, stderr: "pipe" });
     expect(await refused.exited).not.toBe(0);
   }

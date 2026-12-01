@@ -60,6 +60,11 @@ with the manifest: a new permission needs a justification here before it ships.
 | `storage` | Keeps the person signed in, the project they chose for each site, and their settings, on this computer. |
 | Optional host access (`<all_urls>`) | Never asked for at install. Requested for one site at a time, only when the person turns on **Show comments here automatically** for it, and given back when they turn it off. |
 
+**`externally_connectable`** (not a permission): lists only
+`https://critiqs.app`, Critiqs's own website, which asks whether the extension
+is installed so it offers the extension only to people without it. The
+extension answers that one question with its version and nothing else.
+
 **Remote code:** No. Every script is in the package. Mockup mode shows a copy
 of the page in a frame where no script runs. Two pages of the extension are
 web-accessible, at addresses Chrome changes each session, and are framed in

@@ -5,7 +5,7 @@ import type { ChromeApi, MessageSender, StorageChange, Tab } from "./chrome.ts";
 import { parseCardRequest } from "./card-protocol.ts";
 import { WINDOW_SESSION_CHANGED } from "./secrets-window.ts";
 import { parseWindowRequest } from "./window-protocol.ts";
-import { BACKEND_URL, isBuiltIn } from "./config.ts";
+import { BACKEND_URL, isBuiltIn, isPresenceQuestion } from "./config.ts";
 import { PRESENT, parseOverlayRequest, SESSION_CHANGED, TOGGLE } from "./overlay-protocol.ts";
 import { type Connection, hiddenKey, openKey, overlayRouter, type Trace, tabOrigin } from "./overlay-router.ts";
 import { noting, type ServiceUnreachable, serviceFetch, serviceGate } from "./sign-in-state.ts";
@@ -27,7 +27,8 @@ import { enableSite, OVERLAY_SCRIPT, restoreSites, SITES_CHANGED } from "./site-
  * sign-in attempt key. Signing in happens in Critiqs's sign-in page, framed
  * in Critiqs's card on the reviewed page (`card-protocol.ts`): the worker
  * pairs that frame with the card over two ports and answers its sign-in
- * requests only from the frame document it pinned.
+ * requests only from the frame document it pinned. It also answers Critiqs's
+ * website asking whether the extension is here.
  */
 export function startWorker(chrome: ChromeApi, backendUrl: string = BACKEND_URL, options: { now?: () => number; trace?: Trace; ready?: Promise<unknown> } = {}) {
   // First of all: content scripts lose access to extension storage. Chrome keeps this setting on
@@ -181,6 +182,17 @@ export function startWorker(chrome: ChromeApi, backendUrl: string = BACKEND_URL,
     if (!isBuiltIn(message) || tabId === undefined || sender.frameId !== 0 || sender.id !== chrome.runtime.id) return;
     void chrome.action.setTitle({ tabId, title: "Critiqs: Built in. This site has Critiqs installed." });
     void chrome.action.setBadgeText({ tabId, text: "✓" });
+  });
+
+  // Critiqs's website asks whether this browser has the extension, so it offers the extension only to people
+  // without it. Chrome passes on messages only from the websites the manifest lists (`externally_connectable`);
+  // the worker checks the sender's origin against that same list and answers one question with the extension's
+  // version. Nothing else: not whether anyone is signed in, who, or which sites.
+  const manifest = chrome.runtime.getManifest();
+  const websites = new Set((manifest.externally_connectable?.matches ?? []).flatMap((pattern) => (pattern.endsWith("/*") ? [pattern.slice(0, -2)] : [])));
+  chrome.runtime.onMessageExternal.addListener((message: unknown, sender: MessageSender, respond: (answer: unknown) => void) => {
+    if (sender.origin === undefined || !websites.has(sender.origin) || !isPresenceQuestion(message)) return;
+    respond({ present: true, version: manifest.version });
   });
 
   const forget = (tabId: number) => queue(async () => chrome.storage.session.remove([...router.forgetKeys(tabId), ...(await router.attemptKeys(tabId))]));
