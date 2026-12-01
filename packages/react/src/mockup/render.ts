@@ -1,4 +1,4 @@
-import { applyEdits, MOCKUP_STYLE_ATTRIBUTE, type MockupEdit, prioritizeMockupSheet, prioritizeMockupStyles, type SkippedEdit } from "@critiqs/core";
+import { applyEdits, cleanPageCopy, MOCKUP_STYLE_ATTRIBUTE, type MockupEdit, parsePageCopy, prioritizeMockupSheet, prioritizeMockupStyles, type SkippedEdit } from "@critiqs/core";
 import { SCROLL_ATTRIBUTE } from "./freeze.ts";
 
 /** Longest wait for the copy's images and stylesheets before scrolling it anyway. */
@@ -6,9 +6,12 @@ const LOAD_TIMEOUT_MS = 10_000;
 
 /**
  * Shows a page copy with a version's changes in `iframe`, where nothing in the
- * copy can run: the frame is sandboxed without scripts. The changes are
- * applied before the copy loads, so the unchanged copy never flashes. The
- * frame stays scrolled where it was unless `scrollY` is given.
+ * copy can run: the frame is sandboxed without scripts, and the copy is
+ * cleaned of scripts, frames, and anything that navigates first
+ * (`cleanPageCopy`), whoever made it. The changes are applied before the copy
+ * loads, so the unchanged copy never flashes. The frame stays scrolled where
+ * it was unless `scrollY` is given. Resolves once the copy's document is in
+ * the frame and has loaded, or 10 seconds after it arrived.
  */
 export async function renderSnapshot(
   iframe: HTMLIFrameElement,
@@ -16,14 +19,18 @@ export async function renderSnapshot(
   edits: readonly MockupEdit[],
   scrollY?: number,
 ): Promise<{ skipped: SkippedEdit[] }> {
-  // A parsed document has no window, so nothing in it loads or runs.
-  const doc = new DOMParser().parseFromString(html, "text/html");
+  // A parsed document has no window, so nothing in it loads or runs; it's parsed outside this window (see `parsePageCopy`).
+  const doc = parsePageCopy(html);
   const { skipped } = applyEdits(doc, edits);
+  cleanPageCopy(doc, null);
   const top = scrollY ?? iframe.contentWindow?.scrollY ?? 0;
 
   iframe.setAttribute("sandbox", "allow-same-origin");
+  // Past the timeout, the copy counts as shown only once its own document has replaced this one, so what the
+  // caller then guards (Mockup mode stops clicks in it) is the document in the frame.
+  const before = iframe.contentDocument;
   await new Promise<void>((resolve) => {
-    const timer = setTimeout(resolve, LOAD_TIMEOUT_MS);
+    const timer = setTimeout(() => iframe.contentDocument !== before && resolve(), LOAD_TIMEOUT_MS);
     iframe.addEventListener("load", () => {
       clearTimeout(timer);
       resolve();

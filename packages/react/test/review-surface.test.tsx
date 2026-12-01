@@ -8,6 +8,7 @@ import { PageLink } from "../src/page-layer/link.ts";
 import { mapFrameUrl, reviewEndpoint } from "../src/page-layer/review.ts";
 import { Session } from "../src/session.ts";
 import { type CritiqsTransport, TransportContext } from "../src/transport.ts";
+import type { Mode } from "../src/ui/Toolbar.tsx";
 import { commentField, fieldText, typeInto } from "./comment-field.ts";
 import { type FakeBackend, fakeTransport } from "./fake-transport.tsx";
 import { measured, pageState, scriptedPage } from "./scripted-page.tsx";
@@ -95,7 +96,7 @@ async function reviewPanel(
   let captureThumbnail = options.captureThumbnail === true ? thumbnailRequest() : undefined;
   const calls: string[] = [];
   let finishSignIn: (signedIn: boolean) => void = () => {};
-  let mode: "browse" | "comment" = "comment";
+  let mode: Mode = "comment";
   let projectId: string | null = options.signedIn ? "project" : null;
   const review: ReviewSurface = {
     get mode() {

@@ -9,7 +9,8 @@
     "build": "vite build",
     "build:site": "vite build --base=/app/ --outDir ../../site/app --emptyOutDir",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "bun test"
+    "test": "bun test",
+    "check:referrer": "bun scripts/check-copy-referrer.ts"
   },
   "dependencies": {
     "@critiqs/backend": "workspace:*",

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { applyEdits, describePage, MOCKUP_LIMITS, parseEdits, prioritizeMockupStyles, sanitizeHtml, type MockupEdit } from "../src/index.ts";
+import { applyEdits, cleanPageCopy, describePage, MOCKUP_LIMITS, parseEdits, parsePageCopy, prioritizeMockupStyles, sanitizeHtml, type MockupEdit } from "../src/index.ts";
 
 /** A page copy as freezing leaves it: every body element numbered in document order. */
 function copy(body: string, head = "<style>p { color: red }</style>"): Document {
@@ -123,6 +123,91 @@ describe("sanitizeHtml", () => {
     expect(attributes.filter((attribute) => /^on|^srcdoc|^data-critiqs-node|script:|text\/html|expression/i.test(attribute))).toEqual([]);
     expect(attributes).toEqual(expect.arrayContaining(["class=keep", "title=t", "alt=pic", "src=/ok.png"]));
     expect(holder.textContent).toContain("kept text");
+  });
+});
+
+describe("parsePageCopy", () => {
+  // Chromium's leak itself only shows in a real browser: apps/web/scripts/check-copy-referrer.ts.
+  test("parses a whole copy, its doctype and root attributes too, and leaves nothing behind in this page", () => {
+    const before = document.documentElement.outerHTML;
+    const doc = parsePageCopy('<!DOCTYPE html><html class="dark" lang="fr"><head><title>Copy</title></head><body data-critiqs-node="1"><p data-critiqs-node="2">Hi</p></body></html>');
+    expect(doc).not.toBe(document);
+    expect(doc.doctype?.name).toBe("html");
+    expect(doc.documentElement.getAttribute("class")).toBe("dark");
+    expect(doc.documentElement.getAttribute("lang")).toBe("fr");
+    expect(doc.title).toBe("Copy");
+    expect(doc.body.querySelector("p")?.textContent).toBe("Hi");
+    expect(document.documentElement.outerHTML).toBe(before);
+  });
+
+  test("a copy of a page in quirks mode stays without a doctype, and changes still apply to it", () => {
+    const doc = parsePageCopy('<html><body data-critiqs-node="1"><p data-critiqs-node="2">Old</p></body></html>');
+    expect(doc.doctype).toBeNull();
+    expect(applyEdits(doc, [{ kind: "text", node: 2, text: "New" }, { kind: "insert", node: 1, position: "append", html: "<b>Added</b>" }]).skipped).toEqual([]);
+    expect(doc.body.innerHTML).toBe('<p data-critiqs-node="2">New</p><b data-critiqs-node="3">Added</b>');
+  });
+});
+
+describe("cleanPageCopy", () => {
+  /** A copy as a hostile page could send it, in every place something could run, navigate, or leak the showing page's address. */
+  const hostile = [
+    "<!DOCTYPE html><html><head>",
+    '<base href="https://evil.example/" target="_top"><base href="javascript:x">',
+    '<meta http-equiv="refresh" content="0;url=https://evil.example/"><meta name="referrer" content="unsafe-url"><meta name="viewport" content="width=device-width">',
+    '<link rel="stylesheet" href="https://cdn.example/site.css"><link rel="preload" href="https://evil.example/x"><link rel="icon" href="/favicon.ico">',
+    "<style>.keep { color: red }</style><script>top.ran = 1</script>",
+    "</head><body onload=\"top.ran = 1\" data-critiqs-node=\"1\">",
+    '<a href="javascript:top.ran=1" target="_top" ping="https://evil.example/" referrerpolicy="unsafe-url" class="keep" data-critiqs-node="2">link</a>',
+    '<a href="https://elsewhere.example/" target="_blank">away</a><a href="data:text/html,<script>top.ran=1</script>">data</a>',
+    '<form action="https://evil.example/" target="_top" method="post"><input name="q" value="kept" autofocus><button formaction="javascript:x" formtarget="_top">Go</button></form>',
+    '<img src="/logo.png" onerror="top.ran = 1" referrerpolicy="unsafe-url" alt="logo"><img src="data:image/svg+xml;base64,PHN2Zy8+" alt="icon">',
+    '<iframe src="https://evil.example/"></iframe><iframe srcdoc="<script>top.ran=1</script>"></iframe><object data="x"></object><embed src="x"><noscript><p>no</p></noscript>',
+    '<svg><script>top.ran = 1</script><a xlink:href="javascript:x"><text>s</text></a><set attributeName="href" to="javascript:x"/></svg>',
+    '<div><template shadowrootmode="open"><script>top.ran = 1</script><a href="javascript:x" target="_top" onclick="x()">inner</a></template></div>',
+    "</body></html>",
+  ].join("");
+  const parse = (html: string) => new DOMParser().parseFromString(html, "text/html");
+  /** Every element, inside templates too. */
+  const all = (root: Element): Element[] =>
+    [root, ...Array.from(root.querySelectorAll("*"))].flatMap((element) => (element.localName === "template" ? [element, ...Array.from((element as HTMLTemplateElement).content.children).flatMap(all)] : [element]));
+
+  test("leaves nothing that could run, navigate, submit, or set the referrer policy", () => {
+    const doc = parse(hostile);
+    cleanPageCopy(doc, "https://v-abcdefghijklmnopqrstuvwxyz.review.example/pilot");
+    const elements = all(doc.documentElement);
+
+    expect(elements.filter((element) => ["script", "noscript", "iframe", "object", "embed", "set"].includes(element.localName))).toEqual([]);
+    expect(elements.filter((element) => element.localName === "meta" && element.hasAttribute("http-equiv"))).toEqual([]);
+    expect(Array.from(doc.querySelectorAll("link")).map((link) => link.getAttribute("href"))).toEqual(["https://cdn.example/site.css"]);
+    const attributes = elements.flatMap((element) => element.getAttributeNames().map((name) => `${name}=${element.getAttribute(name)}`));
+    expect(attributes.filter((attribute) => /^(on|target|formtarget|action|formaction|ping|referrerpolicy|autofocus|srcdoc)|script:|text\/html/i.test(attribute))).toEqual([]);
+    expect(doc.querySelector('meta[name="referrer"]')!.getAttribute("content")).toBe("");
+    // The base is the page the copy was taken from, alone and first, with no target.
+    expect(Array.from(doc.querySelectorAll("base")).map((base) => base.outerHTML)).toEqual(['<base href="https://v-abcdefghijklmnopqrstuvwxyz.review.example/pilot">']);
+    expect(doc.head.firstElementChild!.localName).toBe("base");
+  });
+
+  test("keeps what the copy looks like", () => {
+    const doc = parse(hostile);
+    cleanPageCopy(doc, null);
+
+    expect(doc.querySelector("style")!.textContent).toBe(".keep { color: red }");
+    expect(doc.querySelector('meta[name="viewport"]')!.getAttribute("content")).toBe("width=device-width");
+    expect(doc.querySelector("a.keep")!.getAttribute("data-critiqs-node")).toBe("2");
+    expect(doc.querySelector("input")!.getAttribute("value")).toBe("kept");
+    expect(doc.querySelector("form")!.getAttribute("method")).toBe("post");
+    expect(Array.from(doc.querySelectorAll("img")).map((image) => image.getAttribute("src"))).toEqual(["/logo.png", "data:image/svg+xml;base64,PHN2Zy8+"]);
+    expect(doc.querySelector('a[href="https://elsewhere.example/"]')!.textContent).toBe("away");
+    // Without a base given, the copy's own first web base stays.
+    expect(Array.from(doc.querySelectorAll("base")).map((base) => base.getAttribute("href"))).toEqual(["https://evil.example/"]);
+  });
+
+  test("a copy without a base gets none unless one is given", () => {
+    const doc = parse("<p>plain</p>");
+    cleanPageCopy(doc, null);
+    expect(doc.querySelector("base")).toBeNull();
+    cleanPageCopy(doc, "javascript:x");
+    expect(doc.querySelector("base")).toBeNull();
   });
 });
 

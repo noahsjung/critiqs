@@ -1,6 +1,6 @@
 import { type Anchor, type MockupDetail, type MockupSource, type PageCopy, removeLink, type ThreadMockup, type ViewState } from "@critiqs/core";
 import { type MutableRefObject, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
-import { isTyping, useStoredState } from "../../hooks.ts";
+import { isTyping, useFrameValue, useStoredState } from "../../hooks.ts";
 import type { ResolvedContext } from "../../host.ts";
 import { type DescribeCopy, runAiTurn, type TurnStatus, turnFailure } from "../../mockup/ai-turn.ts";
 import { describeHidden, describeShown } from "../../mockup/describe.ts";
@@ -23,8 +23,9 @@ import type { LiveThread } from "../../model.ts";
 import { errorMessage, type MockupTransport, useTransport } from "../../transport.ts";
 import { openLayer } from "../common.tsx";
 import { madeUp, useCritiqsRoot } from "../../root.ts";
+import { useReviewPanel } from "../review-panel.ts";
 import { useSidebarWidth } from "../sidebar-width.tsx";
-import { Canvas, type CanvasContent, type CanvasHandle, type CanvasPin } from "./Canvas.tsx";
+import { areaOf, Canvas, type CanvasContent, type CanvasHandle, type CanvasPin, sameArea } from "./Canvas.tsx";
 import {
   AddComment,
   AskComposer,
@@ -77,6 +78,12 @@ export function MockupMode(props: {
   /** The project's normal threads, which "+ Add existing comment" offers. */
   pageThreads: LiveThread[];
   request: MockupRequest | null;
+  /**
+   * The element showing the live page, where it is a frame in this document
+   * (`MockupPlace` `frame`): the copy covers its box, as far as its container
+   * shows it. Without it the copy covers the whole window.
+   */
+  area?: () => Element | null;
   panelOpen: boolean;
   /** Set to what Escape does here: true when it closed something, false when Mockup mode itself should end. */
   escapeRef: MutableRefObject<(() => boolean) | null>;
@@ -123,6 +130,11 @@ export function MockupMode(props: {
   const [taking, setTaking] = useState(false);
   const [width, setWidth] = useState(() => window.innerWidth);
   const panelWidth = useSidebarWidth();
+  const sheet = useReviewPanel()?.layout === "sheet";
+  const readArea = useCallback(() => (props.area === undefined ? null : areaOf(props.area())), [props.area]);
+  const area = useFrameValue(readArea, props.area !== undefined, sameArea);
+  // The live page's width: its frame's, where it is in one, or this window's.
+  const liveWidth = area?.frame.width ?? width;
   const canvas = useRef<CanvasHandle>(null);
   // The models the reviewer's connection offers here; a choice shows only when there are several.
   const choiceQuery = transport.useAiChoice(props.modelLists === true ? projectId : null);
@@ -219,7 +231,7 @@ export function MockupMode(props: {
     // Only when none is chosen: a copy just added isn't in the mockup as last read.
     if (detail === null || detail.snapshots.length === 0 || snapshotId !== null) return;
     const own = detail.snapshots.find((snapshot) => snapshot._id === openThread?.mockup?.snapshotId);
-    dispatch({ type: "show-copy", snapshotId: (own ?? closestCopy(detail.snapshots, window.innerWidth)!)._id });
+    dispatch({ type: "show-copy", snapshotId: (own ?? closestCopy(detail.snapshots, liveWidth)!)._id });
   }, [detail, snapshotId, openThread]);
 
   useEffect(() => {
@@ -330,7 +342,7 @@ export function MockupMode(props: {
       const threadMockup: ThreadMockup = { mockupId: created.mockupId, snapshotId: element === null ? null : created.snapshotId, node: element?.node ?? null };
       const threadId = await transport.createThread({
         projectId,
-        anchor: mockupAnchor(source, element?.label ?? null, props.version),
+        anchor: mockupAnchor(source, element?.label ?? null, props.version, { width: page.viewportWidth, height: page.viewportHeight }),
         body,
         tags: [],
         capture: { status: "failed", failureReason: "Mockup threads have no capture." },
@@ -482,10 +494,13 @@ export function MockupMode(props: {
   // ---------------------------------------------------------------------------
   // Rendering
 
-  const exposedRight = props.panelOpen ? width - panelWidth : width;
+  // The part of the window the copy shows in, left of a panel beside it (a sheet covers its lower part instead).
+  const visible = area?.visible ?? { x: 0, y: 0, width, height: window.innerHeight };
+  const exposedRight = Math.min(visible.x + visible.width, props.panelOpen && !sheet ? width - panelWidth : width);
+  const hintStyle = { left: (visible.x + exposedRight) / 2, top: visible.y + 12, maxWidth: Math.max(0, exposedRight - visible.x - 24) };
   const selection = state.view === "list" ? state.selection : null;
   // A copy is taken at the live page's width, which is this window's only where the page is beneath it.
-  const hint = !compares || shownCopy === null || detail === null || !onPage ? null : copyHint(detail.snapshots, shownCopy, width);
+  const hint = !compares || shownCopy === null || detail === null || !onPage ? null : copyHint(detail.snapshots, shownCopy, liveWidth);
 
   /** Asks Critiqs AI again: as before in this visit, or for the thread's latest message after a reload. */
   const retry = (id: string) => {
@@ -662,14 +677,15 @@ export function MockupMode(props: {
         selectedThreadId={open?.threadId ?? null}
         onPin={() => undefined}
         exposedRight={exposedRight}
+        area={area}
         working={editing}
       />
       {selection === null && !original && content !== null && (
-        <div className="mode-hint" style={{ left: exposedRight / 2, maxWidth: Math.max(0, exposedRight - 24) }}>
+        <div className="mode-hint" style={hintStyle}>
           {modeHint}
         </div>
       )}
-      {freezing && <div className="mode-hint" style={{ left: exposedRight / 2, maxWidth: Math.max(0, exposedRight - 24) }}>Freezing the page…</div>}
+      {freezing && <div className="mode-hint" style={hintStyle}>Freezing the page…</div>}
       {selection !== null && props.panelOpen && !original && (
         <ElementComposer
           choice={selection}
@@ -723,7 +739,7 @@ function useCopyHtml(mockups: MockupTransport, snapshotId: string | null, notify
  * made from. Mockup threads aren't on the prototype's elements, so the target
  * only names the element by its label.
  */
-function mockupAnchor(source: MockupSource, label: string | null, revision: string | null): Anchor {
+function mockupAnchor(source: MockupSource, label: string | null, revision: string | null, viewport: { width: number; height: number }): Anchor {
   return {
     screen: source.screen,
     viewState: source.viewState,
@@ -731,7 +747,7 @@ function mockupAnchor(source: MockupSource, label: string | null, revision: stri
     target: { purposeId: null, recordKey: null, clues: { tagName: "body", role: null, label, path: "" } },
     evidence: {
       url: source.url,
-      viewport: { width: window.innerWidth, height: window.innerHeight },
+      viewport,
       marker: null,
       capturedAt: Date.now(),
       revision,

@@ -210,6 +210,63 @@ describe("a narrow screen", () => {
   });
 });
 
+describe("Mockup mode", () => {
+  const modes = (container: Element) => [...container.querySelectorAll(".review-modes button")].map((mode) => `${mode.textContent}${mode.getAttribute("aria-pressed") === "true" ? "*" : ""}`);
+  const offer = async (surface: () => NonNullable<PanelOptions["review"]>, offered: boolean) => act(async () => surface().onMockupOffered!(offered));
+
+  test("the bar's Mockup segment shows only while the panel offers Mockup mode", async () => {
+    const { host, surface } = fakeHost();
+    const container = await openReview(host);
+    expect(modes(container)).toEqual(["Browse", "Comment*"]);
+    await offer(surface, true);
+    expect(modes(container)).toEqual(["Browse", "Comment*", "Mockup"]);
+    await offer(surface, false);
+    expect(modes(container)).toEqual(["Browse", "Comment*"]);
+  });
+
+  test("choosing it puts the panel in Mockup mode, with the frame as the copy's place; leaving from the panel returns to Comment", async () => {
+    const { host, mounted, surface } = fakeHost();
+    const container = await openReview(host);
+    const place = mounted[0]!.options.mockups;
+    expect(place?.kind).toBe("frame");
+    expect(place?.kind === "frame" && place.frame()).toBe(container.querySelector("iframe.review-frame"));
+    await offer(surface, true);
+    await click(button(container, "Mockup"));
+    expect(surface().mode).toBe("mockup");
+    expect(modes(container)).toEqual(["Browse", "Comment", "Mockup*"]);
+    // The panel's M toggles it off to Comment.
+    await act(async () => surface().onModeChange("comment"));
+    expect(modes(container)).toEqual(["Browse", "Comment*", "Mockup"]);
+    // The panel's M (or Open mockup) turns it on from the page's side too.
+    await act(async () => surface().onModeChange("mockup"));
+    expect(surface().mode).toBe("mockup");
+  });
+
+  test("Mockup mode no longer offered, such as after signing out, returns to Comment", async () => {
+    const { host, surface } = fakeHost();
+    const container = await openReview(host);
+    await offer(surface, true);
+    await click(button(container, "Mockup"));
+    await offer(surface, false);
+    expect(surface().mode).toBe("comment");
+    expect(modes(container)).toEqual(["Browse", "Comment*"]);
+  });
+
+  test("on a narrow screen the sheet holds the mockups, and choosing Mockup puts it down", async () => {
+    window.matchMedia = ((query: string) => ({ matches: query.includes("max-width"), media: query, addEventListener() {}, removeEventListener() {} })) as never;
+    const { host, surface } = fakeHost();
+    const container = await openReview(host);
+    await offer(surface, true);
+    await click(button(container, "Comments"));
+    expect(surface().panel).toMatchObject({ open: true });
+    await click(button(container, "Mockup"));
+    expect(surface().panel).toMatchObject({ open: false });
+    await click(button(container, "Mockups"));
+    expect(surface().panel).toMatchObject({ open: true });
+    expect(button(container, "Hide mockups")).toBeDefined();
+  });
+});
+
 describe("a page that only partly loads", () => {
   test("one quiet notice, with the extension as the way to see all of it", async () => {
     const { host } = fakeHost();

@@ -19,7 +19,7 @@ import {
   type TargetLocation,
   type TicketBadge,
 } from "@critiqs/core";
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { reportConnected } from "./connected.ts";
 import type { Deployment, PanelSurface } from "./deployment.ts";
 import { CritiqsRootContext, madeUp } from "./root.ts";
@@ -59,6 +59,7 @@ import { ThreadWindow } from "./ui/ThreadWindow.tsx";
 import { SidebarResizer, sidebarWidth, useSidebarWidth, useWindowWidth } from "./ui/sidebar-width.tsx";
 import { ACCOUNT_ITEMS, type AccountItemId, type Mode, Toolbar } from "./ui/Toolbar.tsx";
 import { type MockupRequest, MockupMode, type ShowPage } from "./ui/mockup/MockupMode.tsx";
+import { InReviewPage, type ReviewPanel } from "./ui/review-panel.ts";
 import { pickingHint as pickingHintFor, touchScreen } from "./hints.ts";
 import { type ThumbnailRequest, useThumbnailCapture } from "./thumbnail.ts";
 
@@ -102,28 +103,38 @@ export type MockupOpen = { mockupId: string; threadId: string | null } | null;
 
 /**
  * Where Mockup mode goes when the panel isn't drawn over the page, so its
- * copy can't cover the page here, such as in the browser extension's side
- * panel. `elsewhere`: the Mockup mode button, M, and Open mockup call `open`,
- * which shows it in a window of its own. `window`: this is that window, for
- * Mockup mode alone; it starts in Mockup mode on `request`, and leaving Mockup
- * mode calls `leave`.
+ * copy can't cover the whole window here. `elsewhere`, such as the browser
+ * extension's side panel: the Mockup mode button, M, and Open mockup call
+ * `open`, which shows it in a window of its own. `window`: this is that
+ * window, for Mockup mode alone; it starts in Mockup mode on `request`, and
+ * leaving Mockup mode calls `leave`. `frame`, such as a review link's page:
+ * the page is in `frame`, an element of this document, and the copy covers
+ * that element's box as far as its container shows it, with the live page
+ * beneath, so holding O compares with it.
  */
-export type MockupPlace = { kind: "elsewhere"; open: (request: MockupOpen) => void } | { kind: "window"; request: MockupOpen; leave: () => void };
+export type MockupPlace =
+  | { kind: "elsewhere"; open: (request: MockupOpen) => void }
+  | { kind: "window"; request: MockupOpen; leave: () => void }
+  | { kind: "frame"; frame: () => Element | null };
 
 /**
- * A review link's page around the panel. It owns Browse and Comment (its
- * bar's switch), the frame's width, and sign-in: a reviewer picks and writes
- * before signing in, and signs in inside the review page when they post their
- * first comment, keeping what they picked and wrote. The panel then shows no
- * toolbar of its own. On a wide screen its sidebar stays open beside the
- * frame; on a narrow one it is a sheet over the frame's lower part, which the
- * review page opens and the sheet's own Close button closes (`panel`). Its
- * own open menu or dialog, such as its account menu, gets keys before the
+ * A review link's page around the panel. It owns the mode (its bar's switch),
+ * the frame's width, and sign-in: a reviewer picks and writes before signing
+ * in, and signs in inside the review page when they post their first comment,
+ * keeping what they picked and wrote. The panel then shows no toolbar of its
+ * own. On a wide screen its sidebar (or Mockup mode's panel) stays open beside
+ * the frame; on a narrow one it is a sheet over the frame's lower part, which
+ * the review page opens and the sheet's own Close button closes (`panel`).
+ * Mockup mode is a mode only where the page gives it a place (`MockupPlace`
+ * `frame`); M toggles it, and leaving it with M returns to Comment. Its own
+ * open menu or dialog, such as its account menu, gets keys before the
  * panel's shortcuts, as the panel's own do.
  */
 export interface ReviewSurface {
-  mode: "browse" | "comment";
-  onModeChange(mode: "browse" | "comment"): void;
+  mode: Mode;
+  onModeChange(mode: Mode): void;
+  /** Whether the panel offers Mockup mode now: the backend stores mockups, and the reviewer is signed in with the project known. */
+  onMockupOffered?(offered: boolean): void;
   /**
    * Signs a signed-out reviewer in, inside the review page. Resolves to
    * whether they are signed in with the project known; a comment waiting on
@@ -159,10 +170,7 @@ export interface ReviewAccountItem {
   open(): void;
 }
 
-export type ReviewPanel = { layout: "side" } | { layout: "sheet"; open: boolean; onClose(): void };
-
-/** The review page's sidebar, in a review link's page; null when Critiqs is installed or in the extension. */
-const InReviewPage = createContext<ReviewPanel | null>(null);
+export type { ReviewPanel };
 
 /** An item the panel's surface adds to the account menu, such as the browser extension's own settings. */
 export interface AccountItem {
@@ -294,7 +302,7 @@ function PanelApp({
     const value = typeof next === "function" ? next(modeRef.current) : next;
     const surface = reviewRef.current;
     if (surface === undefined) return setOwnMode(value);
-    if (value === "mockup" || value === modeRef.current) return;
+    if (value === modeRef.current) return;
     modeRef.current = value;
     surface.onModeChange(value);
   }, []);
@@ -366,6 +374,10 @@ function PanelApp({
   );
   const mockupRequests = useRef(1);
   const [mockupPanelOpen, setMockupPanelOpen] = useState(true);
+  // A review link's page shows Mockup mode's panel where it shows the sidebar: always beside the frame, or as its sheet.
+  const mockupOpen = reviewPanel === null ? mockupPanelOpen : reviewPanel.layout === "side" || reviewPanel.open;
+  // Its Close button and Escape close it the same way: a review page's sheet is the page's to close.
+  const closeMockupPanel = reviewPanel?.layout === "sheet" ? reviewPanel.onClose : () => setMockupPanelOpen(false);
   const mockupEscape = useRef<(() => boolean) | null>(null);
 
   const pageState = useSyncExternalStore(page.subscribe, page.getState);
@@ -421,10 +433,22 @@ function PanelApp({
   );
   const byId = useMemo(() => new Map(threads.map((thread) => [thread.summary._id as string, thread])), [threads]);
   // Mockup is offered where the backend stores mockups and the project is set up; signed out, it asks to sign in, as Comment does.
-  // Mockup mode draws its page copy over the page itself, so it needs the panel there too, or a window of its own.
-  const mockupsOffered = transport.mockups !== undefined && deployment.mockups === true && (page.overPage || mockups !== undefined) && !needsSetup && !backendRejected && !projectError;
+  // Mockup mode draws its page copy over the page itself, so it needs the panel there too, or a place of its own.
+  // A review link's page signs people in only to post, so it offers Mockup once its reviewer is signed in with the project known.
+  const mockupsOffered =
+    transport.mockups !== undefined &&
+    deployment.mockups === true &&
+    (page.overPage || mockups !== undefined) &&
+    !needsSetup &&
+    !backendRejected &&
+    !projectError &&
+    (review === undefined || (signedIn && projectQuery.status === "ready"));
   const mockupsAvailable = mockupsOffered && signedIn && projectQuery.status === "ready";
   const inMockup = mode === "mockup" && mockupsAvailable;
+  // The review page shows the Mockup segment only while the panel offers it.
+  useEffect(() => {
+    reviewRef.current?.onMockupOffered?.(mockupsOffered);
+  }, [mockupsOffered]);
   // Your AI is offered where the backend keeps each person's own AI settings.
   const openYourAi = signedIn && deployment.personalAi === true ? () => setYourAiOpen(true) : null;
   // Your trackers is offered where the backend stores tickets and offers a tracker.
@@ -964,8 +988,8 @@ function PanelApp({
   // runs before Comment mode's listener stops keys from reaching the
   // prototype; it reads current state from a ref.
   const dismissScopeHelp = useRef<(() => void) | null>(null);
-  const keys = useRef({ mode, reattaching, picked, needsSetup, cancelComment, closeThread, hidden, unavailable: required && projectMissing, inMockup, mockupsOffered, chooseMode, signedIn, authLoading, signIn });
-  keys.current = { mode, reattaching, picked, needsSetup, cancelComment, closeThread, hidden, unavailable: required && projectMissing, inMockup, mockupsOffered, chooseMode, signedIn, authLoading, signIn };
+  const keys = useRef({ mode, reattaching, picked, needsSetup, cancelComment, closeThread, hidden, unavailable: required && projectMissing, inMockup, mockupsOffered, chooseMode, signedIn, authLoading, signIn, closeMockupPanel });
+  keys.current = { mode, reattaching, picked, needsSetup, cancelComment, closeThread, hidden, unavailable: required && projectMissing, inMockup, mockupsOffered, chooseMode, signedIn, authLoading, signIn, closeMockupPanel };
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (keys.current.unavailable || madeUp(event, trustedEventsOnly)) return;
@@ -1012,7 +1036,7 @@ function PanelApp({
       } else if (key === "Escape" && current.inMockup) {
         // A chosen element closes first, then the Mockup panel; Mockup mode stays on.
         event.preventDefault();
-        if (mockupEscape.current?.() !== true) setMockupPanelOpen(false);
+        if (mockupEscape.current?.() !== true) current.closeMockupPanel();
       } else if (key === "Escape") {
         // The innermost thing closes first: a new comment, a replacement being
         // chosen, an open thread, then the side panel. The mode stays as it is.
@@ -1032,7 +1056,8 @@ function PanelApp({
         if (current.mode !== "comment" && !current.signedIn && !current.authLoading && reviewRef.current === undefined) current.signIn();
       } else if (key === "m" && current.mockupsOffered) {
         event.preventDefault();
-        current.chooseMode(current.mode === "mockup" ? "browse" : "mockup");
+        // A review link's page starts in Comment mode, and leaving Mockup mode returns there.
+        current.chooseMode(current.mode === "mockup" ? (reviewRef.current === undefined ? "browse" : "comment") : "mockup");
       }
     };
     window.addEventListener("keydown", onKey, true);
@@ -1503,10 +1528,11 @@ function PanelApp({
           version={props.version ?? null}
           pageThreads={threads}
           request={mockupRequest}
-          panelOpen={mockupPanelOpen}
+          area={mockups?.kind === "frame" ? mockups.frame : undefined}
+          panelOpen={mockupOpen}
           escapeRef={mockupEscape}
           showPage={pageState.restores ? showMockupPage : null}
-          onClose={() => setMockupPanelOpen(false)}
+          onClose={closeMockupPanel}
           onOpenAiSettings={isOwner ? () => setTagsDialog("ai") : null}
           onSetUpAi={openYourAi}
           modelLists={deployment.modelLists === true}

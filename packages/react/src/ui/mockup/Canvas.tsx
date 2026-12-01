@@ -25,6 +25,36 @@ export interface CanvasPin {
   resolved: boolean;
 }
 
+/**
+ * Where the copy shows when the live page is a frame in this document, in
+ * window coordinates: over the frame's box (`frame`), clipped to the part of
+ * it its container shows (`visible`). Null covers the whole window.
+ */
+export interface CanvasArea {
+  frame: Rect;
+  visible: Rect;
+}
+
+/** The area over `element`, or null when there is none. */
+export function areaOf(element: Element | null): CanvasArea | null {
+  if (element === null) return null;
+  const frame = element.getBoundingClientRect();
+  const container = element.parentElement?.getBoundingClientRect() ?? frame;
+  const x = Math.max(frame.left, container.left, 0);
+  const y = Math.max(frame.top, container.top, 0);
+  const right = Math.min(frame.right, container.right, window.innerWidth);
+  const bottom = Math.min(frame.bottom, container.bottom, window.innerHeight);
+  return {
+    frame: { x: frame.left, y: frame.top, width: frame.width, height: frame.height },
+    visible: { x, y, width: Math.max(0, right - x), height: Math.max(0, bottom - y) },
+  };
+}
+
+const sameRect = (a: Rect, b: Rect) => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+export function sameArea(a: CanvasArea | null, b: CanvasArea | null): boolean {
+  return a === b || (a !== null && b !== null && sameRect(a.frame, b.frame) && sameRect(a.visible, b.visible));
+}
+
 /** Reads the copy as shown, for describing it to Critiqs AI. */
 export interface CanvasHandle {
   /** The document showing `key`, once it has finished showing; null otherwise. */
@@ -33,7 +63,7 @@ export interface CanvasHandle {
 
 /**
  * The page copy, covering the whole window beneath Critiqs's panels so the
- * prototype can't be used. Nothing in the copy runs or navigates: the frame
+ * prototype can't be used, or only the frame showing it (`area`). Nothing in the copy runs or navigates: the frame
  * has no scripts, and clicks and form submissions are stopped. Hovering
  * outlines an element and clicking one chooses it. A new version is drawn in
  * a second frame and swapped in once ready, so the copy never flashes blank.
@@ -48,6 +78,7 @@ export function Canvas({
   onPin,
   exposedRight,
   working,
+  area = null,
   handle,
 }: {
   content: CanvasContent | null;
@@ -63,6 +94,8 @@ export function Canvas({
   exposedRight: number;
   /** Critiqs AI is changing this copy: a light sweeps over it until the new version arrives. */
   working: boolean;
+  /** Over a frame in this document rather than the whole window. */
+  area?: CanvasArea | null;
   handle: Ref<CanvasHandle>;
 }) {
   const frames = [useRef<HTMLIFrameElement>(null), useRef<HTMLIFrameElement>(null)] as const;
@@ -136,21 +169,37 @@ export function Canvas({
   const placed = useFrameValue(readPins, pins.length > 0 && front.key !== null, samePins);
 
   const shownHover = choosing && !hidden ? hovered : null;
+  // Over a frame, the canvas keeps window coordinates (pins and outlines are placed in them) and is clipped to the frame's visible part,
+  // so what's around the frame, such as the page's own bar, stays in view and takes the pointer.
+  const clip =
+    area === null
+      ? undefined
+      : { clipPath: `inset(${area.visible.y}px ${window.innerWidth - area.visible.x - area.visible.width}px ${window.innerHeight - area.visible.y - area.visible.height}px ${area.visible.x}px)` };
+  const placedFrame = area === null ? undefined : { right: "auto", bottom: "auto", left: area.frame.x, top: area.frame.y, width: area.frame.width, height: area.frame.height };
   return (
-    <div className={`mockup-canvas${hidden ? " original" : ""}`} data-testid="mockup-canvas">
-      {frames.map((ref, index) => (
-        <iframe
-          key={index}
-          ref={ref}
-          title={index === front.index ? "Page copy" : "Next page copy"}
-          sandbox="allow-same-origin"
-          aria-hidden={index !== front.index || undefined}
-          className={index === front.index && front.key !== null ? "shown" : undefined}
-          tabIndex={index === front.index ? 0 : -1}
-        />
-      ))}
+    <div className={`mockup-canvas${hidden ? " original" : ""}`} data-testid="mockup-canvas" style={clip}>
+      {frames.map((ref, index) => {
+        // A copy is shown only once its clicks are stopped (`guard`); until then a link in it could navigate its frame, so it takes no pointer.
+        const shown = index === front.index && front.key !== null;
+        return (
+          <iframe
+            key={index}
+            ref={ref}
+            title={index === front.index ? "Page copy" : "Next page copy"}
+            style={shown ? placedFrame : { ...placedFrame, pointerEvents: "none" }}
+            sandbox="allow-same-origin"
+            aria-hidden={index !== front.index || undefined}
+            className={shown ? "shown" : undefined}
+            tabIndex={index === front.index ? 0 : -1}
+          />
+        );
+      })}
       {working && !hidden && front.key !== null && (
-        <div className="ai-scan" style={{ width: exposedRight }} aria-hidden="true">
+        <div
+          className="ai-scan"
+          style={area === null ? { width: exposedRight } : { left: area.visible.x, top: area.visible.y, width: exposedRight - area.visible.x, height: area.visible.height }}
+          aria-hidden="true"
+        >
           <div className="ai-scan-chip">
             <span className="spinner" />
             Critiqs AI is editing this copy

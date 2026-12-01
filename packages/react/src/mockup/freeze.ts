@@ -23,7 +23,7 @@ const PLACEHOLDER_COLOR = "#e5e7eb";
 const REMOVED = new Set([HOST_TAG, "script", "noscript", "template"]);
 const FRAMES = new Set(["iframe", "frame", "object", "embed"]);
 /** Meta tags that change how the page looks; every other one's content shows nothing and is left out. */
-const SHOWN_META = new Set(["viewport", "color-scheme", "supported-color-schemes", "referrer", "format-detection"]);
+const SHOWN_META = new Set(["viewport", "color-scheme", "supported-color-schemes", "format-detection"]);
 /**
  * Framework state the page's scripts read and the page never shows. A copy shows reviewers what the page looked
  * like, and no script runs in it, so these values are left out; each attribute keeps its name, empty, so a selector
