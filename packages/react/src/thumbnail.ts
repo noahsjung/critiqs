@@ -41,34 +41,47 @@ function landingPage(origin: string, reviewUrl: string): string | null {
   }
 }
 
-/** JPEG qualities tried in turn until the image fits `THUMBNAIL_RULES.maxBytes`. */
+/** JPEG qualities tried in turn, at each size, until the image fits `THUMBNAIL_RULES.maxBytes`. */
 const QUALITIES = [0.82, 0.7, 0.55, 0.4];
+
+/** The most a size shrinks in one step when no quality fits, so a size just over the limit isn't cut more than it needs. */
+const MAX_SHRINK = 0.9;
 
 /**
  * The capture as a thumbnail: at most `THUMBNAIL_RULES.maxWidth` wide and
- * `maxHeight` tall, as a JPEG of at most `maxBytes`; null when the browser
- * can't draw it or no quality fits.
+ * `maxHeight` tall, as a JPEG of at most `maxBytes`. When no quality fits,
+ * the picture is drawn smaller, keeping its shape, until one does, so any
+ * image the browser can draw gives a thumbnail. Null when the browser can't
+ * draw it: no `createImageBitmap` or canvas, or bytes it can't decode.
  */
 export async function scaleThumbnail(image: Blob): Promise<Blob | null> {
   if (typeof createImageBitmap !== "function") return null;
-  const bitmap = await createImageBitmap(image);
+  const bitmap = await createImageBitmap(image).catch(() => null);
+  if (bitmap === null) return null;
   try {
-    const scale = Math.min(1, THUMBNAIL_RULES.maxWidth / bitmap.width, THUMBNAIL_RULES.maxHeight / bitmap.height);
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-    const context = canvas.getContext("2d");
-    if (context === null) return null;
-    // A JPEG has no transparency: a page with no background of its own would turn black, hiding its text.
-    // Paint what a browser shows behind such a page first.
-    context.fillStyle = "#ffffff";
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    for (const quality of QUALITIES) {
-      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
-      if (blob !== null && blob.type === "image/jpeg" && blob.size <= THUMBNAIL_RULES.maxBytes) return blob;
+    let scale = Math.min(1, THUMBNAIL_RULES.maxWidth / bitmap.width, THUMBNAIL_RULES.maxHeight / bitmap.height);
+    for (;;) {
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      const context = canvas.getContext("2d");
+      if (context === null) return null;
+      // A JPEG has no transparency: a page with no background of its own would turn black, hiding its text.
+      // Paint what a browser shows behind such a page first.
+      context.fillStyle = "#ffffff";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      let smallest = Infinity;
+      for (const quality of QUALITIES) {
+        const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
+        if (blob === null || blob.type !== "image/jpeg") return null;
+        if (blob.size <= THUMBNAIL_RULES.maxBytes) return blob;
+        smallest = Math.min(smallest, blob.size);
+      }
+      if (canvas.width === 1 && canvas.height === 1) return null;
+      // A JPEG's size follows its area: shrink each side by the square root of how far over it is, a little more to land under.
+      scale *= Math.min(MAX_SHRINK, Math.sqrt(THUMBNAIL_RULES.maxBytes / smallest) * 0.95);
     }
-    return null;
   } finally {
     bitmap.close();
   }

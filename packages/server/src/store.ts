@@ -11,6 +11,7 @@ import type {
   StackId,
   TargetLocation,
   TeamSize,
+  ThumbnailSource,
   ThreadMockup,
   TicketStatus,
   TrackerId,
@@ -76,10 +77,17 @@ export interface ProjectRecord {
   connectedAt?: number;
   /** That page's origin, as its browser sent it; absent when a thread from before Connected stands for the load and its page can't be read. */
   connectedOrigin?: string;
-  /** A picture of its landing page (`setProjectThumbnail`): the stored image and when it was saved; absent before the first. */
-  thumbnail?: { fileId: string; capturedAt: number };
+  /** A picture of its landing page (`setProjectThumbnail`): the stored image, when it was saved, and where it came from; absent before the first and once its owners clear a custom one. */
+  thumbnail?: ProjectThumbnailRecord;
   /** When Critiqs last loaded on each of its sites (`reportConnected`), one entry per site; absent until the first, or once its owners clear Connected. */
   installs?: SiteInstall[];
+}
+
+/** A project's saved thumbnail. `source` is absent on those saved before custom thumbnails, which are all automatic. */
+export interface ProjectThumbnailRecord {
+  fileId: string;
+  capturedAt: number;
+  source?: ThumbnailSource;
 }
 
 /** That Critiqs loaded on one of a project's sites: the site (`siteOf` its origin, so `www.` and the bare host are one) and when. */
@@ -799,7 +807,9 @@ export type AiSettingsChanges = Partial<Pick<AiSettingsRecord, "enabled" | "mode
 export type PersonalAiSettingsChanges = Partial<Pick<PersonalAiSettingsRecord, "enabled" | "mode" | "epoch" | "updatedAt">> & {
   [K in ConnectionField]?: PersonalAiSettingsRecord[K] | null;
 };
-export type ProjectChanges = Partial<Pick<ProjectRecord, "reviewUrl" | "organizationId" | "reviewAccess" | "tags" | "thumbnail">> & {
+export type ProjectChanges = Partial<Pick<ProjectRecord, "reviewUrl" | "organizationId" | "reviewAccess" | "tags">> & {
+  /** Replaces `thumbnail`; null clears it. */
+  thumbnail?: ProjectThumbnailRecord | null;
   /** Sets `connectedAt` and `connectedOrigin` together; null clears both. */
   connection?: { at: number; origin: string | null } | null;
   /** Replaces `installs`; null clears it. */

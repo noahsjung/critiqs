@@ -16,7 +16,7 @@ or tiles with open and unread comments and last activity, each opening its site 
   chevron (`Choose a site for <project>`) lists "Open <site>" for each site, the default marked. Where Critiqs
   isn't installed on the site and the extension isn't known to be there, a "Comment on <host>" dialog offers
   Install on the site (owners), Get the extension and Open site anyway. **More** (`More actions for
-  <project>`) holds Manage sites for owners. Search, an organization filter for someone in several, and
+  <project>`) holds, for owners, Manage sites (where the backend has live review links) and Change thumbnail… (where it keeps custom thumbnails). Search, an organization filter for someone in several, and
   **Rows** / **Tiles** (icons), remembered in the browser.
 
 ## How to get to it (user POV)
@@ -33,7 +33,7 @@ or tiles with open and unread comments and last activity, each opening its site 
 3. **workspace-project-row**: at `/projects`, the new project's row shows `example`, `example.com` and "No
    comments yet", and an **Open site** link to `https://example.com/` in a new tab with no referrer. Clicking
    it opens "Comment on example.com" (Critiqs isn't installed there) with Install on the site, Get the extension
-   and Open site anyway. Its More menu offers Manage sites alone.
+   and Open site anyway. Its More menu offers Manage sites, Change thumbnail…, or both, as the backend allows; nothing else.
 
 ## Gotchas
 

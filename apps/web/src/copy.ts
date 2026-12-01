@@ -512,10 +512,27 @@ export const copy = {
     openOn: (site: string) => `Open ${site}`,
     defaultSite: "(default)",
     manage: "Manage sites",
+    changeThumbnail: "Change thumbnail…",
     none: "No projects yet. Add your prototype's link to start.",
     noMatch: (search: string) => `No projects match “${search}”.`,
     incomplete: "Some projects aren't shown. Search finds only those listed here.",
     failed: (message: string) => `Your projects couldn't load: ${message}`,
+  },
+
+  thumbnail: {
+    title: "Change thumbnail",
+    current: (project: string) => `${project}'s thumbnail`,
+    autoLead: "Critiqs takes a picture of the site's landing page. Upload an image to use instead.",
+    customLead: "This project uses an uploaded image until you switch back.",
+    upload: "Upload image",
+    uploading: "Uploading…",
+    useAutomatic: "Use automatic",
+    switching: "Switching…",
+    wrongType: "Choose a PNG, JPEG, or WebP image.",
+    tooLarge: "Choose an image under 20 MB.",
+    unreadable: "This image couldn't be read. Choose another image.",
+    uploadFailed: "The image couldn't be uploaded. Try again.",
+    resetFailed: "The thumbnail couldn't be changed. Try again.",
   },
 
   openSite: {

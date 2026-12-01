@@ -192,8 +192,10 @@ export function convexStore(ctx: QueryCtx | MutationCtx): Store {
         await writer().patch(id as Id<"projects">, {
           ...defined(changes),
           ...organizationRef("organizationId", organizationId),
-          ...(thumbnail === undefined ? {} : { thumbnail: { fileId: thumbnail.fileId as Id<"captureFiles"> | Id<"_storage">, capturedAt: thumbnail.capturedAt } }),
           // Convex removes a field patched to undefined, which clears it.
+          ...(thumbnail === undefined
+            ? {}
+            : { thumbnail: thumbnail === null ? undefined : { fileId: thumbnail.fileId as Id<"captureFiles"> | Id<"_storage">, capturedAt: thumbnail.capturedAt, ...(thumbnail.source === undefined ? {} : { source: thumbnail.source }) } }),
           ...(connection === undefined ? {} : { connectedAt: connection?.at, connectedOrigin: connection?.origin ?? undefined }),
           ...(installs === undefined ? {} : { installs: installs ?? undefined }),
         }),

@@ -384,11 +384,12 @@ async function workspace(context) {
     const actions = await dialog.locator("a").allTextContents();
     if (actions.join(", ") !== "Install on the site, Get the extension, Open site anyway") throw new Error(`the setup dialog offers: ${actions.join(", ")}`);
     await page.keyboard.press("Escape");
-    // More holds Manage sites only.
+    // More holds, for an owner and in this order, Manage sites where the backend has live review links and
+    // Change thumbnail… where it keeps custom thumbnails: never anything else, never empty.
     await page.getByRole("button", { name: "More actions for example" }).click();
-    await waitForText(page, "Manage sites");
+    await page.getByRole("menuitem").first().waitFor({ timeout: 10_000 });
     const more = await page.getByRole("menuitem").allTextContents();
-    if (more.join(", ") !== "Manage sites") throw new Error(`More offers: ${more.join(", ")}`);
+    if (!["Manage sites", "Change thumbnail…", "Manage sites, Change thumbnail…"].includes(more.join(", "))) throw new Error(`More offers: ${more.join(", ")}`);
     await page.keyboard.press("Escape");
     return { row: "example · example.com · No comments yet", openSite: target[0], dialog: actions, more };
   });

@@ -26,3 +26,7 @@ export const SettingsIcon = () => (
 export const ExternalIcon = () => (
   <svg {...base} aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5L8 8" /><path d="M11.5 9.5v3a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3" /></svg>
 );
+/** A picture, such as a project's thumbnail. */
+export const ImageIcon = () => (
+  <svg {...base} aria-hidden="true"><rect x="2.25" y="3" width="11.5" height="10" rx="1.5" /><circle cx="6" cy="6.5" r="1.1" /><path d="M2.5 11.5l3.2-3 2.3 2.1 2.2-2.1 3.3 3" /></svg>
+);

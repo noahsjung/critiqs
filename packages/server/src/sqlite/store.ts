@@ -49,7 +49,7 @@ import type { SqlDriver, SqlValue } from "./driver.ts";
 // transaction, and operations on one database run one at a time.
 
 /** Schema version this code writes. Each migration below moves one version forward. */
-export const SCHEMA_VERSION = 24;
+export const SCHEMA_VERSION = 25;
 
 /** A migration: SQL, or a step that needs code, such as reading hashtags from existing messages. */
 type Migration = string | ((sql: SqlDriver) => void);
@@ -577,6 +577,10 @@ export const MIGRATIONS: Migration[] = [
   `
   ALTER TABLE projects ADD COLUMN installs TEXT;
   `,
+  // Custom thumbnails: where each project's thumbnail came from, 'auto' or 'custom'; null on those saved before, all automatic.
+  `
+  ALTER TABLE projects ADD COLUMN thumbnail_source TEXT;
+  `,
 ];
 
 /**
@@ -1011,7 +1015,9 @@ function sqliteStore(sql: SqlDriver, options: SqliteOptions): Store {
     reviewAccess: row.review_access === "organization" ? "organization" : "anyone",
     ...(row.connected_at === null ? {} : { connectedAt: row.connected_at }),
     ...(row.connected_origin === null ? {} : { connectedOrigin: row.connected_origin }),
-    ...(row.thumbnail_file === null || row.thumbnail_at === null ? {} : { thumbnail: { fileId: row.thumbnail_file, capturedAt: row.thumbnail_at } }),
+    ...(row.thumbnail_file === null || row.thumbnail_at === null
+      ? {}
+      : { thumbnail: { fileId: row.thumbnail_file, capturedAt: row.thumbnail_at, ...(row.thumbnail_source === "custom" || row.thumbnail_source === "auto" ? { source: row.thumbnail_source } : {}) } }),
     ...(row.installs === null ? {} : { installs: JSON.parse(row.installs) as SiteInstall[] }),
   });
   const thread = (row: ThreadRow): ThreadRecord => ({
@@ -1433,8 +1439,10 @@ function sqliteStore(sql: SqlDriver, options: SqliteOptions): Store {
           tags: changes.tags === undefined ? undefined : JSON.stringify(changes.tags),
           connected_at: changes.connection === undefined ? undefined : (changes.connection?.at ?? null),
           connected_origin: changes.connection === undefined ? undefined : (changes.connection?.origin ?? null),
-          thumbnail_file: changes.thumbnail?.fileId,
-          thumbnail_at: changes.thumbnail?.capturedAt,
+          // Null clears all three.
+          thumbnail_file: changes.thumbnail === undefined ? undefined : (changes.thumbnail?.fileId ?? null),
+          thumbnail_at: changes.thumbnail === undefined ? undefined : (changes.thumbnail?.capturedAt ?? null),
+          thumbnail_source: changes.thumbnail === undefined ? undefined : (changes.thumbnail?.source ?? null),
           installs: changes.installs === undefined ? undefined : changes.installs === null ? null : JSON.stringify(changes.installs),
         }),
       listByCreator: async (userId, request) =>
@@ -2214,6 +2222,7 @@ interface ProjectRow {
   connected_origin: string | null;
   thumbnail_file: string | null;
   thumbnail_at: number | null;
+  thumbnail_source: string | null;
   installs: string | null;
 }
 interface ProjectAddressRow {

@@ -30,7 +30,8 @@ import type { ConvexReactClient } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import type { GenericId as Id } from "convex/values";
 import { createContext, useContext, useEffect } from "react";
-import { type Deployment, describeError, type QueryState, resolveDeployment, type Reviewer, useAllPages, useQueryState, useUtcDay } from "./shared.ts";
+import { copy } from "./copy.ts";
+import { CritiqsRequestError, type Deployment, describeError, type QueryState, resolveDeployment, type Reviewer, scaleThumbnail, uploadCapture, useAllPages, useQueryState, useUtcDay } from "./shared.ts";
 
 // What the pages need from Critiqs's backend, so they can be tested with a
 // fake one. `convexBackend` is the real one: Critiqs Cloud's Convex functions.
@@ -100,6 +101,18 @@ export interface Backend {
    * own capture route (the sign-in goes nowhere else).
    */
   loadThumbnail(url: string): Promise<Blob | null>;
+  /** The backend takes a custom thumbnail from a project's owners (`source: "custom"` on `projects:setThumbnail`) and removes it (`projects:resetThumbnail`). */
+  customThumbnails: boolean;
+  /**
+   * Makes `image` the project's custom thumbnail, for its owners: scaled in
+   * the browser to a thumbnail (`scaleThumbnail`: at most 1280 by 4096 px, a
+   * JPEG of at most 500 KB), uploaded as a screenshot, and saved. When the
+   * browser can't draw it, nothing is sent and it throws an `invalid` error
+   * that says so (`copy.thumbnail.unreadable`). Only with `customThumbnails`.
+   */
+  chooseThumbnail(projectId: string, image: Blob): Promise<void>;
+  /** Removes the project's custom thumbnail, for its owners, so an automatic one is taken again. Only with `customThumbnails`. */
+  resetThumbnail(projectId: string): Promise<void>;
   checkAddress(address: string): Promise<AddressCheck>;
   saveAboutYou(answers: { role?: Role; teamSize?: TeamSize }): Promise<void>;
   createProject(project: NewProject): Promise<string>;
@@ -302,14 +315,14 @@ export function failureCode(error: unknown): string {
 export type InviteAnswer = { status: "invited"; email?: "pending" | "not-sent" } | { status: "member" } | { status: "pending" };
 
 /** What a backend reports it can do, beyond what every backend the website works with does. */
-export type BackendFeatures = Pick<Backend, "createKeys" | "addressEdits" | "developerResends" | "workspace" | "sites" | "thumbnails" | "reviewLinks"> & {
+export type BackendFeatures = Pick<Backend, "createKeys" | "addressEdits" | "developerResends" | "workspace" | "sites" | "thumbnails" | "customThumbnails" | "reviewLinks"> & {
   /** The backend finds a pasted link's projects by every form of its site (`projects:findForSite`). */
   siteLookup: boolean;
 };
 
 /**
  * The deployment at `given`, as critiqs-react's `resolveDeployment` finds
- * it, and what it can do: `createKeys`, `addressEdits`, `developerResends`, `workspace`, `sites`, `siteLookup`, `thumbnails`, and `reviewLinks` in the same
+ * it, and what it can do: `createKeys`, `addressEdits`, `developerResends`, `workspace`, `sites`, `siteLookup`, `thumbnails`, `customThumbnails`, and `reviewLinks` in the same
  * reading of its `/critiqs/config`, so a backend that reports one is never
  * treated as one that doesn't. Backends that don't say get neither, so an
  * older one is never sent a call or an argument it refuses.
@@ -333,6 +346,7 @@ export async function resolveBackend(given: string, fetchFn: typeof fetch = fetc
     sites: config?.sites === true,
     siteLookup: config?.siteLookup === true,
     thumbnails: config?.thumbnails === true,
+    customThumbnails: config?.thumbnails === true && config?.customThumbnails === true,
     reviewLinks: reviewLinksOf(config?.reviewLinks),
   };
 }
@@ -457,6 +471,16 @@ export function convexBackend(client: ConvexReactClient, componentBackend: strin
       if (token === null) return null;
       const response = await fetch(address, { headers: { Authorization: `Bearer ${token}` }, redirect: "error" });
       return response.ok ? await response.blob() : null;
+    },
+    chooseThumbnail: async (projectId, image) => {
+      const scaled = await scaleThumbnail(image);
+      if (scaled === null) throw new CritiqsRequestError("invalid", copy.thumbnail.unreadable);
+      const uploadUrl = await client.mutation(api.captures.generateUploadUrl, { projectId: projectId as Id<"projects"> });
+      const fileId = await uploadCapture(uploadUrl, captures.siteUrl, scaled, captures.getToken);
+      await client.mutation(api.projects.setThumbnail, { projectId: projectId as Id<"projects">, fileId: fileId as Id<"_storage"> | Id<"captureFiles">, source: "custom" });
+    },
+    resetThumbnail: async (projectId) => {
+      await client.mutation(api.projects.resetThumbnail, { projectId: projectId as Id<"projects"> });
     },
     // Convex file URLs alone would bypass the page's check, so the image comes through Critiqs's route, as in the panel.
     loadThreadPageCapture: async (key) => {
