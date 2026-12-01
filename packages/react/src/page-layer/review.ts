@@ -1,4 +1,6 @@
 import {
+  cleanPageCopy,
+  parsePageCopy,
   type PageCopy,
   type PageDisplay,
   type PageEvent,
@@ -20,6 +22,10 @@ import {
 //   must be on the frame's own lease origin; the review page maps it to the
 //   prototype's address (`mapUrl`). Anything else fails the request, or the
 //   state is ignored, so a forged address never reaches a comment's evidence.
+// - A page copy is other people's HTML: it's parsed outside this window
+//   (`parsePageCopy`) and cleaned (`cleanPageCopy`) before Mockup mode shows
+//   or stores it, with its base set to the checked page address on the lease
+//   origin, whatever base the frame put in it.
 // - Threads go to the frame only as aliases (`p1`, `p2`, …) for this panel,
 //   with one generic name in place of the author's and none of their
 //   tickets; the frame's answers are mapped back, and an alias the panel
@@ -50,6 +56,13 @@ export function mapFrameUrl(frame: Pick<ReviewFrame, "frameOrigin" | "mapUrl">, 
   }
   if ((url.protocol !== "https:" && url.protocol !== "http:") || url.origin !== frame.frameOrigin) return null;
   return frame.mapUrl(url);
+}
+
+/** A page copy from the frame, cleaned, its relative addresses resolving against `page` (already on the lease origin), never its query. */
+function cleanCopy(html: string, page: URL): string {
+  const doc = parsePageCopy(html);
+  cleanPageCopy(doc, `${page.origin}${page.pathname}`);
+  return `${doc.doctype === null ? "" : "<!DOCTYPE html>"}${doc.documentElement.outerHTML}`;
 }
 
 /** Wraps the panel's endpoint for a review frame (see above). */
@@ -123,7 +136,7 @@ export function reviewEndpoint(inner: PagePanelEndpoint, frame: ReviewFrame): Pa
         const given = result as PageCopy;
         const url = mapFrameUrl(frame, given.url);
         if (url === null) throw refused("an address");
-        return { ...given, url } as PageResult<M>;
+        return { ...given, url, html: cleanCopy(given.html, new URL(given.url)) } as PageResult<M>;
       }
       default:
         return result;

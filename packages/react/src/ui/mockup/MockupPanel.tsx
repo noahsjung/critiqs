@@ -7,6 +7,7 @@ import type { MockupTransport, PagedList } from "../../transport.ts";
 import { Avatar, Dialog } from "../common.tsx";
 import { describeViewState, fullTime, relativeTime } from "../format.ts";
 import { BackIcon, CloseIcon, CommentIcon, TicketIcon } from "../icons.tsx";
+import { useReviewPanel } from "../review-panel.ts";
 import { SidebarResizer, useSidebarWidth } from "../sidebar-width.tsx";
 import { ticketText } from "../Tickets.tsx";
 import { AI_NAME } from "./MockupThread.tsx";
@@ -26,9 +27,11 @@ export function PanelFrame({
   children: ReactNode;
 }) {
   const width = useSidebarWidth();
+  // A review link's page on a narrow screen shows the panel as a sheet over the frame's lower part, as it does the comments.
+  const sheet = useReviewPanel()?.layout === "sheet";
   return (
-    <aside className="sidebar mockup-panel" aria-label="Mockup" hidden={hidden} style={{ width }}>
-      <SidebarResizer />
+    <aside className={sheet ? "sidebar mockup-panel sheet" : "sidebar mockup-panel"} aria-label="Mockup" hidden={hidden} style={sheet ? undefined : { width }}>
+      {!sheet && <SidebarResizer />}
       <div className="sidebar-header">{header}</div>
       {tools}
       <div className="sidebar-body">{children}</div>
@@ -39,8 +42,11 @@ export function PanelFrame({
 
 /** Closes the panel; Mockup mode stays on, as the other modes' panels close without leaving their mode. */
 export function CloseButton({ onClose }: { onClose: () => void }) {
+  // A review link's page keeps a panel beside the frame open: it has nothing to close to. Its sheet closes back to the frame.
+  const review = useReviewPanel();
+  if (review?.layout === "side") return null;
   return (
-    <button type="button" className="icon-btn" aria-label="Close sidebar" title="Close (Esc)" onClick={onClose}>
+    <button type="button" className="icon-btn" aria-label={review === null ? "Close sidebar" : "Close mockups"} title={review === null ? "Close (Esc)" : "Close"} onClick={onClose}>
       <CloseIcon />
     </button>
   );

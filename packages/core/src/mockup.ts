@@ -306,15 +306,11 @@ function attributeProblem(name: string, value: string | null): string | null {
   return null;
 }
 
+/** A script address, or a `data:` address that isn't an image. */
 function isScriptUrl(value: string): boolean {
-  // Browsers ignore whitespace and control characters inside a URL's scheme.
   const compact = value.replace(/[\u0000- ]/g, "").toLowerCase();
-  // A named reference left in the scheme could still spell one, so it's refused rather than guessed.
-  const scheme = compact.split(/[/?#]/, 1)[0] ?? "";
-  const colon = scheme.indexOf(":");
-  if (colon !== -1 && scheme.slice(0, colon).includes("&")) return true;
   if (compact.startsWith("data:")) return !DATA_IMAGE.test(compact);
-  return compact.startsWith("javascript:") || compact.startsWith("vbscript:");
+  return runsScript(value);
 }
 
 /**
@@ -380,6 +376,121 @@ function animatesUrl(element: Element): boolean {
   return target !== undefined && (ANIMATED_URL_ATTRIBUTES.has(target) || target.startsWith("on"));
 }
 
+/** Elements a page copy never shows: they run code or load other documents. Freezing leaves them out too. */
+const COPY_DROPPED_ELEMENTS = new Set(["script", "noscript", "iframe", "frame", "frameset", "object", "embed", "applet", "portal", "base"]);
+/** Attributes that only act when something runs, submits, or navigates, or that would change where the copy sends its referrer. */
+const COPY_DROPPED_ATTRIBUTES = new Set(["srcdoc", "target", "formtarget", "action", "formaction", "ping", "referrerpolicy", "autofocus"]);
+/** Meta tags whose content a copy keeps: they set its layout or colors. Freezing keeps the others empty. */
+const COPY_META = new Set(["viewport", "color-scheme", "supported-color-schemes", "format-detection"]);
+/** Attributes that navigate when followed, where any document address (`data:text/html`) is refused, not just script ones. */
+const LINK_ATTRIBUTES = new Set(["href", "xlink:href"]);
+
+/**
+ * Parses a page copy, which is other people's HTML, into a document that
+ * nothing in it can load or run in. The parsing happens in a blank frame that
+ * is added and removed right away, never in this window: Chromium applies a
+ * `<meta name="referrer">` from a parsed document to the window whose parser
+ * made it, even when that document is never shown (`DOMParser`,
+ * `createHTMLDocument`, `Document.parseHTMLUnsafe`). Parsing a copy here would
+ * let it choose this page's referrer policy, and a review link's page would
+ * then send its own address, with the link's key, to every site it requests
+ * from. Afterwards this page's own referrer meta tags are applied again, in
+ * case a browser applied the copy's anyway. Nothing from the parsed document
+ * is moved into this window's documents: callers serialize it.
+ */
+export function parsePageCopy(html: string): Document {
+  const frame = document.createElement("iframe");
+  frame.hidden = true;
+  // Set before the frame is added, so its window exists at once (also in test DOMs). Removed before it would load.
+  frame.srcdoc = "";
+  document.documentElement.append(frame);
+  let parsed: Document;
+  try {
+    const realm = frame.contentWindow as (Window & typeof globalThis) | null;
+    if (realm === null) throw new Error("This page can't open a page copy.");
+    parsed = new realm.DOMParser().parseFromString(html, "text/html");
+  } finally {
+    frame.remove();
+  }
+  for (const meta of Array.from(document.querySelectorAll<HTMLMetaElement>('meta[name="referrer" i]'))) meta.setAttribute("content", meta.getAttribute("content") ?? "");
+  return parsed;
+}
+
+/**
+ * Cleans a whole page copy before it's shown or stored, wherever it came
+ * from: a copy is HTML the reviewed page made, and a review link's page
+ * copies come from a frame that runs other people's scripts. It removes
+ * scripts, frames, plugins, `base` elements, `meta` refreshes and other
+ * `http-equiv` tags, links other than stylesheets, event attributes, script
+ * addresses, the attributes that only act on submitting or navigating
+ * (`target`, `action`, …), and anything that sets the copy's referrer policy,
+ * so the copy takes the policy of the page showing it. What changes how the
+ * copy looks (elements, styles, classes, form values) stays.
+ *
+ * `base` is the address the copy's relative addresses resolve against: the
+ * page it was taken from, already checked. Null keeps the copy's own first
+ * `http:` or `https:` base, if any. Either way the copy keeps one base at
+ * most, first in its head, so nothing resolves against the page showing it.
+ */
+export function cleanPageCopy(doc: Document, base: string | null): void {
+  const kept = base ?? Array.from(doc.querySelectorAll("base[href]")).map((element) => element.getAttribute("href")!).find(isWebAddress) ?? null;
+  for (const element of copyElements(doc.documentElement)) {
+    const name = element.localName;
+    const dropped =
+      COPY_DROPPED_ELEMENTS.has(name) ||
+      animatesUrl(element) ||
+      (name === "meta" && element.hasAttribute("http-equiv")) ||
+      (name === "link" && !/(^|\s)stylesheet(\s|$)/i.test(element.getAttribute("rel") ?? ""));
+    if (dropped) {
+      element.remove();
+      continue;
+    }
+    if (name === "meta" && element.hasAttribute("content") && !COPY_META.has((element.getAttribute("name") ?? "").toLowerCase())) element.setAttribute("content", "");
+    for (const attribute of element.getAttributeNames()) {
+      const lower = attribute.toLowerCase();
+      const value = element.getAttribute(attribute) ?? "";
+      const unsafe =
+        lower.startsWith("on") ||
+        COPY_DROPPED_ATTRIBUTES.has(lower) ||
+        (URL_ATTRIBUTES.has(lower) && (LINK_ATTRIBUTES.has(lower) ? isScriptUrl(value) : runsScript(value)));
+      if (unsafe) element.removeAttribute(attribute);
+    }
+  }
+  if (kept !== null && isWebAddress(kept)) {
+    const head = doc.head ?? doc.documentElement.insertBefore(doc.createElement("head"), doc.documentElement.firstChild);
+    const element = doc.createElement("base");
+    element.setAttribute("href", kept);
+    head.prepend(element);
+  }
+}
+
+/** Every element of a copy, inside templates (declarative shadow roots) too, collected before any is removed. */
+function copyElements(root: Element): Element[] {
+  return [root, ...Array.from(root.querySelectorAll("*"))].flatMap((element) =>
+    element.localName === "template" ? [element, ...Array.from((element as HTMLTemplateElement).content.children).flatMap(copyElements)] : [element],
+  );
+}
+
+function isWebAddress(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" || url.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+/** A script address: `javascript:` or `vbscript:`, however spelled. Images and other files may still be `data:`. */
+function runsScript(value: string): boolean {
+  // Browsers ignore whitespace and control characters inside a URL's scheme.
+  const compact = value.replace(/[\u0000- ]/g, "").toLowerCase();
+  // A named reference left in the scheme could still spell one, so it's refused rather than guessed.
+  const scheme = compact.split(/[/?#]/, 1)[0] ?? "";
+  const colon = scheme.indexOf(":");
+  if (colon !== -1 && scheme.slice(0, colon).includes("&")) return true;
+  return compact.startsWith("javascript:") || compact.startsWith("vbscript:");
+}
+
 export interface SkippedEdit {
   /** The change's position in the list. */
   index: number;
@@ -418,7 +529,9 @@ export function applyEdits(doc: Document, edits: readonly MockupEdit[]): { skipp
       const reason = applyEdit(edit);
       if (reason !== null) skipped.push({ index, reason });
     } catch (error) {
-      skipped.push({ index, reason: error instanceof Error ? error.message : String(error) });
+      // A copy parsed by `parsePageCopy` belongs to another window, whose errors aren't this window's `Error`s.
+      const message = (error as { message?: unknown } | null)?.message;
+      skipped.push({ index, reason: typeof message === "string" ? message : String(error) });
     }
   });
 

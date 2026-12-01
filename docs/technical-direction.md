@@ -1377,7 +1377,8 @@ apart from the website's and the backend's (siblings such as
 shows the prototype in a frame on its lease host,
 `sandbox="allow-scripts allow-same-origin"`, with Critiqs's panel beside it
 (`mountPanel` with its `review` option). Its own bar holds Browse and Comment
-(Comment first), the frame's width (Fit, 1440, 1280, 768, 390), Share (this
+(Comment first), and Mockup while the panel offers it (see Mockup mode
+below), the frame's width (Fit, 1440, 1280, 768, 390), Share (this
 page's address, with the prototype's path after `#`), and the account. Beside
 the site's name, **Choose a site** switches to another of the project's sites
 at the same path (see [Sites](#sites)); on a phone it follows the name's last
@@ -1426,6 +1427,29 @@ line, so the name keeps its width.
   the extension banner after a sign-in redirect.
 - **Widths.** Opening a thread from the list shows the frame at the width the
   comment was left at, with a way back.
+- **Mockup mode.** The panel reports when it offers Mockup mode
+  (`onMockupOffered`): the backend stores mockups and the reviewer is signed
+  in with the project known, since the page signs people in only to post.
+  The bar shows **Mockup** only then, and M toggles it; leaving it with M, or
+  its being no longer offered (such as after signing out), returns to
+  Comment. The page gives the panel the frame as Mockup mode's place
+  (`mockups: { kind: "frame" }`): the frame's page copy shows over the frame
+  in the page's own document, clipped to what the frame's container shows,
+  so the bar, the panel and the live frame beneath (for holding O) stay in
+  place. The copy is other people's HTML and is treated as the frame's other
+  claims are: its address must be on the lease origin (`reviewEndpoint`),
+  its size is within the untrusted limits (10 MB), and it is parsed outside
+  the page's window (`parsePageCopy`, so it can't change the page's referrer
+  policy; see [Mockup mode](#mockup-mode)) and cleaned (`cleanPageCopy`)
+  with its base set to that checked page address, before it is shown or
+  stored. It shows in `<iframe sandbox="allow-same-origin">`,
+  never with scripts, forms, popups or top navigation, and Mockup mode stops
+  clicks and submissions in it. The frame policy needs nothing more: a
+  `srcdoc` frame isn't fetched, and a copy that navigated itself could only
+  reach the lease hosts `frame-src` names. Mockups made here keep their
+  copies' addresses on the lease host, so their images and cross-site
+  stylesheets stop loading once the lease ends. On a narrow screen Mockup
+  mode's panel is the page's sheet, opened from the bar's **Mockups**.
 - **Narrow screens.** Below 960 pixels a sidebar beside the frame would leave
   the prototype too little room, so the frame takes the whole width and the
   panel is a sheet over its lower part: **Comments** in the bar opens it
@@ -2452,7 +2476,40 @@ and can fail when elements it owns are removed.
   `snapshot`.
 - **Showing it.** The copy is shown in an `<iframe sandbox="allow-same-origin">`
   covering the page: no script in it runs, and the prototype's own styles can't
-  reach it.
+  reach it. Every copy is cleaned first (`cleanPageCopy` in `@critiqs/core`),
+  whoever made it: scripts, frames, plugins, `base` and `http-equiv` tags,
+  links other than stylesheets, event attributes, script addresses, the
+  attributes that only act on submitting or navigating (`target`, `action`,
+  `formaction`, `ping`), and whatever sets a referrer policy are removed.
+  The copy then takes the referrer policy of the page showing it, which
+  matters because a `srcdoc` document sends the showing page's address as
+  its referrer. It keeps one `base`, its own first `http(s)` one or, for a
+  review link's copy, the checked page address. Mockup mode stops clicks,
+  submissions and pointer presses in the copy once its own document is in
+  the frame and has loaded, or 10 seconds after it arrived if its images are
+  slow; until then the frame takes no pointer, so a link in the copy can't
+  navigate it.
+- **Parsing it.** A copy's HTML is parsed only by `parsePageCopy` in
+  `@critiqs/core`, never with the showing page's own `DOMParser`,
+  `createHTMLDocument` or `Document.parseHTMLUnsafe`: some Chromium builds
+  apply a parsed document's `<meta name="referrer">` to the window whose
+  parser made it, even though that document is never shown, overriding the
+  page's `Referrer-Policy` header. `parsePageCopy` parses in a blank frame it
+  adds and removes at once, so only that frame's policy could change, then
+  applies the showing page's own referrer meta tags again. Nothing from the
+  parsed document is moved into the page's own documents; it's serialized
+  into the copy's frame. Elements parsed into a `<template>` (as
+  `sanitizeHtml` does for a change's HTML) are never in a document and
+  change nothing either. `bun run --cwd apps/web check:referrer` proves it in
+  Chrome: a hostile copy goes through the review frame's endpoint and Mockup
+  mode's renderer on a page with the review page's headers, and no request
+  that page or the copy makes carries a referrer. Its control parses the
+  same copy with the page's own `DOMParser` and must leak; on a Chrome that
+  doesn't, the check fails as inconclusive (set `CRITIQS_CHROME` to one that
+  does, such as Chrome for Testing 145).
+- **On a review link's page.** The panel offers Mockup mode there too, with
+  the copy over the prototype's frame (`MockupPlace` `frame`); see
+  [The review page](#the-review-page).
 - **In the browser extension.** Critiqs runs on the reviewed page, so Mockup
   mode covers the page with its copy as installed, holding O included. On a
   page with a strict Content-Security-Policy the copy's refused styles are

@@ -54,6 +54,9 @@ function useReviewHost(): ReviewHost {
   return host;
 }
 
+/** The bar's switch: Mockup shows only while the panel offers it. */
+type ReviewMode = "browse" | "comment" | "mockup";
+
 /** Frame widths: Fit fills the space; the rest are CSS pixels, as a device would show the page. */
 export const DEVICE_WIDTHS = ["fit", 1440, 1280, 768, 390] as const;
 export type FrameWidth = "fit" | number;
@@ -372,7 +375,9 @@ function ReviewCanvas({
   const { entry, source } = ready;
   // A shared build has no address of its own: the bar says what it is and until when.
   const sourceHost = source.kind === "share" ? copy.review.sharedBuild(source.expiresAt) : new URL(source.origin).host;
-  const [mode, setMode] = useState<"browse" | "comment">("comment");
+  const [mode, setMode] = useState<ReviewMode>("comment");
+  // The panel says when it offers Mockup mode (signed in, the project known, a backend that stores mockups); the bar's switch shows it only then.
+  const [mockupOffered, setMockupOffered] = useState(false);
   const [width, setWidth] = useState<FrameWidth>("fit");
   const [shownAt, setShownAt] = useState<{ width: number; before: FrameWidth } | null>(null);
   const [projectId, setProjectId] = useState<string | null>(ready.projectId);
@@ -532,11 +537,15 @@ function ReviewCanvas({
     [linkKey, firstPage.onState],
   );
 
-  /** Browse or Comment, from the bar or the panel. Commenting picks on the frame, so a sheet over it goes down. */
-  const chooseMode = useCallback((next: "browse" | "comment") => {
+  /** Browse, Comment, or Mockup, from the bar or the panel. Commenting picks on the frame, and Mockup mode on its copy, so a sheet over it goes down. */
+  const chooseMode = useCallback((next: ReviewMode) => {
     setMode(next);
-    if (next === "comment") setSheetOpen(false);
+    if (next !== "browse") setSheetOpen(false);
   }, []);
+  // Mockup mode no longer offered, such as after signing out: back to Comment, where the page starts.
+  useEffect(() => {
+    if (!mockupOffered && mode === "mockup") setMode("comment");
+  }, [mockupOffered, mode]);
 
   // A site that blocked Critiqs: its project's owners can let review links in (Allow Critiqs), so they are shown the way there.
   const blockedSite = notice?.kind === "failed" && notice.reason === "blocked" && source.kind === "site" && backend.reviewLinks?.allowCritiqs === true;
@@ -574,12 +583,13 @@ function ReviewCanvas({
   const captureThumbnail = useMemo(() => (thumbnailPage === null ? undefined : { page: thumbnailPage, ready: frameSuits }), [thumbnailPage, frameSuits]);
 
   const surface = useCallback(
-    (currentMode: "browse" | "comment") => ({
+    (currentMode: ReviewMode) => ({
       frameOrigin: entry.origin,
       mapUrl: (url: URL) => prototypeUrl(source.origin, url),
       onState,
       mode: currentMode,
       onModeChange: chooseMode,
+      onMockupOffered: setMockupOffered,
       ensureReviewer,
       onThreadOpened,
       panel: narrow ? { layout: "sheet" as const, open: sheetOpen, onClose: () => setSheetOpen(false) } : { layout: "side" as const },
@@ -601,6 +611,8 @@ function ReviewCanvas({
         backend: host.deployment.backendUrl,
         session: host.session,
         ...(projectRef.current === null ? {} : { projectId: projectRef.current }),
+        // Mockup mode shows the frame's page copy over the frame, in this page, sandboxed without scripts.
+        mockups: { kind: "frame", frame: () => frame.current },
         review: surface(mode),
       });
       mounted.current = panel;
@@ -720,9 +732,9 @@ function ReviewCanvas({
   );
   const modes = (
     <div className="review-modes" role="group" aria-label={copy.review.modeLabel}>
-      {(["browse", "comment"] as const).map((value) => (
+      {(mockupOffered ? (["browse", "comment", "mockup"] as const) : (["browse", "comment"] as const)).map((value) => (
         <button key={value} type="button" aria-pressed={mode === value} onClick={() => chooseMode(value)}>
-          {value === "browse" ? copy.review.browse : copy.review.comment}
+          {copy.review[value]}
         </button>
       ))}
     </div>
@@ -785,10 +797,10 @@ function ReviewCanvas({
             {back}
             {brand}
             {modes}
-            {/* The sheet shows the project in Browse and its comments in Comment, as the panel's own title says. Hidden, there is no sheet to open. */}
+            {/* The sheet shows the project in Browse, its comments in Comment, and its mockups in Mockup, as the panel's own title says. Hidden, there is no sheet to open. */}
             {!panelHidden && (
               <button type="button" className="btn small review-comments" aria-expanded={sheetOpen} onClick={() => setSheetOpen((open) => !open)}>
-                {sheetOpen ? copy.review.hideComments : mode === "browse" ? copy.review.project : copy.review.comments}
+                {sheetOpen ? (mode === "mockup" ? copy.review.hideMockups : copy.review.hideComments) : { browse: copy.review.project, comment: copy.review.comments, mockup: copy.review.mockups }[mode]}
               </button>
             )}
             <span className="review-break" aria-hidden="true" />
