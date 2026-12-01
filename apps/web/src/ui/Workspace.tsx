@@ -4,7 +4,7 @@ import { failureMessage, type NewProject, useAcceptInvites, useAuth, useBackend 
 import { copyPending } from "../clipboard.ts";
 import { copy } from "../copy.ts";
 import { defaultProjectName, newCreateKey } from "../flow.ts";
-import { fullTime, relativeTime, Select } from "../shared.ts";
+import { ChevronDownIcon, fullTime, Menu, MenuItem, relativeTime, Select, useMenu } from "../shared.ts";
 import {
   type ElsewhereReason,
   elsewhereReason,
@@ -20,6 +20,9 @@ import {
   requestKeys,
   type ReviewTarget,
   reviewUrlFor,
+  rowReview,
+  type SiteChoice,
+  siteReviewUrl,
 } from "../workspace.ts";
 import { Heading, SignInButton } from "./parts.tsx";
 import { projectSetupUrl } from "./Ways.tsx";
@@ -376,6 +379,45 @@ function Elsewhere({ reason, projectId, prototype, extensionUrl }: { reason: Els
   );
 }
 
+/**
+ * A row's Open review, with Choose a site beside it when the person can open
+ * the project on more than one site: a menu of each site by name, the
+ * primary one first and marked as the default.
+ */
+function OpenReview({ label, sites, disabled, onOpen, onSite }: { label: string; sites: readonly SiteChoice[]; disabled: boolean; onOpen: () => void; onSite: (choice: SiteChoice) => void }) {
+  const menu = useMenu();
+  const open = (
+    <button type="button" className="btn small" disabled={disabled} onClick={onOpen}>
+      {label}
+    </button>
+  );
+  if (sites.length === 0) return open;
+  return (
+    <span className="split-btn">
+      {open}
+      <button type="button" className="btn small split-btn-menu" aria-label={copy.workspace.chooseSite} aria-haspopup="menu" aria-expanded={menu.open} disabled={disabled} onClick={menu.toggle}>
+        <ChevronDownIcon />
+      </button>
+      {menu.open && (
+        <Menu anchor={menu.anchor!} onClose={menu.close}>
+          {sites.map((choice) => (
+            <MenuItem
+              key={choice.origin}
+              detail={choice.primary ? copy.workspace.defaultSite : undefined}
+              onSelect={() => {
+                menu.close();
+                onSite(choice);
+              }}
+            >
+              {choice.name}
+            </MenuItem>
+          ))}
+        </Menu>
+      )}
+    </span>
+  );
+}
+
 /** The host of a saved review address, for a row; null for none or one that doesn't parse. */
 function hostOf(address: string | null): string | null {
   if (address === null) return null;
@@ -473,16 +515,21 @@ type RowState =
 /**
  * One project: its name, address, open and unread comments, and last
  * activity, which show once they load. Its owners open its review, copy the
- * link, or manage its links; everyone can open the prototype.
+ * link, or manage its links; its organization's members open its review on
+ * sites a link is served to them on; everyone can open the prototype. Where
+ * the person can open more than one site, Choose a site lists them.
  */
 function ProjectRow({ project, extensionUrl }: { project: WorkspaceProject; extensionUrl: string }) {
   const backend = useBackend();
   const activity = backend.useProjectActivity(project._id);
+  const sites = backend.useSites(project._id);
+  const review = rowReview(project, sites.status === "ready" ? sites.data : null);
   const [state, setState] = useState<RowState>({ status: "idle" });
   const host = hostOf(project.reviewUrl);
-  const target = project.reviewUrl === null ? null : parseReviewTarget(project.reviewUrl);
   const liveLinks = backend.reviewLinks?.live === true;
-  const linkable = target !== null && elsewhereReason(target, liveLinks, project) === null;
+  // Copy link copies what Open review opens, for owners, who make links.
+  const copyTarget = project.isOwner && review.button !== null ? parseReviewTarget(review.button.href) : null;
+  const linkable = copyTarget !== null && elsewhereReason(copyTarget, liveLinks, project) === null;
   const busy = state.status === "busy";
   const navigate = useNavigate();
   const requestKey = useRequestKeys();
@@ -498,24 +545,28 @@ function ProjectRow({ project, extensionUrl }: { project: WorkspaceProject; exte
     return () => clearTimeout(timer);
   }, [state.status]);
 
-  const openReview = async () => {
-    if (target === null) return;
-    const reason = elsewhereReason(target, liveLinks, project);
+  /** Opens the review at `url`: the review address, or one of the project's sites. */
+  const openReview = async (url: URL) => {
+    // Owners make links, so the address and the deployment decide first, as for a paste.
+    const parsed = parseReviewTarget(url.href);
+    const reason = project.isOwner && parsed !== null ? elsewhereReason(parsed, liveLinks, project) : null;
     if (reason !== null) return setState({ status: "elsewhere", reason });
     setState({ status: "busy", action: "open" });
     const go = navigate();
     try {
-      go(await requestKey(`link ${target.url.href}`, (key) => reviewUrlFor(backend, project._id, target.url, key)));
+      const address = await requestKey(`link ${url.href}`, (key) => siteReviewUrl(backend, project, url, key));
+      if (address === null) return setState({ status: "failed", message: copy.workspace.noSiteLink });
+      go(address);
     } catch (failure) {
       setState({ status: "failed", message: failureMessage(failure, copy.workspace.openFailed) });
     }
   };
 
   const copyLink = async () => {
-    if (target === null) return;
+    if (copyTarget === null) return;
     setState({ status: "busy", action: "copy" });
     try {
-      const result = await copyPending(requestKey(`link ${target.url.href}`, (key) => reviewUrlFor(backend, project._id, target.url, key)));
+      const result = await copyPending(requestKey(`link ${copyTarget.url.href}`, (key) => reviewUrlFor(backend, project._id, copyTarget.url, key)));
       setState(result.copied ? { status: "copied" } : { status: "copy-refused", url: result.text });
     } catch (failure) {
       setState({ status: "failed", message: failureMessage(failure, copy.workspace.openFailed) });
@@ -540,10 +591,8 @@ function ProjectRow({ project, extensionUrl }: { project: WorkspaceProject; exte
         </span>
       </div>
       <div className="workspace-row-actions">
-        {project.isOwner && target !== null && (
-          <button type="button" className="btn small" disabled={busy} onClick={() => void openReview()}>
-            {state.status === "busy" && state.action === "open" ? copy.workspace.opening : copy.workspace.openReview}
-          </button>
+        {review.button !== null && (
+          <OpenReview label={state.status === "busy" && state.action === "open" ? copy.workspace.opening : copy.workspace.openReview} sites={review.menu} disabled={busy} onOpen={() => void openReview(review.button!)} onSite={(choice) => void openReview(choice.url)} />
         )}
         {project.isOwner && linkable && (
           <button type="button" className={state.status === "copied" ? "btn small copied" : "btn small"} disabled={busy} onClick={() => void copyLink()}>

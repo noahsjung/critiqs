@@ -348,6 +348,11 @@ a.ticket-chip:hover { border-color: var(--line-strong); background: var(--surfac
 .workspace-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-4); padding: var(--space-3) 0; border-bottom: 1px solid var(--line); }
 .workspace-row-text { display: flex; flex-direction: column; gap: 2px; flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
 .workspace-row-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+/* Open review with Choose a site beside it, as one control: the menu button shares its edge. */
+.split-btn { display: inline-flex; }
+.split-btn > .btn:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.split-btn > .split-btn-menu { width: 32px; padding: 0; margin-left: -1px; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.split-btn-menu svg { width: 14px; height: 14px; }
 .workspace-row-notice { flex-basis: 100%; display: flex; flex-direction: column; gap: var(--space-2); }
 .workspace-row-notice .actions { margin-top: 0; gap: var(--space-2); }
 @media (max-width: 520px) {
@@ -362,7 +367,14 @@ a.ticket-chip:hover { border-color: var(--line-strong); background: var(--surfac
   background: var(--surface); border-bottom: 1px solid var(--line); }
 .review-bar .brand .logo { width: 22px; height: 22px; }
 .review-source { display: flex; align-items: baseline; gap: 6px; min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; }
-.review-source span { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+.review-path { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+/* The site's name with the menu of the project's other sites beside it. */
+.review-site { display: inline-flex; align-items: center; gap: 2px; min-width: 0; }
+.review-site strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.review-site-menu { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
+.review-site-menu:hover, .review-site-menu[aria-expanded="true"] { background: var(--surface-2); color: var(--text); }
+.review-site-menu:disabled { opacity: 0.45; cursor: default; }
+.review-site-menu svg { width: 14px; height: 14px; }
 .review-modes { display: inline-flex; padding: 2px; border-radius: 9px; background: var(--surface-2); border: 1px solid var(--line); flex: none; }
 .review-modes button { height: 30px; padding: 0 14px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-size: 13px; font-weight: 500; cursor: pointer; }
 .review-modes button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgb(0 0 0 / 0.08); }
@@ -417,7 +429,11 @@ a.ticket-chip:hover { border-color: var(--line-strong); background: var(--surfac
   /* The site's name is never cut: it wraps if it must, with the path below it on one line. */
   .review.narrow .review-source { flex: 1 1 60px; flex-direction: column; align-items: flex-start; gap: 0; white-space: normal; }
   .review.narrow .review-source strong { overflow-wrap: break-word; line-height: 18px; }
-  .review.narrow .review-source span { max-width: 100%; white-space: nowrap; font-size: 12px; line-height: 16px; }
+  /* The menu stays beside the name's first line; a long name wraps beside it rather than pushing it to a line of its own. */
+  .review.narrow .review-site { display: flex; align-items: flex-start; max-width: 100%; }
+  .review.narrow .review-site strong { min-width: 0; overflow: visible; }
+  .review.narrow .review-site-menu { margin: -3px 0 0 2px; }
+  .review.narrow .review-path { max-width: 100%; white-space: nowrap; font-size: 12px; line-height: 16px; }
   .review.narrow .review-account { max-width: 120px; }
   /* A shared build's label carries its end date: on a phone it wraps rather than losing it. */
   .review.narrow .review-source.shared { flex-wrap: wrap; white-space: normal; row-gap: 0; line-height: 18px; }

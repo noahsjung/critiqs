@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import type { OrganizationSummary, ProjectInfo, WorkspaceProject } from "@critiqs/core";
+import type { OrganizationSummary, ProjectInfo, ProjectSite, WorkspaceProject } from "@critiqs/core";
 import type { NewProject, ReviewLinkSummary } from "../src/backend.ts";
 import { routeOf } from "../src/route.ts";
 import { Workspace } from "../src/ui/Workspace.tsx";
@@ -499,3 +499,134 @@ test("after a request succeeds, the next one sends a new key, so a paused link's
   expect(assigned).toEqual(["https://critiqs.app/r/made-1", "https://critiqs.app/r/made-2"]);
   expect(new Set(keys).size).toBe(2);
 });
+
+const SITES: ProjectSite[] = [
+  { origin: "https://acme.com", name: "Production", primary: true, linked: true },
+  { origin: "https://qa.acme.com", name: "QA", primary: false, linked: false },
+  { origin: "https://admin.acme.com", name: null, primary: false, linked: true },
+];
+const siteMenu = (page: Element) => button(page, "Choose a site");
+const menuItems = () => [...document.querySelectorAll(".menu .menu-item")].map((item) => text(item));
+
+test("one site: a plain Open review, with no site menu", async () => {
+  const backend = workspaceBackend({
+    sites: true,
+    workspaceState: { status: "ready", data: { projects: [project("p1", { reviewUrl: "https://acme.com/" })], complete: true } },
+    projectSites: { p1: [SITES[0]!] },
+  });
+  const page = await render(<Workspace extensionUrl={EXTENSION} />, { backend });
+  expect(rowParts(page.querySelector(".workspace-row")!)).toEqual(["p1", "acme.com · No comments yet", "Open review", "Copy link", "Manage", "Open prototype"]);
+  expect(siteMenu(page)).toBeUndefined();
+});
+
+test("an owner's row lists every site, primary first and marked; choosing one opens that site's link at the review address's path", async () => {
+  const backend = workspaceBackend({
+    sites: true,
+    workspaceState: { status: "ready", data: { projects: [project("p1", { reviewUrl: "https://acme.com/app" })], complete: true } },
+    projectSites: { p1: SITES },
+    listReviewLinks: async () => [link({ linkId: "prod", origin: "https://acme.com", startPath: "/app" })],
+  });
+  const page = await render(<Workspace extensionUrl={EXTENSION} />, { backend });
+  expect(rowParts(page.querySelector(".workspace-row")!)).toEqual(["p1", "acme.com · No comments yet", "Open review", "Copy link", "Manage", "Open prototype"]);
+  const toggle = siteMenu(page)!;
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  await click(toggle);
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  expect(menuItems()).toEqual(["Production(default)", "QA", "admin.acme.com"]);
+
+  await click([...document.querySelectorAll<HTMLElement>(".menu .menu-item")][1]);
+  await settle();
+  // QA has no link yet, so its owner makes one for the review address's path there.
+  expect(names(backend)).toEqual(["listReviewLinks", "createReviewLink"]);
+  expect(backend.calls.find((call) => call.name === "createReviewLink")?.args.slice(0, 2)).toEqual(["p1", "https://qa.acme.com/app"]);
+  expect(assigned).toEqual(["https://critiqs.app/r/newkey"]);
+  expect(document.querySelector(".menu")).toBeNull();
+});
+
+test("the site menu closes on Escape and gives focus back to its button", async () => {
+  const backend = workspaceBackend({
+    sites: true,
+    workspaceState: { status: "ready", data: { projects: [project("p1", { reviewUrl: "https://acme.com/" })], complete: true } },
+    projectSites: { p1: SITES },
+  });
+  const page = await render(<Workspace extensionUrl={EXTENSION} />, { backend });
+  const toggle = siteMenu(page)!;
+  await click(toggle);
+  await settle();
+  expect(document.activeElement?.textContent).toContain("Production");
+  await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+  expect(document.querySelector(".menu")).toBeNull();
+  expect(document.activeElement).toBe(toggle);
+});
+
+test("a member's row opens the sites a link is served to them on, through that link, making none", async () => {
+  const backend = workspaceBackend({
+    sites: true,
+    workspaceState: { status: "ready", data: { projects: [project("p1", { reviewUrl: "https://acme.com/app", isOwner: false })], complete: true } },
+    projectSites: { p1: SITES },
+    siteReviewLink: async (_projectId, origin) => `https://critiqs.app/r/served-${new URL(origin).host}#/app`,
+  });
+  const page = await render(<Workspace extensionUrl={EXTENSION} />, { backend });
+  // Members still get no Copy link or Manage.
+  expect(rowParts(page.querySelector(".workspace-row")!)).toEqual(["p1", "acme.com · No comments yet", "Open review", "Open prototype"]);
+  await click(siteMenu(page));
+  expect(menuItems()).toEqual(["Production(default)", "admin.acme.com"]);
+  await click([...document.querySelectorAll<HTMLElement>(".menu .menu-item")][1]);
+  await settle();
+  expect(backend.calls.filter((call) => call.name === "siteReviewLink").map((call) => call.args)).toEqual([["p1", "https://admin.acme.com", "/app"]]);
+  expect(names(backend)).toEqual(["siteReviewLink"]);
+  expect(assigned).toEqual(["https://critiqs.app/r/served-admin.acme.com#/app"]);
+});
+
+test("a member whose site's link went away is told so, and nothing opens", async () => {
+  const backend = workspaceBackend({
+    sites: true,
+    workspaceState: { status: "ready", data: { projects: [project("p1", { reviewUrl: "https://acme.com/", isOwner: false })], complete: true } },
+    projectSites: { p1: [SITES[0]!] },
+  });
+  const page = await render(<Workspace extensionUrl={EXTENSION} />, { backend });
+  await click(button(page, "Open review"));
+  await settle();
+  expect(text(page)).toContain("That site has no review link you can open now.");
+  expect(assigned).toEqual([]);
+});
+
+test("a backend without sites keeps today's row: no site menu, and members get no Open review", async () => {
+  const backend = workspaceBackend({
+    workspaceState: { status: "ready", data: { projects: [project("p1", { reviewUrl: "https://acme.com/" }), project("p2", { reviewUrl: "https://acme.com/", isOwner: false })], complete: true } },
+    projectSites: { p1: SITES, p2: SITES },
+  });
+  const page = await render(<Workspace extensionUrl={EXTENSION} />, { backend });
+  const rows = [...page.querySelectorAll(".workspace-row")].map(rowParts);
+  expect(rows).toEqual([
+    ["p1", "acme.com · No comments yet", "Open review", "Copy link", "Manage", "Open prototype"],
+    ["p2", "acme.com · No comments yet", "Open prototype"],
+  ]);
+  expect(siteMenu(page)).toBeUndefined();
+});
+
+// A project whose review address is missing, local, or hidden by its owners still opens its other sites.
+for (const [scenario, reviewUrl] of [
+  ["no review address", null],
+  ["a local review address", "http://localhost:3000/home"],
+  ["a hidden primary site", "https://app.acme.com/home"],
+] as const) {
+  test(`Open review and Copy link use the project's listed site with ${scenario}`, async () => {
+    const clipboard = fakeClipboard();
+    const backend = workspaceBackend({
+      sites: true,
+      workspaceState: { status: "ready", data: { projects: [project("p1", { reviewUrl })], complete: true } },
+      projectSites: { p1: [{ origin: "https://qa.acme.com", name: "QA", primary: false, linked: true }] },
+      createReviewLink: async (_id, address) => ({ linkId: "new" as never, key: "k", url: `https://critiqs.app/r/${new URL(address).hostname}`, status: "checking" as const }),
+    });
+    const page = await render(<Workspace extensionUrl={EXTENSION} />, { backend });
+    const row = page.querySelector(".workspace-row")!;
+    expect(button(row, "Choose a site")).toBeUndefined();
+    await click(button(row, "Copy link"));
+    await settle();
+    expect(clipboard.text).toBe("https://critiqs.app/r/qa.acme.com");
+    await click(button(row, "Open review"));
+    await settle();
+    expect(assigned).toEqual(["https://critiqs.app/r/qa.acme.com"]);
+  });
+}

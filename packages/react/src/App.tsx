@@ -374,6 +374,10 @@ function PanelApp({
   const projectTags = projectQuery.status === "ready" ? projectQuery.data.tags : EMPTY_TAGS;
   const tagsQuery = transport.useTags(signedIn && projectQuery.status === "ready" ? projectId : null);
   const tagInfo = tagsQuery.status === "ready" ? tagsQuery.data : null;
+  // The owners' names for the project's sites, which head the comments left on other sites.
+  const sitesQuery = transport.useSites(signedIn && projectQuery.status === "ready" ? projectId : null);
+  const sites = sitesQuery.status === "ready" ? sitesQuery.data : null;
+  const siteNames = useMemo(() => new Map((sites ?? []).flatMap((site) => (site.name === null ? [] : [[site.origin, site.name] as const]))), [sites]);
 
   // Mockup threads belong to Mockup mode's panel only; backends leave them out of the list too.
   const pageSummaries = useMemo(() => summaries.filter((summary) => summary.mockup === undefined), [summaries]);
@@ -1395,6 +1399,7 @@ function PanelApp({
             threads={threads}
             currentScreen={context.screen}
             currentSite={currentSite}
+            siteNames={siteNames}
             filters={filters}
             defaultFilters={DEFAULT_FILTERS}
             onFilters={setFilters}

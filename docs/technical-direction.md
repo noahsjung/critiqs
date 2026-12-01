@@ -1378,7 +1378,10 @@ shows the prototype in a frame on its lease host,
 `sandbox="allow-scripts allow-same-origin"`, with Critiqs's panel beside it
 (`mountPanel` with its `review` option). Its own bar holds Browse and Comment
 (Comment first), the frame's width (Fit, 1440, 1280, 768, 390), Share (this
-page's address, with the prototype's path after `#`), and the account.
+page's address, with the prototype's path after `#`), and the account. Beside
+the site's name, **Choose a site** switches to another of the project's sites
+at the same path (see [Sites](#sites)); on a phone it follows the name's last
+line, so the name keeps its width.
 
 - **Sign-in at the first comment.** Someone signed out picks and writes as
   anyone else does; posting asks for an email code inside the page
@@ -1564,7 +1567,8 @@ out or the tab already left. A
 local or non-https address, a deployment without live links, or a member's
 project says why, with the extension, the install steps, and the prototype.
 Below it, the projects are rows with their open and unread comments and last
-activity, searchable and grouped by organization. On a backend without
+activity, searchable and grouped by organization; a project open on several
+sites opens on any of them (see [Sites](#sites)). On a backend without
 `workspace` the page lists the person's own projects (`projects:listMine`),
 without counts.
 
@@ -2224,7 +2228,9 @@ layer's address: the tab's own address with installed Critiqs and the
 extension, and the prototype's address on the review page. Threads left on
 another site come last in their own group, decided before screen, under
 **Other sites**, collapsed behind one button ("3 on other sites"); opened, they
-are listed under each site's host, newest activity first. Filters still apply
+are listed under each site's name, newest activity first: the name its owners
+gave it (`projects:sites`, for those who get sites), else its host. Opening one
+of them, such as from its link, opens the group so its row shows. Filters still apply
 to them, and **This screen** leaves them out. Their pins stay off the page
 unless the thread is open, since a comment about another site's page can match
 an element here that isn't the one it meant. A thread whose saved address can't
@@ -2260,6 +2266,24 @@ a Name field and "Hide from Open review" under each site in the address list.
 `/critiqs/config` reports `sites` on Convex and on the self-hosted server
 (`projectSites`, `projectAddressEntries`, `updateProjectAddress`, schema
 version 22), which has no review links, so its sites are never `linked`.
+
+**Built:** opening any site, on the website (`apps/web/src/workspace.ts`
+decides it; the workspace and the review page draw it). Owners can open every
+site: their link for its origin, or a new one, with the path after `#`
+(`reviewUrlFor`). Anyone else gets only `linked` sites, through
+`reviewLinks:forSite`, and never makes a link. A workspace row's **Open
+review** opens the primary site, else the first site the person can open, so
+a project whose review address is missing, local, or hidden by its owners
+still opens one of its sites; **Copy link** copies the same. With no site to
+open, owners' button opens the review address as before, which says why it
+can't open here, and members get none. Where the person can open a site the
+button doesn't, **Choose a site** beside it lists each by name, else host, the
+primary first and marked "(default)", each at the review address's path. On
+the review page, **Choose a site** sits beside the bar's site name (a shared
+build has none) and opens the chosen site at the page shown, in the same tab;
+the current site leads the list even when its owners hid it, and an answer
+that arrives after the page has gone opens nothing. A backend without
+`sites` keeps one Open review for owners and none for members.
 
 ## Locating a comment
 

@@ -13,6 +13,7 @@ import type {
   ProjectInfo,
   ProjectLookup,
   ProjectSetup,
+  ProjectSite,
   Role,
   StackId,
   TeamSize,
@@ -87,6 +88,8 @@ export interface Backend {
   workspace: boolean;
   /** The backend adds one address to a project's address list (`projects:addAddress`), which the browser extension finds projects by. */
   addressEdits: boolean;
+  /** The backend lists a project's sites (`projects:sites`) and the review link for each (`reviewLinks:forSite`). */
+  sites: boolean;
   checkAddress(address: string): Promise<AddressCheck>;
   saveAboutYou(answers: { role?: Role; teamSize?: TeamSize }): Promise<void>;
   createProject(project: NewProject): Promise<string>;
@@ -113,6 +116,14 @@ export interface Backend {
    * created (`projects:listMine`), with no activity, as complete.
    */
   useWorkspace(enabled: boolean): QueryState<Workspace>;
+  /**
+   * A project's sites, where it opens in the review page, for its owners and
+   * its organization's members; null for anyone else, and from a backend
+   * without `sites`. Null skips it.
+   */
+  useSites(projectId: string | null): QueryState<ProjectSite[] | null>;
+  /** The review link that opens one of a project's sites at `path`, read once; null when none serves the person, and from a backend without `sites`. */
+  siteReviewLink(projectId: string, origin: string, path: string): Promise<string | null>;
   /** A project's open and unread threads; null, or a backend without `workspace`, skips it. */
   useProjectActivity(projectId: string | null): QueryState<ProjectActivity>;
   /** The projects whose address lists hold `origin`, among those the person can reach, read once. */
@@ -263,11 +274,11 @@ export function failureCode(error: unknown): string {
 export type InviteAnswer = { status: "invited"; email?: "pending" | "not-sent" } | { status: "member" } | { status: "pending" };
 
 /** What a backend reports it can do, beyond what every backend the website works with does. */
-export type BackendFeatures = Pick<Backend, "createKeys" | "addressEdits" | "developerResends" | "workspace" | "reviewLinks">;
+export type BackendFeatures = Pick<Backend, "createKeys" | "addressEdits" | "developerResends" | "workspace" | "sites" | "reviewLinks">;
 
 /**
  * The deployment at `given`, as critiqs-react's `resolveDeployment` finds
- * it, and what it can do: `createKeys`, `addressEdits`, `developerResends`, `workspace`, and `reviewLinks` in the same
+ * it, and what it can do: `createKeys`, `addressEdits`, `developerResends`, `workspace`, `sites`, and `reviewLinks` in the same
  * reading of its `/critiqs/config`, so a backend that reports one is never
  * treated as one that doesn't. Backends that don't say get neither, so an
  * older one is never sent a call or an argument it refuses.
@@ -288,6 +299,7 @@ export async function resolveBackend(given: string, fetchFn: typeof fetch = fetc
     addressEdits: config?.addressEdits === true,
     developerResends: config?.developerResends === true,
     workspace: config?.workspace === true,
+    sites: config?.sites === true,
     reviewLinks: reviewLinksOf(config?.reviewLinks),
   };
 }
@@ -361,6 +373,11 @@ export function convexBackend(client: ConvexReactClient, componentBackend: strin
           return pages.status === "ready" ? { status: "ready", data: { projects: pages.data.flatMap((page) => page.page).map((project) => ({ ...project, lastActivityAt: null })), complete: true } } : pages;
         },
     useProjectActivity: (projectId) => useQueryState(api.projects.activity, projectId === null || !features.workspace ? "skip" : { projectId }),
+    useSites: (projectId) => {
+      const sites = useQueryState(api.projects.sites, projectId === null || !features.sites ? "skip" : { projectId });
+      return features.sites ? sites : { status: "ready", data: null };
+    },
+    siteReviewLink: async (projectId, origin, path) => (features.sites ? await client.query(api.reviewLinks.forSite, { projectId, origin, path }) : null),
     findProjectsForOrigin: (origin) => client.query(api.projects.findForOrigin, { origin }),
     useUpgradeUrl: (enabled) => {
       // The deployment's upgrade page comes with plan usage, as on the plan rows in Critiqs; a person's own usage needs no project.

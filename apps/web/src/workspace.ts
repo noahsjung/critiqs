@@ -1,4 +1,4 @@
-import { isLocalAddress, type OrganizationSummary, type ProjectInfo, type ProjectLookup, shownPathOf } from "@critiqs/core";
+import { isLocalAddress, type OrganizationSummary, type ProjectInfo, type ProjectLookup, type ProjectSite, shownPathOf } from "@critiqs/core";
 import type { Backend } from "./backend.ts";
 import { addressToCheck } from "./flow.ts";
 import { REVIEW_KEY, routeOf } from "./route.ts";
@@ -102,6 +102,84 @@ export async function reviewUrlFor(backend: ReviewLinkAccess, projectId: string,
   const address = await backend.copyReviewLink(reusable.linkId);
   if (exact) return address;
   return `${address}#${path}`;
+}
+
+/** What opening one of a project's sites asks of the backend: owners find or make its link (`reviewUrlFor`), everyone else gets one already served to them. */
+export type SiteLinkAccess = ReviewLinkAccess & Pick<Backend, "siteReviewLink">;
+
+/** A project as opening its sites needs it. */
+export type SiteProject = Pick<ProjectInfo, "_id" | "isOwner">;
+
+/**
+ * The sites `project` can open at for this person, in the backend's order
+ * (the primary one first): every site for its owners, who make a link where
+ * none serves; only sites with a link served to them for anyone else.
+ */
+export function openableSites(sites: readonly ProjectSite[] | null, project: SiteProject): ProjectSite[] {
+  return (sites ?? []).filter((site) => project.isOwner || site.linked);
+}
+
+/** A site as a list shows it: the owners' name, else its host. */
+export function siteName(site: Pick<ProjectSite, "origin" | "name">): string {
+  return site.name ?? new URL(site.origin).host;
+}
+
+/**
+ * The review page's address for `url`, on one of the project's sites: owners
+ * get its link or a new one (`reviewUrlFor`, keeping the path after `#`);
+ * anyone else the newest link served to them (`reviewLinks:forSite`), or null
+ * when none is.
+ */
+export async function siteReviewUrl(backend: SiteLinkAccess, project: SiteProject, url: URL, requestKey: string): Promise<string | null> {
+  if (project.isOwner) return await reviewUrlFor(backend, project._id, url, requestKey);
+  return await backend.siteReviewLink(project._id, url.origin, url.pathname);
+}
+
+/** `path` on `origin`, set as a path so one starting with `//` can never name another host. */
+function onSite(origin: string, path: string): URL {
+  const url = new URL(origin);
+  url.pathname = path;
+  return url;
+}
+
+/** One place a project's review opens: the site's name, whether it is the primary site, and the address it opens at. */
+export interface SiteChoice {
+  origin: string;
+  name: string;
+  primary: boolean;
+  url: URL;
+}
+
+/**
+ * A workspace row's Open review: the address the button opens (null: no
+ * button) and the sites its menu lists (empty: no menu). The button opens the
+ * primary site, else the first site the person can open, so a project whose
+ * review address is local, missing, or hidden by its owners still opens one
+ * of its sites; with none, owners' button opens the review address as it
+ * always has (which says why it can't open here), and anyone else gets none.
+ * The menu lists the sites the person can open, primary first, when one of
+ * them is not what the button opens. Each site opens at the review address's
+ * path; on the review address's own origin, at the address itself.
+ */
+export function rowReview(project: PasteProject, sites: readonly ProjectSite[] | null): { button: URL | null; menu: SiteChoice[] } {
+  const address = project.reviewUrl === null ? null : (parseReviewTarget(project.reviewUrl)?.url ?? null);
+  const choices = openableSites(sites, project).map(
+    (site): SiteChoice => ({ origin: site.origin, name: siteName(site), primary: site.primary, url: address !== null && address.origin === site.origin ? address : onSite(site.origin, address?.pathname ?? "/") }),
+  );
+  const button = choices.find((choice) => choice.primary)?.url ?? choices[0]?.url ?? (project.isOwner ? address : null);
+  return { button, menu: choices.some((choice) => choice.origin !== button?.origin) ? choices : [] };
+}
+
+/**
+ * The sites the review page offers for the link it shows (`current`, its
+ * origin), at `path`: the sites the person can open, with the current one
+ * first when the list leaves it out (owners may have hidden it). One choice
+ * means there is nothing to switch to.
+ */
+export function reviewPageSites(sites: readonly ProjectSite[] | null, project: SiteProject, current: string, path: string): SiteChoice[] {
+  const openable = openableSites(sites, project);
+  const listed = openable.some((site) => site.origin === current) ? openable : [{ origin: current, name: null, primary: false, linked: true }, ...openable];
+  return listed.map((site) => ({ origin: site.origin, name: siteName(site), primary: site.primary, url: onSite(site.origin, path) }));
 }
 
 /** Why a project's prototype can't open in a review link here. */
