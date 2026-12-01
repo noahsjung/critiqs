@@ -33,6 +33,10 @@
       "destination": "/app"
     },
     {
+      "source": "/sites/:id",
+      "destination": "/app"
+    },
+    {
       "source": "/allow-critiqs",
       "destination": "/app"
     },
@@ -60,7 +64,7 @@
       ]
     },
     {
-      "source": "/((?!r/|review-links/).*)",
+      "source": "/((?!r/|review-links/|sites/).*)",
       "headers": [
         {
           "key": "Referrer-Policy",
@@ -87,6 +91,23 @@
     },
     {
       "source": "/review-links/(.*)",
+      "headers": [
+        {
+          "key": "Content-Security-Policy",
+          "value": "frame-ancestors 'none'; frame-src https://*.critiqs-review.net"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "no-referrer"
+        },
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
+    },
+    {
+      "source": "/sites/(.*)",
       "headers": [
         {
           "key": "Content-Security-Policy",

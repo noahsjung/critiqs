@@ -197,7 +197,7 @@ function AddDialog({ onClose, ...props }: AddProps & { onClose: () => void }) {
  * back before the dialog gives focus back to the control that opened it, as
  * a parent's cleanup runs before its children's.
  */
-function useInertBehind(layer: RefObject<HTMLElement | null>) {
+export function useInertBehind(layer: RefObject<HTMLElement | null>) {
   useEffect(() => {
     const behind: Element[] = [];
     for (let node = layer.current; node?.parentElement != null && node !== document.body; node = node.parentElement) {
@@ -695,7 +695,7 @@ type RowState =
  * primary site (`rowReview`), and its hit area covers the whole row; where
  * the person can open more than one site, the chevron beside it lists them
  * all. Its organization's members open it only on a site a link is served
- * to them on. More holds the rest: Copy review link and Manage review links
+ * to them on. More holds the rest: Copy review link and Manage sites
  * for its owners, and Open site outside Critiqs for everyone.
  */
 function ProjectRow({ project, extensionUrl }: { project: WorkspaceProject; extensionUrl: string }) {

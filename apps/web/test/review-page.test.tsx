@@ -55,10 +55,11 @@ function fakeHost(signInClient?: Partial<PanelSignIn>) {
 const page = (host: ReviewHost, node: ReactNode = <ReviewPage linkKey={KEY} />) => <ReviewHostContext.Provider value={host}>{node}</ReviewHostContext.Provider>;
 
 describe("routes and addresses", () => {
-  test("/r/<key> is a review link; /review-links/<id> a project's links", () => {
+  test("/r/<key> is a review link; /sites/<id> a project's sites, also at /review-links/<id>", () => {
     expect(routeOf(`/r/${KEY}`)).toEqual({ page: "review", key: KEY });
     expect(routeOf(`/r/${KEY}/`)).toEqual({ page: "review", key: KEY });
-    expect(routeOf("/review-links/nn7e93p965")).toEqual({ page: "review-links", projectId: "nn7e93p965" });
+    expect(routeOf("/review-links/nn7e93p965")).toEqual({ page: "sites", projectId: "nn7e93p965" });
+    expect(routeOf("/sites/nn7e93p965/")).toEqual({ page: "sites", projectId: "nn7e93p965" });
   });
 
   test("the path after # names a page on the prototype, nothing else", () => {

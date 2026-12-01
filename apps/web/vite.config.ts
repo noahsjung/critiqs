@@ -2,10 +2,11 @@ import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
 
 /**
- * The headers a review link's page (/r/<key>) and a project's review links
- * (/review-links/<id>) need from whatever serves the website: never framed by
- * another site, no referrer, kept out of search engines, and frames only from
- * the review proxy's lease hosts when CRITIQS_REVIEW_FRAMES (such as
+ * The headers a review link's page (/r/<key>) and a project's Sites page
+ * (/sites/<id>, also at /review-links/<id>) need from whatever serves the
+ * website: never framed by another site, no referrer, kept out of search
+ * engines, and frames only from the review proxy's lease hosts when
+ * CRITIQS_REVIEW_FRAMES (such as
  * `https://*.critiqs-review.net`) names them. Set here for `vite` and
  * `vite preview`; the website's host sets the same (site/vercel.json, which
  * serves the app on the landing site's origin, checked against this function
@@ -17,7 +18,7 @@ export function reviewPageHeaders(frames: string | undefined): Record<string, st
 }
 
 /** The paths those headers cover. */
-export const REVIEW_PATHS = ["/r/", "/review-links/"] as const;
+export const REVIEW_PATHS = ["/r/", "/review-links/", "/sites/"] as const;
 
 /** The review headers for a request's path, or null for the website's other pages. */
 export function reviewHeadersFor(url: string | undefined, frames: string | undefined): Record<string, string> | null {

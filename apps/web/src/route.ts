@@ -1,7 +1,7 @@
 /**
  * The app's pages: onboarding, the developer's setup page for a send's or
  * project's ID, a thread page for its page key, a review link's page for its
- * key, a project's review links for its owners, and the signed-in person's
+ * key, a project's sites for its owners, and the signed-in person's
  * projects.
  */
 export type Route =
@@ -10,7 +10,7 @@ export type Route =
   | { page: "setup"; id: string }
   | { page: "thread"; key: string }
   | { page: "review"; key: string }
-  | { page: "review-links"; projectId: string }
+  | { page: "sites"; projectId: string }
   /** Allow Critiqs: how a site behind a bot wall lets review links in; for a project's origin when both are named (`?project=<id>&origin=<origin>`). */
   | { page: "allow-critiqs"; projectId: string | null; origin: string | null };
 
@@ -19,7 +19,8 @@ export const REVIEW_KEY = /^[a-z2-7]{26}$/;
 
 /**
  * The page for a path. /t#<key> (and legacy /t/<key>) is a thread page, /setup/<id> a setup page,
- * /r/<key> a review link, /review-links/<project ID> a project's review links,
+ * /r/<key> a review link, /sites/<project ID> a project's sites (also at
+ * /review-links/<project ID>, its first address),
  * /allow-critiqs how to let review links past a firewall, /projects the
  * person's projects (also at /workspace, its first address), and anything
  * else onboarding, at /start.
@@ -42,10 +43,10 @@ export function routeOf(pathname: string, search = "", hash = ""): Route {
   const review = /^\/r\/([^/]+)\/?$/.exec(pathname);
   if (review !== null) return { page: "review", key: review[1]! };
   const setup = /^\/setup\/([^/]+)\/?$/.exec(pathname);
-  const links = /^\/review-links\/([^/]+)\/?$/.exec(pathname);
+  const sites = /^\/(?:sites|review-links)\/([^/]+)\/?$/.exec(pathname);
   for (const [match, make] of [
     [setup, (id: string): Route => ({ page: "setup", id })],
-    [links, (projectId: string): Route => ({ page: "review-links", projectId })],
+    [sites, (projectId: string): Route => ({ page: "sites", projectId })],
   ] as const) {
     if (match === null) continue;
     try {
