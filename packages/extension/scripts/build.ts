@@ -17,6 +17,10 @@
 // the development `key` with another public key, so an unpacked build gets
 // the ID that key gives, such as one a deployment's CRITIQS_EXTENSION_IDS
 // lists (README, "Trying a build against Critiqs Cloud").
+// CRITIQS_WEBSITE names more Critiqs websites than Critiqs Cloud's that may
+// ask whether the extension is here, such as a local one
+// (`http://127.0.0.1:5173`): exact origins separated by commas, HTTPS or HTTP
+// on this computer; the store's build refuses it.
 //
 // The version is the Critiqs packages' shared version, from the `critiqs`
 // package: each release moves it, and nothing here is edited by hand.
@@ -28,8 +32,17 @@ const out = process.env.CRITIQS_EXTENSION_OUT ?? `${directory}dist`;
 const test = process.env.CRITIQS_TEST === "1";
 const store = process.env.CRITIQS_STORE === "1";
 const key = process.env.CRITIQS_EXTENSION_KEY ?? "";
-if (store && (test || (process.env.CRITIQS_BACKEND ?? "") !== "" || key !== "")) {
-  throw new Error("The store's build is for Critiqs Cloud, with the ID the store gives it: unset CRITIQS_TEST, CRITIQS_BACKEND and CRITIQS_EXTENSION_KEY.");
+if (store && (test || (process.env.CRITIQS_BACKEND ?? "") !== "" || key !== "" || (process.env.CRITIQS_WEBSITE ?? "") !== "")) {
+  throw new Error("The store's build is for Critiqs Cloud, with the ID the store gives it: unset CRITIQS_TEST, CRITIQS_BACKEND, CRITIQS_EXTENSION_KEY and CRITIQS_WEBSITE.");
+}
+// Chrome lets a website message the extension only by an exact host, so each is one exact origin.
+const websites = (process.env.CRITIQS_WEBSITE ?? "").split(/[\s,]+/).filter(Boolean);
+for (const website of websites) {
+  const url = URL.parse(website);
+  const local = url?.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if (url === null || url.origin !== website || website.includes("*") || !(url.protocol === "https:" || local)) {
+    throw new Error(`CRITIQS_WEBSITE takes origins such as https://critiqs.example or http://127.0.0.1:5173, not ${JSON.stringify(website)}.`);
+  }
 }
 if (key !== "" && !/^[A-Za-z0-9+/]+={0,2}$/.test(key)) throw new Error("CRITIQS_EXTENSION_KEY isn't a manifest key: the public key, base64, on one line.");
 const { version } = await Bun.file(`${directory}../critiqs/package.json`).json();
@@ -66,6 +79,7 @@ for (const file of ["worker.js", "overlay.js", "signin.js", "secrets.js", "allow
 const manifest = { ...(await Bun.file(`${directory}static/manifest.json`).json()), version };
 if (store) delete manifest.key;
 if (key !== "") manifest.key = key;
+manifest.externally_connectable.matches.push(...websites.map((website) => `${website}/*`));
 if (test) {
   const hosts = (process.env.CRITIQS_TEST_HOSTS ?? "").split(",").filter(Boolean);
   manifest.name = "Critiqs (test build)";

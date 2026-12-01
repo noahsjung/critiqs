@@ -284,3 +284,61 @@ test("a page that finished loading on another site than the mark's ends the mark
   expect(chrome.storage.session.items.get("overlay:7")).toBeUndefined();
   expect(injections(chrome)).toHaveLength(1);
 });
+
+/** What the worker answers a website's message with, or undefined when it doesn't answer. */
+function askFromWebsite(message: unknown, sender: { origin?: string; url?: string; tab?: Tab }) {
+  const chrome = fakeChrome();
+  startWorker(chrome, "https://backend.convex.cloud");
+  const answers: unknown[] = [];
+  chrome.runtime.onMessageExternal.fire(message, sender, (answer) => answers.push(answer));
+  expect(answers.length).toBeLessThanOrEqual(1);
+  return answers[0];
+}
+const critiqsApp = { origin: "https://critiqs.app", url: "https://critiqs.app/projects", tab: tabOf(7, "https://critiqs.app/projects") };
+
+test("Critiqs's website learns that the extension is here and its version, and nothing else", () => {
+  expect(askFromWebsite({ type: "critiqs:presence" }, critiqsApp)).toEqual({ present: true, version: "0.9.0" });
+  // A local website the build lists, at its exact port.
+  expect(askFromWebsite({ type: "critiqs:presence" }, { origin: "http://127.0.0.1:5173", url: "http://127.0.0.1:5173/projects" })).toEqual({ present: true, version: "0.9.0" });
+});
+
+test("a site the build doesn't list gets no answer, even one that looks like Critiqs's website", () => {
+  for (const origin of ["https://evil.example", "https://www.critiqs.app", "https://app.critiqs.app", "http://critiqs.app", "https://critiqs.app:8443", "http://127.0.0.1:5174", "http://localhost:5173", "chrome-extension://abcdefghijklmnopabcdefghijklmnop", "null"]) {
+    expect(askFromWebsite({ type: "critiqs:presence" }, { origin, url: `${origin}/` })).toBeUndefined();
+  }
+  // A sender Chrome gives no origin for.
+  expect(askFromWebsite({ type: "critiqs:presence" }, { url: "https://critiqs.app/" })).toBeUndefined();
+});
+
+test("Critiqs's website gets no answer to any other message, including the page layer's own", () => {
+  for (const message of [
+    { type: "critiqs:presence", session: true },
+    { type: "critiqs:session" },
+    { type: "critiqs:open-panel", threadId: "t1" },
+    { type: "critiqs:auto-pins" },
+    { type: "critiqs:built-in" },
+    // The page's own requests to the worker, which only Critiqs's content script may make.
+    { type: "critiqs:token" },
+    { type: "critiqs:capture" },
+    { type: "critiqs:card" },
+    { type: "critiqs:sign-out" },
+    { type: "critiqs:window/open", screen: { kind: "your-ai-key" } },
+    ["critiqs:presence"],
+    "critiqs:presence",
+    null,
+    undefined,
+  ]) {
+    expect(askFromWebsite(message, critiqsApp)).toBeUndefined();
+  }
+});
+
+test("a website's message does nothing to the tab, and the page layer's messages don't come from websites", async () => {
+  const chrome = fakeChrome();
+  startWorker(chrome, "https://backend.convex.cloud");
+  chrome.calls.length = 0;
+  chrome.runtime.onMessageExternal.fire({ type: "critiqs:built-in" }, { ...critiqsApp, frameId: 0 }, () => {});
+  chrome.runtime.onMessageExternal.fire({ type: "critiqs:open-panel", threadId: "t1" }, { ...critiqsApp, frameId: 0 }, () => {});
+  await settle();
+  expect(chrome.calls).toEqual([]);
+  expect(chrome.storage.session.items.size).toBe(0);
+});

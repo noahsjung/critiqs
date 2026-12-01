@@ -97,6 +97,14 @@ extension instead.
   here**.
 - **Sites with Critiqs installed** get nothing from the extension; the icon's
   badge shows ✓ and its title says **Built in**.
+- **Critiqs's website asks whether the extension is here**, to offer it only
+  to people without it. The manifest's `externally_connectable` lists only
+  Critiqs Cloud's website (`https://critiqs.app`), so other extensions can't
+  message the extension, and Chrome passes on messages only from pages on that
+  host (on any port). The worker answers only a sender whose origin is exactly
+  one the manifest lists, and only `{ type: "critiqs:presence" }`, with
+  `{ present: true, version }`: nothing about the session, the person, or
+  sites. The website's side is `apps/web/src/extension.ts`.
 - **Sharing a comment:** **⋯ → Copy link** in a comment copies its page on
   Critiqs's website (`<website>/t/<key>`) where the deployment has one, as on
   Critiqs Cloud. That page opens for people without the extension once they
@@ -137,6 +145,12 @@ extension instead.
 bun run build                                        # Critiqs Cloud
 CRITIQS_BACKEND=http://127.0.0.1:3210 bun run build  # a local Convex deployment
 ```
+
+A local website asks a build that names it: `CRITIQS_WEBSITE` takes exact
+origins, HTTPS or HTTP on this computer, separated by commas, such as
+`CRITIQS_WEBSITE=http://127.0.0.1:5173`. The website asks the development ID
+below when it runs against another backend than Critiqs Cloud; set
+`VITE_CRITIQS_EXTENSION_ID` there to ask another.
 
 Then open `chrome://extensions`, turn on **Developer mode**, choose **Load
 unpacked**, and pick `packages/extension/dist`. Pin Critiqs to the toolbar
@@ -202,6 +216,12 @@ sets it once on the Cloud deployment, in place of the development ID:
 ```sh
 bunx convex env set CRITIQS_EXTENSION_IDS <store ID> --prod
 ```
+
+Critiqs Cloud's website asks the published extension whether it is here
+only once the website's build sets `VITE_CRITIQS_EXTENSION_ID` to that ID;
+until then it takes the extension as absent. A store version without
+`externally_connectable` doesn't answer, so Cloud users get the answer only
+once the listing is republished with this manifest.
 
 Only Critiqs Cloud lists the store's ID. The published extension can reach
 no other deployment: the store's build has Cloud's address built in and
