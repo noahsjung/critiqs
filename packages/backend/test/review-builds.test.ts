@@ -343,13 +343,14 @@ test("M6: a stored file is bound to the build only with the build's current gran
   const f = await fixture();
   const begun = await f.dana.mutation(api.reviewBuilds.begin, { projectId: f.projectId, files: await manifestOf(SITE), spa: false });
   const grant = new URL(begun.uploads[0]!.url).searchParams.get("grant")!;
-  const sha256 = begun.uploads[0]!.sha256;
+  const [first, second] = begun.uploads.map((upload) => upload.sha256);
   const storageId = await f.t.run(async (ctx) => await ctx.storage.store(new Blob(["x"])));
-  expect(await f.t.mutation(internal.reviewBuilds.finishUpload, { buildId: begun.buildId, sha256, grant: "not-the-grant", storageId })).toBe(false);
-  setSystemTime(new Date(Date.now() + BUILD_LIMITS.uploadMs + 1));
-  expect(await f.t.mutation(internal.reviewBuilds.finishUpload, { buildId: begun.buildId, sha256, grant, storageId })).toBe(false);
-  setSystemTime();
-  expect(await f.t.mutation(internal.reviewBuilds.finishUpload, { buildId: begun.buildId, sha256, grant, storageId })).toBe(true);
+  expect(await f.t.mutation(internal.reviewBuilds.finishUpload, { buildId: begun.buildId, sha256: first!, grant: "not-the-grant", storageId })).toBe(false);
+  expect(await f.t.mutation(internal.reviewBuilds.finishUpload, { buildId: begun.buildId, sha256: first!, grant, storageId })).toBe(true);
+  // The backend's clock never goes back, so the expired case comes last, with a file still waiting for its upload.
+  const { createdAt } = (await f.t.run(async (ctx) => await ctx.db.get(begun.buildId)))!;
+  setSystemTime(new Date(createdAt + BUILD_LIMITS.uploadMs));
+  expect(await f.t.mutation(internal.reviewBuilds.finishUpload, { buildId: begun.buildId, sha256: second!, grant, storageId })).toBe(false);
 });
 
 test("M3: a share link serves only the build that names it", async () => {

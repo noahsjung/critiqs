@@ -411,14 +411,25 @@ test("an upload is attachable only by its uploader, in its project, for its purp
   const capture = (who: typeof f.dana, storageId: Id<"_storage">, projectId = f.projectId) =>
     who.mutation(api.threads.create, { projectId, anchor, body: "Look", tags: [], capture: { status: "captured", storageId } });
 
-  // A screenshot isn't a page copy, nor a page copy a screenshot, even without a recorded type (convex-test records none).
+  // A screenshot isn't a page copy, nor a page copy a screenshot. Each is stored with the type it was uploaded as.
   const screenshot: Id<"_storage"> = await uploadFile(f.dana, f.projectId, "png");
   const pageCopy = await f.upload();
-  expect(await f.t.run(async (ctx) => [(await ctx.db.system.get(screenshot))?.contentType ?? null, (await ctx.db.system.get(pageCopy))?.contentType ?? null])).toEqual([null, null]);
-  await expect(startMockup(f.dana, screenshot)).rejects.toThrow("This page copy was not uploaded by you for this project.");
+  const storedType = async (id: Id<"_storage">) => (await f.t.run(async (ctx) => await ctx.db.system.get(id)))?.contentType?.split(";")[0];
+  expect([await storedType(screenshot), await storedType(pageCopy)]).toEqual(["image/png", "text/html"]);
+  await expect(startMockup(f.dana, screenshot)).rejects.toThrow("A page copy must be uploaded as text/html.");
   await expect(capture(f.dana, pageCopy)).rejects.toThrow("This screenshot was not uploaded by you for this project.");
+  // Even without a stored type, what a file was uploaded for decides.
+  const untyped = await f.t.run(async (ctx) => {
+    const storageId = await ctx.storage.store(new Blob(["png"]));
+    const { _id, _creationTime, ...reservation } = (await ctx.db.query("uploads").withIndex("by_storage", (q) => q.eq("storageId", screenshot)).first())!;
+    await ctx.db.insert("uploads", { ...reservation, storageId });
+    return storageId;
+  });
+  expect(await storedType(untyped)).toBeUndefined();
+  await expect(startMockup(f.dana, untyped)).rejects.toThrow("This page copy was not uploaded by you for this project.");
   // A refused mockup leaves an upload meant for a screenshot alone.
   expect(await exists(screenshot)).toBe(true);
+  expect(await exists(untyped)).toBe(true);
 
   // Nor is one person's upload another's, or one project's another's.
   const danas = await f.upload();

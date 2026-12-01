@@ -27,6 +27,11 @@ export function defineThumbnailsContract(name: string, fresh: () => ContractBack
     backend.run((store) => setProjectThumbnail(store, who, { projectId, fileId, source: "custom" }));
   const reset = (backend: ContractBackend, who: Identity, projectId: string) => backend.run((store) => resetProjectThumbnail(store, who, { projectId }));
   const current = (backend: ContractBackend, projectId: string) => backend.run((store) => authorizedThumbnail(store, dana, { projectId }));
+  // Limits count from the times a backend recorded, which on Convex can be a millisecond after the clock was set: a
+  // transaction never runs before the last commit, so only the first one after the clock moves runs at its time.
+  const savedAt = async (backend: ContractBackend, projectId: string) => (await listed(backend, dana, projectId))!.thumbnail!.capturedAt;
+  const uploadedAt = async (backend: ContractBackend, fileId: string) =>
+    Math.floor((await backend.run(async (store) => await store.files.info(store.normalizeId("files", fileId)!)))!.createdAt);
   const listed = async (backend: ContractBackend, who: Identity, projectId: string, withThumbnails = true) =>
     (await backend.run((store) => listWorkspace(store, who, withThumbnails ? { thumbnailUrl } : {}))).projects.find((project) => project._id === projectId);
   async function project(backend: ContractBackend) {
@@ -53,6 +58,8 @@ export function defineThumbnailsContract(name: string, fresh: () => ContractBack
     await expect(save(backend, reviewer("Nobody"), "not-a-project", await backend.saveFile("image/jpeg", jpegFile()))).rejects.toThrow();
 
     const first = await backend.saveFile("image/jpeg", jpegFile());
+    // Saved a minute after its upload: a thumbnail's time is when it was saved.
+    setSystemTime(new Date(Date.now() + 60_000));
     await save(backend, lee, projectId, first);
     const capturedAt = Date.now();
     const url = thumbnailUrl(projectId, await thumbnailVersion(first));
@@ -68,8 +75,10 @@ export function defineThumbnailsContract(name: string, fresh: () => ContractBack
     await expect(backend.run((store) => authorizedThumbnail(store, null, { projectId }))).rejects.toThrow();
     expect(await listed(backend, riley, projectId)).toBeUndefined();
 
+    setSystemTime(new Date(capturedAt + hour - 60_000));
+    const next = await backend.saveFile("image/png", pngFile());
     setSystemTime(new Date(capturedAt + hour));
-    await save(backend, dana, projectId, await backend.saveFile("image/png", pngFile()));
+    await save(backend, dana, projectId, next);
     expect((await listed(backend, dana, projectId))!.thumbnail?.capturedAt).toBe(capturedAt + hour);
   });
 
@@ -79,14 +88,16 @@ export function defineThumbnailsContract(name: string, fresh: () => ContractBack
     const projectId = await project(backend);
     const first = await backend.saveFile("image/jpeg", jpegFile());
     await save(backend, dana, projectId, first);
+    const firstAt = await savedAt(backend, projectId);
 
-    setSystemTime(new Date(Date.now() + hour - 1));
+    setSystemTime(new Date(firstAt + hour - 60_000));
     const early = await backend.saveFile("image/jpeg", jpegFile());
+    setSystemTime(new Date(firstAt + hour - 1));
     await expect(save(backend, lee, projectId, early)).rejects.toMatchObject({ code: "limit" });
     expect(await backend.run((store) => authorizedThumbnail(store, dana, { projectId }))).toBe(first);
     expect(await backend.readFile(first)).not.toBeNull();
 
-    setSystemTime(new Date(Date.now() + 1));
+    setSystemTime(new Date(firstAt + hour));
     await save(backend, lee, projectId, early);
     expect(await backend.run((store) => authorizedThumbnail(store, dana, { projectId }))).toBe(early);
     expect(await backend.readFile(first)).toBeNull();
@@ -106,17 +117,15 @@ export function defineThumbnailsContract(name: string, fresh: () => ContractBack
     await refused("image/jpeg", jpegFile().slice(0, 25), "must be a PNG or JPEG image");
     await refused("image/jpeg", jpegFile(THUMBNAIL_RULES.maxWidth + 1, 800), "limited to 1280 by 4096 pixels");
     await refused("image/png", pngFile(1280, THUMBNAIL_RULES.maxHeight + 1), "limited to 1280 by 4096 pixels");
-    if (backend.recordsContentType !== false) {
-      // Served as the type its upload declared, which must be what it is.
-      await refused("image/jpeg", pngFile(), "must be a PNG or JPEG image");
-      for (const type of ["image/svg+xml", "image/gif", "image/webp", "text/html"]) await refused(type, jpegFile(), "must be a PNG or JPEG image");
-    }
+    // Served as the type its upload declared, which must be what it is.
+    await refused("image/jpeg", pngFile(), "must be a PNG or JPEG image");
+    for (const type of ["image/svg+xml", "image/gif", "image/webp", "text/html"]) await refused(type, jpegFile(), "must be a PNG or JPEG image");
     expect((await listed(backend, dana, projectId))!.thumbnail).toBeNull();
 
     // A real one of the largest size is kept, and a bad one later leaves it in place.
     const kept = await backend.saveFile("image/png", pngFile(THUMBNAIL_RULES.maxWidth, THUMBNAIL_RULES.maxHeight));
     await save(backend, dana, projectId, kept);
-    setSystemTime(new Date(Date.now() + hour));
+    setSystemTime(new Date((await savedAt(backend, projectId)) + hour));
     await refused("image/jpeg", new TextEncoder().encode("plain text, not a picture"), "must be a PNG or JPEG image");
     expect(await backend.run((store) => authorizedThumbnail(store, dana, { projectId }))).toBe(kept);
     expect(await backend.readFile(kept)).not.toBeNull();
@@ -143,7 +152,7 @@ export function defineThumbnailsContract(name: string, fresh: () => ContractBack
 
     // An upload left for longer than uploads stay attachable must be uploaded again.
     const stale = await backend.saveFile("image/jpeg", jpegFile());
-    setSystemTime(new Date(Date.now() + ops.UPLOAD_MINUTES * 60_000 + 1));
+    setSystemTime(new Date((await uploadedAt(backend, stale)) + ops.UPLOAD_MINUTES * 60_000 + 1));
     await expect(save(backend, dana, other, stale)).rejects.toThrow("Upload the image again");
   });
 
@@ -163,8 +172,8 @@ export function defineThumbnailsContract(name: string, fresh: () => ContractBack
     expect(await current(backend, projectId)).toBe(auto);
 
     // Within the hour automatic ones wait: a custom one doesn't, and deletes the automatic one's file.
-    setSystemTime(new Date(Date.now() + 60_000));
     const custom = await backend.saveFile("image/png", pngFile());
+    setSystemTime(new Date(Date.now() + 60_000));
     await choose(backend, dana, projectId, custom);
     expect(await current(backend, projectId)).toBe(custom);
     expect(await backend.readFile(auto)).toBeNull();
@@ -215,16 +224,14 @@ export function defineThumbnailsContract(name: string, fresh: () => ContractBack
     await refused("image/jpeg", jpegFile(THUMBNAIL_RULES.maxWidth + 1, 800), "limited to 1280 by 4096 pixels");
     await refused("image/png", pngFile(1280, THUMBNAIL_RULES.maxHeight + 1), "limited to 1280 by 4096 pixels");
     await refused("image/jpeg", jpegFile(1280, 800, THUMBNAIL_RULES.maxBytes + 1), "limited to 500 KB");
-    if (backend.recordsContentType !== false) {
-      // Served as the type its upload declared, which must be what it is.
-      for (const type of ["image/svg+xml", "image/gif", "image/webp", "text/html"]) await refused(type, jpegFile(), "must be a PNG or JPEG image");
-    }
+    // Served as the type its upload declared, which must be what it is.
+    for (const type of ["image/svg+xml", "image/gif", "image/webp", "text/html"]) await refused(type, jpegFile(), "must be a PNG or JPEG image");
     await expect(choose(backend, dana, projectId, "not-a-file")).rejects.toThrow("not found");
     const captured = await backend.saveFile("image/png", pngFile());
     await backend.run((store) => ops.createThread(store, dana, { projectId, anchor, body: "Look", tags: [], capture: { status: "captured", fileId: captured } }));
     await expect(choose(backend, dana, projectId, captured)).rejects.toThrow("already belongs to a thread");
     const stale = await backend.saveFile("image/jpeg", jpegFile());
-    setSystemTime(new Date(Date.now() + ops.UPLOAD_MINUTES * 60_000 + 1));
+    setSystemTime(new Date((await uploadedAt(backend, stale)) + ops.UPLOAD_MINUTES * 60_000 + 1));
     await expect(choose(backend, dana, projectId, stale)).rejects.toThrow("Upload the image again");
     expect((await listed(backend, dana, projectId))!.thumbnail).toBeNull();
   });

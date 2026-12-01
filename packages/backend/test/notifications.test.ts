@@ -465,7 +465,8 @@ test("with CRITIQS_WEB_URL, an email about a thread from before its people were 
   expect(sent).toHaveLength(0);
   const waiting = await t.run(async (ctx) => await ctx.db.get(deliveryId));
   expect(waiting).toMatchObject({ status: "pending", attempts: 5 });
-  expect(waiting!.dueAt).toBeLessThanOrEqual(realNow() + 60_000);
+  // A minute from when it was tried, by the backend's clock, which can be a millisecond ahead of the test's.
+  expect(waiting!.dueAt).toBeLessThanOrEqual((await t.run(async () => Date.now())) + 60_000);
   const clock = spyOn(Date, "now").mockImplementation(() => realNow() + 2 * 60_000);
   try {
     await t.action(internal.notificationEmails.deliver, {});

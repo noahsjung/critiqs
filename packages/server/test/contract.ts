@@ -27,8 +27,6 @@ export interface ContractBackend {
   /** Stores a file's content, as a worker stores a prepared email. */
   storeFile(data: Blob): Promise<string>;
   readFile(fileId: string): Promise<Blob | null>;
-  /** False when the test harness drops uploads' content types, as convex-test does; real Convex keeps them. */
-  recordsContentType?: boolean;
   /** The same kind of backend with Critiqs Cloud's plans turned on, using these plans. */
   withPlans(plans: Record<string, Plan>): ContractBackend;
   /** Replaces this backend's plans, as an operator edits them, keeping its data. */
@@ -285,13 +283,11 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
       backend.run((store) =>
         ops.createThread(store, dana, { projectId, anchor, body: "Look", tags: [], capture: { status: "captured", fileId } }),
       );
-    if (backend.recordsContentType !== false) {
-      const text = await backend.saveFile("text/plain");
-      await expect(create(text)).rejects.toThrow("must be PNG, JPEG, WebP, or GIF images");
-      // SVG can carry scripts, so it is never accepted as a capture.
-      const svg = await backend.saveFile("image/svg+xml");
-      await expect(create(svg)).rejects.toThrow("must be PNG, JPEG, WebP, or GIF images");
-    }
+    const text = await backend.saveFile("text/plain");
+    await expect(create(text)).rejects.toThrow("must be PNG, JPEG, WebP, or GIF images");
+    // SVG can carry scripts, so it is never accepted as a capture.
+    const svg = await backend.saveFile("image/svg+xml");
+    await expect(create(svg)).rejects.toThrow("must be PNG, JPEG, WebP, or GIF images");
     const image = await backend.saveFile("image/png");
     const threadId = await create(image);
     await expect(create(image)).rejects.toThrow("already belongs");
@@ -1087,6 +1083,8 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
 
   test(`${name}: an email shows the whole discussion in order, beyond one page, with authors, times, and links`, async () => {
     const backend = fresh();
+    // A backend's clock never goes back, so the discussion's times are set from the start.
+    setSystemTime(new Date("2026-10-24T09:00:00Z"));
     const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype", reviewUrl: "https://proto.example/" }));
     await quietReplies(backend, projectId);
     setSystemTime(new Date("2026-10-24T09:05:00Z"));
@@ -2806,8 +2804,15 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
 
   test(`${name}: usage periods follow the clock, whatever the message order`, async () => {
     const backend = fresh().withPlans(planWith({ metric: "messages", period: "month", max: 1 }));
+    setSystemTime(new Date("2026-10-31T23:59:59Z"));
+    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype" }));
+    // The thread starts in October's last millisecond and the reply comes in that same millisecond. Convex never runs
+    // a transaction before the last commit, and only the first commit in a millisecond leaves the next transaction in
+    // it, so the thread is the first thing done at this time.
     setSystemTime(new Date("2026-10-31T23:59:59.999Z"));
-    const { projectId, threadId } = await projectWithThread(backend);
+    const threadId = await backend.run((store) =>
+      ops.createThread(store, dana, { projectId, anchor, body: "Department is wrong", tags: ["Bug"], capture: failed }),
+    );
     // The reply is ordered just after the first message, in November, but it is still October.
     await expect(backend.run((store) => ops.reply(store, lee, { threadId, body: "Two", revision: null }))).rejects.toThrow("this month");
     setSystemTime(new Date("2026-11-01T00:00:01Z"));

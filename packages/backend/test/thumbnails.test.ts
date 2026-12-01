@@ -41,6 +41,8 @@ test("a member's uploaded screenshot becomes the project's thumbnail, served thr
   const f = await fixture();
   expect(await f.thumbnailOf()).toBeNull();
   const fileId = await f.jpeg(f.lee);
+  // Saved a minute after its upload: the thumbnail's time is when it was saved.
+  setSystemTime(new Date(Date.now() + 60_000));
   await f.lee.mutation(api.projects.setThumbnail, { projectId: f.projectId, fileId });
 
   const thumbnail = (await f.thumbnailOf())!;
@@ -82,13 +84,15 @@ test("an upload whose bytes aren't a PNG or JPEG never replaces the thumbnail, w
   const f = await fixture();
   const kept = await f.jpeg(f.dana);
   await f.dana.mutation(api.projects.setThumbnail, { projectId: f.projectId, fileId: kept });
-  setSystemTime(new Date(Date.now() + THUMBNAIL_RULES.intervalMs));
+  // An hour after it was saved, by the time the backend recorded, a new one may replace it.
+  const keptAt = (await f.thumbnailOf())!.capturedAt;
+  setSystemTime(new Date(keptAt + THUMBNAIL_RULES.intervalMs));
   for (const body of ["plain text, not a picture", "<svg xmlns='http://www.w3.org/2000/svg'/>", jpegFile(THUMBNAIL_RULES.maxWidth + 1, 800)]) {
     const fileId = await f.jpeg(f.dana, body);
     await expect(f.dana.mutation(api.projects.setThumbnail, { projectId: f.projectId, fileId })).rejects.toThrow(/must be a PNG or JPEG image|limited to 1280 by 4096 pixels/);
   }
   const thumbnail = (await f.thumbnailOf())!;
-  expect(thumbnail.capturedAt).toBe(Date.now() - THUMBNAIL_RULES.intervalMs);
+  expect(thumbnail.capturedAt).toBe(keptAt);
   expect(await f.served(new URL(thumbnail.url).pathname + new URL(thumbnail.url).search)).toEqual(jpegFile());
 });
 
@@ -99,11 +103,14 @@ test("a new thumbnail, at most once an hour, replaces the old one and deletes it
   const second = await f.jpeg(f.lee, jpegFile(1280, 802));
   await expect(f.lee.mutation(api.projects.setThumbnail, { projectId: f.projectId, fileId: second })).rejects.toThrow("less than an hour ago");
 
-  setSystemTime(new Date(Date.now() + THUMBNAIL_RULES.intervalMs));
+  const firstAt = (await f.thumbnailOf())!.capturedAt;
+  setSystemTime(new Date(firstAt + THUMBNAIL_RULES.intervalMs - 60_000));
   const third = await f.jpeg(f.lee, jpegFile(1280, 803));
+  // An hour after the first was saved, to the millisecond.
+  setSystemTime(new Date(firstAt + THUMBNAIL_RULES.intervalMs));
   await f.lee.mutation(api.projects.setThumbnail, { projectId: f.projectId, fileId: third });
   const thumbnail = (await f.thumbnailOf())!;
-  expect(thumbnail.capturedAt).toBe(Date.now());
+  expect(thumbnail.capturedAt).toBe(firstAt + THUMBNAIL_RULES.intervalMs);
   expect(await f.served(new URL(thumbnail.url).pathname + new URL(thumbnail.url).search)).toEqual(jpegFile(1280, 803));
   expect(await f.t.run((ctx) => ctx.db.system.get(first))).toBeNull();
   expect(await f.t.run((ctx) => ctx.db.query("uploads").withIndex("by_storage", (q) => q.eq("storageId", first)).first())).toBeNull();

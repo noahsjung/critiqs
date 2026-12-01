@@ -607,13 +607,18 @@ export function defineAddressContract(name: string, fresh: () => ContractBackend
     const start = Date.UTC(2026, 10, 1, 12);
     setSystemTime(new Date(start));
     const first = await createKeyed(backend, dana, "acme.com", "retry-key-000001");
-    setSystemTime(new Date(start + ops.CREATE_KEY_MS - 1));
-    for (let attempt = 0; attempt < 3; attempt++) expect(await createKeyed(backend, dana, "acme.com", "retry-key-000001")).toBe(first);
+    // Measured from when the backend recorded the create, which can be a millisecond after the clock was set.
+    const createdAt = (await backend.run(async (store) => await store.projectCreations.find((await store.users.byToken(dana.tokenIdentifier))!._id, "retry-key-000001")))!.createdAt;
+    // Retries through the day, up to its last millisecond, get the same project.
+    for (const after of [60_000, 60 * 60_000, ops.CREATE_KEY_MS - 1]) {
+      setSystemTime(new Date(createdAt + after));
+      expect(await createKeyed(backend, dana, "acme.com", "retry-key-000001")).toBe(first);
+    }
     const usage = await backend.run((store) => ops.getUsage(store, dana, { projectId: first }));
     expect(usage?.rows).toEqual([expect.objectContaining({ metric: "projects", used: 1, max: 5 })]);
 
     // After a day the key is forgotten: the same key makes a new project, and is kept for that one.
-    setSystemTime(new Date(start + ops.CREATE_KEY_MS));
+    setSystemTime(new Date(createdAt + ops.CREATE_KEY_MS));
     const second = await createKeyed(backend, dana, "acme.com", "retry-key-000001");
     expect(second).not.toBe(first);
     expect(await createKeyed(backend, dana, "acme.com", "retry-key-000001")).toBe(second);
