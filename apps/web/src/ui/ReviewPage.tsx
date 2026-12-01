@@ -20,7 +20,7 @@ import { REVIEW_KEY } from "../route.ts";
 import type { Deployment, MountedPanel, PanelMount, TokenSession } from "../shared.ts";
 import { BackIcon, ChevronDownIcon, keepThreadWindowsBelow, Menu, MenuItem, useMenu, useSidebarWidth } from "../shared.ts";
 import { type RequestKeys, requestKeys, reviewPageSites, type SiteChoice, siteReviewUrl } from "../workspace.ts";
-import { AccountMenu, type AccountMenuItem } from "./parts.tsx";
+import { AccountMenu } from "./parts.tsx";
 import { Logo } from "./Preview.tsx";
 import { ReviewSignIn } from "./ReviewSignIn.tsx";
 
@@ -54,7 +54,7 @@ function useReviewHost(): ReviewHost {
   return host;
 }
 
-/** The bar's switch: Mockup shows only while the panel offers it. */
+/** The panel toolbar's modes: Mockup shows only while the panel offers it. */
 type ReviewMode = "browse" | "comment" | "mockup";
 
 /** Frame widths: Fit fills the space; the rest are CSS pixels, as a device would show the page. */
@@ -66,10 +66,14 @@ const BANNER_KEY = "critiqs:review-extension-banner";
 /** The review bar's height on one row, in CSS pixels (`.review-bar` in styles.ts); on a phone it takes two. */
 const BAR_HEIGHT = 52;
 
+/** How long the bar waits for the panel's toolbar before offering the account itself: as long as the panel waits for the page layer. */
+export const TOOLBAR_WAIT_MS = 5_000;
+
 /**
  * Below this width a sidebar beside the frame would leave the prototype and
  * the bar less than about 600 pixels, so the panel becomes a sheet over the
- * frame's lower part instead, opened from the bar (`.review` in styles.ts).
+ * frame's lower part instead, opened from the panel toolbar's sidebar button
+ * (`.review` in styles.ts).
  */
 export const NARROW_QUERY = "(max-width: 959px)";
 
@@ -123,13 +127,22 @@ type Opening =
   | { status: "expired"; expiredAt: number }
   | { status: "ready"; ready: ReviewReady };
 
+/** One showing of the review page's email-code sign-in, and who to tell how it ended. */
+interface SignInRequest {
+  id: number;
+  lead: string;
+  done: (signedIn: boolean) => void;
+}
+/** Numbers each sign-in request, so each gets a fresh dialog. */
+let signInRequests = 0;
+
 export function ReviewPage({ linkKey }: { linkKey: string }) {
   const backend = useBackend();
   const auth = useAuth();
   const host = useReviewHost();
   const [opening, setOpening] = useState<Opening>({ status: "opening" });
   const [attempt, setAttempt] = useState(0);
-  const [signingIn, setSigningIn] = useState<{ lead: string; done: (signedIn: boolean) => void } | null>(null);
+  const [signingIn, setSigningIn] = useState<SignInRequest | null>(null);
   const client = useMemo(() => host.signInClient ?? panelSignIn(host.deployment.signInUrl), [host]);
   const settled = auth.reviewer === null || auth.ready;
   const openingRef = useRef(opening);
@@ -191,22 +204,43 @@ export function ReviewPage({ linkKey }: { linkKey: string }) {
     return () => clearTimeout(timer);
   }, [opening.status, attempt]);
 
-  /** Shows the email-code sign-in; resolves to whether the person signed in. */
-  const askToSignIn = useCallback((lead: string) => new Promise<boolean>((resolve) => setSigningIn({ lead, done: resolve })), []);
-  const signedIn = async (result: PanelSignedIn) => {
+  /**
+   * Shows the email-code sign-in; resolves to whether the person signed in. Asked again while it shows, it answers
+   * both. Each showing is its own request: an answer that arrives for a request no longer showing (cancelled, or
+   * replaced by a newer one) is ignored, keeps no session, and never closes the newer dialog.
+   */
+  const shownSignIn = useRef<SignInRequest | null>(null);
+  const showSignIn = useCallback((request: SignInRequest | null) => {
+    shownSignIn.current = request;
+    setSigningIn(request);
+  }, []);
+  const pendingSignIn = useRef<Promise<boolean> | null>(null);
+  const askToSignIn = useCallback(
+    (lead: string) => {
+      pendingSignIn.current ??= new Promise<boolean>((resolve) => showSignIn({ id: ++signInRequests, lead, done: resolve })).finally(() => {
+        pendingSignIn.current = null;
+      });
+      return pendingSignIn.current;
+    },
+    [showSignIn],
+  );
+  const signedIn = async (request: SignInRequest, result: PanelSignedIn) => {
+    if (shownSignIn.current !== request) return;
     // Only the tokens are kept, in the website's own session, as its other pages keep them.
     host.session.acceptPanelSignIn({ accessToken: result.accessToken, refreshToken: result.refreshToken, expiresAt: result.expiresAt });
-    signingIn?.done(true);
-    setSigningIn(null);
+    showSignIn(null);
+    request.done(true);
   };
   const cancelSignIn = useCallback(() => {
-    setSigningIn((current) => {
-      current?.done(false);
-      return null;
-    });
-  }, []);
+    const request = shownSignIn.current;
+    showSignIn(null);
+    request?.done(false);
+  }, [showSignIn]);
 
-  const dialog = signingIn === null ? null : <ReviewSignIn client={client} lead={signingIn.lead} onSignedIn={signedIn} onCancel={cancelSignIn} />;
+  const dialog =
+    signingIn === null ? null : (
+      <ReviewSignIn key={signingIn.id} client={client} lead={signingIn.lead} onSignedIn={(result) => signedIn(signingIn, result)} onCancel={cancelSignIn} />
+    );
 
   // A review page framed by another site could trick people into clicking; it shows only on its own.
   if (window.top !== window.self) return null;
@@ -376,7 +410,7 @@ function ReviewCanvas({
   // A shared build has no address of its own: the bar says what it is and until when.
   const sourceHost = source.kind === "share" ? copy.review.sharedBuild(source.expiresAt) : new URL(source.origin).host;
   const [mode, setMode] = useState<ReviewMode>("comment");
-  // The panel says when it offers Mockup mode (signed in, the project known, a backend that stores mockups); the bar's switch shows it only then.
+  // The panel says when it offers Mockup mode (signed in, the project known, a backend that stores mockups); its toolbar shows it only then.
   const [mockupOffered, setMockupOffered] = useState(false);
   const [width, setWidth] = useState<FrameWidth>("fit");
   const [shownAt, setShownAt] = useState<{ width: number; before: FrameWidth } | null>(null);
@@ -399,16 +433,25 @@ function ReviewCanvas({
   const siteKeys = useRef<RequestKeys | null>(null);
   const siteMenu = useMenu();
   const narrow = useNarrow();
-  // On a narrow screen the panel is a sheet, closed until the reviewer opens it from the bar.
+  // On a narrow screen the panel is a sheet, closed until the reviewer opens it from the toolbar.
   const [sheetOpen, setSheetOpen] = useState(false);
+  // On a wide one it shows beside the frame until the reviewer closes it; the frame then takes its width.
+  const [sideOpen, setSideOpen] = useState(true);
   // Critiqs hidden with its shortcut: the frame takes the sidebar's space, and a sheet goes down.
   const [panelHidden, setPanelHidden] = useState(false);
+  // Whether the panel's toolbar, with the account and Sign out, is up. Until it is, as when the site blocked Critiqs
+  // and no page layer answers, the bar offers the account itself: at once when the frame says it failed, else after
+  // the page layer has had as long to answer as the panel waits for it.
+  const [toolbarUp, setToolbarUp] = useState(false);
+  const [waitedForToolbar, setWaitedForToolbar] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setWaitedForToolbar(true), TOOLBAR_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, []);
   const onHiddenChange = useCallback((hidden: boolean) => {
     setPanelHidden(hidden);
     if (hidden) setSheetOpen(false);
   }, []);
-  // The panel's own account menu items, which it says it can open; the bar's account menu shows them above Sign out.
-  const [accountItems, setAccountItems] = useState<readonly AccountMenuItem[]>([]);
   const bar = useRef<HTMLElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const panelBox = useRef<HTMLDivElement>(null);
@@ -425,7 +468,7 @@ function ReviewCanvas({
   // The frame opens once at the path the link or its address names; afterwards it navigates itself.
   const [src] = useState(() => `${entry.origin}${path.startsWith("/") ? path : `/${path}`}`);
 
-  // The panel's thread windows stay below the bar, so Browse, Comment, widths and Share stay reachable, however many rows it takes.
+  // The panel's thread windows stay below the bar, so the site, widths and Share stay reachable, however many rows it takes.
   useEffect(() => {
     const element = bar.current;
     const below = () => keepThreadWindowsBelow(Math.ceil(element?.getBoundingClientRect().bottom ?? BAR_HEIGHT) || BAR_HEIGHT);
@@ -497,10 +540,17 @@ function ReviewCanvas({
   authRef.current = auth;
   const projectRef = useRef(projectId);
   projectRef.current = projectId;
-  const ensureReviewer = useCallback(async () => {
-    if (authRef.current.reviewer === null && !(await askToSignIn(copy.review.signIn.toComment))) return false;
-    if (projectRef.current !== null) return true;
-    return await adopt();
+  // One at a time: asked again while signing in or adopting, as the toolbar's Sign in can be behind a post's, it waits for the same answer.
+  const pendingReviewer = useRef<Promise<boolean> | null>(null);
+  const ensureReviewer = useCallback(() => {
+    pendingReviewer.current ??= (async () => {
+      if (authRef.current.reviewer === null && !(await askToSignIn(copy.review.signIn.toComment))) return false;
+      if (projectRef.current !== null) return true;
+      return await adopt();
+    })().finally(() => {
+      pendingReviewer.current = null;
+    });
+    return pendingReviewer.current;
   }, [askToSignIn, adopt]);
 
   const onThreadOpened = useCallback(async (threadWidth: number) => {
@@ -537,7 +587,7 @@ function ReviewCanvas({
     [linkKey, firstPage.onState],
   );
 
-  /** Browse, Comment, or Mockup, from the bar or the panel. Commenting picks on the frame, and Mockup mode on its copy, so a sheet over it goes down. */
+  /** Browse, Comment, or Mockup, from the panel's toolbar or keys. Commenting picks on the frame, and Mockup mode on its copy, so a sheet over it goes down. */
   const chooseMode = useCallback((next: ReviewMode) => {
     setMode(next);
     if (next !== "browse") setSheetOpen(false);
@@ -582,6 +632,11 @@ function ReviewCanvas({
       : null;
   const captureThumbnail = useMemo(() => (thumbnailPage === null ? undefined : { page: thumbnailPage, ready: frameSuits }), [thumbnailPage, frameSuits]);
 
+  // The toolbar's Sign out: the link opens again for someone signed out.
+  const signOut = useCallback(() => {
+    void auth.signOut().then(onSignedOut);
+  }, [auth, onSignedOut]);
+
   const surface = useCallback(
     (currentMode: ReviewMode) => ({
       frameOrigin: entry.origin,
@@ -592,12 +647,13 @@ function ReviewCanvas({
       onMockupOffered: setMockupOffered,
       ensureReviewer,
       onThreadOpened,
-      panel: narrow ? { layout: "sheet" as const, open: sheetOpen, onClose: () => setSheetOpen(false) } : { layout: "side" as const },
+      signOut,
+      panel: narrow ? { layout: "sheet" as const, open: sheetOpen, onOpenChange: setSheetOpen } : { layout: "side" as const, open: sideOpen, onOpenChange: setSideOpen },
       onHiddenChange,
-      onAccountItems: setAccountItems,
+      onToolbarShown: setToolbarUp,
       captureThumbnail,
     }),
-    [entry.origin, source.origin, onState, chooseMode, ensureReviewer, onThreadOpened, narrow, sheetOpen, onHiddenChange, captureThumbnail],
+    [entry.origin, source.origin, onState, chooseMode, ensureReviewer, onThreadOpened, signOut, narrow, sheetOpen, sideOpen, onHiddenChange, captureThumbnail],
   );
 
   // Critiqs's panel, for this lease's frame.
@@ -628,10 +684,6 @@ function ReviewCanvas({
     mounted.current?.update({ ...(projectId === null ? {} : { projectId }), review: surface(mode) });
   }, [mode, projectId, surface]);
 
-  const signOut = async () => {
-    await auth.signOut();
-    onSignedOut();
-  };
   /** Opens another of the project's sites at the path shown now, in this tab. */
   // A switch answered after this page has gone (signed out, another page shown) opens nothing.
   const present = useRef(true);
@@ -682,14 +734,14 @@ function ReviewCanvas({
   const partialNotice = notice?.kind === "unsupported" && notice.feature === "load";
   const heldNotice = notice?.kind === "unsupported" && notice.feature === "limit";
   const showBanner = (extensionNotice && !bannerDismissed) || (partialNotice && !partialDismissed);
+  // A link to another site: said plainly, with the way to open it there and the way back.
+  const leftTo = notice?.kind === "left" && !extensionNotice ? notice.url : null;
   const noticeLine =
-    notice === null || extensionNotice || partialNotice || heldNotice
+    notice === null || extensionNotice || partialNotice || heldNotice || notice.kind === "left"
       ? null
       : notice.kind === "failed"
         ? copy.review.frame[notice.reason] ?? null
-        : notice.kind === "left"
-          ? copy.review.left(notice.url)
-          : copy.review.unsupportedForm;
+        : copy.review.unsupportedForm;
   // Part of the page didn't load: one quiet line with the extension as the way to see it all.
   const bannerLine = partialNotice ? (isBuild ? copy.review.partial : copy.review.partialBanner) : copy.review.extension;
   // Until the project loads, the person gets only the sites a link is served to them on, as a member does.
@@ -697,14 +749,21 @@ function ReviewCanvas({
   const siteChoices = source.kind === "site" && viewer !== null ? reviewPageSites(siteList, viewer, source.origin, path) : [];
   const allowHref = blockedSite && projectId !== null && project.status === "ready" && project.data.isOwner ? `/allow-critiqs?project=${encodeURIComponent(projectId)}&origin=${encodeURIComponent(source.origin)}` : null;
   const widthLabel = (value: FrameWidth) => copy.review.widths[String(value)] ?? copy.review.customWidth(value as number);
+  // The site the frame is on, by the name its owners gave it, for going back to it.
+  const siteName = siteChoices.find((choice) => choice.origin === source.origin)?.name ?? sourceHost;
+  /** Back to the last page the frame showed on the site, from wherever a link took it. */
+  const backToSite = () => {
+    frame.current?.setAttribute("src", `${entry.origin}${path.startsWith("/") ? path : `/${path}`}`);
+    setNotice(null);
+  };
 
   const source_ = (
     <span className={source.kind === "share" ? "review-source shared" : "review-source"} title={source.kind === "share" ? sourceHost : `${source.origin}${path}`}>
       {siteChoices.length > 1 ? (
-        // The site's name stays whole, as on a phone it always is; the menu beside it lists the others.
-        <span className="review-site">
-          <strong>{breakableHost(sourceHost)}</strong>
-          <button type="button" className="review-site-menu" aria-label={copy.review.chooseSite} aria-haspopup="menu" aria-expanded={siteMenu.open} disabled={switching} onClick={siteMenu.toggle}>
+        // The site's name and its chevron are one button, opening the menu of the project's sites; the name stays whole.
+        <>
+          <button type="button" className="review-site" title={copy.review.chooseSite} aria-haspopup="menu" aria-expanded={siteMenu.open} disabled={switching} onClick={siteMenu.toggle}>
+            <strong>{breakableHost(sourceHost)}</strong>
             <ChevronDownIcon />
           </button>
           {siteMenu.open && (
@@ -723,21 +782,12 @@ function ReviewCanvas({
               ))}
             </Menu>
           )}
-        </span>
+        </>
       ) : (
         <strong>{source.kind === "share" ? sourceHost : breakableHost(sourceHost)}</strong>
       )}
       <span className="review-path">{path}</span>
     </span>
-  );
-  const modes = (
-    <div className="review-modes" role="group" aria-label={copy.review.modeLabel}>
-      {(mockupOffered ? (["browse", "comment", "mockup"] as const) : (["browse", "comment"] as const)).map((value) => (
-        <button key={value} type="button" aria-pressed={mode === value} onClick={() => chooseMode(value)}>
-          {copy.review[value]}
-        </button>
-      ))}
-    </div>
   );
   const widths = (
     <label className="review-width">
@@ -761,17 +811,16 @@ function ReviewCanvas({
       {shared ? copy.review.shareCopied : copy.review.share}
     </button>
   );
-  const account = (
+  // The account, while the panel's toolbar that holds it isn't shown: hidden with its shortcut, or not up at all.
+  const accountInBar = panelHidden || (!toolbarUp && (waitedForToolbar || notice?.kind === "failed"));
+  const account = !accountInBar ? null : (
     <span className="review-account">
       {auth.reviewer !== null ? (
-        <AccountMenu
-          reviewer={auth.reviewer}
-          // Project setup shows in the sidebar: on a narrow screen its sheet comes up for it.
-          items={narrow ? accountItems.map((item) => (item.id === "setup" ? { ...item, open: () => { setSheetOpen(true); item.open(); } } : item)) : accountItems}
-          onSignOut={signOut}
-        />
+        <AccountMenu reviewer={auth.reviewer} onSignOut={signOut} />
       ) : (
-        <button type="button" className="quiet" onClick={() => void ensureReviewer()}>{copy.review.signIn.button}</button>
+        <button type="button" className="quiet" onClick={() => void ensureReviewer()}>
+          {copy.review.signIn.button}
+        </button>
       )}
     </span>
   );
@@ -790,42 +839,21 @@ function ReviewCanvas({
   );
 
   return (
-    <div className={["review", narrow && "narrow", panelHidden && "panel-hidden"].filter(Boolean).join(" ")} style={{ right: narrow || panelHidden ? 0 : sideWidth }}>
+    <div className={["review", narrow && "narrow", panelHidden && "panel-hidden"].filter(Boolean).join(" ")} style={{ right: narrow || panelHidden || !sideOpen ? 0 : sideWidth }}>
+      {/* The logo, back to Projects, the site, then the frame's width and Share; the modes, the panel and the account are on the panel's toolbar, and the account is here while that isn't shown. */}
       <header ref={bar} className="review-bar">
-        {narrow ? (
-          <>
-            {back}
-            {brand}
-            {modes}
-            {/* The sheet shows the project in Browse, its comments in Comment, and its mockups in Mockup, as the panel's own title says. Hidden, there is no sheet to open. */}
-            {!panelHidden && (
-              <button type="button" className="btn small review-comments" aria-expanded={sheetOpen} onClick={() => setSheetOpen((open) => !open)}>
-                {sheetOpen ? (mode === "mockup" ? copy.review.hideMockups : copy.review.hideComments) : { browse: copy.review.project, comment: copy.review.comments, mockup: copy.review.mockups }[mode]}
-              </button>
-            )}
-            <span className="review-break" aria-hidden="true" />
-            {source_}
-            {widths}
-            {shareButton}
-            {account}
-          </>
-        ) : (
-          <>
-            {back}
-            {brand}
-            {source_}
-            {modes}
-            {widths}
-            {shareButton}
-            {account}
-          </>
-        )}
+        {brand}
+        {back}
+        {source_}
+        {widths}
+        {shareButton}
+        {account}
       </header>
       {shownAt !== null && (
         <p className="review-strip" role="status">
           {copy.review.shownAt(shownAt.width)}{" "}
           <button type="button" className="link-btn" onClick={() => (setWidth(shownAt.before), setShownAt(null))}>
-            {copy.review.backToWidth(widthLabel(shownAt.before))}
+            {copy.review.backTo(widthLabel(shownAt.before))}
           </button>
         </p>
       )}
@@ -849,6 +877,15 @@ function ReviewCanvas({
             }}
           >
             {copy.review.dismiss}
+          </button>
+        </p>
+      )}
+      {leftTo !== null && (
+        <p className="review-strip" role="status">
+          {copy.review.left(new URL(leftTo).host)}{" "}
+          <a href={leftTo} target="_blank" rel="noreferrer noopener">{copy.review.openLeft(new URL(leftTo).host)}</a>
+          <button type="button" className="link-btn" onClick={backToSite}>
+            {isBuild ? copy.review.backToPrototype : copy.review.backTo(siteName)}
           </button>
         </p>
       )}

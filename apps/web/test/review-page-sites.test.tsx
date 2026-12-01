@@ -77,7 +77,8 @@ async function open(backend: ReturnType<typeof fakeBackend>, signedIn = true) {
   return { container, surface };
 }
 
-const siteMenu = (container: Element) => button(container, "Choose a site");
+/** The site control's button, which is the site's name and its chevron: only with more than one site. */
+const siteMenu = (container: Element) => container.querySelector<HTMLButtonElement>('.review-source button[aria-haspopup="menu"]') ?? undefined;
 /** The open menu's sites, the current one checked. */
 const menuItems = () => [...document.querySelectorAll(".menu .menu-item")].map((item) => `${item.getAttribute("aria-checked") === "true" ? "✓ " : ""}${text(item).replace(/^✓/, "")}`);
 
@@ -88,9 +89,9 @@ async function choose(name: string) {
 
 const links = [{ linkId: "admin", kind: "site", origin: "https://admin.shop.example.com", startPath: "/", status: "active", paused: false, createdAt: 1 } as ReviewLinkSummary];
 
-test("one site: the bar shows the host as before, with nothing to switch to", async () => {
+test("one site: the bar shows the host as plain text, with nothing to switch to", async () => {
   const { container } = await open(fakeBackend({ sites: true, openReviewLink: async () => ready(), project: project(true), projectSites: { p1: [SITES[0]!] } }));
-  expect(siteMenu(container)).toBeUndefined();
+  expect(container.querySelector(".review-source button") === null).toBe(true);
   expect(container.querySelector(".review-source strong")?.textContent).toBe("shop.example.com");
 });
 
@@ -104,9 +105,12 @@ test("an owner switches to another site at the page shown, through that site's l
     copyReviewLink: async (linkId) => `https://critiqs.app/r/key-of-${linkId}`,
   });
   const { container, surface } = await open(backend);
-  // The site's name stays as it was, with the menu beside it.
-  expect(container.querySelector(".review-source strong")?.textContent).toBe("shop.example.com");
+  // The site's name and its chevron are one button, named by the name it shows.
   const toggle = siteMenu(container)!;
+  expect(toggle.querySelector("strong")?.textContent).toBe("shop.example.com");
+  expect(toggle.textContent).toBe("shop.example.com");
+  expect(toggle.querySelector("svg")).not.toBeNull();
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
   await click(toggle);
   expect(toggle.getAttribute("aria-expanded")).toBe("true");
   expect(menuItems()).toEqual(["✓ Production", "QA", "admin.shop.example.com"]);

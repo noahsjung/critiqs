@@ -83,7 +83,7 @@ function backend(overrides: Partial<FakeBackend> = {}): FakeBackend {
 }
 
 /** The whole interface, signed in, in a shadow root as on a prototype. */
-async function mount(data: FakeBackend, { personalAi = true, sidebar = false } = {}) {
+async function mount(data: FakeBackend, { personalAi = true, sidebar = false, website }: { personalAi?: boolean; sidebar?: boolean; website?: string } = {}) {
   (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL("https://prototype.example/pilot");
   const payload = btoa(JSON.stringify({ sub: "dana", name: "Dana", email: "dana@example.com" }));
   localStorage.setItem(`critiqs:session:${SIGN_IN}`, JSON.stringify({ accessToken: `header.${payload}.signature`, refreshToken: "fixture", expiresAt: Date.now() + 900_000 }));
@@ -95,7 +95,7 @@ async function mount(data: FakeBackend, { personalAi = true, sidebar = false } =
   shadow.append(inner);
   root = createRoot(inner);
   const session = new Session(SIGN_IN, localStorage, async () => new Response(null, { status: 204 }));
-  const deployment = { backendUrl: "https://backend.convex.cloud", siteUrl: "https://backend.convex.site", signInUrl: SIGN_IN, transport: "convex", signIn: null, personalAi } as const;
+  const deployment = { backendUrl: "https://backend.convex.cloud", siteUrl: "https://backend.convex.site", signInUrl: SIGN_IN, transport: "convex", signIn: null, personalAi, ...(website === undefined ? {} : { website }) } as const;
   await act(async () =>
     root!.render(
       <TransportContext.Provider value={fakeTransport(data)}>
@@ -1205,4 +1205,24 @@ test("a confirmation left open closes when another page opens", async () => {
   await click(button(yourAi, "Back"));
   expect(yourAi.textContent).not.toContain("Remove your key");
   expect(navRow(yourAi, "Use Critiqs AI instead")).not.toBeNull();
+});
+
+test("the avatar menu links to the reviewer's projects on the Critiqs website, in a new tab, where the deployment has one", async () => {
+  let shadow = await mount(backend(), { website: "https://critiqs.example/" });
+  await click(shadow.querySelector('button[aria-label="Signed in as Dana"]'));
+  const link = shadow.querySelector<HTMLAnchorElement>('[role="menu"] a[role="menuitem"]');
+  expect([link?.textContent, link?.getAttribute("href"), link?.getAttribute("target"), link?.getAttribute("rel")]).toEqual([
+    "Your projects",
+    "https://critiqs.example/projects",
+    "_blank",
+    "noreferrer noopener",
+  ]);
+  // First under the reviewer's name and email.
+  expect(shadow.querySelector('[role="menu"] [role="menuitem"]')).toBe(link);
+  await act(async () => root?.unmount());
+  host?.remove();
+
+  shadow = await mount(backend());
+  await click(shadow.querySelector('button[aria-label="Signed in as Dana"]'));
+  expect([...shadow.querySelectorAll('[role="menu"] [role="menuitem"]')].map((item) => item.textContent?.trim())).not.toContain("Your projects");
 });

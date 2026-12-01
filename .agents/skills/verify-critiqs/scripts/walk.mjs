@@ -374,13 +374,24 @@ async function workspace(context) {
     await waitForText(page, "No comments yet");
     const text = await textOf(page);
     for (const words of ["Projects", "example", "example.com", "No comments yet"]) if (!text.includes(words)) throw new Error(`the project row doesn't show "${words}": ${text.slice(0, 300)}`);
-    // Its name opens the review; More holds the rest.
+    // Open review opens the default site; its chevron, where the project has sites to choose, lists each one.
+    if ((await page.getByRole("button", { name: "Open review of example", exact: true }).count()) !== 1) throw new Error("the row has no Open review button");
+    const chevron = page.getByRole("button", { name: "Choose a site for example", exact: true });
+    let sites = [];
+    if ((await chevron.count()) === 1) {
+      await chevron.click();
+      sites = await page.getByRole("menuitem").allTextContents();
+      if (!sites.some((site) => site.startsWith("Open on "))) throw new Error(`the site menu lists no site: ${sites.join(", ")}`);
+      await page.keyboard.press("Escape");
+    }
+    // More holds the rest, and no longer the sites.
     await page.getByRole("button", { name: "More actions for example" }).click();
     await waitForText(page, "Copy review link");
-    const menu = await textOf(page);
-    for (const words of ["Manage review links", "Open prototype"]) if (!menu.includes(words)) throw new Error(`More doesn't offer "${words}": ${menu.slice(0, 300)}`);
+    const more = await page.getByRole("menuitem").allTextContents();
+    for (const words of ["Copy review link", "Manage sites", "Open site outside Critiqs"]) if (!more.some((item) => item.includes(words))) throw new Error(`More doesn't offer "${words}": ${more.join(", ")}`);
+    if (more.some((item) => item.startsWith("Open on "))) throw new Error(`More still lists sites: ${more.join(", ")}`);
     await page.keyboard.press("Escape");
-    return { row: "example · example.com · No comments yet", more: ["Copy review link", "Manage review links", "Open prototype"] };
+    return { row: "example · example.com · No comments yet", openReview: { sites }, more };
   });
 }
 

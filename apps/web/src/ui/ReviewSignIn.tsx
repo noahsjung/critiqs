@@ -1,6 +1,7 @@
 import { type PanelSignedIn, type PanelSignIn, PanelSignInError } from "@critiqs/core";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { copy } from "../copy.ts";
+import { useInertBehind } from "./Workspace.tsx";
 
 type Step = { name: "email" } | { name: "code"; attempt: string; email: string; developmentCode?: string } | { name: "name"; attempt: string };
 
@@ -15,7 +16,10 @@ export function ReviewSignIn({ client, lead, onSignedIn, onCancel }: { client: P
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const field = useRef<HTMLInputElement>(null);
+  const layer = useRef<HTMLDivElement>(null);
   const titleId = useId();
+  // Modal: the page behind, the panel's toolbar included, takes no focus or clicks while it is open.
+  useInertBehind(layer);
   useEffect(() => field.current?.focus(), [step.name]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -45,7 +49,7 @@ export function ReviewSignIn({ client, lead, onSignedIn, onCancel }: { client: P
   const value = () => field.current?.value.trim() ?? "";
 
   return (
-    <div className="review-dialog-backdrop">
+    <div ref={layer} className="review-dialog-backdrop">
       <div className="review-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId}>
         {step.name === "email" && (
           <form onSubmit={run(() => sendCode(value()))}>

@@ -117,8 +117,9 @@ describe("the review page", () => {
     expect(options.review?.frameOrigin).toBe(FRAME);
     expect(options.review?.mode).toBe("comment");
     expect(options.review?.mapUrl(new URL(`${FRAME}/about`))).toBe("https://shop.example.com/about");
-    // Browse in the bar reaches the panel.
-    await click(button(container, "Browse"));
+    // The bar has no modes: the panel's toolbar asks for one, and the page hands it back as the panel's mode.
+    expect(container.querySelector(".review-bar")!.textContent).not.toMatch(/Browse|Comment/);
+    await act(async () => options.review!.onModeChange("browse"));
     expect(mounted[0]!.updates.at(-1)?.review?.mode).toBe("browse");
   });
 
@@ -165,6 +166,90 @@ describe("the review page", () => {
     expect(backend.calls.some((call) => call.name === "adoptReviewLease")).toBe(false);
   });
 
+  test("the sign-in is modal: the page behind it, the panel's toolbar included, is inert until it closes", async () => {
+    const { host, mounted } = fakeHost({});
+    const container = await render(page(host), { backend: fakeBackend({ openReviewLink: async () => ready() }), auth: fakeAuth(null) });
+    await settle();
+    await settle();
+    await act(async () => void mounted[0]!.options.review!.ensureReviewer());
+    const review = container.querySelector<HTMLElement>(".review")!;
+    expect(review.closest("[inert]")).not.toBeNull();
+    expect(container.querySelector('[role="dialog"]')!.closest("[inert]")).toBeNull();
+    await click(button(container.querySelector('[role="dialog"]')!, "Cancel"));
+    await settle();
+    expect(review.closest("[inert]")).toBeNull();
+  });
+
+  test("a second sign-in asked for while one shows waits for the same answer: after Cancel both are answered, and one dialog showed", async () => {
+    const { host, mounted } = fakeHost({});
+    const backend = fakeBackend({ openReviewLink: async () => ready() });
+    const container = await render(page(host), { backend, auth: fakeAuth(null) });
+    await settle();
+    await settle();
+    const answers: boolean[] = [];
+    const surface = mounted[0]!.options.review!;
+    // The post's sign-in, then the toolbar's Sign in reached behind it.
+    await act(async () => void surface.ensureReviewer().then((value) => answers.push(value)));
+    await act(async () => void surface.ensureReviewer().then((value) => answers.push(value)));
+    expect(container.querySelectorAll('[role="dialog"]').length).toBe(1);
+    await click(button(container.querySelector('[role="dialog"]')!, "Cancel"));
+    await settle();
+    expect(answers).toEqual([false, false]);
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
+    // A later one asks again.
+    await act(async () => void surface.ensureReviewer().then((value) => answers.push(value)));
+    expect(container.querySelectorAll('[role="dialog"]').length).toBe(1);
+  });
+
+  test("an answer for a sign-in cancelled while its code was checked keeps no session and leaves the next sign-in working", async () => {
+    const tokens = { accessToken: "a.b.c", refreshToken: "r", expiresAt: Date.now() + 60_000, sessionEndsAt: Date.now() + 86_400_000, reviewer: { id: "u1", name: "Lee", email: "lee@example.com" } };
+    let answerLate: () => void = () => {};
+    let checks = 0;
+    const { host, mounted, accepted } = fakeHost({
+      sendCode: async (email) => ({ attempt: "attempt-1", email, developmentCode: "123456" }),
+      checkCode: async () => {
+        checks += 1;
+        // The first check answers only after its dialog was cancelled.
+        if (checks === 1) await new Promise<void>((resolve) => (answerLate = resolve));
+        return { status: "signed-in", ...tokens };
+      },
+    });
+    const backend = fakeBackend({ openReviewLink: async () => ready(), adoptReviewLease: async () => ({ kind: "adopted", projectId: "project-1", projectName: "Acme" }) });
+    const container = await render(page(host), { backend, auth: fakeAuth(null) });
+    await settle();
+    await settle();
+    const surface = mounted[0]!.options.review!;
+    const enterCode = async () => {
+      const dialog = container.querySelector('[role="dialog"]')!;
+      await type(dialog.querySelector('input[name="email"]'), "lee@example.com");
+      await act(async () => dialog.querySelector("form")!.requestSubmit());
+      await settle();
+      await type(container.querySelector('input[name="code"]'), "123456");
+      await act(async () => container.querySelector<HTMLFormElement>('[role="dialog"] form')!.requestSubmit());
+      await settle();
+    };
+    const answers: boolean[] = [];
+    await act(async () => void surface.ensureReviewer().then((value) => answers.push(value)));
+    await enterCode();
+    await click(button(container.querySelector('[role="dialog"]')!, "Cancel"));
+    await settle();
+    expect(answers).toEqual([false]);
+    // A new sign-in shows, then the cancelled one's answer arrives.
+    await act(async () => void surface.ensureReviewer().then((value) => answers.push(value)));
+    expect(container.querySelectorAll('[role="dialog"]').length).toBe(1);
+    await act(async () => answerLate());
+    await settle();
+    await settle();
+    expect(accepted).toEqual([]);
+    expect(container.querySelectorAll('[role="dialog"]').length).toBe(1);
+    // The new one still signs in.
+    await enterCode();
+    await settle();
+    expect(answers).toEqual([false, true]);
+    expect(accepted).toHaveLength(1);
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
+  });
+
   test("the frame saying it reached a sign-in shows the extension banner; another window's message is ignored", async () => {
     const { host } = fakeHost();
     const container = await render(page(host), { backend: fakeBackend({ openReviewLink: async () => ready() }), auth: fakeAuth(null) });
@@ -196,11 +281,11 @@ describe("the review page", () => {
 // Keeps `Backend` in this file's types, for the fake's overrides.
 export type { Backend };
 
-test("the bar's menus, such as the account menu, sit above the panel, so on a phone its Comments sheet covers none of their items", () => {
+test("the bar's menus, such as the site menu, sit above the panel, so on a phone its sheet covers none of their items", () => {
   // The panel's layer, in its shadow root, and the bar's menus share the review page's stacking context.
   const style = document.head.appendChild(Object.assign(document.createElement("style"), { textContent: STYLES + APP_STYLES }));
   const page = document.body.appendChild(Object.assign(document.createElement("div"), { className: "review narrow" }));
-  page.innerHTML = '<header class="review-bar"><span class="review-account"><div class="menu" role="menu"></div></span></header><div class="review-panel"><div class="layer"></div></div>';
+  page.innerHTML = '<header class="review-bar"><span class="review-source"><div class="menu" role="menu"></div></span></header><div class="review-panel"><div class="layer"></div></div>';
   try {
     const layer = (selector: string) => Number(getComputedStyle(page.querySelector(selector)!).zIndex);
     expect(layer(".layer")).toBeGreaterThan(0);

@@ -57,7 +57,7 @@ import { connectedTrackers } from "./ui/Tickets.tsx";
 import { type ReplyState, type RevealState, ThreadView } from "./ui/ThreadView.tsx";
 import { ThreadWindow } from "./ui/ThreadWindow.tsx";
 import { SidebarResizer, sidebarWidth, useSidebarWidth, useWindowWidth } from "./ui/sidebar-width.tsx";
-import { ACCOUNT_ITEMS, type AccountItemId, type Mode, Toolbar } from "./ui/Toolbar.tsx";
+import { type Mode, Toolbar } from "./ui/Toolbar.tsx";
 import { type MockupRequest, MockupMode, type ShowPage } from "./ui/mockup/MockupMode.tsx";
 import { InReviewPage, type ReviewPanel } from "./ui/review-panel.ts";
 import { pickingHint as pickingHintFor, touchScreen } from "./hints.ts";
@@ -118,17 +118,19 @@ export type MockupPlace =
   | { kind: "frame"; frame: () => Element | null };
 
 /**
- * A review link's page around the panel. It owns the mode (its bar's switch),
- * the frame's width, and sign-in: a reviewer picks and writes before signing
- * in, and signs in inside the review page when they post their first comment,
- * keeping what they picked and wrote. The panel then shows no toolbar of its
- * own. On a wide screen its sidebar (or Mockup mode's panel) stays open beside
- * the frame; on a narrow one it is a sheet over the frame's lower part, which
- * the review page opens and the sheet's own Close button closes (`panel`).
- * Mockup mode is a mode only where the page gives it a place (`MockupPlace`
- * `frame`); M toggles it, and leaving it with M returns to Comment. Its own
- * open menu or dialog, such as its account menu, gets keys before the
- * panel's shortcuts, as the panel's own do.
+ * A review link's page around the panel. It owns the mode, the frame's width,
+ * where the panel shows and whether it is open (`panel`), and sign-in: a
+ * reviewer picks and writes before signing in, and signs in inside the review
+ * page when they post their first comment, keeping what they picked and
+ * wrote. The panel shows its own toolbar there, as installed, over the frame
+ * beside the side panel; its buttons ask the page (`onModeChange`,
+ * `panel.onOpenChange`, `ensureReviewer`, `signOut`). On a wide screen the
+ * sidebar (or Mockup mode's panel) shows beside the frame; on a narrow one it
+ * is a sheet over the frame's lower part. Mockup mode is a mode only where
+ * the page gives it a place (`MockupPlace` `frame`); M toggles it, and
+ * leaving it with M returns to Comment. Its own open menu or dialog, such as
+ * its site menu, gets keys before the panel's shortcuts, as the panel's own
+ * do.
  */
 export interface ReviewSurface {
   mode: Mode;
@@ -143,17 +145,18 @@ export interface ReviewSurface {
   ensureReviewer(): Promise<boolean>;
   /** A thread opened from the list or a link: the review page shows the frame at the width it was left at, then it's revealed. */
   onThreadOpened?(viewportWidth: number): Promise<void> | void;
-  /** Where the sidebar shows: beside the frame, always open (the default), or as a sheet over its lower part, shown while `open`. */
-  panel?: ReviewPanel;
+  /** Signs the reviewer out, as the review page does it: it opens the link again for them signed out. */
+  signOut(): void;
+  /** Where the sidebar shows and whether it is open. */
+  panel: ReviewPanel;
   /** Critiqs was hidden or shown again (Ctrl or Cmd + \): while hidden, the review page gives the frame the sidebar's space. */
   onHiddenChange?(hidden: boolean): void;
   /**
-   * The account menu's items the panel can open now, in its toolbar's order,
-   * for the review page's own account menu, which adds Sign out. Sent once
-   * mounted and again whenever they change; opening one shows Critiqs if it
-   * was hidden.
+   * The panel's toolbar, with the account and Sign out, is up (true) or gone (false). It is up once the page layer
+   * answers and the backend is known; the review page offers the account itself until then, as when the site blocked
+   * Critiqs.
    */
-  onAccountItems?(items: readonly ReviewAccountItem[]): void;
+  onToolbarShown?(shown: boolean): void;
   /**
    * The review page wants the frame's view of one page as the project's
    * thumbnail: the panel captures it once, the first time this is given while
@@ -161,13 +164,6 @@ export interface ReviewSurface {
    * page and the request is ready (`useThumbnailCapture`).
    */
   captureThumbnail?: ThumbnailRequest;
-}
-
-/** One of the panel's account menu items, for a review page's menu: what it says, and what opens it in the panel. */
-export interface ReviewAccountItem {
-  id: AccountItemId;
-  label: string;
-  open(): void;
 }
 
 export type { ReviewPanel };
@@ -306,11 +302,19 @@ function PanelApp({
     modeRef.current = value;
     surface.onModeChange(value);
   }, []);
-  const [storedSidebarOpen, setSidebarOpen] = useStoredState("critiqs:sidebar-open", false);
-  // A review link's page keeps the sidebar open beside the frame, or shows it as a sheet when the page opens it.
-  const reviewPanel: ReviewPanel | null = review === undefined ? null : (review.panel ?? { layout: "side" });
+  const [storedSidebarOpen, setStoredSidebarOpen] = useStoredState("critiqs:sidebar-open", false);
+  // A review link's page says whether the sidebar is open, beside the frame or as a sheet, and opens or closes it when asked.
+  const reviewPanel: ReviewPanel | null = review?.panel ?? null;
   const sheet = reviewPanel?.layout === "sheet";
-  const sidebarOpen = reviewPanel === null ? storedSidebarOpen : reviewPanel.layout === "side" || reviewPanel.open;
+  const sidebarOpen = reviewPanel === null ? storedSidebarOpen : reviewPanel.open;
+  const setSidebarOpen = useCallback(
+    (open: boolean) => {
+      const asked = reviewRef.current?.panel;
+      if (asked === undefined) setStoredSidebarOpen(open);
+      else asked.onOpenChange(open);
+    },
+    [setStoredSidebarOpen],
+  );
   // How much of the window's right side the sidebar covers: a sheet covers none of it.
   const sidebarBeside = sidebarOpen && !sheet;
   // Pins and the composer stay left of the sidebar, as wide as it is now.
@@ -374,10 +378,11 @@ function PanelApp({
   );
   const mockupRequests = useRef(1);
   const [mockupPanelOpen, setMockupPanelOpen] = useState(true);
-  // A review link's page shows Mockup mode's panel where it shows the sidebar: always beside the frame, or as its sheet.
-  const mockupOpen = reviewPanel === null ? mockupPanelOpen : reviewPanel.layout === "side" || reviewPanel.open;
-  // Its Close button and Escape close it the same way: a review page's sheet is the page's to close.
-  const closeMockupPanel = reviewPanel?.layout === "sheet" ? reviewPanel.onClose : () => setMockupPanelOpen(false);
+  // A review link's page shows Mockup mode's panel where it shows the sidebar, beside the frame or as its sheet, and opens and closes both alike.
+  const mockupOpen = reviewPanel === null ? mockupPanelOpen : reviewPanel.open;
+  const setMockupOpen = reviewPanel === null ? setMockupPanelOpen : reviewPanel.onOpenChange;
+  // Its Close button and Escape close it the same way.
+  const closeMockupPanel = () => setMockupOpen(false);
   const mockupEscape = useRef<(() => boolean) | null>(null);
 
   const pageState = useSyncExternalStore(page.subscribe, page.getState);
@@ -445,6 +450,8 @@ function PanelApp({
     (review === undefined || (signedIn && projectQuery.status === "ready"));
   const mockupsAvailable = mockupsOffered && signedIn && projectQuery.status === "ready";
   const inMockup = mode === "mockup" && mockupsAvailable;
+  // Whether a panel shows now, Mockup mode's or the sidebar: the toolbar keeps beside it, or above a sheet.
+  const panelShown = inMockup ? mockupOpen : sidebarOpen;
   // The review page shows the Mockup segment only while the panel offers it.
   useEffect(() => {
     reviewRef.current?.onMockupOffered?.(mockupsOffered);
@@ -646,6 +653,8 @@ function PanelApp({
     revealController.current?.abort();
     setSelected(null);
     setMode("browse");
+    // A review link's page signs out itself, and opens its link again for someone signed out.
+    if (reviewRef.current !== undefined) return reviewRef.current.signOut();
     void session.signOut();
   }, [session]);
 
@@ -1110,36 +1119,12 @@ function PanelApp({
   }, [hidden, host]);
   // A review link's page gives the frame the sidebar's space while Critiqs is hidden.
   useEffect(() => reviewRef.current?.onHiddenChange?.(hidden), [hidden]);
-
-  // A review link's page has no toolbar of the panel's: its bar's account menu
-  // offers what this one would, from these. Project setup needs the project read.
-  const projectReadable = signedIn && projectQuery.status === "ready";
-  const accountActions: Partial<Record<AccountItemId, () => void>> = {
-    ...(projectReadable ? { setup: () => setPanel("setup") } : {}),
-    ...(reviewer !== null ? { rename: () => setRenaming(true) } : {}),
-    ...(openYourAi === null ? {} : { "your-ai": openYourAi }),
-    ...(openYourTrackers === null ? {} : { "your-trackers": openYourTrackers }),
-    ...(openOrganization === null ? {} : { organization: openOrganization }),
-    ...(openBilling === null ? {} : { billing: () => openBilling.open() }),
-    ...(projectReadable ? { notifications: () => setNotificationsOpen(true) } : {}),
-  };
-  const accountActionsRef = useRef(accountActions);
-  accountActionsRef.current = accountActions;
-  const offeredAccountItems = (Object.keys(ACCOUNT_ITEMS) as AccountItemId[]).filter((id) => accountActions[id] !== undefined).join(" ");
+  // The toolbar shows for as long as this panel does; a review link's page offers the account itself otherwise.
   useEffect(() => {
-    if (reviewRef.current?.onAccountItems === undefined) return;
-    const ids = offeredAccountItems === "" ? [] : (offeredAccountItems.split(" ") as AccountItemId[]);
-    reviewRef.current.onAccountItems(
-      ids.map((id) => ({
-        id,
-        label: ACCOUNT_ITEMS[id],
-        open: () => {
-          setHidden(false);
-          accountActionsRef.current[id]?.();
-        },
-      })),
-    );
-  }, [offeredAccountItems]);
+    const surface = reviewRef.current;
+    surface?.onToolbarShown?.(true);
+    return () => surface?.onToolbarShown?.(false);
+  }, []);
 
   // Mockup mode covers the prototype with its copy, so a thread open beside the prototype closes.
   useEffect(() => {
@@ -1609,12 +1594,12 @@ function PanelApp({
           ticketOffer={trackersOffered?.threadTickets === true && openYourTrackers !== null}
         />
       )}
-      {review === undefined && <Toolbar
+      <Toolbar
         mode={mode === "mockup" && !mockupsOffered ? "browse" : mode}
         onMode={chooseMode}
         mockupAvailable={mockupsOffered}
-        sidebarOpen={inMockup ? mockupPanelOpen : sidebarOpen}
-        onToggleSidebar={() => (inMockup ? setMockupPanelOpen(!mockupPanelOpen) : setSidebarOpen(!sidebarOpen))}
+        sidebarOpen={inMockup ? mockupOpen : sidebarOpen}
+        onToggleSidebar={() => (inMockup ? setMockupOpen(!mockupOpen) : setSidebarOpen(!sidebarOpen))}
         unreadCount={unreadCount}
         reviewer={reviewer}
         onSignIn={signIn}
@@ -1630,10 +1615,12 @@ function PanelApp({
           setPanel("setup");
           setSidebarOpen(true);
         }}
+        projects={deployment.website === undefined ? null : { url: `${deployment.website.replace(/\/$/, "")}/projects`, sameTab: review !== undefined }}
         avoid={pickedElement?.getBoundingClientRect() ?? null}
-        sidebarLeft={(inMockup ? mockupPanelOpen : sidebarOpen) ? windowWidth - sideWidth : undefined}
+        sidebarLeft={panelShown && !sheet ? windowWidth - sideWidth : undefined}
+        aboveSheet={panelShown && sheet}
         accountItems={accountItems ?? NO_ACCOUNT_ITEMS}
-      />}
+      />
       {signedIn && bulkTickets && projectId !== null && reviewerId !== null && bulkAccounts.length > 0 && (
         <BulkCreateTicketsDialog
           projectId={projectId}
@@ -1738,21 +1725,17 @@ function SidebarFrame({
   children: ReactNode;
 }) {
   const width = useSidebarWidth();
-  const reviewPanel = useContext(InReviewPage);
-  // A review link's page keeps a sidebar beside the frame open: it has nothing to close to. Its sheet closes back to the frame.
-  const sheet = reviewPanel?.layout === "sheet" ? reviewPanel : null;
-  const closable = reviewPanel === null || sheet !== null;
+  // A review link's page on a narrow screen shows the sidebar as a sheet over the frame's lower part, closing back to the frame.
+  const sheet = useContext(InReviewPage)?.layout === "sheet";
   return (
-    <aside className={sheet !== null ? "sidebar sheet" : "sidebar"} aria-label={label} style={sheet !== null ? undefined : { width }}>
-      {sheet === null && <SidebarResizer />}
+    <aside className={sheet ? "sidebar sheet" : "sidebar"} aria-label={label} style={sheet ? undefined : { width }}>
+      {!sheet && <SidebarResizer />}
       <div className="sidebar-header">
         <h2>{title}</h2>
         {actions}
-        {closable && (
-          <button type="button" className="icon-btn" aria-label={sheet !== null ? "Close comments" : "Close sidebar"} title="Close" onClick={sheet !== null ? () => sheet.onClose() : onClose}>
-            <CloseIcon />
-          </button>
-        )}
+        <button type="button" className="icon-btn" aria-label={sheet ? "Close comments" : "Close sidebar"} title="Close" onClick={onClose}>
+          <CloseIcon />
+        </button>
       </div>
       <div className="sidebar-body">{children}</div>
       {footer && <div className="sidebar-footer">{footer}</div>}
