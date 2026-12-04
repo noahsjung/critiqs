@@ -442,15 +442,17 @@ function definePostgresTests(adminUrl: string) {
         const results = await query(config);
         return (Array.isArray(results) ? results : [results]).map(({ rows, fields }) => ({ rows, fields })).at(-1)!;
       };
-    // A minimal wrapper matching only the published `PgPool` interface (query + connect, no totalCount/idleCount, no command tags).
+    // A minimal wrapper matching only the published `PgPool` interface (query + connect, no totalCount/idleCount, no command tags),
+    // including one with its own host lifecycle `release()` method.
     let checkedOut = 0;
-    const wrapper: PgPool = {
+    const wrapper: PgPool & { release(): void } = {
       query: bare((config) => pool.query(config)),
       connect: async () => {
         checkedOut++;
         const connection = await pool.connect();
         return { query: bare((config) => connection.query(config)), release: (error) => connection.release(error) };
       },
+      release: () => undefined,
     };
     const store = new PostgresStore(pgDriver(wrapper), { schema: freshSchema() });
     await store.transaction((s) => s.users.insert(user("existing")));

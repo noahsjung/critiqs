@@ -158,14 +158,14 @@ class RolledBackError extends Error {
 
 /**
  * A pg Pool (or any custom wrapper matching the published `PgPool` type with
- * `query` and `connect`) hands out connections. A `pg.Client` also has a
- * `connect()` method, which opens the client itself rather than returning a
- * pooled connection, and carries single-connection state (`connectionParameters`,
- * `processID`, or `release` on a checked-out PoolClient).
+ * `query` and `connect`) hands out connections. A `pg.Client` (including a
+ * checked-out `PoolClient`) also has a `connect()` method, which opens the
+ * client itself rather than returning a pooled connection, and carries
+ * single-connection state (`connectionParameters` and `processID`).
  */
 function isPool(target: PgPool | PgClient): target is PgPool {
   if (typeof (target as { connect?: unknown }).connect !== "function") return false;
-  return !("connectionParameters" in target || "processID" in target || "release" in target);
+  return !("connectionParameters" in target || "processID" in target);
 }
 
 /** The Postgres error code (SQLSTATE) of a failed query, from either library: pg's `code`, Bun's `errno`. */
