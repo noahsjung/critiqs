@@ -180,6 +180,22 @@ test("a 429 on renewal is a rate limit with the wait it asked for", async () => 
   expect({ code: error.code, retryAfter: error.retryAfter }).toEqual({ code: "rate-limited", retryAfter: 20 });
 });
 
+test("preserves sso-required from every panel sign-in step", async () => {
+  const message = "Your organization signs in through its own sign-in page. Sign in from the sign-in window instead.";
+  const client = panelSignIn("https://auth.example", {
+    fetch: async () => Response.json({ error: "sso-required", message }, { status: 403 }),
+  });
+  for (const call of [
+    () => client.sendCode("alice@acme.com"),
+    () => client.checkCode("attempt-1", "123456"),
+    () => client.chooseName("attempt-1", "Alice"),
+  ]) {
+    const error = await call().then(() => null, (thrown) => thrown);
+    expect(error).toBeInstanceOf(PanelSignInError);
+    expect({ code: error.code, message: error.message }).toEqual({ code: "sso-required", message });
+  }
+});
+
 test("the refusal the client accepts is exactly what the backend's refresh and profile routes send", async () => {
   const { SESSION_REFUSAL } = await import("../src/panel-sign-in.ts");
   const http = await Bun.file(new URL("../../backend/convex/http.ts", import.meta.url)).text();
