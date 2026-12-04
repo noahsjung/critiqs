@@ -1037,6 +1037,19 @@ export default defineSchema({
      */
     verifiedSocialProvider: v.optional(v.union(v.literal("google"), v.literal("microsoft"), v.literal("apple"))),
     verifiedSocialSubject: v.optional(v.string()),
+    /**
+     * A connected social account signed in while reporting an address other
+     * than its reviewer's: that address, so each later step also refuses the
+     * sign-in once an organization enforces SSO for it. Cleared with the
+     * waiting account.
+     */
+    socialReportedEmail: v.optional(v.string()),
+    /**
+     * Counts each window sent to an identity provider or social provider
+     * (`beginSso`, `beginSocial`). The callback claims the current one, and
+     * its answer counts only while no later one replaced it.
+     */
+    ssoGeneration: v.optional(v.number()),
   })
     .index("by_key", ["key"])
     .index("by_created", ["createdAt"])
@@ -1109,6 +1122,8 @@ export default defineSchema({
      */
     ssoVerified: v.optional(v.boolean()),
     ssoOrganizationId: v.optional(v.id("organizations")),
+    /** The approver's `socialReportedEmail`, for the poll to check again. */
+    socialReportedEmail: v.optional(v.string()),
     /**
      * Approval keeps the command line signed in (a session, as a site's),
      * for reading feedback with `critiqs sign-in`; setup gets 15 minutes only.

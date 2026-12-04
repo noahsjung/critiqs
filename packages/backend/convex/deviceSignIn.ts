@@ -135,7 +135,9 @@ export const decide = internalMutation({
     const grant = await ctx.db.get(attempt.device as Id<"deviceGrants">);
     if (grant === null || grant.status !== "pending" || grant.expiresAt <= Date.now()) return { status: "expired" as const };
     // How the address was verified travels with the approval, for the poll to check again.
-    const verifiedBy = attempt.ssoVerified === true ? { ssoVerified: true, ssoOrganizationId: attempt.ssoOrganizationId } : {};
+    const verifiedBy = attempt.ssoVerified === true
+      ? { ssoVerified: true, ssoOrganizationId: attempt.ssoOrganizationId }
+      : attempt.socialReportedEmail === undefined ? {} : { socialReportedEmail: attempt.socialReportedEmail };
     await ctx.db.patch(grant._id, allow ? { status: "approved", profile: attempt.profile, ...verifiedBy } : { status: "denied" });
     return { status: allow ? ("approved" as const) : ("denied" as const), profile: attempt.profile, keepSignedIn: grant.keepSignedIn === true };
   },
