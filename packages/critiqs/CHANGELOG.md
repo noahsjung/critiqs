@@ -1,5 +1,16 @@
 # critiqs
 
+## 0.7.0
+
+### Minor Changes
+
+- 30bb88b: On Critiqs Cloud, an organization's admins see its enterprise SSO in the Organization dialog: its domains, switches to turn SSO on and to require it, and its identity-provider setup page, which they can open or copy as a link (valid for 5 minutes) for their IT admin. Backends that don't offer SSO, including your own Convex deployment and the server in your app, don't show it.
+- 9fbcd82: `critiqs/server` (and `critiqs-react/server`) can store feedback in Postgres, for several servers sharing one database: pass a `postgres://` or `postgresql://` URL as `database`, or a driver from `pgDriver(pool)` (node-postgres) or `bunPgDriver(sql)` (Bun's built-in client). Under Bun a URL needs nothing else; under Node, install `pg` in your app. Critiqs creates its tables on first start, once even when several servers start together, and refuses a database a newer Critiqs wrote. Every operation runs in its own serializable transaction and runs again when another server's changes conflict with it, and each server's clients see changes made through the others when they next check. Servers take turns sending mention emails by claiming each one in the database for two minutes, and pass the same idempotency key to your mail provider each time an email is tried, so a provider that honors the key delivers it once even when a server stalls past its claim and another sends it again (Resend honors a key for 24 hours). SQLite files keep working as before; the version clients check is now kept in the database, so it carries on after a restart.
+- 1ea5cfd: Critiqs Cloud can sign in an organization's people through its own identity provider (Okta, or another SAML or OIDC provider) through WorkOS, once the operator sets it up for that organization. Addresses on the organization's domains then leave the sign-in window for that provider instead of getting an email code, and the organization can require it. Deployments without WorkOS credentials, including your own Convex deployment, work as before.
+- 4b3f5f5: Critiqs Cloud's sign-in window can offer "Continue with Google", "Continue with Microsoft", and "Continue with Apple" through WorkOS, for the providers the operator lists in `WORKOS_SOCIAL_PROVIDERS`; `/critiqs/config` reports them as `socialSignIn`. The first time a reviewer signs in with a provider account, Critiqs emails a one-time code to the address the provider reported, and only that code connects the account, so a provider's unverified address can't open someone else's account. After that, the account signs in with one click and keeps the same account, organizations, and allowed sites as with an email code. An organization that requires its own sign-in for a domain still requires it.
+  
+  Critiqs's panels now keep the sign-in service's `sso-required` answer as its own error code (`PanelSignInErrorCode`) instead of an unknown one, so a review link's in-page sign-in for such an address offers the website's sign-in window, as a fallback through the organization's own sign-in, instead of ending at an error. Deployments without WorkOS credentials, including your own Convex deployment, work as before.
+
 ## 0.6.0
 
 ### Minor Changes
