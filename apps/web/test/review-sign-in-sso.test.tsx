@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type PanelSignIn, PanelSignInError, type PanelSignInErrorCode } from "@critiqs/core";
+import { type PanelSignIn, PanelSignInError } from "@critiqs/core";
 import { act } from "react";
 import type { ReviewOpen } from "../src/backend.ts";
 import type { PanelOptions } from "../src/shared.ts";
@@ -31,9 +31,9 @@ const ready = (): ReviewOpen => ({
   source: { kind: "site", origin: "https://shop.example.com" },
 });
 
-// The sign-in service's answer (`panelSsoRequired` in the backend's http.ts); `PanelSignInErrorCode` doesn't list it yet.
+// The sign-in service's answer (`panelSsoRequired` in the backend's http.ts).
 const ssoRequired = () =>
-  new PanelSignInError("sso-required" as PanelSignInErrorCode, "Your organization signs in through its own sign-in page. Sign in from the sign-in window instead.");
+  new PanelSignInError("sso-required", "Your organization signs in through its own sign-in page. Sign in from the sign-in window instead.");
 
 /** A controllable sign-in window: each call waits until the test finishes or fails it. */
 function fakeWindow() {
