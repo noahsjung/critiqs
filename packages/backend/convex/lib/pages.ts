@@ -169,7 +169,7 @@ export function codePage(
      </form>
      ${
        options.canResend
-         ? `<form method="post" action="/auth/email" class="secondary">${attemptField(attemptKey)}<input type="hidden" name="email" value="${escape(email)}"><button type="submit">Send a new code</button></form>`
+         ? `<form method="post" action="/auth/email" class="secondary">${attemptField(attemptKey)}<input type="hidden" name="email" value="${escape(email)}">${connecting === null ? "" : '<input type="hidden" name="connect" value="1">'}<button type="submit">Send a new code</button></form>`
          : ""
      }
      <p class="note">Signing in to ${purpose(origin).replace(/<\/?strong>/g, "")}. Only type the code here.</p>`,

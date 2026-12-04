@@ -1111,10 +1111,11 @@ describe("A first social sign-in proves the mailbox", () => {
     const t = setup();
     await enterprise(t);
     const { browser, response } = await socialCallback(t);
-    await mailboxCheck(response);
+    const page = await mailboxCheck(response);
+    expect(page).toContain('name="connect" value="1"');
     const first = await emailedCode();
     // "Send a new code" stays on the code page instead of leaving for the organization's sign-in.
-    await mailboxCheck(await enterEmail(t, browser));
+    await mailboxCheck(await form(t, "/auth/email", { attempt: browser.key, email: EMAIL, connect: "1" }, browser.cookie));
     expect(emails()).toHaveLength(2);
     const latest = await emailedCode();
     // Only the latest code works.
@@ -1122,6 +1123,41 @@ describe("A first social sign-in proves the mailbox", () => {
     const consent = await completedPage(await submitCode(t, browser, latest), consentTitle);
     tokens(popupMessage(await (await decide(t, browser, consent, "allow")).text()));
     expect(await socialIdentities(t)).toEqual([expect.objectContaining({ provider: "google", subject: ALICE_IDP_ID, email: EMAIL })]);
+  });
+
+  test("after a mail failure on the callback, a fresh email submission drops the waiting social account", async () => {
+    const t = setup();
+    const baseFetch = globalThis.fetch;
+    let failFirstMail = true;
+    const withMailFailure = async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      const request = new Request(input, init);
+      if (request.url === RESEND && failFirstMail) {
+        failFirstMail = false;
+        return new Response("service unavailable", { status: 503 });
+      }
+      return await baseFetch(request);
+    };
+    globalThis.fetch = Object.assign(withMailFailure, { preconnect: realFetch.preconnect });
+
+    const { browser, response } = await socialCallback(t);
+    expect(response.status).toBe(200);
+    const failedPage = await response.text();
+    expect(failedPage).toContain("The code couldn&#39;t be sent");
+    expect(failedPage).not.toContain('name="connect"');
+
+    // Submitting the returned email form (without connect=1) is a plain email sign-in, not a social connect.
+    const sent = await enterEmail(t, browser, EMAIL);
+    expect(sent.status).toBe(200);
+    const codeHtml = await sent.text();
+    expect(codeHtml).toContain("Check your email");
+    expect(codeHtml).not.toContain("connect Google");
+    expect((await attempt(t, browser)).pendingSocialProvider).toBeUndefined();
+
+    const code = await emailedCode();
+    await completedPage(await submitCode(t, browser, code), nameTitle);
+    const consent = await completedPage(await chooseName(t, browser, "Alice"), consentTitle);
+    tokens(popupMessage(await (await decide(t, browser, consent, "allow")).text()));
+    expect(await socialIdentities(t)).toEqual([]);
   });
 
   test("asking for a code to another address drops the waiting account", async () => {
