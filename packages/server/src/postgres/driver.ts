@@ -65,6 +65,8 @@ export interface PgClient {
 export interface PgResult {
   rows: Record<string, unknown>[];
   fields: { name: string; dataTypeID: number }[];
+  /** The statement's command tag, such as `COMMIT`, or `ROLLBACK` for a COMMIT of a failed transaction. */
+  command?: string | null;
 }
 export interface PgPool extends PgClient {
   connect(): Promise<PgClient & { release(error?: Error | boolean): void }>;
@@ -88,7 +90,9 @@ export function pgDriver(pool: PgPool | PgClient): PgDriver {
     await connection.query({ text: "BEGIN", values: [] });
     try {
       const result = await work(client(connection));
-      await connection.query({ text: "COMMIT", values: [] });
+      const committed = await connection.query({ text: "COMMIT", values: [] });
+      // After a statement fails, even one whose error the work caught, Postgres answers COMMIT by rolling back.
+      if ((Array.isArray(committed) ? committed.at(-1) : committed)?.command === "ROLLBACK") throw new RolledBackError();
       return result;
     } catch (error) {
       await connection.query({ text: "ROLLBACK", values: [] }).catch(() => undefined);
@@ -125,6 +129,17 @@ export function pgDriver(pool: PgPool | PgClient): PgDriver {
   };
 }
 
+/**
+ * A transaction Postgres rolled back when asked to commit it, because one of
+ * its statements failed. Its SQLSTATE is Postgres's own for that state.
+ */
+class RolledBackError extends Error {
+  readonly code = "25P02";
+  constructor() {
+    super("Postgres rolled back this transaction instead of committing it, because a statement in it failed.");
+  }
+}
+
 /** A pg Pool hands out connections; a Client is one (`connect` there opens it, and returns nothing). */
 function isPool(target: PgPool | PgClient): target is PgPool {
   return "totalCount" in target && "idleCount" in target;
@@ -157,7 +172,9 @@ export function isPostgresUrl(database: string): boolean {
  */
 export async function openPostgres(url: string): Promise<PgDriver> {
   const bun = (globalThis as { Bun?: { SQL: new (url: string) => Parameters<typeof bunPgDriver>[0] & { close(): Promise<void> } } }).Bun;
-  if (bun === undefined) return await openWithPg(url, () => import("pg"));
+  // Named in a variable, so bundlers of apps that never use pg don't look for it.
+  const pg = "pg";
+  if (bun === undefined) return await openWithPg(url, () => import(pg));
   const sql = new bun.SQL(url);
   return { ...bunPgDriver(sql), close: () => sql.close() };
 }
@@ -165,7 +182,10 @@ export async function openPostgres(url: string): Promise<PgDriver> {
 /** Opens a Postgres database by URL with a pool from the `pg` package, which `load` imports. */
 export async function openWithPg(url: string, load: () => Promise<unknown>): Promise<PgDriver> {
   const pg = await load().then(
-    (module) => ((module as { default?: unknown }).default ?? module) as { Pool: new (config: { connectionString: string }) => PgPool & { end(): Promise<void> } },
+    (module) =>
+      ((module as { default?: unknown }).default ?? module) as {
+        Pool: new (config: { connectionString: string }) => PgPool & { end(): Promise<void>; on(event: "error", listener: (error: Error) => void): unknown };
+      },
     (error: unknown) => {
       const code = (error as { code?: string }).code;
       if (code !== "ERR_MODULE_NOT_FOUND" && code !== "MODULE_NOT_FOUND") throw error;
@@ -176,5 +196,8 @@ export async function openWithPg(url: string, load: () => Promise<unknown>): Pro
     },
   );
   const pool = new pg.Pool({ connectionString: url });
+  // An idle connection the server ends, such as on a restart, reports its error here; without a listener it would end the process.
+  // The pool has already dropped it, and opens another when one is needed.
+  pool.on("error", (error) => console.error("Critiqs lost an idle Postgres connection; it will reconnect:", error.message));
   return { ...pgDriver(pool), close: () => pool.end() };
 }

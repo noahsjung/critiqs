@@ -437,6 +437,14 @@ function quoteIdent(name: string): string {
   return `"${name.replace(/"/g, '""')}"`;
 }
 
+/**
+ * The search path for Critiqs's statements: its schema, then temporary tables. Named last, temporary tables can't
+ * stand in for Critiqs's own; left out, Postgres would look in them first, such as an app's on a shared connection.
+ */
+function searchPath(schema: string): string {
+  return `${quoteIdent(schema)}, pg_temp`;
+}
+
 /** The schema Critiqs's tables live in unless a store names another. */
 export const DEFAULT_SCHEMA = "critiqs";
 
@@ -447,11 +455,14 @@ export const DEFAULT_SCHEMA = "critiqs";
  */
 export async function migrate(driver: PgDriver, schema = DEFAULT_SCHEMA): Promise<void> {
   await driver.transaction(async (client) => {
+    // Each statement sees what committed before it, even where the database's default isolation is stricter, so a
+    // server that waited for the lock sees the schema the server before it created.
+    await client.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
     await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`critiqs:migrate:${schema}`]);
     // Created only when missing, so a schema made ahead of time needs no right to create schemas.
     const [exists] = await client.query("SELECT 1 FROM pg_namespace WHERE nspname = $1", [schema]);
     if (exists === undefined) await client.query(`CREATE SCHEMA ${quoteIdent(schema)}`);
-    await client.query(`SET LOCAL search_path TO ${quoteIdent(schema)}`);
+    await client.query(`SET LOCAL search_path TO ${searchPath(schema)}`);
     await client.query("CREATE TABLE IF NOT EXISTS critiqs_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
     const [row] = await client.query<{ value: string }>("SELECT value FROM critiqs_meta WHERE key = 'schema_version'");
     const version = row === undefined ? 0 : Number(row.value);
@@ -482,6 +493,8 @@ export interface PostgresOptions {
 
 interface Transaction extends OpenTransaction {
   sql: Sql;
+  /** Whether the operation moved the version clients poll, to move it again once its change is committed. */
+  bumped: boolean;
   /** The store and records as this transaction's operation sees them. */
   store: Store;
   records: ServerRecords;
@@ -489,10 +502,11 @@ interface Transaction extends OpenTransaction {
 
 /**
  * Error codes after which an operation runs again from the start: a
- * serialization failure, a deadlock, or a duplicate key that a concurrent
- * transaction inserted after this one looked for it.
+ * serialization failure or a deadlock. A duplicate key that a concurrent
+ * transaction inserted after this one looked for it is a serialization
+ * failure too; any other fails the same way every time, so it isn't retried.
  */
-const RETRY = new Set(["40001", "40P01", "23505"]);
+const RETRY = new Set(["40001", "40P01"]);
 const ATTEMPTS = 16;
 
 /** `?` parameters as Postgres's `$1`, `$2`, …, leaving quoted text and identifiers alone. */
@@ -627,16 +641,21 @@ export class PostgresStore implements ServerStore {
     await this.migrate();
     for (let attempt = 1; ; attempt++) {
       const state = { conflicted: false };
+      let bumped = false;
       try {
-        return await this.driver.transaction(async (client) => {
+        const result = await this.driver.transaction(async (client) => {
           await client.query("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE");
-          await client.query(`SET LOCAL search_path TO ${quoteIdent(this.schema)}`);
+          await client.query(`SET LOCAL search_path TO ${searchPath(this.schema)}`);
           const sql = connectionSql(client, state);
-          const transaction: Transaction = { open: true, joined: [], sql, store: undefined!, records: undefined! };
+          const transaction: Transaction = { open: true, joined: [], sql, bumped: false, store: undefined!, records: undefined! };
           transaction.store = guard(sqlStore(sql, dialect, this.options), () => transaction.open);
           transaction.records = guard(sqlServerRecords(sql), () => transaction.open);
-          return await this.active.run(transaction, () => finish(transaction, () => work(transaction)));
+          const value = await this.active.run(transaction, () => finish(transaction, () => work(transaction)));
+          bumped = transaction.bumped;
+          return value;
         });
+        if (bumped) await this.announce();
+        return result;
       } catch (error) {
         const retry = state.conflicted || RETRY.has(sqlState(error) ?? "");
         if (!retry || attempt >= ATTEMPTS) throw error;
@@ -677,10 +696,25 @@ export class PostgresStore implements ServerStore {
     return row!.last_value;
   }
 
+  /**
+   * Moves the version in the current transaction, or a transaction of its own, so it fails, and rolls back, with
+   * the change it announces. Pollers see a sequence move before the transaction commits, though; one that read the
+   * data in between would miss the change, so a change that moved it moves it again once committed (`announce`).
+   */
   async bumpVersion(): Promise<number> {
-    await this.migrate();
-    const [row] = await this.driver.query<{ version: number }>("SELECT nextval($1::regclass) AS version", [this.versionSequence]);
-    return row!.version;
+    const current = this.active.getStore();
+    if (current?.open === true) current.bumped = true;
+    return await this.run(async (transaction) => {
+      const row = await transaction.sql.get<{ version: number }>("SELECT nextval(?::regclass) AS version", [this.versionSequence]);
+      return row!.version;
+    });
+  }
+
+  /** Moves the version after a committed change. The change is saved and was announced once, so a failure is only logged. */
+  private async announce(): Promise<void> {
+    await this.driver.query("SELECT nextval($1::regclass)", [this.versionSequence]).catch((error: unknown) => {
+      console.error("Critiqs couldn't update the version clients poll after a change:", error instanceof Error ? error.message : error);
+    });
   }
 
   /** Closes the driver's connections, when it opened them itself. */

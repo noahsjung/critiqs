@@ -49,6 +49,8 @@ export interface BunSql {
 export interface PgResult {
   rows: Record<string, unknown>[];
   fields: { name: string; dataTypeID: number }[];
+  /** The statement's command tag, such as `COMMIT`, or `ROLLBACK` for a COMMIT of a failed transaction. */
+  command?: string | null;
 }
 
 /** The part of a `pg` Client that `pgDriver` uses. */

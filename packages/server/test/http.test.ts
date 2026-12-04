@@ -40,6 +40,31 @@ async function server(
   return { handler, sent };
 }
 
+test("a change and the version clients poll commit together: when the version can't move, the change rolls back", async () => {
+  const database = new Database(":memory:");
+  const mail: MailMessage[] = [];
+  const { handler } = await server({ database, mail });
+  const dana = await signIn(handler, mail, "dana@example.com", "Dana");
+  const version = async () => (await (await handler.fetch(new Request(`${SITE}/critiqs/changes`))).json()).version as number;
+  const projectId = (await dana.api("createProject", { name: "Pilot" })).body.value as string;
+  const before = await version();
+  const comments = (body: string) => database.query<{ n: number }, [string]>("SELECT count(*) AS n FROM messages WHERE body = ?").get(body)!.n;
+  database.exec("CREATE TRIGGER stuck_version BEFORE UPDATE ON settings WHEN NEW.key = 'revision' BEGIN SELECT RAISE(ABORT, 'version unavailable'); END");
+  const original = console.error;
+  console.error = () => {};
+  try {
+    expect((await dana.api("createThread", { projectId, anchor, body: "Never announced", tags: [], capture: { status: "failed", failureReason: "x" } })).status).toBe(500);
+  } finally {
+    console.error = original;
+  }
+  expect(comments("Never announced")).toBe(0);
+  expect(await version()).toBe(before);
+  database.exec("DROP TRIGGER stuck_version");
+  expect((await dana.api("createThread", { projectId, anchor, body: "Announced", tags: [], capture: { status: "failed", failureReason: "x" } })).status).toBe(200);
+  expect(comments("Announced")).toBe(1);
+  expect(await version()).toBe(before + 1);
+});
+
 test("reports itself as a server in the host app, current with the component", async () => {
   const { handler } = await server();
   const config = await (await handler.fetch(new Request(`${SITE}/critiqs/critiqs/config`))).json();

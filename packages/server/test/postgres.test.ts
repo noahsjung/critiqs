@@ -14,6 +14,7 @@ import {
   SCHEMA_VERSION,
   searchQuery,
 } from "../src/postgres/index.ts";
+import { sqlState } from "../src/postgres/driver.ts";
 import type { MailMessage } from "../src/signin.ts";
 import { anchor, type ContractBackend, defineContract, reviewer } from "./contract.ts";
 import { defineAddressContract } from "./contract-addresses.ts";
@@ -48,6 +49,18 @@ test("Postgres: without pg under Node, opening a URL says to install pg or pass 
   expect(error.cause).toBe(missing);
 });
 
+test("Postgres: bundling the server never looks for pg, which only apps that use Postgres under Node install", async () => {
+  const looked: string[] = [];
+  const result = await Bun.build({
+    entrypoints: [new URL("../src/http/index.ts", import.meta.url).pathname],
+    target: "bun",
+    plugins: [{ name: "pg-lookups", setup: (build) => void build.onResolve({ filter: /^pg$/ }, (args) => void looked.push(args.importer)) }],
+  });
+  expect(result.logs.filter((log) => log.level === "error")).toEqual([]);
+  expect(result.success).toBe(true);
+  expect(looked).toEqual([]);
+});
+
 if (DATABASE_URL === undefined) {
   test.skip("Postgres: contracts, migrations, transactions, and servers sharing a database (set CRITIQS_TEST_POSTGRES_URL to run)", () => {});
   console.warn("Skipping the Postgres database tests: set CRITIQS_TEST_POSTGRES_URL to a Postgres database to run them.");
@@ -65,6 +78,8 @@ function definePostgresTests(adminUrl: string) {
   };
   const admin = new Bun.SQL(adminUrl, { max: 2 });
   const databases: string[] = [];
+  /** Roles a test created, dropped after the databases that granted them anything. */
+  const roles: string[] = [];
   const createDatabase = async (suffix: string) => {
     const name = `critiqs_test_${run}_${suffix}`;
     await admin.unsafe(`CREATE DATABASE "${name}"`);
@@ -93,6 +108,7 @@ function definePostgresTests(adminUrl: string) {
     for (const close of closers.splice(0)) await close().catch(() => undefined);
     await sql?.close();
     for (const name of databases) await admin.unsafe(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+    for (const role of roles) await admin.unsafe(`DROP ROLE IF EXISTS "${role}"`);
     await admin.close();
   }, 120_000);
 
@@ -340,6 +356,189 @@ function definePostgresTests(adminUrl: string) {
       single.transaction((s) => operations.createProject(s, dana, { name: "Two" })),
     ]);
     expect(both).toHaveLength(2);
+  });
+
+  /** pg's Pool and Client, for tests that need a connection of their own. */
+  const pgModule = async () =>
+    ((await import("pg")) as unknown as { default: { Pool: new (config: { connectionString: string; max?: number }) => import("pg").Pool } }).default;
+  const user = (tokenIdentifier: string) => ({ tokenIdentifier, name: tokenIdentifier, email: null, imageUrl: null });
+
+  test("Postgres: a pg pool opened from a URL keeps working after the database ends an idle connection", async () => {
+    const url = await createDatabase("idle");
+    const driver = await openWithPg(url, () => import("pg"));
+    closers.push(() => driver.close!());
+    const [{ pid }] = (await driver.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")) as [{ pid: number }];
+    const original = console.error;
+    const logged = new Promise<unknown[]>((resolve) => (console.error = (...args: unknown[]) => resolve(args)));
+    try {
+      // As when the database restarts or an administrator ends idle sessions: pg reports it on the pool, outside any request.
+      await admin.unsafe("SELECT pg_terminate_backend($1)", [pid]);
+      expect(String((await logged)[0])).toContain("lost an idle Postgres connection");
+    } finally {
+      console.error = original;
+    }
+    expect(await driver.query<{ one: number }>("SELECT 1::bigint AS one")).toEqual([{ one: 1 }]);
+  });
+
+  test("Postgres: an app's temporary table on a shared connection never stands in for Critiqs's own", async () => {
+    const pg = await pgModule();
+    // One connection, shared with the app, as a pool the app passes in may be.
+    const pool = new pg.Pool({ connectionString: await ready, max: 1 });
+    closers.push(() => pool.end());
+    const schema = freshSchema();
+    const store = await PostgresStore.open(pgDriver(pool as never), { schema });
+    await pool.query(`CREATE TEMP TABLE users (LIKE "${schema}".users INCLUDING ALL)`);
+    await pool.query("INSERT INTO pg_temp.users (id, token, name) VALUES ('u_app', 'app-token', 'App')");
+    await store.transaction((s) => s.users.insert(user("critiqs-token")));
+    expect(await store.transaction((s) => s.users.byToken("critiqs-token"))).toMatchObject({ name: "critiqs-token" });
+    expect(await store.transaction((s) => s.users.byToken("app-token"))).toBeNull();
+    const counts = await pool.query(`SELECT (SELECT count(*)::int FROM "${schema}".users) AS critiqs, (SELECT count(*)::int FROM pg_temp.users) AS app`);
+    expect(counts.rows[0]).toEqual({ critiqs: 1, app: 1 });
+  });
+
+  test("Postgres: an operation that catches a failed statement fails, and a duplicate key isn't retried", async () => {
+    const pg = await openWithPg(await ready, () => import("pg"));
+    closers.push(() => pg.close!());
+    for (const [name, driver] of [["Bun.SQL", shared], ["pg", pg]] as const) {
+      const store = new PostgresStore(driver, { schema: freshSchema() });
+      await store.transaction((s) => s.users.insert(user("existing")));
+      let attempts = 0;
+      let caught: unknown = null;
+      // Postgres refuses the rest of a transaction after a failed statement, and rolls it back at COMMIT.
+      const outcome = store.transaction(async (s) => {
+        attempts++;
+        await s.users.insert(user("written-before-the-failure"));
+        await s.users.insert(user("existing")).catch((error: unknown) => void (caught = error));
+        return "reported success";
+      });
+      await expect(outcome).rejects.toThrow();
+      expect({ name, attempts, caught: sqlState(caught) }).toEqual({ name, attempts: 1, caught: "23505" });
+      expect(await store.transaction((s) => s.users.byToken("written-before-the-failure"))).toBeNull();
+      // A duplicate key fails the same way every time, so it fails once.
+      let duplicates = 0;
+      const duplicate = await store
+        .transaction((s) => {
+          duplicates++;
+          return s.users.insert(user("existing"));
+        })
+        .catch((error: unknown) => error);
+      expect({ name, duplicates, code: sqlState(duplicate) }).toEqual({ name, duplicates: 1, code: "23505" });
+    }
+  });
+
+  test("Postgres: a change moves the version clients poll in its transaction, and again once committed", async () => {
+    const store = freshStore();
+    const start = await store.readVersion();
+    let during = 0;
+    await store.transaction(async (s) => {
+      await s.users.insert(user("dana"));
+      await store.bumpVersion();
+      // Others see the sequence move before the change commits.
+      during = await store.readVersion();
+    });
+    expect(during).toBe(start + 1);
+    // A poller that read `during` before the commit, then the data without the change, still sees a newer version.
+    expect(await store.readVersion()).toBeGreaterThan(during);
+    // A change that fails takes nothing with it but the versions it used.
+    await expect(
+      store.transaction(async (s) => {
+        await s.users.insert(user("lee"));
+        await store.bumpVersion();
+        throw new Error("Failed late");
+      }),
+    ).rejects.toThrow("Failed late");
+    expect(await store.transaction((s) => s.users.byToken("lee"))).toBeNull();
+  });
+
+  test("Postgres: a change and the version clients poll commit together; when the version can't move, the change rolls back", async () => {
+    const url = await createDatabase("revision");
+    const role = `critiqs_test_${run}_writer`;
+    const identify = () => ({ id: "dana", name: "Dana", email: "dana@example.com" });
+    const owner = await createCritiqsHandler({ database: url, identify });
+    closers.push(async () => owner.close());
+    await admin.unsafe(`CREATE ROLE "${role}" LOGIN PASSWORD 'writer'`);
+    roles.push(role);
+    const ownerSql = new Bun.SQL(url, { max: 1 });
+    closers.push(() => ownerSql.close());
+    await ownerSql.unsafe(
+      `GRANT USAGE, CREATE ON SCHEMA critiqs TO "${role}"; GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA critiqs TO "${role}"; GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA critiqs TO "${role}"`,
+    );
+    const writerUrl = new URL(url);
+    writerUrl.username = role;
+    writerUrl.password = "writer";
+    const writer = await createCritiqsHandler({ database: writerUrl.toString(), identify });
+    closers.push(async () => writer.close());
+    const dana = browser(writer);
+    const version = async () => (await (await owner.fetch(new Request(`${SITE}/critiqs/changes`))).json()).version as number;
+    const projectId = (await dana.api("createProject", { name: "Pilot" })).body.value as string;
+    const before = await version();
+    const comments = async (body: string) => (await ownerSql.unsafe("SELECT count(*)::int AS n FROM critiqs.messages WHERE body = $1", [body]))[0].n as number;
+    await ownerSql.unsafe(`REVOKE USAGE ON SEQUENCE critiqs.critiqs_version FROM "${role}"`);
+    const original = console.error;
+    console.error = () => {};
+    try {
+      const response = await dana.api("createThread", { projectId, anchor, body: "Never announced", tags: [], capture: failed });
+      expect(response.status).toBe(500);
+    } finally {
+      console.error = original;
+    }
+    expect(await comments("Never announced")).toBe(0);
+    expect(await version()).toBe(before);
+    // Once the version can move again, so can changes.
+    await ownerSql.unsafe(`GRANT USAGE ON SEQUENCE critiqs.critiqs_version TO "${role}"`);
+    expect((await dana.api("createThread", { projectId, anchor, body: "Announced", tags: [], capture: failed })).status).toBe(200);
+    expect(await comments("Announced")).toBe(1);
+    expect(await version()).toBeGreaterThan(before);
+  });
+
+  test("Postgres: servers starting together create the schema once where transactions default to serializable", async () => {
+    const url = await createDatabase("serializable");
+    await admin.unsafe(`ALTER DATABASE "${new URL(url).pathname.slice(1)}" SET default_transaction_isolation = 'serializable'`);
+    const sql = new Bun.SQL(url, { max: 4 });
+    closers.push(() => sql.close());
+    const driver = bunPgDriver(sql);
+    expect(await driver.query("SHOW default_transaction_isolation")).toEqual([{ default_transaction_isolation: "serializable" }]);
+    // The first server holds the migration lock until the second is waiting for it.
+    let locked!: () => void;
+    let release!: () => void;
+    const holding = new Promise<void>((resolve) => (locked = resolve));
+    const released = new Promise<void>((resolve) => (release = resolve));
+    const paused: PgDriver = {
+      query: driver.query,
+      transaction: (work) =>
+        driver.transaction((client) =>
+          work({
+            query: async (text, params) => {
+              const rows = await client.query(text, params);
+              if (text.includes("pg_advisory_xact_lock")) {
+                locked();
+                await released;
+              }
+              return rows as never;
+            },
+          }),
+        ),
+    };
+    const schema = freshSchema();
+    const first = migrate(paused, schema);
+    await holding;
+    const second = migrate(driver, schema).then(
+      () => "ready",
+      (error: unknown) => error,
+    );
+    let waiting = false;
+    for (let i = 0; i < 500 && !waiting; i++) {
+      const [row] = await driver.query<{ n: number }>(
+        "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND wait_event = 'advisory'",
+      );
+      waiting = row!.n > 0;
+      if (!waiting) await Bun.sleep(10);
+    }
+    release();
+    expect(waiting).toBe(true);
+    await first;
+    expect(await second).toBe("ready");
+    expect(await driver.query(`SELECT value FROM "${schema}".critiqs_meta WHERE key = 'schema_version'`)).toEqual([{ value: String(SCHEMA_VERSION) }]);
   });
 
   /** Two servers on one fresh database, as two instances of an app behind a load balancer. */

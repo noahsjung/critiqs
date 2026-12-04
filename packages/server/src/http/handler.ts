@@ -367,8 +367,17 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
   let publicOrigin: string | null = null;
 
   const secret = (key: string) => store.withServer((records) => records.secret(key, () => randomToken()));
-  /** Tells every component polling `/changes`, on any server sharing the database, to look again. */
-  const changed = () => store.bumpVersion();
+  /**
+   * Runs `operation` in one transaction that also moves the version every component polling `/changes`, on any
+   * server sharing the database, looks at, when `changes` says the result changed something people are shown. The
+   * change and the new version commit or roll back together, so no change is saved that pollers never hear of.
+   */
+  const change = <T>(operation: (s: Store) => Promise<T>, changes: (result: T) => boolean = () => true) =>
+    store.transaction(async (s) => {
+      const result = await operation(s);
+      if (changes(result)) await store.bumpVersion();
+      return result;
+    });
 
   /** Each request's connection address, from the host's server; the Host header can't show where a request came from. */
   const clients = new WeakMap<Request, string | undefined>();
@@ -498,9 +507,8 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
   /** Calls that run in several transactions, with work between them such as a model request or an email. */
   const actions: Record<string, (args: any, identity: Identity | null) => Promise<unknown>> = {
     inviteMember: async ({ projectId, ...args }: { organizationId: string; email: string; role: "admin" | "member"; projectId?: string }, identity) => {
-      const result = await store.transaction((s) => inviteMember(s, identity, args, Date.now()));
+      const result = await change((s) => inviteMember(s, identity, args, Date.now()), (invite) => invite.status === "invited");
       if (result.status !== "invited") return { status: result.status };
-      await changed();
       const message = mailer === null ? null : await store.transaction((s) => claimInviteEmail(s, { inviteId: result.inviteId, projectId }, Date.now()));
       // Without email, past an email limit, or when the send fails, the person still joins by signing in; `email` lets the interface say which.
       const sent =
@@ -526,7 +534,7 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
       // Only the owner, before a key is even encrypted.
       await store.transaction((s) => getAiSettings(s, identity, { projectId: input.projectId }, deployment));
       const prepared = await sealKey(await prepareSettings(input, deployment), keyBinding("project", input.projectId), deployment);
-      return await store.transaction((s) => applyAiSettings(s, identity, { projectId: input.projectId, prepared }, deployment, Date.now()));
+      return await change((s) => applyAiSettings(s, identity, { projectId: input.projectId, prepared }, deployment, Date.now()));
     },
     testAiConnection: (args: { projectId: string; draft?: AiSettingsInput }, identity) =>
       testConnection(
@@ -544,7 +552,7 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
       // The person's own key is bound to them before it is encrypted.
       const { userId } = await store.transaction((s) => requirePersonalAiOwner(s, identity));
       const prepared = await sealKey(await prepareSettings(input, deployment), keyBinding("personal", userId), deployment);
-      return await store.transaction((s) => applyPersonalAiSettings(s, identity, { prepared }, deployment, Date.now()));
+      return await change((s) => applyPersonalAiSettings(s, identity, { prepared }, deployment, Date.now()));
     },
     testPersonalAiConnection: async (args: { draft?: PersonalAiSettingsInput }, identity) => {
       let userId = "";
@@ -579,8 +587,10 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     sendDeveloperSetup: async (args: { projectId: string; emails: string[]; resend?: boolean }, identity) => {
       if (developerEmails === null) fail("unavailable", "This Critiqs server can't send setup emails. Copy the message instead.");
       const { mailer: sender, web: site, publicBase: origin } = developerEmails;
-      const { results, reserved } = await store.transaction((s) => reserveDeveloperSends(s, identity, args, Date.now()));
-      if (reserved.length > 0) await changed();
+      const { results, reserved } = await change(
+        (s) => reserveDeveloperSends(s, identity, args, Date.now()),
+        (reservation) => reservation.reserved.length > 0,
+      );
       const reportSecret = await secret("preference-links");
       for (const { sendId, idempotencyKey } of reserved) {
         const reportUrl = `${origin}${base}${REPORT_PATH}?token=${encodeURIComponent(await reportToken(reportSecret, sendId))}`;
@@ -589,11 +599,7 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
           prepare: () =>
             store.transaction((s) => prepareDeveloperEmail(s, { sendId, idempotencyKey, setupUrl: setupUrl(site, sendId), reportUrl, backend: `${origin}${base}` }, Date.now())),
           send: (message) => sender.send(message),
-          record: async (attempt, answer) => {
-            const status = await store.transaction((s) => recordDeveloperEmail(s, { sendId, idempotencyKey, attempt, answer }));
-            await changed();
-            return status;
-          },
+          record: (attempt, answer) => change((s) => recordDeveloperEmail(s, { sendId, idempotencyKey, attempt, answer })),
         }).catch((error) => console.error("Critiqs couldn't send a setup email:", error instanceof Error ? error.message : "unknown error"));
       }
       return results;
@@ -672,9 +678,13 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
       const args = JSON.parse(new TextDecoder().decode(await readBody(request, MAX_JSON_BYTES)));
       shape(args, "args");
       const identity = await identityOf(request);
-      const value = action !== undefined ? await action(args, identity) : await store.transaction((s) => make!(args)(s, identity));
       // Recording an opened project changes nothing anyone is shown.
-      if ((name in changes && name !== "recordProjectOpened") || name === "saveAiSettings" || name === "savePersonalAiSettings") await changed();
+      const value =
+        action !== undefined
+          ? await action(args, identity)
+          : name in changes && name !== "recordProjectOpened"
+            ? await change((s) => make!(args)(s, identity))
+            : await store.transaction((s) => make!(args)(s, identity));
       // A reply's emails to everyone in its thread are queued right away, outside the request.
       if (name === "reply") void queueReplyEmails().catch(() => {});
       return json({ value: value ?? null });
@@ -921,11 +931,10 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     try {
       if (identity === null) fail("unauthenticated", "Sign in to change your name.");
       if (name === null) fail("invalid", "Enter a name of up to 60 characters.");
-      await store.transaction(async (s) => {
+      await change(async (s) => {
         const user = (await s.users.byToken(identity.tokenIdentifier)) as UserRecord;
         await s.users.patch(user._id, { name, profileVersion: (user.profileVersion ?? 0) + 1 });
       });
-      await changed();
       return json({ name });
     } catch (error) {
       return failure(error);
@@ -999,11 +1008,7 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
   const groupTags = () =>
     groupDueTags({
       claim: (claimToken) => store.transaction((s) => claimGrouping(s, deployment, Date.now(), claimToken)),
-      apply: async (claim, answer) => {
-        const grouped = await store.transaction((s) => applyGrouping(s, claim, answer, Date.now()));
-        if (grouped > 0) await changed();
-        return grouped;
-      },
+      apply: (claim, answer) => change((s) => applyGrouping(s, claim, answer, Date.now()), (grouped) => grouped > 0),
       fail: (claim, message) => store.transaction((s) => failGrouping(s, claim, message, Date.now())),
       ...credits,
       model: modelFor,

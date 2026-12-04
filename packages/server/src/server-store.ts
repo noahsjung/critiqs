@@ -77,7 +77,10 @@ export interface ServerStore {
   readFile(fileId: string): StoredFile | null | Promise<StoredFile | null>;
   /** A number that increases with every change people are shown, shared by every server on the database. */
   readVersion(): Promise<number>;
-  /** Increases the version after a change, and returns it. */
+  /**
+   * Increases the version, and returns it. Called inside an operation, it joins that operation's transaction, so
+   * the change and the new version commit or roll back together.
+   */
   bumpVersion(): Promise<number>;
   /** Closes the database connections the store opened itself. */
   close(): Promise<void>;
