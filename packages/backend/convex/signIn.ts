@@ -33,7 +33,9 @@ import { emailDomain, enabledSso, ssoRequired } from "./lib/workos";
 // organization enabled SSO leaves the popup for its identity provider instead
 // of receiving a code (`beginSso`, `claimSso`, `completeSso`). Where that
 // organization enforces SSO, every step of email-code sign-in refuses the
-// address, including codes sent before it was turned on.
+// address, including codes sent before it was turned on. A sign-in the
+// identity provider verified goes on only while the same organization still
+// has SSO enabled for the address's domain (`signInStillAllowed`).
 
 /** Which kind of attempt a step continues: a popup's (default) or a panel's. */
 const panelArg = { panel: v.optional(v.boolean()) };
@@ -252,7 +254,9 @@ export const registerReviewer = internalMutation({
     if (attempt === null || attempt.profile !== undefined || attempt.verifiedEmail === undefined) {
       return { status: "expired" as const };
     }
-    if (await emailSignInRefused(ctx, attempt, attempt.verifiedEmail)) return { status: "sso-required" as const };
+    if (!(await signInStillAllowed(ctx, attempt, attempt.verifiedEmail))) {
+      return attempt.ssoVerified === true ? { status: "expired" as const } : { status: "sso-required" as const };
+    }
     const chosen = displayName(name);
     if (chosen === null) return { status: "invalid-name" as const };
     const email = attempt.verifiedEmail;
@@ -285,14 +289,26 @@ async function verified(ctx: MutationCtx, attempt: Doc<"signInAttempts">, review
 }
 
 /** No SSO sign-in in progress: what an attempt that turns to email codes clears. */
-const NO_SSO = { ssoStateHash: undefined, ssoExpectedDomain: undefined, ssoOrganizationId: undefined };
+const NO_SSO = { ssoStateHash: undefined, ssoExpectedDomain: undefined, ssoOrganizationId: undefined, ssoVerified: undefined };
+
+/** How an attempt or device grant's address was verified: by its organization's identity provider, or by an email code. */
+export interface VerifiedBy {
+  ssoVerified?: boolean;
+  ssoOrganizationId?: Id<"organizations">;
+}
 
 /**
- * Whether an attempt whose address an email code verified must stop, because
- * the address's organization has since started enforcing SSO.
+ * Whether a verified sign-in may still go on to a session or a device
+ * approval, checked again at each step, since settings can change between
+ * them. An email code's stops once the address's organization enforces SSO.
+ * An identity provider's stops once the organization that verified it no
+ * longer has SSO enabled for the address's domain: turned off, the domain
+ * removed or claimed by another organization, or WorkOS unconfigured.
  */
-export async function emailSignInRefused(ctx: MutationCtx, attempt: Doc<"signInAttempts">, email: string): Promise<boolean> {
-  return attempt.ssoVerified !== true && (await ssoRequired(ctx, email));
+export async function signInStillAllowed(ctx: MutationCtx, verifiedBy: VerifiedBy, email: string): Promise<boolean> {
+  if (verifiedBy.ssoVerified !== true) return !(await ssoRequired(ctx, email));
+  const sso = await enabledSso(ctx, emailDomain(email));
+  return sso !== null && verifiedBy.ssoOrganizationId !== undefined && sso.organizationId === verifiedBy.ssoOrganizationId;
 }
 
 /**
@@ -388,8 +404,9 @@ export const completeSso = internalMutation({
       await ctx.db.delete(attempt._id);
       return { status: "refused" as const };
     }
-    const signedIn = { ...attempt, ...NO_SSO, verifiedEmail: email, ssoVerified: true };
-    await ctx.db.patch(attempt._id, { ...NO_SSO, verifiedEmail: email, ssoVerified: true });
+    // The domain and organization stay, so each later step checks the organization still has SSO for it.
+    const signedIn = { ...attempt, verifiedEmail: email, ssoVerified: true };
+    await ctx.db.patch(attempt._id, { verifiedEmail: email, ssoVerified: true });
     let reviewer = await ctx.db.query("reviewers").withIndex("by_email", (q) => q.eq("email", email)).unique();
     if (reviewer === null) {
       const name = displayName([profile.firstName, profile.lastName].filter((part) => part !== null).join(" "));
@@ -443,7 +460,7 @@ export const finishAttempt = internalMutation({
     // A device approval never becomes a site session; it finishes in deviceSignIn.ts.
     if (attempt?.profile === undefined || attempt.device !== undefined) return null;
     const { origin, clientState, profile } = attempt;
-    if (await emailSignInRefused(ctx, attempt, profile.email)) return null;
+    if (!(await signInStillAllowed(ctx, attempt, profile.email))) return null;
     const firstParty = isPanelOrigin(origin);
     const existing = await grantFor(ctx, profile.subject, origin);
     if (consentHash === null ? existing === null && !firstParty : consentHash !== attempt.consentHash) return null;

@@ -1376,7 +1376,8 @@ sign-in, and `/critiqs/config` doesn't report `sso`.
   (`org_…`), optionally one connection (`conn_…`), `enabled`, `enforced`, and
   `updatedAt`. `ssoDomains`: each claimed email domain (index `by_domain`),
   owned by one organization across the deployment. Sign-in attempts gain
-  `ssoStateHash`, `ssoExpectedDomain`, `ssoOrganizationId`, and `ssoVerified`.
+  `ssoStateHash`, `ssoExpectedDomain`, `ssoOrganizationId`, and `ssoVerified`;
+  device grants gain `ssoVerified` and `ssoOrganizationId` when approved.
 - **Functions.** Operator only: `sso:configure` and `sso:remove` (internal).
   For the organization's admins: `sso:get`, `sso:setEnabled`, and
   `sso:portalLink`, a one-time WorkOS Admin Portal link (`intent` `sso` or
@@ -1407,10 +1408,19 @@ sign-in, and `/critiqs/config` doesn't report `sso`.
     domain the person typed (not another domain of the same organization),
     the profile must name the organization's WorkOS organization, and its
     connection when the settings name one. Otherwise nothing is created.
+  - Every later step that leads to a session or a device approval checks
+    again: choosing a name, allowing a site (also when it was allowed before),
+    approving a device, and the command line's poll that redeems the
+    approval. A sign-in the identity provider verified goes on only while
+    the same organization has SSO enabled for the address's domain; turning
+    SSO off, removing the domain, or another organization claiming it ends
+    it without a session or token.
   - Nothing from the callback's query is shown on its pages.
   - `enforced` refuses email codes for the organization's domains, in the
     popup and in panels, at every step: sending, checking a code sent
-    before enforcement, choosing a name, and allowing a site or a device.
+    before enforcement, choosing a name, allowing a site or a device, and the
+    command line's poll for a device approved with a code before
+    enforcement.
     While WorkOS isn't configured, enforced domains sign in with codes, so
     removing the credentials never locks anyone out.
 - **Turning it on for a customer** (the operator):
@@ -1427,6 +1437,11 @@ sign-in, and `/critiqs/config` doesn't report `sso`.
      `sso:setEnabled`. Once a person on the domain has signed in through it,
      add `"enforced":true` to stop email codes. To undo, set `enabled` to
      false, or run `sso:remove` to release the domains.
+
+  `sso:configure` replaces all of an organization's settings, and
+  `enforced` defaults to false: when reconfiguring an enforced organization
+  (to change its domains or connection, say), pass `"enforced":true` again,
+  or email codes start working for its domains.
 
   Neither the website nor the panels show these settings yet.
 

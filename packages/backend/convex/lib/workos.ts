@@ -128,6 +128,8 @@ export async function exchangeCode(config: WorkosConfig, code: string): Promise<
   try {
     response = await fetch(new URL("/sso/token", config.apiBase), {
       method: "POST",
+      // The request carries the API key; a redirect is an unexpected answer, not somewhere to send it.
+      redirect: "error",
       headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
       body: new URLSearchParams({
         client_id: config.clientId,
@@ -174,6 +176,7 @@ export async function generatePortalLink(
 ): Promise<string> {
   const response = await fetch(new URL("/portal/generate_link", config.apiBase), {
     method: "POST",
+    redirect: "error",
     headers: { Authorization: `Bearer ${config.apiKey}`, "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify({ organization, intent, ...(returnUrl === null ? {} : { return_url: returnUrl }) }),
   });

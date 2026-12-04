@@ -1002,7 +1002,8 @@ export default defineSchema({
      * provider: the hash of the OAuth state it carries, removed when the
      * callback claims it, so a callback works once. From the redirect until the
      * sign-in finishes: the domain the address had, and the organization that
-     * claimed it, which the identity provider's answer must still match.
+     * claimed it, which the identity provider's answer must still match, and
+     * which must still have SSO enabled for the domain at every later step.
      */
     ssoStateHash: v.optional(v.string()),
     ssoExpectedDomain: v.optional(v.string()),
@@ -1056,6 +1057,13 @@ export default defineSchema({
     status: v.union(v.literal("pending"), v.literal("approved"), v.literal("denied")),
     /** Who approved, once approved. */
     profile: v.optional(profileValidator),
+    /**
+     * Set when the approver's organization's identity provider verified their
+     * address, rather than an email code, with that organization. The poll
+     * checks it still has SSO enabled for the address's domain.
+     */
+    ssoVerified: v.optional(v.boolean()),
+    ssoOrganizationId: v.optional(v.id("organizations")),
     /**
      * Approval keeps the command line signed in (a session, as a site's),
      * for reading feedback with `critiqs sign-in`; setup gets 15 minutes only.

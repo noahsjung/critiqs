@@ -868,3 +868,167 @@ describe("Enforcing SSO while an email-code sign-in is under way", () => {
     expect(await t.run(({ db }) => db.query("siteGrants").collect())).toEqual([]);
   });
 });
+
+describe("Enforcing SSO after a device was approved with an email code", () => {
+  test.each([false, true])("the poll refuses an approval made before enforcement (keepSignedIn=%p)", async (keepSignedIn) => {
+    const { t, org, admin } = await enterprise({ enabled: false, enforced: true });
+    await t.run(({ db }) => db.insert("reviewers", { email: EMAIL, name: "Alice", nameVersion: 1, createdAt: Date.now() }));
+    const { userCode, deviceCode } = await (await postJson(t, "/auth/device/start", { keepSignedIn })).json();
+    const browser = await browserAttempt(await form(t, "/auth/device", { user_code: userCode }));
+    expect((await enterEmail(t, browser)).status).toBe(200);
+    const { code } = await emailedCode();
+    const page = await (await form(t, "/auth/code", { attempt: browser.key, code }, browser.cookie)).text();
+    const approval = await decide(t, browser, page, "approve", "/auth/device/decision");
+    expect(await approval.text()).toContain(keepSignedIn ? "Access approved" : "Setup approved");
+
+    await admin.mutation(setEnabled, { ...org, enabled: true });
+    const poll = () => postJson(t, "/auth/device/token", { deviceCode });
+    const refused = await poll();
+    expect(refused.status).toBe(400);
+    const body = await refused.json();
+    expect(body).toMatchObject({ error: "access_denied" });
+    expect(body.accessToken).toBeUndefined();
+    expect(await sessions(t)).toEqual([]);
+    expect(await t.run(({ db }) => db.query("deviceGrants").collect())).toEqual([]);
+    expect(await (await poll()).json()).toMatchObject({ error: "invalid_grant" });
+    expect(workosCalls()).toEqual([]);
+  });
+});
+
+describe("SSO turned off or the domain released after the identity provider verified the address", () => {
+  // Each way an operator or admin can take SSO away from the domain after `completeSso`.
+  const changes = [
+    ["SSO is turned off", async ({ admin, org }: Changeable) => {
+      await admin.mutation(setEnabled, { ...org, enabled: false });
+    }],
+    ["the domain is removed", async ({ t, org }: Changeable) => {
+      await configure(t, org, { domains: ["sales.acme.com"] });
+    }],
+    ["another organization claims the domain", async ({ t }: Changeable) => {
+      const other = await organization(t, outsider, "Other");
+      await t.run(async ({ db }) => {
+        for (const row of await db.query("ssoDomains").collect()) await db.delete(row._id);
+      });
+      await configure(t, other, { workosOrganizationId: "org_other" });
+    }],
+  ] as const;
+  type Changeable = Awaited<ReturnType<typeof enterprise>>;
+
+  async function approvalPage(t: Deployment, keepSignedIn = false) {
+    const { userCode, deviceCode } = await (await postJson(t, "/auth/device/start", { keepSignedIn })).json();
+    const browser = await browserAttempt(await form(t, "/auth/device", { user_code: userCode }));
+    const { state } = await authorize(t, browser);
+    const page = await (await callback(t, state, browser.cookie)).text();
+    expect(page).toContain(keepSignedIn ? "Approve Critiqs access?" : "Approve Critiqs setup?");
+    return { browser, deviceCode, page, poll: () => postJson(t, "/auth/device/token", { deviceCode }) };
+  }
+
+  test.each(changes)("a new reviewer can't finish choosing a name when %s", async (_change, change) => {
+    const setUp = await enterprise({ domains: ["acme.com", "sales.acme.com"] });
+    const { t } = setUp;
+    profile.first_name = undefined;
+    profile.last_name = undefined;
+    const sso = await beginSso(t);
+    expect(await (await callback(t, sso.state, sso.cookie)).text()).toContain("Choose your display name");
+    await change(setUp);
+    const named = await form(t, "/auth/name", { attempt: sso.key, name: "Alice" }, sso.cookie);
+    const page = await named.text();
+    expect(page).toContain("Sign-in expired");
+    expect(page).not.toContain("window.opener.postMessage");
+    await expectNoIdentity(t);
+  });
+
+  test.each(changes)("allowing the site starts no session when %s", async (_change, change) => {
+    const setUp = await enterprise({ domains: ["acme.com", "sales.acme.com"] });
+    const { t } = setUp;
+    const sso = await beginSso(t);
+    const consent = await (await callback(t, sso.state, sso.cookie)).text();
+    expect(consent).toContain("Allow this site to use Critiqs?");
+    await change(setUp);
+    const allowed = await (await decide(t, sso, consent)).text();
+    expect(allowed).toContain("Sign-in expired");
+    expect(allowed).not.toContain("window.opener.postMessage");
+    expect(await sessions(t)).toEqual([]);
+    expect(await t.run(({ db }) => db.query("siteGrants").collect())).toEqual([]);
+  });
+
+  test.each(changes)("a site allowed before starts no session when %s between the callback's two steps", async (_change, change) => {
+    // The callback verifies the address and, for a remembered site, finishes in a second mutation; settings can change in between.
+    const setUp = await enterprise({ domains: ["acme.com", "sales.acme.com"] });
+    const { t } = setUp;
+    const subject = await t.run(({ db }) => db.insert("reviewers", { email: EMAIL, name: "Alice", nameVersion: 1, createdAt: Date.now() }));
+    await t.run(({ db }) => db.insert("siteGrants", { subject, origin: PROTOTYPE, grantedAt: Date.now() }));
+    const sso = await beginSso(t);
+    const bindingHash = await hashSecret(sso.cookie.slice("critiqs_sign_in=".length));
+    expect(await t.mutation(internal.signIn.claimSso, { stateHash: await hashSecret(sso.state), bindingHash })).toEqual({ key: sso.key });
+    const completed = await t.mutation(internal.signIn.completeSso, {
+      key: sso.key,
+      bindingHash,
+      consentHash: await hashSecret("consent"),
+      profile: { email: EMAIL, firstName: "Alice", lastName: "Ng", organizationId: WORKOS_ORG, connectionId: CONNECTION },
+    });
+    expect(completed).toMatchObject({ status: "verified", allowed: true });
+    await change(setUp);
+    const finished = await t.mutation(internal.signIn.finishAttempt, {
+      key: sso.key, bindingHash, consentHash: null, allow: true, refreshHash: await hashSecret("refresh"),
+    });
+    expect(finished).toBeNull();
+    expect(await sessions(t)).toEqual([]);
+  });
+
+  test.each(changes)("a device can't be approved when %s", async (_change, change) => {
+    const setUp = await enterprise({ domains: ["acme.com", "sales.acme.com"] });
+    const { t } = setUp;
+    const device = await approvalPage(t, true);
+    await change(setUp);
+    const approval = await (await decide(t, device.browser, device.page, "approve", "/auth/device/decision")).text();
+    expect(approval).not.toContain("Access approved");
+    expect(approval).toContain("expired");
+    expect(await (await device.poll()).json()).toMatchObject({ error: "authorization_pending" });
+    expect(await t.run(({ db }) => db.query("deviceGrants").collect())).toEqual([expect.objectContaining({ status: "pending" })]);
+    expect(await sessions(t)).toEqual([]);
+  });
+
+  test.each(changes.flatMap(([name, change]) => [false, true].map((keepSignedIn) => [name, keepSignedIn, change] as const)))(
+    "the poll refuses a device approved before %s (keepSignedIn=%p)",
+    async (_change, keepSignedIn, change) => {
+      const setUp = await enterprise({ domains: ["acme.com", "sales.acme.com"] });
+      const { t } = setUp;
+      const device = await approvalPage(t, keepSignedIn);
+      const approval = await decide(t, device.browser, device.page, "approve", "/auth/device/decision");
+      expect(await approval.text()).toContain(keepSignedIn ? "Access approved" : "Setup approved");
+      await change(setUp);
+      const refused = await device.poll();
+      expect(refused.status).toBe(400);
+      const body = await refused.json();
+      expect(body).toMatchObject({ error: "access_denied" });
+      expect(body.accessToken).toBeUndefined();
+      expect(await sessions(t)).toEqual([]);
+      expect(await t.run(({ db }) => db.query("deviceGrants").collect())).toEqual([]);
+    },
+  );
+
+  test("changes that keep the organization's SSO on the domain don't interrupt the sign-in", async () => {
+    const { t, org, admin } = await enterprise({ domains: ["acme.com", "sales.acme.com"] });
+    profile.first_name = undefined;
+    profile.last_name = undefined;
+    const sso = await beginSso(t);
+    expect(await (await callback(t, sso.state, sso.cookie)).text()).toContain("Choose your display name");
+    await admin.mutation(setEnabled, { ...org, enabled: true, enforced: true });
+    await configure(t, org, { domains: ["acme.com"], enforced: true });
+    const named = await form(t, "/auth/name", { attempt: sso.key, name: "Alice" }, sso.cookie);
+    const tokens = popupTokens(await (await decide(t, sso, await named.text())).text());
+    expect(await verifiedClaims(t, tokens.accessToken)).toMatchObject({ email: EMAIL, name: "Alice", origin: PROTOTYPE });
+
+    const device = await approvalPage(t, true);
+    await configure(t, org, { domains: ["acme.com", "eu.acme.com"], enforced: true });
+    const approval = await decide(t, device.browser, device.page, "approve", "/auth/device/decision");
+    expect(await approval.text()).toContain("Access approved");
+    await t.run(async ({ db }) => {
+      for (const grant of await db.query("deviceGrants").collect()) await db.patch(grant._id, { lastPolledAt: 0 });
+    });
+    const redeemed = await device.poll();
+    expect(redeemed.status).toBe(200);
+    expect(await verifiedClaims(t, (await redeemed.json()).accessToken)).toMatchObject({ email: EMAIL, origin: ISSUER });
+  });
+});
