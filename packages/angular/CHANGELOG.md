@@ -1,5 +1,15 @@
 # critiqs-angular
 
+## 0.7.0
+
+### Patch Changes
+
+- Updated dependencies [30bb88b]
+- Updated dependencies [9fbcd82]
+- Updated dependencies [1ea5cfd]
+- Updated dependencies [4b3f5f5]
+  - critiqs@0.7.0
+
 ## 0.6.0
 
 ### Patch Changes
