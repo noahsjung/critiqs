@@ -8,9 +8,12 @@
 // provider instead, while its SSO is enabled.
 //
 // The same credentials also offer social sign-in ("Continue with Google",
-// Microsoft, Apple) for the providers WORKOS_SOCIAL_PROVIDERS lists. WorkOS
-// verifies the address; the sign-in then continues as an email code's would,
-// so an organization that enforces SSO for the address's domain refuses it.
+// Microsoft, Apple) for the providers WORKOS_SOCIAL_PROVIDERS lists. The
+// address a provider reports isn't trusted on its own: the first time an
+// account (known by its `idp_id`) signs in, an email code proves the address
+// before the account is connected to a reviewer (signIn.ts). The sign-in then
+// counts as an email code's, so an organization that enforces SSO for the
+// address's domain refuses it.
 //
 // Only Web standards (fetch, URL, URLSearchParams) are used, so the package's
 // bundle needs nothing new.
@@ -49,6 +52,9 @@ export const SOCIAL_CONNECTION_TYPES = {
 } as const;
 
 export type SocialProvider = keyof typeof SOCIAL_CONNECTION_TYPES;
+
+/** How pages name each social provider. */
+export const SOCIAL_NAMES: Record<SocialProvider, string> = { google: "Google", microsoft: "Microsoft", apple: "Apple" };
 
 export function isSocialProvider(value: string): value is SocialProvider {
   return Object.hasOwn(SOCIAL_CONNECTION_TYPES, value);
@@ -156,7 +162,15 @@ export interface WorkosProfile {
   connectionId: string | null;
   /** The kind of connection that signed the person in, such as `OktaSAML` or `GoogleOAuth`. */
   connectionType: string | null;
+  /**
+   * The identity provider's own ID for the person (`idp_id`), which, unlike
+   * the address, they can't change: what a social account is known by.
+   */
+  idpId: string | null;
 }
+
+/** Longest `idp_id` accepted; a longer one is treated as missing rather than cut, so two can never collide. */
+const MAX_IDP_ID = 512;
 
 /** Exchanges an authorization code for the signed-in person's profile; null when WorkOS refuses it or answers unexpectedly. */
 export async function exchangeCode(config: WorkosConfig, code: string): Promise<WorkosProfile | null> {
@@ -201,7 +215,14 @@ export async function exchangeCode(config: WorkosConfig, code: string): Promise<
     organizationId: text("organization_id"),
     connectionId: text("connection_id"),
     connectionType: text("connection_type"),
+    idpId: idpId((profile as Record<string, unknown>).idp_id),
   };
+}
+
+function idpId(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const id = value.trim();
+  return id === "" || id.length > MAX_IDP_ID ? null : id;
 }
 
 export type PortalIntent = "sso" | "dsync";

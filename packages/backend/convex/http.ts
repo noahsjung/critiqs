@@ -47,7 +47,7 @@ import { isLoopback, isPanelOrigin, normalizeOrigin } from "./lib/origins";
 import { deployment } from "./lib/ai";
 import { billingConfig, billingHealth, verifyWebhook } from "./lib/billing";
 import { emailConfigured } from "./lib/email";
-import { authorizationUrl, exchangeCode, isSocialProvider, socialProviders, workosConfig } from "./lib/workos";
+import { authorizationUrl, exchangeCode, isSocialProvider, SOCIAL_NAMES, type SocialProvider, socialProviders, workosConfig } from "./lib/workos";
 import { syncOrganization } from "./billing";
 import { upload as uploadBuildFile } from "./reviewBuilds";
 import { buildBlob, buildFile, resolve as resolveReviewHost, usage as reportReviewUsage } from "./reviewHttp";
@@ -451,49 +451,67 @@ http.route({
       if (origin === null) return expiredPage();
       return emailPage(key, origin, { development: mode === "development", social: socialProviders(), error: "Enter a valid email address.", email: typed });
     }
-    const sso = await redirectToSso(ctx, key, binding, email);
-    if (sso !== null) return sso;
-    const sent = await sendCode(ctx, { key, binding, email, mode, panel: false });
-    switch (sent.status) {
-      case "expired":
-        return expiredPage();
-      case "sso-required":
-        return ssoRequiredPage();
-      case "locked":
-        return lockedPage();
-      case "too-many-codes":
-      case "rate-limited":
-        // The current code, if any, still works.
-        if (context !== null && context.email === email) {
-          return codePage(key, context.origin, email, {
-            development: mode === "development",
-            canResend: false,
-            error:
-              sent.status === "too-many-codes"
-                ? "No more codes can be sent from this window. Use the latest code, or close this window and start again."
-                : "Too many codes were sent recently. Wait a few minutes before asking for another.",
-          });
-        }
-        return withHeaders(
-          messagePage("Try again shortly", "Too many codes were sent recently. Wait a few minutes, then close this window and start again.", 429),
-          sent.status === "rate-limited" ? { "Retry-After": String(sent.retryAfter) } : {},
-        );
-      case "send-failed":
-        return emailPage(key, sent.origin, {
-          development: false,
-          social: socialProviders(),
-          email,
-          error: "The code couldn't be sent. Check the address, or try again in a minute.",
-        });
-      case "sent":
-        return codePage(key, sent.origin, email, {
-          development: mode === "development",
-          ...(mode === "development" ? { developmentCode: sent.code } : {}),
-          canResend: true,
-        });
+    // A new code for a social account being connected stays a code, even on a domain with SSO.
+    const connecting = context !== null && context.email === email ? context.connecting : null;
+    if (connecting === null) {
+      const sso = await redirectToSso(ctx, key, binding, email);
+      if (sso !== null) return sso;
     }
+    const sent = await sendCode(ctx, { key, binding, email, mode, panel: false });
+    return codeSentPage(sent, { key, email, mode, connecting, current: context !== null && context.email === email ? context.origin : null });
   }),
 });
+
+/**
+ * The page after sending a code for a sign-in window. `current` is the site
+ * of a code already sent to the same address, which still works when no new
+ * one can be sent. `connecting` names the social account the code connects.
+ */
+function codeSentPage(
+  sent: SendResult,
+  { key, email, mode, connecting, current }: { key: string; email: string; mode: SignInMode; connecting: SocialProvider | null; current: string | null },
+): Response {
+  switch (sent.status) {
+    case "expired":
+      return expiredPage();
+    case "sso-required":
+      return ssoRequiredPage();
+    case "locked":
+      return lockedPage();
+    case "too-many-codes":
+    case "rate-limited":
+      // The current code, if any, still works.
+      if (current !== null) {
+        return codePage(key, current, email, {
+          development: mode === "development",
+          canResend: false,
+          connecting,
+          error:
+            sent.status === "too-many-codes"
+              ? "No more codes can be sent from this window. Use the latest code, or close this window and start again."
+              : "Too many codes were sent recently. Wait a few minutes before asking for another.",
+        });
+      }
+      return withHeaders(
+        messagePage("Try again shortly", "Too many codes were sent recently. Wait a few minutes, then close this window and start again.", 429),
+        sent.status === "rate-limited" ? { "Retry-After": String(sent.retryAfter) } : {},
+      );
+    case "send-failed":
+      return emailPage(key, sent.origin, {
+        development: false,
+        social: socialProviders(),
+        email,
+        error: "The code couldn't be sent. Check the address, or try again in a minute.",
+      });
+    case "sent":
+      return codePage(key, sent.origin, email, {
+        development: mode === "development",
+        ...(mode === "development" ? { developmentCode: sent.code } : {}),
+        canResend: true,
+        connecting,
+      });
+  }
+}
 
 type SendResult =
   | { status: "expired" | "sso-required" | "locked" | "too-many-codes" }
@@ -561,7 +579,7 @@ http.route({
     if (context === null) return expiredPage();
     const typed = cleanCode((form.get("code") ?? "").slice(0, 20));
     const codeError = (error: string) =>
-      codePage(key, context.origin, context.email, { development: mode === "development", canResend: true, error });
+      codePage(key, context.origin, context.email, { development: mode === "development", canResend: true, error, connecting: context.connecting });
     if (!/^\d{6}$/.test(typed)) return codeError("Enter the 6-digit code from the email.");
     const digest = await codeDigest(codeSecret(), { attempt: key, email: context.email, generation: context.generation, code: typed });
     const consent = randomSecret();
@@ -583,6 +601,8 @@ http.route({
         return codeError("That code has expired. Send a new code.");
       case "wrong":
         return codeError(`That code doesn't match. ${result.guessesLeft} ${result.guessesLeft === 1 ? "try" : "tries"} left.`);
+      case "social-taken":
+        return socialTakenPage();
       case "needs-name":
         return namePage(key, {});
       case "verified":
@@ -610,6 +630,7 @@ http.route({
     });
     if (result.status === "expired") return expiredPage();
     if (result.status === "sso-required") return ssoRequiredPage();
+    if (result.status === "social-taken") return socialTakenPage();
     if (result.status === "invalid-name") return namePage(key, { error: "Use a name of 1 to 60 characters." });
     if (result.device) return deviceApprovalPage(key, consent, result.profile, { keepSignedIn: result.keepSignedIn, backend: result.backend, site: result.site });
     if (result.allowed) return await finishSignIn(ctx, key, binding, null, true);
@@ -952,14 +973,22 @@ function callbackUrl(): string {
 }
 
 /** Sends the window to WorkOS from a page, not a redirect: see redirectPage. */
-function toWorkos(location: string): Response {
-  return redirectPage(location);
+function toWorkos(location: string, title?: string): Response {
+  return redirectPage(location, title);
 }
 
 function ssoFailedPage(): Response {
   return messagePage(
     "Sign-in didn't finish",
     "Your organization's sign-in didn't finish, or doesn't cover this address. Close this window and try again.",
+  );
+}
+
+function socialTakenPage(): Response {
+  return messagePage(
+    "Account already connected",
+    "That account is already connected to another Critiqs reviewer. Close this window and sign in with your email instead.",
+    409,
   );
 }
 
@@ -1001,7 +1030,7 @@ http.route({
       stateHash: await hashSecret(state),
     });
     if (begun.status === "expired") return expiredPage();
-    return toWorkos(authorizationUrl(config, callbackUrl(), state, { provider }));
+    return toWorkos(authorizationUrl(config, callbackUrl(), state, { provider }), `Continuing to ${SOCIAL_NAMES[provider]}`);
   }),
 });
 
@@ -1012,16 +1041,18 @@ http.route({
  * person's profile, which `completeSso` checks against the organization's
  * settings as they are after the exchange (or `completeSocial` against the
  * provider the window went to, and any organization enforcing SSO for the
- * address). The sign-in then continues as an email code's would: a name for
- * a new reviewer, and the site's consent or the device approval. Nothing from
- * the query is ever shown.
+ * address). A social account seen for the first time is sent a code at the
+ * address it reported, and continues at the code page. The sign-in then
+ * continues as an email code's would: a name for a new reviewer, and the
+ * site's consent or the device approval. Nothing from the query is ever shown.
  */
 http.route({
   path: "/auth/sso/callback",
   method: "GET",
   handler: httpAction(async (ctx, request) => {
     const config = workosConfig();
-    if (config === null || signInMode() === "unavailable") {
+    const mode = signInMode();
+    if (config === null || mode === "unavailable") {
       return messagePage("Sign-in unavailable", "This Critiqs deployment doesn't offer sign-in through an organization.", 503);
     }
     const params = new URL(request.url).searchParams;
@@ -1043,6 +1074,11 @@ http.route({
       ? await ctx.runMutation(internal.signIn.completeSocial, completion)
       : await ctx.runMutation(internal.signIn.completeSso, completion);
     switch (result.status) {
+      case "code": {
+        // An account seen for the first time: the address it reported must take a code first.
+        const sent = await sendCode(ctx, { key, binding, email: result.email, mode, panel: false });
+        return codeSentPage(sent, { key, email: result.email, mode, connecting: result.provider, current: null });
+      }
       case "expired":
         return expiredPage();
       case "refused":
@@ -1394,6 +1430,9 @@ panelRoute("/auth/panel/code", async (ctx, origin, body) => {
       return panelError(origin, 400, "wrong-code",
         `That code doesn't match. ${result.guessesLeft} ${result.guessesLeft === 1 ? "try" : "tries"} left.`,
         { guessesLeft: result.guessesLeft });
+    // Panels never connect a social account, so this ends their sign-in as any lost attempt would.
+    case "social-taken":
+      return panelExpired(origin);
     case "needs-name":
       return Response.json({ status: "needs-name" }, { headers: panelHeaders(origin) });
     case "verified":
@@ -1412,7 +1451,7 @@ panelRoute("/auth/panel/name", async (ctx, origin, body) => {
     consentHash: await hashSecret(randomSecret()),
     panel: true,
   });
-  if (result.status === "expired") return panelExpired(origin);
+  if (result.status === "expired" || result.status === "social-taken") return panelExpired(origin);
   if (result.status === "sso-required") return panelSsoRequired(origin);
   if (result.status === "invalid-name") return panelError(origin, 400, "invalid-name", "Use a name of 1 to 60 characters.");
   return await finishPanelSignIn(ctx, origin, key, binding);

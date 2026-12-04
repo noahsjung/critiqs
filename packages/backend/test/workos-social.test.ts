@@ -20,6 +20,10 @@ const providers = [
   ["microsoft", "MicrosoftOAuth", "Continue with Microsoft"],
   ["apple", "AppleOAuth", "Continue with Apple"],
 ] as const;
+const providerNames = { google: "Google", microsoft: "Microsoft", apple: "Apple" } as const;
+const connectionTypes = { google: "GoogleOAuth", microsoft: "MicrosoftOAuth", apple: "AppleOAuth" } as const;
+/** The provider's own ID for Alice: what a social account is known by. */
+const ALICE_IDP_ID = "google-oauth2|108234719";
 
 type Provider = (typeof providers)[number][0];
 type Deployment = ReturnType<typeof setup>;
@@ -59,7 +63,7 @@ beforeEach(() => {
     RESEND_API_KEY: "re_test_critiqs",
     CRITIQS_EMAIL_FROM: "Critiqs <sign-in@critiqs.example>",
   };
-  previousEnv = Object.fromEntries(Object.keys(settings).map((name) => [name, process.env[name]]));
+  previousEnv = Object.fromEntries([...Object.keys(settings), "CRITIQS_DEV_SIGN_IN"].map((name) => [name, process.env[name]]));
   Object.assign(process.env, settings);
   profile = {
     object: "profile",
@@ -70,6 +74,7 @@ beforeEach(() => {
     connection_type: "GoogleOAuth",
     connection_id: "conn_google",
     organization_id: null,
+    idp_id: ALICE_IDP_ID,
   };
   exchange = tokenResponse;
   outbound = [];
@@ -144,20 +149,41 @@ function startSocial(t: Deployment, browser: Browser, provider: string, cookie =
   return form(t, "/auth/social", { attempt: browser.key, provider }, cookie);
 }
 
-async function authorize(response: Response) {
-  expect(response.status).toBe(302);
+function unescapeHtml(text: string) {
+  return text.replace(/&#(\d+);/g, (_, code: string) => String.fromCharCode(Number(code)));
+}
+
+/**
+ * The WorkOS address a same-origin continuation page sends the window on to,
+ * as workos-sso.test.ts reads it. Not a redirect: browsers apply
+ * `form-action 'self'` to each hop of a form's redirects.
+ */
+async function authorize(response: Response, title = "Continuing to your organization&#39;s sign-in") {
+  expect(response.status).toBe(200);
+  expect(response.headers.get("Location")).toBeNull();
+  expect(response.headers.get("Content-Type")).toContain("text/html");
   expect(response.headers.get("Cache-Control")).toBe("no-store");
   expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");
-  const location = response.headers.get("Location");
-  assert.ok(location, "Expected a WorkOS authorization URL");
-  const url = new URL(location);
+  const policy = (response.headers.get("Content-Security-Policy") ?? "").split(";").map((directive) => directive.trim());
+  expect(policy).toEqual(expect.arrayContaining(["default-src 'none'", "script-src 'none'", "form-action 'self'", "frame-ancestors 'none'"]));
+  const page = await response.text();
+  expect(page).not.toMatch(/<script/i);
+  expect(page).toContain(title);
+  const refresh = /<meta http-equiv="refresh" content="0;url=([^"]+)">/.exec(page)?.[1];
+  const link = /<a class="button primary" href="([^"]+)">Continue<\/a>/.exec(page)?.[1];
+  assert.ok(refresh, "Expected a meta refresh");
+  assert.ok(link, "Expected a fallback link");
+  expect(link).toBe(refresh);
+  // Escaped for an attribute: no bare ampersand, quote or angle bracket.
+  expect(refresh).not.toMatch(/&(?!#\d+;)|[<>"']/);
+  const url = new URL(unescapeHtml(refresh));
   const state = url.searchParams.get("state");
   assert.ok(state, "Expected an OAuth state");
   return { url, state };
 }
 
 async function beginSocial(t: Deployment, browser: Browser, provider: Provider = "google") {
-  return authorize(await startSocial(t, browser, provider));
+  return authorize(await startSocial(t, browser, provider), `Continuing to ${providerNames[provider]}`);
 }
 
 function callback(t: Deployment, state: string | undefined, cookie?: string, fields: Record<string, string> = { code: AUTHORIZATION_CODE }) {
@@ -271,14 +297,50 @@ async function sentCode(t: Deployment, browser: Browser, email = EMAIL) {
   const page = await enterEmail(t, browser, email);
   expect(page.status).toBe(200);
   expect(await page.text()).toContain("a 6-digit code is on its way");
-  const request = outbound.filter((request) => request.url === RESEND).at(-1);
+  return await emailedCode(email);
+}
+
+function emails() {
+  return outbound.filter((request) => request.url === RESEND);
+}
+
+/** The code in the latest sign-in email, which must have gone to `email`. */
+async function emailedCode(email = EMAIL) {
+  const request = emails().at(-1);
   assert.ok(request, "Expected a sign-in email");
-  const { subject, to } = await request.json();
+  const { subject, to } = await request.clone().json();
   expect(to).toEqual([email]);
   assert.ok(typeof subject === "string");
   const code = /^(\d{6}) is your Critiqs sign-in code/.exec(subject)?.[1];
   assert.ok(code, "Expected a six-digit email code");
   return code;
+}
+
+/**
+ * A social account seen for the first time: the callback grants nothing, and
+ * asks for a code sent to the address the provider reported.
+ */
+async function mailboxCheck(response: Response, provider: Provider = "google", email = EMAIL) {
+  expect(response.status).toBe(200);
+  const page = await response.text();
+  expect(page).toContain("Check your email");
+  expect(page).toContain(
+    `Enter the 6-digit code we sent to <strong>${email}</strong> to connect ${providerNames[provider]} to Critiqs. You'll only do this once.`,
+  );
+  expect(page).not.toContain("window.opener.postMessage");
+  expect(page).not.toContain(consentTitle);
+  expect(page).not.toContain(nameTitle);
+  return page;
+}
+
+/** Finishes a first social sign-in: the callback's code page, then the code from the email. */
+async function connectAccount(t: Deployment, browser: Browser, state: string, provider: Provider = "google", email = EMAIL) {
+  await mailboxCheck(await callback(t, state, browser.cookie), provider, email);
+  return await submitCode(t, browser, await emailedCode(email));
+}
+
+function socialIdentities(t: Deployment) {
+  return t.run(({ db }) => db.query("socialIdentities").collect());
 }
 
 function submitCode(t: Deployment, browser: Browser, code: string) {
@@ -494,7 +556,7 @@ describe("Starting social sign-in", () => {
     expect(staleCode).not.toContain(nameTitle);
     expect(workosCalls()).toEqual([]);
     await expectNoIdentity(t);
-    await completedPage(await callback(t, state, browser.cookie), consentTitle);
+    await mailboxCheck(await callback(t, state, browser.cookie));
   });
 
   test("switching to social sign-in clears enterprise SSO state and invalidates its callback", async () => {
@@ -510,7 +572,7 @@ describe("Starting social sign-in", () => {
     expect(pending.ssoVerified).not.toBe(true);
     await refused(await callback(t, old.state, browser.cookie));
     expect(outbound).toEqual([]);
-    await completedPage(await callback(t, state, browser.cookie), consentTitle);
+    await mailboxCheck(await callback(t, state, browser.cookie));
   });
 });
 
@@ -522,7 +584,7 @@ describe("Completing social sign-in", () => {
     profile.email = " Alice@ACME.com ";
     const browser = await popup(t);
     const { state } = await beginSocial(t, browser, provider);
-    const consent = await completedPage(await callback(t, state, browser.cookie), consentTitle);
+    const consent = await completedPage(await connectAccount(t, browser, state, provider), consentTitle);
     expect(consent).toContain(PROTOTYPE);
     expect(consent).toContain("Alice Ng");
     const verified = await attempt(t, browser);
@@ -530,8 +592,9 @@ describe("Completing social sign-in", () => {
     expect(verified.ssoVerified).not.toBe(true);
     expect(await sessions(t)).toEqual([]);
 
-    expect(outbound).toHaveLength(1);
-    const [request] = outbound;
+    expect(emails()).toHaveLength(1);
+    expect(workosCalls()).toHaveLength(1);
+    const [request] = workosCalls();
     assert.ok(request);
     expect(request.url).toBe(`${API_BASE}/sso/token`);
     expect(request.method).toBe("POST");
@@ -546,6 +609,9 @@ describe("Completing social sign-in", () => {
     const signedIn = tokens(popupMessage(await (await decide(t, browser, consent, "allow")).text()));
     const claims = await verifiedClaims(t, signedIn.accessToken);
     expect(claims).toMatchObject({ email: EMAIL, name: "Alice Ng", origin: PROTOTYPE });
+    expect(await socialIdentities(t)).toEqual([
+      expect.objectContaining({ provider, subject: ALICE_IDP_ID, reviewerId: claims.sub, email: EMAIL }),
+    ]);
     expect(signedIn.refreshToken).not.toBe(WORKOS_ACCESS_TOKEN);
     expect(await sessions(t)).toHaveLength(1);
     const refresh = (origin: string) => postJson(t, "/auth/refresh", { refreshToken: signedIn.refreshToken }, origin);
@@ -555,7 +621,8 @@ describe("Completing social sign-in", () => {
     const next = tokens(await renewed.json());
     expect(next.refreshToken).not.toBe(signedIn.refreshToken);
     expect(await verifiedClaims(t, next.accessToken)).toMatchObject({ sub: claims.sub, email: EMAIL, origin: PROTOTYPE });
-    expect(outbound).toHaveLength(1);
+    expect(workosCalls()).toHaveLength(1);
+    expect(emails()).toHaveLength(1);
   });
 
   test.each([
@@ -566,12 +633,18 @@ describe("Completing social sign-in", () => {
     profile = { ...profile, connection_type: "AppleOAuth", first_name: firstName, last_name: lastName };
     const browser = await popup(t);
     const { state } = await beginSocial(t, browser, "apple");
-    await completedPage(await callback(t, state, browser.cookie), nameTitle);
+    await completedPage(await connectAccount(t, browser, state, "apple"), nameTitle);
     await expectNoIdentity(t);
+    expect(await socialIdentities(t)).toEqual([]);
+    expect(await attempt(t, browser)).toMatchObject({ verifiedSocialProvider: "apple", verifiedSocialSubject: ALICE_IDP_ID });
 
     const consent = await completedPage(await chooseName(t, browser, "Alice N."), consentTitle);
     const signedIn = tokens(popupMessage(await (await decide(t, browser, consent, "allow")).text()));
-    expect(await verifiedClaims(t, signedIn.accessToken)).toMatchObject({ email: EMAIL, name: "Alice N." });
+    const claims = await verifiedClaims(t, signedIn.accessToken);
+    expect(claims).toMatchObject({ email: EMAIL, name: "Alice N." });
+    expect(await socialIdentities(t)).toEqual([
+      expect.objectContaining({ provider: "apple", subject: ALICE_IDP_ID, reviewerId: claims.sub, email: EMAIL }),
+    ]);
     expect(workosCalls()).toHaveLength(1);
   });
 
@@ -579,7 +652,7 @@ describe("Completing social sign-in", () => {
     const t = setup();
     const browser = await popup(t);
     const { state } = await beginSocial(t, browser);
-    const consent = await completedPage(await callback(t, state, browser.cookie), consentTitle);
+    const consent = await completedPage(await connectAccount(t, browser, state), consentTitle);
     const message = popupMessage(await (await decide(t, browser, consent, "cancel")).text());
     expect(message).toEqual({ type: "critiqs:sign-in", state: CLIENT_STATE, error: "cancelled" });
     expect(await sessions(t)).toEqual([]);
@@ -619,21 +692,38 @@ describe("Completing social sign-in", () => {
 
     profile = {
       ...profile, email: " DANA@ACME.COM ", first_name: "Different", last_name: "Provider Name",
-      connection_type: "GoogleOAuth", connection_id: "conn_google", organization_id: null,
+      connection_type: "GoogleOAuth", connection_id: "conn_google", organization_id: null, idp_id: "google-oauth2|dana",
     };
+    // Once: Google's address is proved with a code before Google is connected to Dana.
+    const sentBefore = emails().length;
     const browser = await popup(t);
     const { state } = await beginSocial(t, browser);
-    const response = await callback(t, state, browser.cookie);
+    const response = await connectAccount(t, browser, state, "google", email);
     expect(response.status).toBe(200);
+    expect(emails()).toHaveLength(sentBefore + 1);
     const next = tokens(popupMessage(await response.text()));
     const claims = await verifiedClaims(t, next.accessToken);
     expect(claims).toMatchObject({ sub: original.sub, email, name: original.name, profile_version: original.profile_version });
+    expect(await socialIdentities(t)).toEqual([
+      expect.objectContaining({ provider: "google", subject: "google-oauth2|dana", reviewerId: original.sub, email }),
+    ]);
+
+    // From then on: one click, no code.
+    const again = await popup(t);
+    const { state: returningState } = await beginSocial(t, again);
+    const direct = await callback(t, returningState, again.cookie);
+    expect(direct.status).toBe(200);
+    const returned = await verifiedClaims(t, tokens(popupMessage(await direct.text())).accessToken);
+    expect(returned).toMatchObject({ sub: original.sub, email, name: original.name });
+    expect(emails()).toHaveLength(sentBefore + 1);
+
     expect(await reviewers(t)).toEqual([expect.objectContaining({ _id: original.sub, email, name: original.name })]);
     expect(await siteGrants(t)).toEqual(grants);
-    const returning = signedIn(claims);
-    expect(await returning.query(api.organizations.mine, {})).toEqual(organizations);
-    expect(await returning.query(api.projects.get, { projectId })).toMatchObject({ name: "Pilot", isOwner: true });
-    expect(outbound).toHaveLength(2);
+    for (const returning of [signedIn(claims), signedIn(returned)]) {
+      expect(await returning.query(api.organizations.mine, {})).toEqual(organizations);
+      expect(await returning.query(api.projects.get, { projectId })).toMatchObject({ name: "Pilot", isOwner: true });
+    }
+    expect(workosCalls()).toHaveLength(method === "email code" ? 2 : 3);
   });
 });
 
@@ -689,8 +779,8 @@ describe("Social callback validation", () => {
     }
     expect(outbound).toEqual([]);
     await expectNoIdentity(t);
-    await completedPage(await callback(t, state, browser.cookie), consentTitle);
-    expect(outbound).toHaveLength(1);
+    await mailboxCheck(await callback(t, state, browser.cookie));
+    expect(workosCalls()).toHaveLength(1);
   });
 
   test("an expired attempt cannot exchange the code even in its original browser", async () => {
@@ -714,8 +804,9 @@ describe("Social callback validation", () => {
       return tokenResponse();
     };
 
-    const consent = await completedPage(await complete(), consentTitle);
+    await mailboxCheck(await complete());
     assert.ok(replayDuringExchange, "Expected a replay while the first exchange was still in progress");
+    const consent = await completedPage(await submitCode(t, browser, await emailedCode()), consentTitle);
     await refused(replayDuringExchange);
     await refused(await complete());
     expect(await sessions(t)).toEqual([]);
@@ -790,7 +881,7 @@ describe("Social device sign-in", () => {
     const browser = await browserAttempt(page);
     const { state } = await beginSocial(t, browser, provider);
     const consent = await completedPage(
-      await callback(t, state, browser.cookie),
+      await connectAccount(t, browser, state, provider),
       keepSignedIn ? "Approve Critiqs access?" : "Approve Critiqs setup?",
     );
     expect(consent).toContain(EMAIL);
@@ -820,7 +911,9 @@ describe("Social device sign-in", () => {
     }
     expect(await (await poll()).json()).toMatchObject({ error: "invalid_grant" });
     expect(await siteGrants(t)).toEqual([]);
-    expect(outbound).toHaveLength(1);
+    expect(await socialIdentities(t)).toEqual([expect.objectContaining({ provider, subject: ALICE_IDP_ID, email: EMAIL })]);
+    expect(workosCalls()).toHaveLength(1);
+    expect(emails()).toHaveLength(1);
   });
 });
 
@@ -832,12 +925,13 @@ describe("Enforcing enterprise SSO after social verification", () => {
     profile.last_name = undefined;
     const browser = await popup(t);
     const { state } = await beginSocial(t, browser);
-    await completedPage(await callback(t, state, browser.cookie), nameTitle);
+    await completedPage(await connectAccount(t, browser, state), nameTitle);
     expect((await attempt(t, browser)).verifiedEmail).toBe(EMAIL);
 
     await enforce();
     await expectSsoRequired(await chooseName(t, browser, "Alice"));
     await expectNoIdentity(t);
+    expect(await socialIdentities(t)).toEqual([]);
   });
 
   test("enforcement before site consent prevents a session and a remembered grant", async () => {
@@ -845,7 +939,7 @@ describe("Enforcing enterprise SSO after social verification", () => {
     const { enforce } = await enterprise(t);
     const browser = await popup(t);
     const { state } = await beginSocial(t, browser);
-    const consent = await completedPage(await callback(t, state, browser.cookie), consentTitle);
+    const consent = await completedPage(await connectAccount(t, browser, state), consentTitle);
 
     await enforce();
     expect(await refused(await decide(t, browser, consent, "allow"))).toMatch(/expired|Sign in with your organization/i);
@@ -859,7 +953,7 @@ describe("Enforcing enterprise SSO after social verification", () => {
     const { page, poll } = await device(t, true);
     const browser = await browserAttempt(page);
     const { state } = await beginSocial(t, browser);
-    const consent = await completedPage(await callback(t, state, browser.cookie), "Approve Critiqs access?");
+    const consent = await completedPage(await connectAccount(t, browser, state), "Approve Critiqs access?");
 
     await enforce();
     const problem = await refused(await decide(t, browser, consent, "approve"));
@@ -880,7 +974,7 @@ describe("Enforcing enterprise SSO after social verification", () => {
     const browser = await browserAttempt(page);
     const { state } = await beginSocial(t, browser);
     const consent = await completedPage(
-      await callback(t, state, browser.cookie),
+      await connectAccount(t, browser, state),
       keepSignedIn ? "Approve Critiqs access?" : "Approve Critiqs setup?",
     );
     await completedPage(await decide(t, browser, consent, "approve"), keepSignedIn ? "Access approved" : "Setup approved");
@@ -895,5 +989,351 @@ describe("Enforcing enterprise SSO after social verification", () => {
     expect(body.refreshToken).toBeUndefined();
     expect(await sessions(t)).toEqual([]);
     expect(await (await poll()).json()).toMatchObject({ error: "invalid_grant" });
+  });
+});
+
+/** Signs a reviewer up with an email code and allows the prototype; their claims. */
+async function emailReviewer(t: Deployment, email: string, name: string) {
+  const browser = await popup(t);
+  await completedPage(await submitCode(t, browser, await sentCode(t, browser, email)), nameTitle);
+  const consent = await completedPage(await chooseName(t, browser, name), consentTitle);
+  return await verifiedClaims(t, tokens(popupMessage(await (await decide(t, browser, consent, "allow")).text())).accessToken);
+}
+
+/** Connects a social account for the first time (with its code) and allows the prototype; the reviewer's claims. */
+async function connectedReviewer(t: Deployment, provider: Provider = "google", email = EMAIL) {
+  profile.connection_type = connectionTypes[provider];
+  const browser = await popup(t);
+  const { state } = await beginSocial(t, browser, provider);
+  const consent = await completedPage(await connectAccount(t, browser, state, provider, email), consentTitle);
+  return await verifiedClaims(t, tokens(popupMessage(await (await decide(t, browser, consent, "allow")).text())).accessToken);
+}
+
+/** A social sign-in through to the callback's answer. */
+async function socialCallback(t: Deployment, provider: Provider = "google", browser?: Browser) {
+  const window = browser ?? (await popup(t));
+  const { state } = await beginSocial(t, window, provider);
+  return { browser: window, response: await callback(t, state, window.cookie) };
+}
+
+/** Any six digits but the code that was sent. */
+function wrongCode(code: string) {
+  return String((Number(code) + 1) % 1_000_000).padStart(6, "0");
+}
+
+describe("A first social sign-in proves the mailbox", () => {
+  test.each(providers)("a first %s sign-in sends a code and grants nothing before it is entered", async (provider, connectionType) => {
+    const t = setup();
+    profile.connection_type = connectionType;
+    const { browser, response } = await socialCallback(t, provider);
+    await mailboxCheck(response, provider);
+    expect(emails()).toHaveLength(1);
+    await emailedCode();
+    const pending = await attempt(t, browser);
+    expect(pending).toMatchObject({ pendingSocialProvider: provider, pendingSocialSubject: ALICE_IDP_ID, pendingSocialEmail: EMAIL });
+    expect(pending.verifiedEmail).toBeUndefined();
+    expect(pending.profile).toBeUndefined();
+    expect(await socialIdentities(t)).toEqual([]);
+    await expectNoIdentity(t);
+    // Nothing past the code page works without the code.
+    expect(await refused(await chooseName(t, browser, "Alice"))).toContain("Sign-in expired");
+    const consent = await form(t, "/auth/consent", { attempt: browser.key, consent: "guessed", decision: "allow" }, browser.cookie);
+    expect(await refused(consent)).toContain("Sign-in expired");
+    await expectNoIdentity(t);
+    expect(await socialIdentities(t)).toEqual([]);
+  });
+
+  test("a Microsoft account claiming an org admin's address can't take over the account, its organization or pending invites", async () => {
+    const t = setup();
+    const victim = "dana@victim-startup.com";
+    const invitee = "erin@victim-startup.com";
+    const dana = await emailReviewer(t, victim, "Dana");
+    const danaClient = t.withIdentity({ subject: dana.sub, tokenIdentifier: `${ISSUER}|${dana.sub}`, name: dana.name, email: victim, email_verified: true });
+    const projectId = await danaClient.mutation(api.projects.create, { name: "Launch" });
+    const organizations = await danaClient.query(api.organizations.mine, {});
+    expect(organizations).toEqual([expect.objectContaining({ role: "admin" })]);
+    await t.run(async ({ db }) => {
+      const user = (await db.query("users").collect()).find((row) => row.email === victim);
+      assert.ok(user);
+      const membership = (await db.query("memberships").collect()).find((row) => row.userId === user._id);
+      assert.ok(membership?.role === "admin");
+      await db.insert("invites", { organizationId: membership.organizationId, email: invitee, role: "admin", invitedBy: user._id, createdAt: Date.now() });
+    });
+    const snapshot = async () => ({
+      reviewers: await reviewers(t),
+      sessions: await sessions(t),
+      grants: await siteGrants(t),
+      invites: await t.run(({ db }) => db.query("invites").collect()),
+      memberships: await t.run(({ db }) => db.query("memberships").collect()),
+      users: await t.run(({ db }) => db.query("users").collect()),
+    });
+    const before = await snapshot();
+
+    for (const target of [victim, invitee, victim]) {
+      // A multi-tenant Microsoft account (nOAuth) whose address claim nobody verified.
+      profile = {
+        ...profile,
+        email: target,
+        first_name: "Mallory",
+        last_name: null,
+        connection_type: "MicrosoftOAuth",
+        connection_id: "conn_microsoft",
+        idp_id: "attacker-tenant-oid-6f1c",
+        raw_attributes: { email: target, email_verified: false, xms_edov: false },
+      };
+      const sent = emails().length;
+      const { browser: attacker, response } = await socialCallback(t, "microsoft");
+      await mailboxCheck(response, "microsoft", target);
+      // The code went to the victim's inbox, never to the attacker's window.
+      expect(emails()).toHaveLength(sent + 1);
+      const code = await emailedCode(target);
+      expect(await (await callback(t, "x".repeat(43), attacker.cookie)).text()).not.toContain(code);
+      // Guessing runs out, and nothing past the code page opens meanwhile.
+      let answer = await submitCode(t, attacker, wrongCode(code));
+      for (let guess = 0; guess < 20 && answer.status !== 429; guess++) answer = await submitCode(t, attacker, wrongCode(code));
+      expect(answer.status).toBe(429);
+      expect(await answer.text()).toContain("Too many wrong codes");
+      expect(await refused(await submitCode(t, attacker, code))).toContain("Too many wrong codes");
+      expect(await refused(await chooseName(t, attacker, "Mallory"))).toContain("Sign-in expired");
+      const consent = await form(t, "/auth/consent", { attempt: attacker.key, consent: "guessed", decision: "allow" }, attacker.cookie);
+      expect(await refused(consent)).toContain("Sign-in expired");
+      expect(await socialIdentities(t)).toEqual([]);
+    }
+    expect(await snapshot()).toEqual(before);
+    const [invite, ...others] = (await snapshot()).invites;
+    expect(others).toEqual([]);
+    expect(invite?.email).toBe(invitee);
+    expect(invite?.acceptedAt).toBeUndefined();
+    expect(await danaClient.query(api.projects.get, { projectId })).toMatchObject({ name: "Launch", isOwner: true });
+  });
+
+  test("a new code for the same address keeps connecting the account, even on a domain with optional SSO", async () => {
+    const t = setup();
+    await enterprise(t);
+    const { browser, response } = await socialCallback(t);
+    await mailboxCheck(response);
+    const first = await emailedCode();
+    // "Send a new code" stays on the code page instead of leaving for the organization's sign-in.
+    await mailboxCheck(await enterEmail(t, browser));
+    expect(emails()).toHaveLength(2);
+    const latest = await emailedCode();
+    // Only the latest code works.
+    if (latest !== first) expect(await (await submitCode(t, browser, first)).text()).toContain("That code doesn&#39;t match");
+    const consent = await completedPage(await submitCode(t, browser, latest), consentTitle);
+    tokens(popupMessage(await (await decide(t, browser, consent, "allow")).text()));
+    expect(await socialIdentities(t)).toEqual([expect.objectContaining({ provider: "google", subject: ALICE_IDP_ID, email: EMAIL })]);
+  });
+
+  test("asking for a code to another address drops the waiting account", async () => {
+    const t = setup();
+    const { browser, response } = await socialCallback(t);
+    await mailboxCheck(response);
+    const other = "alice@personal.example";
+    const code = await sentCode(t, browser, other);
+    const row = await attempt(t, browser);
+    for (const name of ["pendingSocialProvider", "pendingSocialSubject", "pendingSocialEmail", "pendingSocialName"] as const) {
+      expect(row[name]).toBeUndefined();
+    }
+    // A plain email sign-in for the other address: it chooses a name, and connects nothing.
+    await completedPage(await submitCode(t, browser, code), nameTitle);
+    const consent = await completedPage(await chooseName(t, browser, "Alice P."), consentTitle);
+    const claims = await verifiedClaims(t, tokens(popupMessage(await (await decide(t, browser, consent, "allow")).text())).accessToken);
+    expect(claims).toMatchObject({ email: other, name: "Alice P." });
+    expect(await socialIdentities(t)).toEqual([]);
+  });
+
+  test.each(["another provider", "enterprise SSO"])("switching to %s drops the waiting account and its code", async (other) => {
+    const t = setup();
+    await enterprise(t);
+    const { browser, response } = await socialCallback(t);
+    await mailboxCheck(response);
+    const code = await emailedCode();
+    if (other === "enterprise SSO") await authorize(await form(t, "/auth/email", { attempt: browser.key, email: "bob@acme.com" }, browser.cookie));
+    else await beginSocial(t, browser, "apple");
+    const row = await attempt(t, browser);
+    for (const name of ["pendingSocialProvider", "pendingSocialSubject", "pendingSocialEmail", "pendingSocialName", "verifiedSocialProvider", "verifiedSocialSubject"] as const) {
+      expect(row[name]).toBeUndefined();
+    }
+    const stale = await (await submitCode(t, browser, code)).text();
+    expect(stale).toMatch(/expired/i);
+    expect(stale).not.toContain(consentTitle);
+    expect(stale).not.toContain(nameTitle);
+    await expectNoIdentity(t);
+    expect(await socialIdentities(t)).toEqual([]);
+  });
+
+  test("an account connected to another reviewer meanwhile is refused, not moved", async () => {
+    const t = setup();
+    const bob = await emailReviewer(t, "bob@acme.com", "Bob");
+    const { browser, response } = await socialCallback(t);
+    await mailboxCheck(response);
+    const code = await emailedCode();
+    await t.run(async ({ db }) => {
+      const reviewerId = db.normalizeId("reviewers", bob.sub);
+      assert.ok(reviewerId);
+      await db.insert("socialIdentities", { provider: "google", subject: ALICE_IDP_ID, reviewerId, email: "bob@acme.com", createdAt: Date.now() });
+    });
+    const answer = await submitCode(t, browser, code);
+    expect(answer.status).toBe(409);
+    expect(await refused(answer)).toContain("already connected");
+    expect(await reviewers(t)).toEqual([expect.objectContaining({ _id: bob.sub })]);
+    expect(await sessions(t)).toHaveLength(1);
+    expect(await socialIdentities(t)).toEqual([expect.objectContaining({ subject: ALICE_IDP_ID, reviewerId: bob.sub })]);
+  });
+
+  test("development sign-in shows the connecting code on the page and sends no email", async () => {
+    setEnv("RESEND_API_KEY", undefined);
+    process.env.CRITIQS_DEV_SIGN_IN = "enabled";
+    process.env.CRITIQS_AUTH_ISSUER = "http://127.0.0.1:3210";
+    const t = setup();
+    const { browser, response } = await socialCallback(t);
+    const page = await mailboxCheck(response);
+    expect(page).toContain("Development sign-in");
+    const code = /<strong id="development-code">(\d{6})<\/strong>/.exec(page)?.[1];
+    assert.ok(code, "Expected the development code on the page");
+    expect(emails()).toEqual([]);
+    await completedPage(await submitCode(t, browser, code), consentTitle);
+    expect(await socialIdentities(t)).toEqual([expect.objectContaining({ provider: "google", subject: ALICE_IDP_ID })]);
+  });
+});
+
+describe("Social account identity", () => {
+  test.each([
+    ["missing", undefined],
+    ["null", null],
+    ["empty", ""],
+    ["blank", "   "],
+    ["not a string", 42],
+    ["longer than 512 characters", "x".repeat(513)],
+  ] as const)("refuses a profile whose idp_id is %s, sending no code", async (_reason, idpId) => {
+    const t = setup();
+    profile.idp_id = idpId;
+    const { browser, response } = await socialCallback(t);
+    expect(await refused(response)).toContain("didn&#39;t finish");
+    expect(emails()).toEqual([]);
+    expect(workosCalls()).toHaveLength(1);
+    await expectNoIdentity(t);
+    expect(await socialIdentities(t)).toEqual([]);
+    expect(await t.run(({ db }) => db.query("signInAttempts").withIndex("by_key", (q) => q.eq("key", browser.key)).unique())).toBeNull();
+  });
+
+  test("the provider's ID is trimmed, and keys the account rather than its address", async () => {
+    const t = setup();
+    profile.idp_id = `  ${ALICE_IDP_ID}\n`;
+    const alice = await connectedReviewer(t);
+    expect(await socialIdentities(t)).toEqual([expect.objectContaining({ subject: ALICE_IDP_ID, reviewerId: alice.sub })]);
+    // The same address from another Google account is a different account: it proves the mailbox again.
+    profile.idp_id = "google-oauth2|someone-else";
+    await mailboxCheck((await socialCallback(t)).response);
+  });
+});
+
+describe("Returning with a connected social account", () => {
+  test.each(providers)("%s signs straight in with one click and no email code", async (provider) => {
+    const t = setup();
+    const first = await connectedReviewer(t, provider);
+    const sent = emails().length;
+    for (let visit = 0; visit < 2; visit++) {
+      const { response } = await socialCallback(t, provider);
+      expect(response.status).toBe(200);
+      const claims = await verifiedClaims(t, tokens(popupMessage(await response.text())).accessToken);
+      expect(claims).toMatchObject({ sub: first.sub, email: EMAIL, name: "Alice Ng", origin: PROTOTYPE });
+    }
+    expect(emails()).toHaveLength(sent);
+    expect(await socialIdentities(t)).toEqual([expect.objectContaining({ provider, subject: ALICE_IDP_ID, reviewerId: first.sub })]);
+    expect(await reviewers(t)).toHaveLength(1);
+  });
+
+  test("a returning account still asks a site it was never allowed on for consent", async () => {
+    const t = setup();
+    const first = await connectedReviewer(t);
+    const browser = await browserAttempt(await t.fetch(`/auth/start?${new URLSearchParams({ origin: "https://other-proto.example", state: CLIENT_STATE })}`));
+    const { response } = await socialCallback(t, "google", browser);
+    const consent = await completedPage(response, consentTitle);
+    expect(consent).toContain("https://other-proto.example");
+    expect(await sessions(t)).toHaveLength(1);
+    expect((await attempt(t, browser)).profile?.subject).toBe(first.sub);
+  });
+
+  test("a different address reported for the same account still signs in the reviewer it was connected to", async () => {
+    const t = setup();
+    const alice = await connectedReviewer(t);
+    const bob = await emailReviewer(t, "bob@acme.com", "Bob");
+    const sent = emails().length;
+    profile.email = "bob@acme.com";
+    const { response } = await socialCallback(t);
+    const claims = await verifiedClaims(t, tokens(popupMessage(await response.text())).accessToken);
+    expect(claims).toMatchObject({ sub: alice.sub, email: EMAIL, name: "Alice Ng" });
+    expect(claims.sub).not.toBe(bob.sub);
+    expect(emails()).toHaveLength(sent);
+    expect(await reviewers(t)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ _id: alice.sub, email: EMAIL }),
+      expect.objectContaining({ _id: bob.sub, email: "bob@acme.com", name: "Bob" }),
+    ]));
+    expect(await socialIdentities(t)).toEqual([expect.objectContaining({ reviewerId: alice.sub, email: EMAIL })]);
+  });
+
+  test.each([EMAIL, "alice@personal.example"])(
+    "is refused once the reviewer's organization requires SSO, whatever address the provider reports (%s)",
+    async (reported) => {
+      const t = setup();
+      const { enforce } = await enterprise(t);
+      await connectedReviewer(t);
+      await enforce();
+      profile.email = reported;
+      const sent = emails().length;
+      await expectSsoRequired((await socialCallback(t)).response);
+      expect(emails()).toHaveLength(sent);
+      expect(await sessions(t)).toHaveLength(1);
+    },
+  );
+
+  test("is refused when the address the provider reports now is on a domain that requires SSO", async () => {
+    const t = setup();
+    profile.email = "alice@personal.example";
+    await connectedReviewer(t, "google", "alice@personal.example");
+    await enterprise(t, true);
+    profile.email = EMAIL;
+    await expectSsoRequired((await socialCallback(t)).response);
+    expect(await sessions(t)).toHaveLength(1);
+  });
+
+  test("a connection whose reviewer is gone is removed, and the account proves its mailbox again", async () => {
+    const t = setup();
+    const gone = await connectedReviewer(t);
+    await t.run(async ({ db }) => {
+      const id = db.normalizeId("reviewers", gone.sub);
+      assert.ok(id);
+      await db.delete(id);
+    });
+    const { browser, response } = await socialCallback(t);
+    await mailboxCheck(response);
+    expect(await socialIdentities(t)).toEqual([]);
+    const consent = await completedPage(await submitCode(t, browser, await emailedCode()), consentTitle);
+    const claims = await verifiedClaims(t, tokens(popupMessage(await (await decide(t, browser, consent, "allow")).text())).accessToken);
+    expect(claims.sub).not.toBe(gone.sub);
+    expect(await socialIdentities(t)).toEqual([expect.objectContaining({ subject: ALICE_IDP_ID, reviewerId: claims.sub })]);
+  });
+
+  test.each([false, true])("device sign-in connects once with a code, then approves with none (keepSignedIn=%p)", async (keepSignedIn) => {
+    const t = setup();
+    const title = keepSignedIn ? "Approve Critiqs access?" : "Approve Critiqs setup?";
+    const approve = async (connecting: boolean) => {
+      const { page, poll } = await device(t, keepSignedIn);
+      const browser = await browserAttempt(page);
+      const { state } = await beginSocial(t, browser);
+      const answer = connecting ? await connectAccount(t, browser, state) : await callback(t, state, browser.cookie);
+      const consent = await completedPage(answer, title);
+      await completedPage(await decide(t, browser, consent, "approve"), keepSignedIn ? "Access approved" : "Setup approved");
+      const body = await (await poll()).json();
+      assert.ok(typeof body.accessToken === "string");
+      return await verifiedClaims(t, body.accessToken);
+    };
+    const first = await approve(true);
+    expect(emails()).toHaveLength(1);
+    const again = await approve(false);
+    expect(emails()).toHaveLength(1);
+    expect(again).toMatchObject({ sub: first.sub, email: EMAIL, origin: ISSUER });
+    expect(await socialIdentities(t)).toEqual([expect.objectContaining({ subject: ALICE_IDP_ID, reviewerId: first.sub })]);
   });
 });
