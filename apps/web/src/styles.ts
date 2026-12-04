@@ -471,6 +471,7 @@ a.menu-item { box-sizing: border-box; color: var(--text); text-decoration: none;
 .review-field { display: flex; flex-direction: column; gap: 6px; font-size: 14px; font-weight: 500; }
 .review-dialog-actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 4px; }
 .review-dialog-actions .quiet { margin-right: auto; }
+.review-dialog form > .quiet { align-self: flex-start; }
 .review-message { display: flex; flex-direction: column; gap: 12px; padding-top: 40px; }
 .review-message h1 { font-size: 28px; line-height: 36px; font-weight: 600; }
 .review-links { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }

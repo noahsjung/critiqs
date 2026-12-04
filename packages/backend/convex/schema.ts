@@ -1010,6 +1010,14 @@ export default defineSchema({
     ssoOrganizationId: v.optional(v.id("organizations")),
     /** Set once the organization's identity provider verified the address, rather than an email code. */
     ssoVerified: v.optional(v.boolean()),
+    /**
+     * Social sign-in through WorkOS (lib/workos.ts): the provider the window
+     * went to, set with `ssoStateHash` (and no expected domain or
+     * organization). The provider's answer must come from that provider. Its
+     * address then counts as verified the way an email code's does, never as
+     * `ssoVerified`.
+     */
+    socialProvider: v.optional(v.union(v.literal("google"), v.literal("microsoft"), v.literal("apple"))),
   })
     .index("by_key", ["key"])
     .index("by_created", ["createdAt"])
