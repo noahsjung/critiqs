@@ -64,9 +64,12 @@ export function normalizeDomain(value: string): string | null {
   return HOSTNAME.test(domain) && !CONSUMER_DOMAINS.has(domain) ? domain : null;
 }
 
-/** The domain of a normalized email address. */
+/**
+ * The domain of a normalized email address, without the trailing dots of a
+ * fully qualified name, so `alice@acme.com.` falls under `acme.com`'s SSO.
+ */
 export function emailDomain(email: string): string {
-  return email.slice(email.lastIndexOf("@") + 1);
+  return email.slice(email.lastIndexOf("@") + 1).replace(/\.+$/, "");
 }
 
 /**

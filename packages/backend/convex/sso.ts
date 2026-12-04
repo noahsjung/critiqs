@@ -95,18 +95,26 @@ export const get = query({
 });
 
 /**
- * Turns the organization's SSO on or off, and whether it is the only way its
- * domains sign in (`enforced`, unchanged when left out). For its admins, once
- * the operator set it up. Sign-ins already on their way to the identity
- * provider finish only while it stays on.
+ * Turns the organization's SSO on or off (`enabled`), and whether it is the
+ * only way its domains sign in (`enforced`); a setting left out stays as it
+ * is. For its admins, once the operator set it up. Sign-ins already on their
+ * way to the identity provider finish only while it stays on.
  */
 export const setEnabled = mutation({
-  args: { organizationId: v.id("organizations"), enabled: v.boolean(), enforced: v.optional(v.boolean()) },
+  args: { organizationId: v.id("organizations"), enabled: v.optional(v.boolean()), enforced: v.optional(v.boolean()) },
   handler: async (ctx, { organizationId, enabled, enforced }) => {
     await requireAdmin(ctx, organizationId);
     const sso = await ssoSettingsOf(ctx, organizationId);
     if (sso === null) throw new ConvexError({ code: "not-found", message: NOT_CONFIGURED });
-    await ctx.db.patch(sso._id, { enabled, ...(enforced === undefined ? {} : { enforced }), updatedAt: Date.now() });
+    if (enabled === undefined && enforced === undefined) throw new ConvexError({ code: "invalid", message: "Choose a setting to change." });
+    if (enabled === undefined && enforced === true && !sso.enabled) {
+      throw new ConvexError({ code: "invalid", message: "Turn on SSO before requiring it." });
+    }
+    await ctx.db.patch(sso._id, {
+      ...(enabled === undefined ? {} : { enabled }),
+      ...(enforced === undefined ? {} : { enforced }),
+      updatedAt: Date.now(),
+    });
   },
 });
 

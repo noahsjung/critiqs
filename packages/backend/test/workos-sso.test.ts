@@ -3,7 +3,9 @@ import { afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:te
 import { makeFunctionReference } from "convex/server";
 import { api, internal } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
+import { redirectPage } from "../convex/lib/pages";
 import { hashSecret } from "../convex/lib/tokens";
+import { emailDomain, normalizeDomain } from "../convex/lib/workos";
 import { anchor, reviewer, setup } from "./harness";
 
 const ISSUER = "https://critiqs-auth.example";
@@ -36,7 +38,7 @@ type SsoSettings = {
 const configureSso = makeFunctionReference<"mutation", Organization & SsoSettings, unknown>("sso:configure");
 const removeSso = makeFunctionReference<"mutation", Organization, unknown>("sso:remove");
 const getSso = makeFunctionReference<"query", Organization, unknown>("sso:get");
-const setEnabled = makeFunctionReference<"mutation", Organization & Pick<SsoSettings, "enabled" | "enforced">, unknown>("sso:setEnabled");
+const setEnabled = makeFunctionReference<"mutation", Organization & Partial<Pick<SsoSettings, "enabled" | "enforced">>, unknown>("sso:setEnabled");
 const portalLink = makeFunctionReference<"action", Organization & { intent?: "sso" | "dsync"; returnUrl?: string }, unknown>("sso:portalLink");
 
 const owner = reviewer("Owner");
@@ -180,12 +182,37 @@ function enterEmail(t: Deployment, browser: Browser, email = EMAIL) {
   return form(t, "/auth/email", { attempt: browser.key, email }, browser.cookie);
 }
 
-async function authorize(t: Deployment, browser: Browser, email = EMAIL) {
-  const response = await enterEmail(t, browser, email);
-  expect(response.status).toBe(302);
+function unescapeHtml(text: string) {
+  return text.replace(/&#(\d+);/g, (_, code: string) => String.fromCharCode(Number(code)));
+}
+
+/**
+ * The address a same-origin continuation page sends the window on to. Not a
+ * redirect: browsers apply `form-action 'self'` to each hop of a form's redirects.
+ */
+async function continuation(response: Response) {
+  expect(response.status).toBe(200);
+  expect(response.headers.get("Location")).toBeNull();
+  expect(response.headers.get("Content-Type")).toContain("text/html");
   expect(response.headers.get("Cache-Control")).toBe("no-store");
-  const location = response.headers.get("Location");
-  assert.ok(location, "Expected an authorization URL");
+  expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");
+  const policy = (response.headers.get("Content-Security-Policy") ?? "").split(";").map((directive) => directive.trim());
+  expect(policy).toEqual(expect.arrayContaining(["default-src 'none'", "script-src 'none'", "form-action 'self'", "frame-ancestors 'none'"]));
+  const page = await response.text();
+  expect(page).not.toMatch(/<script/i);
+  expect(page).toContain("Continuing to your organization&#39;s sign-in");
+  const refresh = /<meta http-equiv="refresh" content="0;url=([^"]+)">/.exec(page)?.[1];
+  const link = /<a class="button primary" href="([^"]+)">Continue<\/a>/.exec(page)?.[1];
+  assert.ok(refresh, "Expected a meta refresh");
+  assert.ok(link, "Expected a fallback link");
+  expect(link).toBe(refresh);
+  // Escaped for an attribute: no bare ampersand, quote or angle bracket.
+  expect(refresh).not.toMatch(/&(?!#\d+;)|[<>"']/);
+  return unescapeHtml(refresh);
+}
+
+async function authorize(t: Deployment, browser: Browser, email = EMAIL) {
+  const location = await continuation(await enterEmail(t, browser, email));
   const url = new URL(location);
   const state = url.searchParams.get("state");
   assert.ok(state, "Expected an OAuth state");
@@ -379,6 +406,31 @@ describe("Organization SSO settings", () => {
     expect(await admin.query(getSso, org)).toEqual({ configured: false, sso: null });
   });
 
+  test("a partial update changes only the setting given, and requiring SSO needs it on", async () => {
+    const { org, admin } = await enterprise({ enabled: true, enforced: false });
+    await admin.mutation(setEnabled, { ...org, enforced: true });
+    expect(await admin.query(getSso, org)).toMatchObject({ sso: { enabled: true, enforced: true } });
+    await admin.mutation(setEnabled, { ...org, enabled: false });
+    expect(await admin.query(getSso, org)).toMatchObject({ sso: { enabled: false, enforced: true } });
+    await admin.mutation(setEnabled, { ...org, enforced: false });
+    expect(await admin.query(getSso, org)).toMatchObject({ sso: { enabled: false, enforced: false } });
+
+    await expect(admin.mutation(setEnabled, { ...org, enforced: true })).rejects.toMatchObject({
+      data: { code: "invalid", message: "Turn on SSO before requiring it." },
+    });
+    expect(await admin.query(getSso, org)).toMatchObject({ sso: { enabled: false, enforced: false } });
+    await expect(admin.mutation(setEnabled, org)).rejects.toMatchObject({ data: { code: "invalid", message: "Choose a setting to change." } });
+    expect(await admin.query(getSso, org)).toMatchObject({ sso: { enabled: false, enforced: false } });
+  });
+
+  test("an address's domain matches its claimed domain with or without a trailing dot", () => {
+    const claimed = normalizeDomain("acme.com");
+    assert.ok(claimed);
+    expect(emailDomain("alice@acme.com")).toBe(claimed);
+    expect(emailDomain("alice@acme.com.")).toBe(claimed);
+    expect(emailDomain("alice@acme.com..")).toBe("acme.com");
+  });
+
   test.each(["localhost", "ac me.com", "*.acme.com", "acme.com/path", "https://acme.com", "127.0.0.1", "2001:db8::1"])(
     "refuses invalid domain %s without replacing existing settings",
     async (domain) => {
@@ -488,6 +540,17 @@ describe("Choosing a sign-in method", () => {
       [selector]: connection ?? WORKOS_ORG,
     });
     expect(url.searchParams.has(selector === "organization" ? "connection" : "organization")).toBe(false);
+    const expected = new URL("/sso/authorize", API_BASE);
+    for (const [name, value] of Object.entries({
+      client_id: CLIENT_ID,
+      redirect_uri: `${ISSUER}/auth/sso/callback`,
+      response_type: "code",
+      state,
+      [selector]: connection ?? WORKOS_ORG,
+    })) {
+      expected.searchParams.set(name, value);
+    }
+    expect(url.href).toBe(expected.href);
     expect(decodeURIComponent(url.href)).not.toContain(browser.key);
     expect(decodeURIComponent(url.href)).not.toContain(browser.cookie.split("=")[1]!);
     expect(decodeURIComponent(url.href).toLowerCase()).not.toContain(EMAIL);
@@ -510,6 +573,24 @@ describe("Choosing a sign-in method", () => {
     expect(await response.text()).toContain("a 6-digit code is on its way");
     expect((await emailedCode()).to).toEqual([email]);
     expect(workosCalls()).toEqual([]);
+  });
+
+  test("an address whose domain ends in a dot is still sent to its organization's SSO", async () => {
+    const { t } = await enterprise({ enforced: true });
+    const { url } = await authorize(t, await popup(t), "alice@ACME.com.");
+    expect(url.origin + url.pathname).toBe(`${API_BASE}/sso/authorize`);
+    await expectNoEmailCode(t);
+  });
+
+  test("the continuation page escapes its address and refuses other schemes", async () => {
+    const location = `${API_BASE}/sso/authorize?state=a"b'c<d>&organization=${WORKOS_ORG}`;
+    const page = await redirectPage(location).text();
+    expect(page).toContain(`content="0;url=${API_BASE}/sso/authorize?state=a%22b%27c%3Cd%3E&#38;organization=${WORKOS_ORG}"`);
+    expect(page).not.toContain('a"b');
+    expect(await continuation(redirectPage(location))).toBe(new URL(location).href);
+    for (const unsafe of ["javascript:alert(1)", "data:text/html,<script>alert(1)</script>", "vbscript:msgbox(1)", "/relative"]) {
+      expect(() => redirectPage(unsafe)).toThrow();
+    }
   });
 
   test("enforced SSO refuses panel and direct code preparation without sending, storing or counting a code", async () => {

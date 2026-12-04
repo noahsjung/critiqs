@@ -24,7 +24,8 @@ const STYLE = `
   input { box-sizing: border-box; width: 100%; padding: 8px 10px; font: inherit; border: 1px solid #ccc; border-radius: 6px; }
   .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 20px; }
   button { font: inherit; font-weight: 600; padding: 8px 14px; border-radius: 6px; border: 1px solid #ccc; background: #fff; cursor: pointer; }
-  button.primary { background: #0d63f3; border-color: #0d63f3; color: #fff; }
+  button.primary, a.button.primary { background: #0d63f3; border-color: #0d63f3; color: #fff; }
+  a.button { font-weight: 600; padding: 8px 14px; border-radius: 6px; border: 1px solid #ccc; text-decoration: none; }
   .warning { padding: 8px 10px; border-radius: 6px; background: #fff4d6; color: #6b4e00; font-size: 13px; }
   .error { padding: 8px 10px; border-radius: 6px; background: #fdecec; color: #a61b1b; font-size: 13px; }
   .note { margin-top: 16px; font-size: 13px; color: #666; }
@@ -36,17 +37,17 @@ function escape(text: string): string {
   return text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
 }
 
-function page(title: string, body: string, nonce?: string): Response {
-  const script = nonce === undefined ? "" : ` script-src 'nonce-${nonce}';`;
+function page(title: string, body: string, { nonce, head = "" }: { nonce?: string; head?: string } = {}): Response {
+  const script = nonce === undefined ? "'none'" : `'nonce-${nonce}'`;
   return new Response(
-    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escape(title)}</title><style>${STYLE}</style></head><body><main>${body}</main></body></html>`,
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${head}<title>${escape(title)}</title><style>${STYLE}</style></head><body><main>${body}</main></body></html>`,
     {
       headers: {
         "Content-Type": "text/html; charset=utf-8",
         "Cache-Control": "no-store",
         "X-Frame-Options": "DENY",
         "Referrer-Policy": "no-referrer",
-        "Content-Security-Policy": `default-src 'none'; style-src 'unsafe-inline'; img-src https: data:; form-action 'self'; frame-ancestors 'none';${script}`,
+        "Content-Security-Policy": `default-src 'none'; style-src 'unsafe-inline'; img-src https: data:; form-action 'self'; frame-ancestors 'none'; script-src ${script};`,
       },
     },
   );
@@ -55,6 +56,27 @@ function page(title: string, body: string, nonce?: string): Response {
 export function messagePage(title: string, message: string, status = 400): Response {
   const response = page(title, `<h1>${escape(title)}</h1><p>${escape(message)}</p>`);
   return new Response(response.body, { status, headers: response.headers });
+}
+
+/**
+ * Sends the window on to another site, such as an organization's identity
+ * provider, from a page of this deployment. A redirect answering a form post
+ * won't do: browsers apply `form-action 'self'` to every hop of a form's
+ * redirects, so they would stop the window at the first other site. A refresh
+ * is an ordinary navigation, and the link covers browsers that ignore it.
+ */
+export function redirectPage(location: string): Response {
+  const url = new URL(location);
+  if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error("Only http and https addresses can be continued to");
+  const href = escape(url.href);
+  const title = "Continuing to your organization's sign-in";
+  return page(
+    title,
+    `<h1>${escape(title)}…</h1>
+     <p>If nothing happens, continue yourself.</p>
+     <div class="actions"><a class="button primary" href="${href}">Continue</a></div>`,
+    { head: `<meta http-equiv="refresh" content="0;url=${href}">` },
+  );
 }
 
 const DEV_WARNING = `<p class="warning">Development sign-in: no email is sent, and the code appears below. Never enable this on a shared deployment.</p>`;
@@ -157,7 +179,7 @@ export function deliverPage(origin: string, message: Record<string, unknown>): R
        if (window.opener) window.opener.postMessage(message, origin);
        window.close();
      </script>`,
-    nonce,
+    { nonce },
   );
 }
 

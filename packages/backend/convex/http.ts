@@ -32,6 +32,7 @@ import {
   messagePage,
   namePage,
   preferencePage,
+  redirectPage,
   reportPage,
 } from "./lib/pages";
 import { linkSecret } from "./lib/links";
@@ -940,7 +941,8 @@ async function redirectToSso(ctx: ActionCtx, key: string, binding: string, email
     organization: begun.organization,
     connection: begun.connection,
   });
-  return new Response(null, { status: 302, headers: { Location: location, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } });
+  // A page, not a redirect: see redirectPage.
+  return redirectPage(location);
 }
 
 function ssoFailedPage(): Response {
