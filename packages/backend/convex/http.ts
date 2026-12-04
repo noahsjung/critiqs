@@ -451,8 +451,9 @@ http.route({
       if (origin === null) return expiredPage();
       return emailPage(key, origin, { development: mode === "development", social: socialProviders(), error: "Enter a valid email address.", email: typed });
     }
-    // A new code for a social account being connected stays a code, even on a domain with SSO.
-    const connecting = context !== null && context.email === email ? context.connecting : null;
+    // A new code for a social account being connected stays a code, even on a domain with SSO,
+    // only when submitted from the connect-code page's own resend form (`connect=1`).
+    const connecting = form.get("connect") === "1" && context !== null && context.email === email ? context.connecting : null;
     if (connecting === null) {
       const sso = await redirectToSso(ctx, key, binding, email);
       if (sso !== null) return sso;
