@@ -24,6 +24,7 @@ import type {
   NotificationSettings,
   OrganizationDetails,
   OrganizationRole,
+  OrganizationSsoState,
   OrganizationSummary,
   OrganizationUsage,
   ParticipantInfo,
@@ -283,6 +284,31 @@ export interface CritiqsTransport {
    * configuration reports `tickets`.
    */
   tickets?: TicketTransport;
+  /**
+   * An organization's enterprise SSO, for its admins, on backends that offer
+   * it (Critiqs Cloud). Present only where the backend's configuration
+   * reports `sso`.
+   */
+  sso?: SsoTransport;
+}
+
+/** An organization's enterprise SSO through WorkOS; see `CritiqsTransport.sso`. */
+export interface SsoTransport {
+  /** The organization's SSO, for its admins; null skips it. */
+  useSso(organizationId: string | null): QueryState<OrganizationSsoState>;
+  /**
+   * Changes one setting: turns SSO on or off (`enabled`), or whether it is
+   * the only way the organization's domains sign in (`enforced`). The other
+   * stays as the backend has it, so a page that missed another admin's change
+   * never undoes it; requiring SSO while it is off is refused.
+   */
+  setEnabled(args: { organizationId: string; enabled: boolean } | { organizationId: string; enforced: boolean }): Promise<void>;
+  /**
+   * A one-time link to WorkOS's Admin Portal, valid for 5 minutes, where the
+   * organization's IT admin connects its identity provider. `returnUrl`, the
+   * portal's back link, must be on Critiqs's website.
+   */
+  portalLink(args: { organizationId: string; intent?: "sso" | "dsync"; returnUrl?: string }): Promise<{ link: string }>;
 }
 
 /** An organization's plan and payment: members see it, admins change it; see `CritiqsTransport.billing`. */

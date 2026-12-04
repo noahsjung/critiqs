@@ -1,11 +1,11 @@
-import type { OrganizationDetails, OrganizationMember, OrganizationRole } from "@critiqs/core";
-import { Fragment, type ReactNode, type RefObject, useContext, useEffect, useRef, useState } from "react";
-import { errorMessage, type InviteAnswer, useTransport } from "../transport.ts";
+import type { OrganizationDetails, OrganizationMember, OrganizationRole, OrganizationSsoState } from "@critiqs/core";
+import { Fragment, type ReactNode, type RefObject, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { CritiqsRequestError, type CritiqsTransport, errorMessage, type InviteAnswer, type SsoTransport, useTransport } from "../transport.ts";
 import { OpenBillingContext, UpgradeButton } from "./BillingDialog.tsx";
-import { Avatar, Dialog } from "./common.tsx";
-import { Confirm, DialogHeader, NavRow, Select, SettingRow, usePageFocus } from "./ds.tsx";
+import { Avatar, copyText, Dialog } from "./common.tsx";
+import { Confirm, DialogHeader, NavRow, Select, SettingRow, Switch, usePageFocus } from "./ds.tsx";
 
-type Page = { kind: "list" } | { kind: "organization" } | { kind: "name" } | { kind: "invite" } | { kind: "member"; userId: string };
+type Page = { kind: "list" } | { kind: "organization" } | { kind: "name" } | { kind: "invite" } | { kind: "member"; userId: string } | { kind: "sso" };
 
 const ROLES: { value: OrganizationRole; label: string }[] = [
   { value: "member", label: "Member" },
@@ -14,7 +14,7 @@ const ROLES: { value: OrganizationRole; label: string }[] = [
 const roleLabel = (role: OrganizationRole) => (role === "admin" ? "Admin" : "Member");
 
 /** What an admin did on the Organization page, so each shows its own failure beside it. */
-type Action = "name" | "invite" | "role" | "remove" | "leave" | "withdraw";
+type Action = "name" | "invite" | "role" | "remove" | "leave" | "withdraw" | "sso" | "portal";
 
 /**
  * What an invite did, as the toast here and the project panel's message say
@@ -35,7 +35,8 @@ export function inviteToast(address: string, result: InviteAnswer): string {
  * its admins, inviting people by email, pending invites, and changing or
  * removing members. Members see it read-only. Someone in several
  * organizations picks one first. `projectId` links invite emails to the
- * prototype the admin is in.
+ * prototype the admin is in. Where the backend offers enterprise SSO, admins
+ * also manage it here.
  */
 export function OrganizationDialog({
   projectOrganizationId,
@@ -59,14 +60,17 @@ export function OrganizationDialog({
   const details = transport.useOrganization(organizationId);
   const shown: Page = organizationId === null ? { kind: "list" } : opened?.organizationId === organizationId ? opened.page : { kind: "organization" };
   // Counts the pages the reviewer moved between, here and in OrganizationPages, and the dialog closing:
-  // an action that ends after either reports nothing and moves nowhere.
+  // an action that ends after either reports nothing and moves nowhere. Closing counts as React
+  // removes the dialog, before any promise callback or passive effect runs after that commit.
   const visit = useRef(0);
-  useEffect(
+  useLayoutEffect(
     () => () => {
       visit.current++;
     },
     [],
   );
+  // The SSO page shown now, which SsoPage sets and clears as React commits it.
+  const ssoContext = useRef<SsoContext | null>(null);
   const backToList = () => {
     visit.current++;
     setChosen(null);
@@ -102,7 +106,6 @@ export function OrganizationDialog({
     if (details.status === "loading") return <p className="note">Loading…</p>;
     return null;
   })();
-
   if (body !== null || details.status !== "ready") {
     return (
       <Dialog label="Organization" onClose={onClose}>
@@ -128,6 +131,7 @@ export function OrganizationDialog({
           setPage={(page) => setOpened({ organizationId: details.data.id, page })}
           onBackToList={several ? backToList : undefined}
           visit={visit}
+          ssoContext={ssoContext}
           onLeft={() => {
             notify(`You left ${details.data.name}`);
             if (several) backToList();
@@ -148,6 +152,7 @@ function OrganizationPages({
   setPage,
   onBackToList,
   visit,
+  ssoContext,
   onLeft,
   projectId,
   onClose,
@@ -159,6 +164,7 @@ function OrganizationPages({
   onBackToList: (() => void) | undefined;
   /** The dialog's count of page changes, which moving between these pages adds to. */
   visit: RefObject<number>;
+  ssoContext: RefObject<SsoContext | null>;
   onLeft: () => void;
   projectId: string | null;
   onClose: () => void;
@@ -259,6 +265,24 @@ function OrganizationPages({
     );
   }
 
+  const ssoTransport = ssoPageTransport(page, organization, transport);
+  if (ssoTransport !== undefined) {
+    return (
+      <SsoPage
+        organizationId={organization.id}
+        sso={ssoTransport}
+        busy={busy}
+        error={errorLine("sso", "sso", "portal")}
+        attempt={(action, work, done) => attempt(action, "sso", work, done)}
+        visit={visit}
+        context={ssoContext}
+        onBack={() => go({ kind: "organization" })}
+        onClose={onClose}
+        notify={notify}
+      />
+    );
+  }
+
   const member = page.kind === "member" ? organization.members.find((each) => each.userId === page.userId) : undefined;
   if (member !== undefined && admin) {
     const target = `member:${member.userId}`;
@@ -341,6 +365,7 @@ function OrganizationPages({
               )}
             </SettingRow>
           ))}
+        {admin && transport.sso !== undefined && <SsoRow organizationId={organization.id} sso={transport.sso} onClick={() => go({ kind: "sso" })} />}
       </div>
       <div className="ds-group" role="group" aria-label="Members">
         <h4 className="ds-group-label">Members</h4>
@@ -402,6 +427,261 @@ function OrganizationPages({
         </div>
       )}
     </div>
+  );
+}
+
+/** The organization's enterprise SSO as one word: not set up, off, on, or required. */
+function ssoStatus(state: OrganizationSsoState): string {
+  if (state.sso === null) return "Not set up";
+  if (!state.sso.enabled) return "Off";
+  return state.sso.enforced ? "Required" : "On";
+}
+
+function SsoRow({ organizationId, sso, onClick }: { organizationId: string; sso: SsoTransport; onClick: () => void }) {
+  const state = sso.useSso(organizationId);
+  return <NavRow label="Enterprise SSO" value={state.status === "ready" ? ssoStatus(state.data) : undefined} onClick={onClick} />;
+}
+
+/** The backend's SSO, when the SSO page is the page to show: only to an admin, and only where the backend offers it. */
+function ssoPageTransport(page: Page, organization: OrganizationDetails, transport: CritiqsTransport): SsoTransport | undefined {
+  return page.kind === "sso" && organization.role === "admin" ? transport.sso : undefined;
+}
+
+/**
+ * What the SSO page acts for: the organization, its WorkOS organization
+ * (null while not set up, loading, or failing), and the backend. A new one,
+ * compared by identity, starts each time any of them changes.
+ */
+type SsoContext = { organizationId: string; setup: string | null; sso: SsoTransport };
+
+/**
+ * A portal link the browser may not have used: after opening it, in case no
+ * tab opened; after a refused copy, to copy by hand. It goes at `expiresAt`,
+ * 5 minutes after the backend made it.
+ */
+type ShownLink = { link: string; after: "open" | "copy"; context: SsoContext; expiresAt: number };
+
+/** How long WorkOS's Admin Portal links work, and so how long one stays on the page. */
+const PORTAL_LINK_LIFETIME_MS = 5 * 60_000;
+
+/** Thrown into a portal action whose page is gone, so nothing reaches the clipboard, a tab, or the page. */
+class LeftPage extends Error {}
+
+/**
+ * The organization's enterprise SSO, for its admins: its domains, turning it
+ * on and requiring it, and WorkOS's Admin Portal, where IT connects the
+ * identity provider. Portal links are one-time and work for 5 minutes.
+ */
+function SsoPage({
+  organizationId,
+  sso,
+  busy,
+  error,
+  attempt,
+  visit,
+  context,
+  onBack,
+  onClose,
+  notify,
+}: {
+  organizationId: string;
+  sso: SsoTransport;
+  busy: boolean;
+  error: ReactNode;
+  /** Runs one action, reporting only while the admin is still on this page with the dialog open. */
+  attempt: <T>(action: Action, work: () => Promise<T>, done: (result: T) => void) => void;
+  /** The dialog's count of page changes, which this page adds to when its context changes or it goes away. */
+  visit: RefObject<number>;
+  /** The dialog's current SSO context, which this page sets and clears as React commits it. */
+  context: RefObject<SsoContext | null>;
+  onBack: () => void;
+  onClose: () => void;
+  notify: (message: string) => void;
+}) {
+  const state = sso.useSso(organizationId);
+  const [shown, setShown] = useState<ShownLink | null>(null);
+  const page = useRef<HTMLDivElement>(null);
+  // The WorkOS organization portal links are for; null while SSO isn't set up, loading, or failing.
+  const setup = state.status === "ready" ? (state.data.sso?.workosOrganizationId ?? null) : null;
+  // A new setup, organization, or backend counts as a new page: a portal link asked for under the
+  // earlier one opens nothing, copies nothing, and shows nothing, and a change saved under it reports
+  // nothing. The context changes as React commits the page and ends as React removes it, before any
+  // promise callback or passive effect runs after that commit; a draw React throws away changes nothing.
+  const here = useMemo<SsoContext>(() => ({ organizationId, setup, sso }), [organizationId, setup, sso]);
+  useLayoutEffect(() => {
+    context.current = here;
+    return () => {
+      context.current = null;
+      visit.current++;
+    };
+  }, [here, context, visit]);
+  // A link shown here stops working 5 minutes after the backend made it, so it goes then.
+  useEffect(() => {
+    if (shown === null) return;
+    const expire = setTimeout(() => setShown(null), Math.max(0, shown.expiresAt - Date.now()));
+    return () => clearTimeout(expire);
+  }, [shown]);
+
+  /** Says, each time it is asked, whether the dialog is still on this page and SSO context, as now. */
+  const stillHere = () => {
+    const started = { visit: visit.current, context: here };
+    return () => visit.current === started.visit && context.current === started.context;
+  };
+  /**
+   * A portal link for this page, refused once the dialog moved to another
+   * page or SSO context than the one that asked; `current` says whether it
+   * still is the one, as the page stands right now.
+   */
+  const portalLink = async (current = stillHere()) => {
+    const { link } = await sso.portalLink({ organizationId, intent: "sso" });
+    // Its 5 minutes run from when the backend made it, not from when it shows.
+    const expiresAt = Date.now() + PORTAL_LINK_LIFETIME_MS;
+    if (!current()) throw new LeftPage();
+    return { link, current, context: here, expiresAt };
+  };
+  const open = () => {
+    setShown(null);
+    attempt("portal", portalLink, ({ link, current, context: asked, expiresAt }) => {
+      if (!current()) return;
+      // With noopener the browser never says whether a tab opened, so the link stays here too.
+      window.open(link, "_blank", "noopener,noreferrer");
+      if (Date.now() < expiresAt) setShown({ link, after: "open", context: asked, expiresAt });
+    });
+  };
+  const copy = () => {
+    setShown(null);
+    const root = page.current?.getRootNode();
+    attempt(
+      "portal",
+      () => {
+        const current = stillHere();
+        const asked = portalLink(current);
+        // The clipboard is handed the link while the click is still being handled, as Safari requires.
+        // A link for a page that is gone never arrives, and a browser that refuses the promised link
+        // copies it another way only while the page is still the one and the link still works, so
+        // the clipboard keeps what it has.
+        let expiresAt = Number.POSITIVE_INFINITY;
+        const copied = copyText(
+          asked.then((result) => {
+            if (!result.current()) throw new LeftPage();
+            expiresAt = result.expiresAt;
+            return result.link;
+          }),
+          root instanceof ShadowRoot ? root : null,
+          () => current() && Date.now() < expiresAt,
+        );
+        return Promise.all([asked, copied]).then(([result, done]) => {
+          // A refused copy shows the link to copy by hand, unless its 5 minutes ran out while the browser decided.
+          if (!done && Date.now() >= result.expiresAt) throw new CritiqsRequestError("invalid", "The setup link expired before it could be copied. Copy it again.");
+          return { ...result, copied: done };
+        });
+      },
+      ({ link, current, copied, context: asked, expiresAt }) => {
+        if (!current()) return;
+        if (copied) notify("Setup link copied (valid for 5 minutes)");
+        else setShown({ link, after: "copy", context: asked, expiresAt });
+      },
+    );
+  };
+
+  const body = (() => {
+    if (state.status === "error")
+      return (
+        <p className="error" role="alert">
+          {state.message}
+        </p>
+      );
+    if (state.status === "loading") return <p className="note">Loading…</p>;
+    const settings = state.data.sso;
+    if (settings === null) {
+      return (
+        <p className="note">
+          Enterprise SSO signs your company in through Okta, Entra ID, or another SAML or OIDC provider. Critiqs Cloud sets it up for an organization once its domain is verified.
+        </p>
+      );
+    }
+    return (
+      <>
+        {error}
+        <div className="ds-group" role="group" aria-label="Domains">
+          <h4 className="ds-group-label">Domains</h4>
+          {settings.domains.map((domain) => (
+            <div key={domain} className="ds-row">
+              <span className="ds-row-label ellipsis">{domain}</span>
+            </div>
+          ))}
+        </div>
+        <div className="ds-group">
+          <SettingRow label="Enable SSO">
+            {(labelId) => (
+              <Switch
+                checked={settings.enabled}
+                labelledBy={labelId}
+                disabled={busy}
+                onChange={(next) =>
+                  attempt(
+                    "sso",
+                    () => sso.setEnabled({ organizationId, enabled: next }),
+                    () => notify(next ? "Enterprise SSO turned on" : "Enterprise SSO turned off"),
+                  )
+                }
+              />
+            )}
+          </SettingRow>
+          <SettingRow label="Require SSO">
+            {(labelId) => (
+              <Switch
+                checked={settings.enforced}
+                labelledBy={labelId}
+                disabled={busy || !settings.enabled}
+                onChange={(next) =>
+                  attempt(
+                    "sso",
+                    // Only whether it is required: whether SSO is on stays as the backend has it.
+                    () => sso.setEnabled({ organizationId, enforced: next }),
+                    () => notify(next ? "SSO required for claimed domains" : "Email-code sign-in allowed again"),
+                  )
+                }
+              />
+            )}
+          </SettingRow>
+          <p className="note">Requiring SSO turns off email-code sign-in for addresses on these domains.</p>
+        </div>
+        <div className="ds-group">
+          <hr className="ds-divider" />
+          <NavRow label="Open IT setup portal" disabled={busy} onClick={open} />
+          <NavRow label="Copy setup link for IT" disabled={busy} onClick={copy} />
+          {shown !== null && shown.context === here && <PortalLink shown={shown} />}
+        </div>
+      </>
+    );
+  })();
+
+  return (
+    <div ref={page} className="ds-page">
+      <DialogHeader title="Enterprise SSO" onBack={onBack} onClose={onClose} />
+      {body}
+    </div>
+  );
+}
+
+function PortalLink({ shown }: { shown: ShownLink }) {
+  if (shown.after === "open") {
+    return (
+      <p className="note">
+        If no tab opened,{" "}
+        <a href={shown.link} target="_blank" rel="noopener noreferrer">
+          open the portal here
+        </a>
+        . The link works for 5 minutes.
+      </p>
+    );
+  }
+  return (
+    <label className="stacked">
+      <span className="field-label">Setup link for IT (valid for 5 minutes)</span>
+      <input className="field" readOnly value={shown.link} autoFocus onFocus={(event) => event.currentTarget.select()} />
+    </label>
   );
 }
 

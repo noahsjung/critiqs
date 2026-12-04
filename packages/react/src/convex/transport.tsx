@@ -3,7 +3,7 @@ import { loadExport, type Page, type ReactionRow, type ThreadDetail, type Thread
 import { ConvexProviderWithAuth, type ConvexReactClient, useConvexAuth, usePaginatedQuery } from "convex/react";
 import { ConvexError, type GenericId as Id } from "convex/values";
 import { type ReactNode, useCallback, useSyncExternalStore } from "react";
-import { creditsArg, type Deployment, madeWithArg, mentionThreadArg, type PanelSurface } from "../deployment.ts";
+import { creditsArg, type Deployment, madeWithArg, mentionThreadArg, type PanelSurface, portalReturnArg } from "../deployment.ts";
 import { uploadCapture, uploadFile } from "../capture-upload.ts";
 import { useUtcDay } from "../hooks.ts";
 import type { TokenSession } from "../session.ts";
@@ -282,6 +282,30 @@ export function convexTransport(client: ConvexReactClient, deployment: Deploymen
       setResolveWhenDone: (projectId, on) => change(mutation(api.ticketStatus.setResolveWhenDone, { projectId, on })),
       setTicketDefaultDestination: (projectId, tracker, destinationId) => change(client.action(api.tickets.setDefaultDestination, { projectId: projectId as Id<"projects">, tracker, destinationId })),
     },
+    ...(deployment.sso === true
+      ? {
+          sso: {
+            useSso: (organizationId) =>
+              useQueryState(api.sso.get, organizationId === null ? "skip" : { organizationId: organizationId as Id<"organizations"> }),
+            setEnabled: ({ organizationId, ...args }) => change(mutation(api.sso.setEnabled, { organizationId: organizationId as Id<"organizations">, ...args })),
+            portalLink: async ({ organizationId, ...args }) => {
+              const request = { organizationId: organizationId as Id<"organizations">, ...args };
+              // The portal links back only to Critiqs's own website; in a prototype, the backend would refuse its address.
+              const back = args.returnUrl === undefined ? portalReturnArg(deployment, globalThis.location?.href) : {};
+              if (back.returnUrl === undefined) return await client.action(api.sso.portalLink, request);
+              try {
+                return await client.action(api.sso.portalLink, { ...request, ...back });
+              } catch (error) {
+                // A backend that lists the website under another address refuses the back link; the portal works without one.
+                if (error instanceof ConvexError && (error.data as { code?: unknown } | null)?.code === "invalid") {
+                  return await client.action(api.sso.portalLink, request);
+                }
+                throw error;
+              }
+            },
+          },
+        }
+      : {}),
   };
 }
 

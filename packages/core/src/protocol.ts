@@ -149,6 +149,25 @@ export interface OrganizationDetails {
   upgradeUrl?: string;
 }
 
+/** An organization's enterprise SSO through WorkOS (Critiqs Cloud), as its admins see it once the operator set it up. */
+export interface OrganizationSsoSettings {
+  /** The email domains that sign in through the organization's identity provider, alphabetically. */
+  domains: string[];
+  workosOrganizationId: string;
+  workosConnectionId: string | null;
+  /** Addresses on its domains sign in through the identity provider. */
+  enabled: boolean;
+  /** While enabled, the identity provider is the only way addresses on its domains sign in. */
+  enforced: boolean;
+  updatedAt: number;
+}
+
+/** An organization's enterprise SSO for its admins: `sso` is null until the Critiqs Cloud operator sets it up. */
+export interface OrganizationSsoState {
+  configured: boolean;
+  sso: OrganizationSsoSettings | null;
+}
+
 /** A Critiqs Cloud plan an organization can buy or move to. */
 export type BillingPlan = "free" | "plus" | "pro";
 

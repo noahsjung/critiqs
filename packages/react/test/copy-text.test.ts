@@ -79,3 +79,34 @@ test("where the clipboard refuses, the hidden field copies from inside Critiqs's
     host.remove();
   }
 });
+
+test("once the text is no longer wanted, a refused copy is not tried another way", async () => {
+  const written: string[] = [];
+  (globalThis as { ClipboardItem?: unknown }).ClipboardItem = class {
+    constructor(readonly items: Record<string, Promise<Blob>>) {}
+  };
+  let wanted = true;
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: {
+      write: async () => {
+        wanted = false;
+        throw new DOMException("Write permission denied.", "NotAllowedError");
+      },
+      writeText: async (text: string) => {
+        written.push(text);
+        wanted = false;
+        throw new Error("Not allowed");
+      },
+    },
+  });
+  Object.defineProperty(document, "execCommand", { configurable: true, value: () => written.push("execCommand") > 0 });
+  expect(await copyText(Promise.resolve("https://critiqs.example/t/AbCdEfGhIjKlMnOpQrStUv"), null, () => wanted)).toBe(false);
+  expect(written).toEqual([]);
+
+  // Wanted until writeText refuses: the hidden field isn't tried either.
+  (globalThis as { ClipboardItem?: unknown }).ClipboardItem = undefined;
+  wanted = true;
+  expect(await copyText("https://critiqs.example/t/AbCdEfGhIjKlMnOpQrStUv", null, () => wanted)).toBe(false);
+  expect(written).toEqual(["https://critiqs.example/t/AbCdEfGhIjKlMnOpQrStUv"]);
+});
