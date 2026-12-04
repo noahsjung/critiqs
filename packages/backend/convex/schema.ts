@@ -1018,10 +1018,47 @@ export default defineSchema({
      * `ssoVerified`.
      */
     socialProvider: v.optional(v.union(v.literal("google"), v.literal("microsoft"), v.literal("apple"))),
+    /**
+     * A social account seen for the first time (no `socialIdentities` row yet):
+     * the provider, the provider's own ID for the person (WorkOS's `idp_id`),
+     * and the address and name it claimed. A provider's claim about an address
+     * proves nothing, so a code goes to that address, and only a matching code
+     * connects the account (`verifyCode`). Cleared when the window turns to
+     * another address or way of signing in.
+     */
+    pendingSocialProvider: v.optional(v.union(v.literal("google"), v.literal("microsoft"), v.literal("apple"))),
+    pendingSocialSubject: v.optional(v.string()),
+    pendingSocialEmail: v.optional(v.string()),
+    pendingSocialName: v.optional(v.string()),
+    /**
+     * Set with `verifiedEmail` once the code proved the pending social account's
+     * address, while a new reviewer still chooses a name; `registerReviewer`
+     * then connects the account to the reviewer it creates.
+     */
+    verifiedSocialProvider: v.optional(v.union(v.literal("google"), v.literal("microsoft"), v.literal("apple"))),
+    verifiedSocialSubject: v.optional(v.string()),
   })
     .index("by_key", ["key"])
     .index("by_created", ["createdAt"])
     .index("by_sso_state", ["ssoStateHash"]),
+
+  /**
+   * A social account (Google, Microsoft, Apple) connected to a reviewer,
+   * keyed by the provider's own unchanging ID for the person (WorkOS's
+   * `idp_id`), never by the address it reports. Created only after the
+   * reviewer proved that address with an email code, once; from then on the
+   * account signs that reviewer in directly, whatever address it later reports.
+   */
+  socialIdentities: defineTable({
+    provider: v.union(v.literal("google"), v.literal("microsoft"), v.literal("apple")),
+    subject: v.string(),
+    reviewerId: v.id("reviewers"),
+    /** The address the code proved when the account was connected. */
+    email: v.string(),
+    createdAt: v.number(),
+  })
+    .index("by_provider_subject", ["provider", "subject"])
+    .index("by_reviewer", ["reviewerId"]),
 
   /**
    * An organization's enterprise SSO through WorkOS (sso.ts), set up by the

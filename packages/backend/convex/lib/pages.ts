@@ -1,6 +1,6 @@
 import { REPORT_PATH } from "@critiqs/server";
 import { randomSecret, type ReviewerProfile } from "./tokens";
-import type { SocialProvider } from "./workos";
+import { SOCIAL_NAMES, type SocialProvider } from "./workos";
 
 /** What a sign-in is for, as the pages name it. Match `DEVICE_SITE` and `DEVICE_ACCESS_SITE` in deviceSignIn.ts. */
 const DEVICE_SITE = "Critiqs setup on another device";
@@ -72,11 +72,10 @@ export function messagePage(title: string, message: string, status = 400): Respo
  * redirects, so they would stop the window at the first other site. A refresh
  * is an ordinary navigation, and the link covers browsers that ignore it.
  */
-export function redirectPage(location: string): Response {
+export function redirectPage(location: string, title = "Continuing to your organization's sign-in"): Response {
   const url = new URL(location);
   if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error("Only http and https addresses can be continued to");
   const href = escape(url.href);
-  const title = "Continuing to your organization's sign-in";
   return page(
     title,
     `<h1>${escape(title)}…</h1>
@@ -148,13 +147,18 @@ export function codePage(
   attemptKey: string,
   origin: string,
   email: string,
-  options: { development: boolean; developmentCode?: string; error?: string; canResend: boolean },
+  options: { development: boolean; developmentCode?: string; error?: string; canResend: boolean; connecting?: SocialProvider | null },
 ): Response {
+  const connecting = options.connecting ?? null;
   return page(
     "Enter your code",
     `<h1>Check your email</h1>
      ${options.development ? DEV_WARNING : ""}
-     <p>If <strong>${escape(email)}</strong> can receive email, a 6-digit code is on its way. It works for 10 minutes.</p>
+     ${
+       connecting === null
+         ? `<p>If <strong>${escape(email)}</strong> can receive email, a 6-digit code is on its way. It works for 10 minutes.</p>`
+         : `<p>Enter the 6-digit code we sent to <strong>${escape(email)}</strong> to connect ${escape(SOCIAL_NAMES[connecting])} to Critiqs. You'll only do this once. The code works for 10 minutes.</p>`
+     }
      ${options.developmentCode === undefined ? "" : `<p>Development code: <strong id="development-code">${escape(options.developmentCode)}</strong></p>`}
      ${options.error === undefined ? "" : `<p class="error">${escape(options.error)}</p>`}
      <form method="post" action="/auth/code">

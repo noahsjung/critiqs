@@ -16,7 +16,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, type MutationCtx } from "./_generated/server";
 import { isPanelOrigin } from "./lib/origins";
 import { type ReviewerProfile, SESSION_DAYS, SESSION_MAX_DAYS } from "./lib/tokens";
-import { emailDomain, enabledSso, SOCIAL_CONNECTION_TYPES, socialProviders, ssoRequired } from "./lib/workos";
+import { emailDomain, enabledSso, SOCIAL_CONNECTION_TYPES, type SocialProvider, socialProviders, ssoRequired } from "./lib/workos";
 
 // State behind Critiqs's sign-in popup (see http.ts). Each attempt is bound to
 // the browser that started it by a cookie, so a forwarded sign-in link or a
@@ -38,10 +38,15 @@ import { emailDomain, enabledSso, SOCIAL_CONNECTION_TYPES, socialProviders, ssoR
 // has SSO enabled for the address's domain (`signInStillAllowed`).
 //
 // The popup can also sign in with a social provider WorkOS offers (Google,
-// Microsoft, Apple; `beginSocial`, `claimSso`, `completeSocial`). The
-// provider verifies the address in place of a code, so from then on the
-// attempt is treated as an email code's: an organization that enforces SSO
-// for the address's domain refuses it, at the callback and at every later step.
+// Microsoft, Apple; `beginSocial`, `claimSso`, `completeSocial`). A provider's
+// word about an address proves nothing (Microsoft's lets an account name any
+// address), so a social account is known by the provider's own ID for the
+// person, never by address. The first time an account signs in, a code goes to
+// the address it reported, as for an email sign-in, and the matching code
+// connects the account to that address's reviewer (`socialIdentities`). From
+// then on the account signs that reviewer in without a code. Either way the
+// attempt is treated as an email code's: an organization that enforces SSO for
+// the address refuses it, at the callback and at every later step.
 
 /** Which kind of attempt a step continues: a popup's (default) or a panel's. */
 const panelArg = { panel: v.optional(v.boolean()) };
@@ -185,6 +190,8 @@ export const prepareCode = internalMutation({
       codeExpiresAt: undefined,
       // A window that went to an identity provider earlier can no longer come back from it.
       ...NO_SSO,
+      // A code to another address can't connect the social account that reported this one.
+      ...(email === attempt.pendingSocialEmail ? {} : NO_SOCIAL_LINK),
     });
     return { status: "ready" as const, generation, origin: attempt.origin };
   },
@@ -207,15 +214,22 @@ export const codeContext = internalMutation({
   handler: async (ctx, { key, bindingHash, panel }) => {
     const attempt = await liveAttempt(ctx, key, bindingHash, panel);
     if (attempt === null || attempt.email === undefined || attempt.profile !== undefined) return null;
-    return { email: attempt.email, generation: attempt.codeGeneration ?? 0, origin: attempt.origin };
+    return { email: attempt.email, generation: attempt.codeGeneration ?? 0, origin: attempt.origin, connecting: connecting(attempt) };
   },
 });
+
+/** The social provider whose account a code for this attempt's address would connect, if any. */
+function connecting(attempt: Doc<"signInAttempts">): SocialProvider | null {
+  return attempt.pendingSocialProvider !== undefined && attempt.pendingSocialEmail === attempt.email ? attempt.pendingSocialProvider : null;
+}
 
 /**
  * Checks a typed code, once per guess. A wrong code uses up one of the
  * attempt's guesses; when they run out, the attempt is locked. A right code
  * verifies the address: a known reviewer goes on to allow the site, and a new
- * one chooses a display name first.
+ * one chooses a display name first. A code sent for a social account seen for
+ * the first time also connects that account: at once to a known reviewer, or
+ * to a new one when they register.
  */
 export const verifyCode = internalMutation({
   args: { key: v.string(), bindingHash: v.string(), generation: v.number(), digest: v.string(), consentHash: v.string(), ...panelArg },
@@ -245,10 +259,25 @@ export const verifyCode = internalMutation({
       return guessesLeft - 1 <= 0 ? { status: "locked" as const } : { status: "wrong" as const, guessesLeft: guessesLeft - 1 };
     }
     const email = attempt.email;
-    await ctx.db.patch(attempt._id, { codeDigest: undefined, codeExpiresAt: undefined, verifiedEmail: email });
-    const reviewer = await ctx.db.query("reviewers").withIndex("by_email", (q) => q.eq("email", email)).unique();
-    if (reviewer === null) return { status: "needs-name" as const, origin: attempt.origin };
-    return await verified(ctx, { ...attempt, verifiedEmail: email }, reviewer, consentHash);
+    const social = pendingLink(attempt);
+    const link = social === null ? {} : { verifiedSocialProvider: social.provider, verifiedSocialSubject: social.subject };
+    const signedIn = { ...attempt, ...NO_SOCIAL_LINK, ...link, verifiedEmail: email };
+    await ctx.db.patch(attempt._id, { codeDigest: undefined, codeExpiresAt: undefined, ...NO_SOCIAL_LINK, ...link, verifiedEmail: email });
+    let reviewer = await ctx.db.query("reviewers").withIndex("by_email", (q) => q.eq("email", email)).unique();
+    // Another window connected the same account to someone else meanwhile.
+    if (social !== null && (await connectedElsewhere(ctx, social, reviewer))) {
+      await ctx.db.delete(attempt._id);
+      return { status: "social-taken" as const };
+    }
+    if (reviewer === null) {
+      // A new reviewer keeps the name the provider gave, when it fits.
+      const name = social === null ? null : displayName(social.name ?? "");
+      if (name === null) return { status: "needs-name" as const, origin: attempt.origin };
+      const id = await ctx.db.insert("reviewers", { email, name, nameVersion: 1, createdAt: Date.now() });
+      reviewer = (await ctx.db.get(id))!;
+    }
+    await connectSocial(ctx, signedIn, reviewer);
+    return await verified(ctx, signedIn, reviewer, consentHash);
   },
 });
 
@@ -272,6 +301,12 @@ export const registerReviewer = internalMutation({
       const id = await ctx.db.insert("reviewers", { email, name: chosen, nameVersion: 1, createdAt: Date.now() });
       reviewer = (await ctx.db.get(id))!;
     }
+    const { verifiedSocialProvider: provider, verifiedSocialSubject: subject } = attempt;
+    if (provider !== undefined && subject !== undefined && (await connectedElsewhere(ctx, { provider, subject }, reviewer))) {
+      await ctx.db.delete(attempt._id);
+      return { status: "social-taken" as const };
+    }
+    await connectSocial(ctx, attempt, reviewer);
     return await verified(ctx, attempt, reviewer, consentHash);
   },
 });
@@ -296,6 +331,53 @@ async function verified(ctx: MutationCtx, attempt: Doc<"signInAttempts">, review
 
 /** No SSO or social sign-in in progress: what an attempt that turns to email codes clears. */
 const NO_SSO = { ssoStateHash: undefined, ssoExpectedDomain: undefined, ssoOrganizationId: undefined, ssoVerified: undefined, socialProvider: undefined };
+
+/** No social account waiting to be connected: what an attempt that turns to another address or way of signing in clears. */
+const NO_SOCIAL_LINK = {
+  pendingSocialProvider: undefined,
+  pendingSocialSubject: undefined,
+  pendingSocialEmail: undefined,
+  pendingSocialName: undefined,
+  verifiedSocialProvider: undefined,
+  verifiedSocialSubject: undefined,
+};
+
+/** The social account a right code for the attempt's current address connects, if one is waiting. */
+function pendingLink(attempt: Doc<"signInAttempts">) {
+  const { pendingSocialProvider: provider, pendingSocialSubject: subject, pendingSocialEmail: email } = attempt;
+  if (provider === undefined || subject === undefined || email === undefined || email !== attempt.email) return null;
+  return { provider, subject, name: attempt.pendingSocialName ?? null };
+}
+
+/** Whether the social account is already connected to a reviewer other than this one (or to anyone, for a reviewer not yet created). */
+async function connectedElsewhere(
+  ctx: MutationCtx,
+  { provider, subject }: { provider: SocialProvider; subject: string },
+  reviewer: Doc<"reviewers"> | null,
+): Promise<boolean> {
+  const existing = await socialIdentity(ctx, provider, subject);
+  return existing !== null && existing.reviewerId !== reviewer?._id;
+}
+
+/**
+ * Connects the social account whose address the attempt's code proved to the
+ * reviewer with that address, once; the caller checked it isn't connected to
+ * anyone else. Nothing to do when the attempt proved no social account.
+ */
+async function connectSocial(ctx: MutationCtx, attempt: Doc<"signInAttempts">, reviewer: Doc<"reviewers">) {
+  const { verifiedSocialProvider: provider, verifiedSocialSubject: subject } = attempt;
+  if (provider === undefined || subject === undefined) return;
+  await ctx.db.patch(attempt._id, { verifiedSocialProvider: undefined, verifiedSocialSubject: undefined });
+  if ((await socialIdentity(ctx, provider, subject)) !== null) return;
+  await ctx.db.insert("socialIdentities", { provider, subject, reviewerId: reviewer._id, email: reviewer.email, createdAt: Date.now() });
+}
+
+async function socialIdentity(ctx: MutationCtx, provider: SocialProvider, subject: string) {
+  return await ctx.db
+    .query("socialIdentities")
+    .withIndex("by_provider_subject", (q) => q.eq("provider", provider).eq("subject", subject))
+    .unique();
+}
 
 /** How an attempt or device grant's address was verified: by its organization's identity provider, or by an email code. */
 export interface VerifiedBy {
@@ -333,6 +415,7 @@ export const beginSso = internalMutation({
     if (sso === null) return { status: "email" as const };
     await ctx.db.patch(attempt._id, {
       ...NO_SSO,
+      ...NO_SOCIAL_LINK,
       ssoStateHash: stateHash,
       ssoExpectedDomain: domain,
       ssoOrganizationId: sso.organizationId,
@@ -358,7 +441,14 @@ export const beginSocial = internalMutation({
   handler: async (ctx, { key, bindingHash, provider, stateHash }) => {
     const attempt = await liveAttempt(ctx, key, bindingHash);
     if (attempt === null || attempt.profile !== undefined || attempt.verifiedEmail !== undefined) return { status: "expired" as const };
-    await ctx.db.patch(attempt._id, { ...NO_SSO, ssoStateHash: stateHash, socialProvider: provider, codeDigest: undefined, codeExpiresAt: undefined });
+    await ctx.db.patch(attempt._id, {
+      ...NO_SSO,
+      ...NO_SOCIAL_LINK,
+      ssoStateHash: stateHash,
+      socialProvider: provider,
+      codeDigest: undefined,
+      codeExpiresAt: undefined,
+    });
     return { status: "redirect" as const };
   },
 });
@@ -406,6 +496,7 @@ const profileFields = {
   lastName: v.union(v.string(), v.null()),
   organizationId: v.union(v.string(), v.null()),
   connectionId: v.union(v.string(), v.null()),
+  idpId: v.optional(v.union(v.string(), v.null())),
 };
 /** An organization's SSO is checked by its WorkOS organization and connection, not the connection's type. */
 const ssoProfileArg = v.object({ ...profileFields, connectionType: v.optional(v.union(v.string(), v.null())) });
@@ -459,12 +550,16 @@ export const completeSso = internalMutation({
  * Finishes a claimed social sign-in with the profile WorkOS returned for its
  * code. The profile must come from the provider the window went to (its
  * connection type, so neither another provider nor an organization's
- * connection can stand in for it), with a valid address, while the deployment
- * still offers that provider. An address whose organization enforces SSO is
- * refused, as its email codes are. Anything else ends the attempt. The
- * address then counts as verified the way an email code's does, so the same
- * reviewer, with their ID, name, organizations and site grants, signs in
- * whichever way they verify it.
+ * connection can stand in for it), with a valid address and the provider's ID
+ * for the person, while the deployment still offers that provider. Anything
+ * else ends the attempt. An address whose organization enforces SSO is
+ * refused, as its email codes are.
+ *
+ * The address alone signs no one in. An account already connected signs in
+ * the reviewer it was connected to, whatever address it reports now, unless
+ * that reviewer's organization enforces SSO. An account seen for the first
+ * time waits on the attempt (`code`): the caller sends a code to the address
+ * it reported, and only that code connects it (`verifyCode`).
  */
 export const completeSocial = internalMutation({
   args: { key: v.string(), bindingHash: v.string(), consentHash: v.string(), profile: socialProfileArg },
@@ -482,7 +577,13 @@ export const completeSocial = internalMutation({
     }
     const provider = attempt.socialProvider;
     const email = profile.email === null ? null : normalizeEmail(profile.email);
-    if (email === null || profile.connectionType !== SOCIAL_CONNECTION_TYPES[provider] || !socialProviders().includes(provider)) {
+    const subject = profile.idpId ?? null;
+    if (
+      email === null ||
+      subject === null ||
+      profile.connectionType !== SOCIAL_CONNECTION_TYPES[provider] ||
+      !socialProviders().includes(provider)
+    ) {
       await ctx.db.delete(attempt._id);
       return { status: "refused" as const };
     }
@@ -490,9 +591,29 @@ export const completeSocial = internalMutation({
       await ctx.db.delete(attempt._id);
       return { status: "sso-required" as const };
     }
-    // Not `ssoVerified`: each later step refuses it once the address's organization enforces SSO.
-    await ctx.db.patch(attempt._id, { verifiedEmail: email });
-    return await continueVerified(ctx, { ...attempt, verifiedEmail: email }, email, profile, consentHash);
+    const identity = await socialIdentity(ctx, provider, subject);
+    const reviewer = identity === null ? null : await ctx.db.get(identity.reviewerId);
+    if (identity !== null && reviewer === null) await ctx.db.delete(identity._id);
+    if (reviewer !== null) {
+      if (await ssoRequired(ctx, reviewer.email)) {
+        await ctx.db.delete(attempt._id);
+        return { status: "sso-required" as const };
+      }
+      // Not `ssoVerified`: each later step refuses it once the reviewer's organization enforces SSO.
+      const signedIn = { ...attempt, socialProvider: undefined, verifiedEmail: reviewer.email };
+      await ctx.db.patch(attempt._id, { socialProvider: undefined, verifiedEmail: reviewer.email });
+      return await verified(ctx, signedIn, reviewer, consentHash);
+    }
+    const name = [profile.firstName, profile.lastName].filter((part) => part !== null).join(" ");
+    await ctx.db.patch(attempt._id, {
+      ...NO_SOCIAL_LINK,
+      socialProvider: undefined,
+      pendingSocialProvider: provider,
+      pendingSocialSubject: subject,
+      pendingSocialEmail: email,
+      ...(name === "" ? {} : { pendingSocialName: name.slice(0, 200) }),
+    });
+    return { status: "code" as const, email, provider };
   },
 });
 
