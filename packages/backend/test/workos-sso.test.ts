@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { makeFunctionReference } from "convex/server";
 import { api, internal } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
@@ -47,10 +47,11 @@ let signingKey: string;
 let profile: Record<string, unknown>;
 let exchange: () => Response | Promise<Response>;
 let outbound: Request[];
-let fetchMock: ReturnType<typeof interceptFetch>;
+let realFetch: typeof fetch | undefined;
 let previousEnv: Record<string, string | undefined>;
 
 function interceptFetch() {
+  const original = globalThis.fetch;
   const standIn = async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
     const request = new Request(input, init);
     outbound.push(request);
@@ -62,7 +63,8 @@ function interceptFetch() {
     }
     throw new Error(`Unexpected outbound request: ${request.method} ${url.origin}${url.pathname}`);
   };
-  return spyOn(globalThis, "fetch").mockImplementation(Object.assign(standIn, { preconnect: fetch.preconnect }));
+  globalThis.fetch = Object.assign(standIn, { preconnect: original.preconnect }) as typeof fetch;
+  return original;
 }
 
 function workosTokenResponse() {
@@ -104,11 +106,14 @@ beforeEach(() => {
   };
   exchange = workosTokenResponse;
   outbound = [];
-  fetchMock = interceptFetch();
+  realFetch = interceptFetch();
 });
 
 afterEach(() => {
-  fetchMock.mockRestore();
+  if (realFetch !== undefined) {
+    globalThis.fetch = realFetch;
+    realFetch = undefined;
+  }
   for (const [name, value] of Object.entries(previousEnv)) {
     if (value === undefined) delete process.env[name];
     else process.env[name] = value;
