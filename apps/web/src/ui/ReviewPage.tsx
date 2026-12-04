@@ -231,6 +231,17 @@ export function ReviewPage({ linkKey }: { linkKey: string }) {
     showSignIn(null);
     request.done(true);
   };
+  /**
+   * The website's own sign-in window, for an address whose organization signs in only through its own sign-in page.
+   * It keeps its tokens itself, in the same session. Called straight from the click, so the browser allows the window.
+   * An answer for a request no longer showing is ignored, as above: it never closes a newer dialog or answers again.
+   */
+  const signedInWithOrganization = async (request: SignInRequest) => {
+    await host.session.signIn();
+    if (shownSignIn.current !== request) return;
+    showSignIn(null);
+    request.done(true);
+  };
   const cancelSignIn = useCallback(() => {
     const request = shownSignIn.current;
     showSignIn(null);
@@ -239,7 +250,14 @@ export function ReviewPage({ linkKey }: { linkKey: string }) {
 
   const dialog =
     signingIn === null ? null : (
-      <ReviewSignIn key={signingIn.id} client={client} lead={signingIn.lead} onSignedIn={(result) => signedIn(signingIn, result)} onCancel={cancelSignIn} />
+      <ReviewSignIn
+        key={signingIn.id}
+        client={client}
+        lead={signingIn.lead}
+        onSignedIn={(result) => signedIn(signingIn, result)}
+        onOrganizationSignIn={() => signedInWithOrganization(signingIn)}
+        onCancel={cancelSignIn}
+      />
     );
 
   // A review page framed by another site could trick people into clicking; it shows only on its own.

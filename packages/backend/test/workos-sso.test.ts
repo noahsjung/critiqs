@@ -280,7 +280,8 @@ function sessions(t: Deployment) {
 async function expectNoEmailCode(t: Deployment) {
   expect(outbound.filter((request) => request.url === RESEND)).toEqual([]);
   const rows = await attempts(t);
-  expect(rows.every((row) => row.codeDigest === undefined && (row.codeGeneration ?? 0) === 0 && (row.codesSent ?? 0) === 0)).toBe(true);
+  // Leaving for an identity provider advances `codeGeneration` (so no code reserved earlier can be stored), but sends nothing.
+  expect(rows.every((row) => row.codeDigest === undefined && row.codeExpiresAt === undefined && (row.codesSent ?? 0) === 0)).toBe(true);
   const sendLimits = await t.run(({ db }) => db.query("signInLimits").collect());
   expect(sendLimits.filter(({ key }) => key.startsWith("send:"))).toEqual([]);
 }
@@ -1046,10 +1047,13 @@ describe("SSO turned off or the domain released after the identity provider veri
     await t.run(({ db }) => db.insert("siteGrants", { subject, origin: PROTOTYPE, grantedAt: Date.now() }));
     const sso = await beginSso(t);
     const bindingHash = await hashSecret(sso.cookie.slice("critiqs_sign_in=".length));
-    expect(await t.mutation(internal.signIn.claimSso, { stateHash: await hashSecret(sso.state), bindingHash })).toEqual({ key: sso.key });
+    const claimed = await t.mutation(internal.signIn.claimSso, { stateHash: await hashSecret(sso.state), bindingHash });
+    expect(claimed).toEqual({ key: sso.key, generation: expect.any(Number) });
+    assert.ok(claimed !== null);
     const completed = await t.mutation(internal.signIn.completeSso, {
       key: sso.key,
       bindingHash,
+      generation: claimed.generation,
       consentHash: await hashSecret("consent"),
       profile: { email: EMAIL, firstName: "Alice", lastName: "Ng", organizationId: WORKOS_ORG, connectionId: CONNECTION },
     });

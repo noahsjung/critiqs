@@ -1010,10 +1010,68 @@ export default defineSchema({
     ssoOrganizationId: v.optional(v.id("organizations")),
     /** Set once the organization's identity provider verified the address, rather than an email code. */
     ssoVerified: v.optional(v.boolean()),
+    /**
+     * Social sign-in through WorkOS (lib/workos.ts): the provider the window
+     * went to, set with `ssoStateHash` (and no expected domain or
+     * organization). The provider's answer must come from that provider. Its
+     * address then counts as verified the way an email code's does, never as
+     * `ssoVerified`.
+     */
+    socialProvider: v.optional(v.union(v.literal("google"), v.literal("microsoft"), v.literal("apple"))),
+    /**
+     * A social account seen for the first time (no `socialIdentities` row yet):
+     * the provider, the provider's own ID for the person (WorkOS's `idp_id`),
+     * and the address and name it claimed. A provider's claim about an address
+     * proves nothing, so a code goes to that address, and only a matching code
+     * connects the account (`verifyCode`). Cleared when the window turns to
+     * another address or way of signing in.
+     */
+    pendingSocialProvider: v.optional(v.union(v.literal("google"), v.literal("microsoft"), v.literal("apple"))),
+    pendingSocialSubject: v.optional(v.string()),
+    pendingSocialEmail: v.optional(v.string()),
+    pendingSocialName: v.optional(v.string()),
+    /**
+     * Set with `verifiedEmail` once the code proved the pending social account's
+     * address, while a new reviewer still chooses a name; `registerReviewer`
+     * then connects the account to the reviewer it creates.
+     */
+    verifiedSocialProvider: v.optional(v.union(v.literal("google"), v.literal("microsoft"), v.literal("apple"))),
+    verifiedSocialSubject: v.optional(v.string()),
+    /**
+     * A connected social account signed in while reporting an address other
+     * than its reviewer's: that address, so each later step also refuses the
+     * sign-in once an organization enforces SSO for it. Cleared with the
+     * waiting account.
+     */
+    socialReportedEmail: v.optional(v.string()),
+    /**
+     * Counts each window sent to an identity provider or social provider
+     * (`beginSso`, `beginSocial`). The callback claims the current one, and
+     * its answer counts only while no later one replaced it.
+     */
+    ssoGeneration: v.optional(v.number()),
   })
     .index("by_key", ["key"])
     .index("by_created", ["createdAt"])
     .index("by_sso_state", ["ssoStateHash"]),
+
+  /**
+   * A social account (Google, Microsoft, Apple) connected to a reviewer,
+   * keyed by the provider's own unchanging ID for the person (WorkOS's
+   * `idp_id`), never by the address it reports. Created only after the
+   * reviewer proved that address with an email code, once; from then on the
+   * account signs that reviewer in directly, whatever address it later reports.
+   */
+  socialIdentities: defineTable({
+    provider: v.union(v.literal("google"), v.literal("microsoft"), v.literal("apple")),
+    subject: v.string(),
+    reviewerId: v.id("reviewers"),
+    /** The address the code proved when the account was connected. */
+    email: v.string(),
+    createdAt: v.number(),
+  })
+    .index("by_provider_subject", ["provider", "subject"])
+    .index("by_reviewer", ["reviewerId"]),
 
   /**
    * An organization's enterprise SSO through WorkOS (sso.ts), set up by the
@@ -1064,6 +1122,8 @@ export default defineSchema({
      */
     ssoVerified: v.optional(v.boolean()),
     ssoOrganizationId: v.optional(v.id("organizations")),
+    /** The approver's `socialReportedEmail`, for the poll to check again. */
+    socialReportedEmail: v.optional(v.string()),
     /**
      * Approval keeps the command line signed in (a session, as a site's),
      * for reading feedback with `critiqs sign-in`; setup gets 15 minutes only.

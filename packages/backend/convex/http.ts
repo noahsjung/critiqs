@@ -47,7 +47,7 @@ import { isLoopback, isPanelOrigin, normalizeOrigin } from "./lib/origins";
 import { deployment } from "./lib/ai";
 import { billingConfig, billingHealth, verifyWebhook } from "./lib/billing";
 import { emailConfigured } from "./lib/email";
-import { authorizationUrl, exchangeCode, workosConfig } from "./lib/workos";
+import { authorizationUrl, exchangeCode, isSocialProvider, SOCIAL_NAMES, type SocialProvider, socialProviders, workosConfig } from "./lib/workos";
 import { syncOrganization } from "./billing";
 import { upload as uploadBuildFile } from "./reviewBuilds";
 import { buildBlob, buildFile, resolve as resolveReviewHost, usage as reportReviewUsage } from "./reviewHttp";
@@ -171,6 +171,8 @@ http.route({
       // `sso`: enterprise SSO through WorkOS (Critiqs Cloud). Addresses on an organization's SSO domains sign in through its
       // identity provider (`/auth/sso/callback`), and its admins manage it (`sso:get`, `sso:setEnabled`, `sso:portalLink`).
       // Absent until the operator sets WORKOS_API_KEY and WORKOS_CLIENT_ID; neither is ever reported.
+      // `socialSignIn`: the sign-in window also offers these social providers through WorkOS (`google`, `microsoft`,
+      // `apple`, in that order), as WORKOS_SOCIAL_PROVIDERS lists them. Absent without WorkOS or without any listed.
       // Its `ticketStatus`: opening a thread checks its tickets (`ticketStatus:checkStatus`), and projects' Resolve when
       // done (`ticketStatus:settings`, `ticketStatus:setResolveWhenDone`).
       // `workspace`: the signed-in person's projects across their organizations, newest activity first
@@ -222,6 +224,7 @@ http.route({
         ...(reviewLinksCapability() === null ? {} : { reviewLinks: reviewLinksCapability() }),
         ...tickets(),
         ...(workosConfig() === null ? {} : { sso: true }),
+        ...(socialProviders().length === 0 ? {} : { socialSignIn: socialProviders() }),
       },
       { headers: { "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store" } },
     ),
@@ -342,6 +345,9 @@ http.route({
 // Where WorkOS is configured, step 2 sends an address on a domain whose
 // organization enabled SSO to its identity provider instead, which returns to
 // /auth/sso/callback in the same browser; step 3 is then that provider's.
+// Where it also offers social providers, step 2 may instead be a "Continue
+// with Google" (Microsoft, Apple) button, which posts to /auth/social and
+// returns to the same callback.
 
 type SignInMode = "email" | "development" | "unavailable";
 
@@ -423,7 +429,7 @@ http.route({
         { "Retry-After": String(start.retryAfter) });
     }
     const cookie = { "Set-Cookie": attemptCookie(binding, ATTEMPT_MINUTES * 60) };
-    return withHeaders(emailPage(key, origin, { development: mode === "development" }), cookie);
+    return withHeaders(emailPage(key, origin, { development: mode === "development", social: socialProviders() }), cookie);
   }),
 });
 
@@ -443,50 +449,70 @@ http.route({
     if (email === null) {
       const origin = await attemptOrigin(ctx, key, binding);
       if (origin === null) return expiredPage();
-      return emailPage(key, origin, { development: mode === "development", error: "Enter a valid email address.", email: typed });
+      return emailPage(key, origin, { development: mode === "development", social: socialProviders(), error: "Enter a valid email address.", email: typed });
     }
-    const sso = await redirectToSso(ctx, key, binding, email);
-    if (sso !== null) return sso;
-    const sent = await sendCode(ctx, { key, binding, email, mode, panel: false });
-    switch (sent.status) {
-      case "expired":
-        return expiredPage();
-      case "sso-required":
-        return ssoRequiredPage();
-      case "locked":
-        return lockedPage();
-      case "too-many-codes":
-      case "rate-limited":
-        // The current code, if any, still works.
-        if (context !== null && context.email === email) {
-          return codePage(key, context.origin, email, {
-            development: mode === "development",
-            canResend: false,
-            error:
-              sent.status === "too-many-codes"
-                ? "No more codes can be sent from this window. Use the latest code, or close this window and start again."
-                : "Too many codes were sent recently. Wait a few minutes before asking for another.",
-          });
-        }
-        return withHeaders(
-          messagePage("Try again shortly", "Too many codes were sent recently. Wait a few minutes, then close this window and start again.", 429),
-          sent.status === "rate-limited" ? { "Retry-After": String(sent.retryAfter) } : {},
-        );
-      case "send-failed":
-        return emailPage(key, sent.origin, {
-          development: false,
-          email,
-          error: "The code couldn't be sent. Check the address, or try again in a minute.",
-        });
-      case "sent":
-        return codePage(key, sent.origin, email, {
-          development: mode === "development",
-          ...(mode === "development" ? { developmentCode: sent.code } : {}),
-          canResend: true,
-        });
+    // A new code for a social account being connected stays a code, even on a domain with SSO,
+    // only when submitted from the connect-code page's own resend form (`connect=1`).
+    const connecting = form.get("connect") === "1" && context !== null && context.email === email ? context.connecting : null;
+    if (connecting === null) {
+      const sso = await redirectToSso(ctx, key, binding, email);
+      if (sso !== null) return sso;
     }
+    const sent = await sendCode(ctx, { key, binding, email, mode, panel: false, connecting: connecting !== null });
+    return codeSentPage(sent, { key, email, mode, connecting, current: context !== null && context.email === email ? context.origin : null });
   }),
 });
+
+/**
+ * The page after sending a code for a sign-in window. `current` is the site
+ * of a code already sent to the same address, which still works when no new
+ * one can be sent. `connecting` names the social account the code connects.
+ */
+function codeSentPage(
+  sent: SendResult,
+  { key, email, mode, connecting, current }: { key: string; email: string; mode: SignInMode; connecting: SocialProvider | null; current: string | null },
+): Response {
+  switch (sent.status) {
+    case "expired":
+      return expiredPage();
+    case "sso-required":
+      return ssoRequiredPage();
+    case "locked":
+      return lockedPage();
+    case "too-many-codes":
+    case "rate-limited":
+      // The current code, if any, still works.
+      if (current !== null) {
+        return codePage(key, current, email, {
+          development: mode === "development",
+          canResend: false,
+          connecting,
+          error:
+            sent.status === "too-many-codes"
+              ? "No more codes can be sent from this window. Use the latest code, or close this window and start again."
+              : "Too many codes were sent recently. Wait a few minutes before asking for another.",
+        });
+      }
+      return withHeaders(
+        messagePage("Try again shortly", "Too many codes were sent recently. Wait a few minutes, then close this window and start again.", 429),
+        sent.status === "rate-limited" ? { "Retry-After": String(sent.retryAfter) } : {},
+      );
+    case "send-failed":
+      return emailPage(key, sent.origin, {
+        development: false,
+        social: socialProviders(),
+        email,
+        error: "The code couldn't be sent. Check the address, or try again in a minute.",
+      });
+    case "sent":
+      return codePage(key, sent.origin, email, {
+        development: mode === "development",
+        ...(mode === "development" ? { developmentCode: sent.code } : {}),
+        canResend: true,
+        connecting,
+      });
+  }
+}
 
 type SendResult =
   | { status: "expired" | "sso-required" | "locked" | "too-many-codes" }
@@ -498,12 +524,15 @@ type SendResult =
  * Sends a new code for an attempt to an address, within the attempt's and the
  * address's limits; a new code replaces the attempt's previous one. Email
  * sign-in emails it; development sign-in returns it to be shown instead.
+ * `connecting`: the page that follows says the code connects the social
+ * account waiting on the attempt; otherwise the code drops that account.
  */
 async function sendCode(
   ctx: ActionCtx,
-  { key, binding, email, mode, panel }: { key: string; binding: string; email: string; mode: SignInMode; panel: boolean },
+  { key, binding, email, mode, panel, connecting = false }:
+    { key: string; binding: string; email: string; mode: SignInMode; panel: boolean; connecting?: boolean },
 ): Promise<SendResult> {
-  const prepared = await ctx.runMutation(internal.signIn.prepareCode, { key, bindingHash: binding, email, panel });
+  const prepared = await ctx.runMutation(internal.signIn.prepareCode, { key, bindingHash: binding, email, connecting, panel });
   if (prepared.status !== "ready") return prepared;
   const code = generateCode();
   const digest = await codeDigest(codeSecret(), { attempt: key, email, generation: prepared.generation, code });
@@ -554,7 +583,7 @@ http.route({
     if (context === null) return expiredPage();
     const typed = cleanCode((form.get("code") ?? "").slice(0, 20));
     const codeError = (error: string) =>
-      codePage(key, context.origin, context.email, { development: mode === "development", canResend: true, error });
+      codePage(key, context.origin, context.email, { development: mode === "development", canResend: true, error, connecting: context.connecting });
     if (!/^\d{6}$/.test(typed)) return codeError("Enter the 6-digit code from the email.");
     const digest = await codeDigest(codeSecret(), { attempt: key, email: context.email, generation: context.generation, code: typed });
     const consent = randomSecret();
@@ -576,6 +605,8 @@ http.route({
         return codeError("That code has expired. Send a new code.");
       case "wrong":
         return codeError(`That code doesn't match. ${result.guessesLeft} ${result.guessesLeft === 1 ? "try" : "tries"} left.`);
+      case "social-taken":
+        return socialTakenPage();
       case "needs-name":
         return namePage(key, {});
       case "verified":
@@ -603,6 +634,7 @@ http.route({
     });
     if (result.status === "expired") return expiredPage();
     if (result.status === "sso-required") return ssoRequiredPage();
+    if (result.status === "social-taken") return socialTakenPage();
     if (result.status === "invalid-name") return namePage(key, { error: "Use a name of 1 to 60 characters." });
     if (result.device) return deviceApprovalPage(key, consent, result.profile, { keepSignedIn: result.keepSignedIn, backend: result.backend, site: result.site });
     if (result.allowed) return await finishSignIn(ctx, key, binding, null, true);
@@ -820,7 +852,7 @@ http.route({
     if (begun.status === "unknown") {
       return deviceCodePage({ error: "That code isn't waiting for approval. Check it, or start setup again if it expired.", status: 400 });
     }
-    return withHeaders(emailPage(key, begun.site, { development: mode === "development" }), {
+    return withHeaders(emailPage(key, begun.site, { development: mode === "development", social: socialProviders() }), {
       "Set-Cookie": attemptCookie(binding, ATTEMPT_MINUTES * 60),
     });
   }),
@@ -914,7 +946,7 @@ function expiredPage(): Response {
 function ssoRequiredPage(): Response {
   return messagePage(
     "Sign in with your organization",
-    "Your organization signs in to Critiqs through its own sign-in page, not with email codes. Close this window and start again.",
+    "Your organization signs in to Critiqs through its own sign-in page, not with email codes or other accounts. Close this window, start again, and enter your work email.",
     403,
   );
 }
@@ -935,14 +967,18 @@ async function redirectToSso(ctx: ActionCtx, key: string, binding: string, email
   const begun = await ctx.runMutation(internal.signIn.beginSso, { key, bindingHash: binding, email, stateHash: await hashSecret(state) });
   if (begun.status === "email") return null;
   if (begun.status === "expired") return expiredPage();
-  const location = authorizationUrl(config, {
-    redirectUri: `${signInUrl()}/auth/sso/callback`,
-    state,
-    organization: begun.organization,
-    connection: begun.connection,
-  });
-  // A page, not a redirect: see redirectPage.
-  return redirectPage(location);
+  const target = begun.connection === null ? { organization: begun.organization } : { connection: begun.connection };
+  return toWorkos(authorizationUrl(config, callbackUrl(), state, target));
+}
+
+/** Where WorkOS sends a sign-in window back, for both an organization's SSO and a social provider. */
+function callbackUrl(): string {
+  return `${signInUrl()}/auth/sso/callback`;
+}
+
+/** Sends the window to WorkOS from a page, not a redirect: see redirectPage. */
+function toWorkos(location: string, title?: string): Response {
+  return redirectPage(location, title);
 }
 
 function ssoFailedPage(): Response {
@@ -952,46 +988,107 @@ function ssoFailedPage(): Response {
   );
 }
 
+function socialTakenPage(): Response {
+  return messagePage(
+    "Account already connected",
+    "That account is already connected to another Critiqs reviewer. Close this window and sign in with your email instead.",
+    409,
+  );
+}
+
+function socialFailedPage(): Response {
+  return messagePage(
+    "Sign-in didn't finish",
+    "That sign-in didn't finish, or didn't come back with an email address Critiqs can use. Close this window and try again, or sign in with your email.",
+  );
+}
+
+/** An OAuth state as `randomSecret()` makes them: 32 random bytes, base64url. */
+const OAUTH_STATE = /^[A-Za-z0-9_-]{43}$/;
+
+/**
+ * "Continue with Google" (Microsoft, Apple) on the sign-in window: sends it
+ * to the provider through WorkOS with a new OAuth state whose hash the attempt
+ * keeps, in place of an email code. Only for a provider the deployment offers,
+ * and only from the browser that started the attempt.
+ */
+http.route({
+  path: "/auth/social",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const config = workosConfig();
+    const offered = socialProviders();
+    if (config === null || offered.length === 0 || signInMode() === "unavailable") {
+      return messagePage("Sign-in unavailable", "This Critiqs deployment doesn't offer that way to sign in.", 503);
+    }
+    const form = new URLSearchParams(await request.text());
+    const provider = form.get("provider") ?? "";
+    if (!isSocialProvider(provider) || !offered.includes(provider)) {
+      return messagePage("Can't sign in that way", "This Critiqs deployment doesn't offer that way to sign in. Close this window and try again.");
+    }
+    const state = randomSecret();
+    const begun = await ctx.runMutation(internal.signIn.beginSocial, {
+      key: form.get("attempt") ?? "",
+      bindingHash: await browserBinding(request),
+      provider,
+      stateHash: await hashSecret(state),
+    });
+    if (begun.status === "expired") return expiredPage();
+    return toWorkos(authorizationUrl(config, callbackUrl(), state, { provider }), `Continuing to ${SOCIAL_NAMES[provider]}`);
+  }),
+});
+
 /**
  * Where WorkOS sends the window back. The OAuth state is claimed first, once
  * and only in the browser that started the sign-in, so this address works a
  * single time whatever happens next. Then the code is exchanged for the
  * person's profile, which `completeSso` checks against the organization's
- * settings as they are after the exchange. The sign-in then continues as an
- * email code's would: a name for a new reviewer, and the site's consent or
- * the device approval. Nothing from the query is ever shown.
+ * settings as they are after the exchange (or `completeSocial` against the
+ * provider the window went to, and any organization enforcing SSO for the
+ * address). A social account seen for the first time is sent a code at the
+ * address it reported, and continues at the code page. The sign-in then
+ * continues as an email code's would: a name for a new reviewer, and the
+ * site's consent or the device approval. Nothing from the query is ever shown.
  */
 http.route({
   path: "/auth/sso/callback",
   method: "GET",
   handler: httpAction(async (ctx, request) => {
     const config = workosConfig();
-    if (config === null || signInMode() === "unavailable") {
+    const mode = signInMode();
+    if (config === null || mode === "unavailable") {
       return messagePage("Sign-in unavailable", "This Critiqs deployment doesn't offer sign-in through an organization.", 503);
     }
     const params = new URL(request.url).searchParams;
     const state = params.get("state") ?? "";
     const binding = await browserBinding(request);
-    if (state === "" || state.length > 200 || binding === "") return expiredPage();
+    if (!OAUTH_STATE.test(state) || binding === "") return expiredPage();
     const claimed = await ctx.runMutation(internal.signIn.claimSso, { stateHash: await hashSecret(state), bindingHash: binding });
     if (claimed === null) return expiredPage();
+    const { key, generation } = claimed;
+    const social = "social" in claimed;
+    const failed = social ? socialFailedPage : ssoFailedPage;
     const code = params.get("code") ?? "";
-    if (params.has("error") || code === "" || code.length > 2000) return ssoFailedPage();
+    if (params.has("error") || code === "" || code.length > 2000) return failed();
     const profile = await exchangeCode(config, code);
-    if (profile === null) return ssoFailedPage();
-    const { key } = claimed;
+    if (profile === null) return failed();
     const consent = randomSecret();
-    const result = await ctx.runMutation(internal.signIn.completeSso, {
-      key,
-      bindingHash: binding,
-      consentHash: await hashSecret(consent),
-      profile,
-    });
+    const completion = { key, bindingHash: binding, generation, consentHash: await hashSecret(consent), profile };
+    const result = social
+      ? await ctx.runMutation(internal.signIn.completeSocial, completion)
+      : await ctx.runMutation(internal.signIn.completeSso, completion);
     switch (result.status) {
+      case "code": {
+        // An account seen for the first time: the address it reported must take a code first.
+        const sent = await sendCode(ctx, { key, binding, email: result.email, mode, panel: false, connecting: true });
+        return codeSentPage(sent, { key, email: result.email, mode, connecting: result.provider, current: null });
+      }
       case "expired":
         return expiredPage();
       case "refused":
-        return ssoFailedPage();
+        return failed();
+      case "sso-required":
+        return ssoRequiredPage();
       case "needs-name":
         return namePage(key, {});
       case "verified":
@@ -1337,6 +1434,9 @@ panelRoute("/auth/panel/code", async (ctx, origin, body) => {
       return panelError(origin, 400, "wrong-code",
         `That code doesn't match. ${result.guessesLeft} ${result.guessesLeft === 1 ? "try" : "tries"} left.`,
         { guessesLeft: result.guessesLeft });
+    // Panels never connect a social account, so this ends their sign-in as any lost attempt would.
+    case "social-taken":
+      return panelExpired(origin);
     case "needs-name":
       return Response.json({ status: "needs-name" }, { headers: panelHeaders(origin) });
     case "verified":
@@ -1355,7 +1455,7 @@ panelRoute("/auth/panel/name", async (ctx, origin, body) => {
     consentHash: await hashSecret(randomSecret()),
     panel: true,
   });
-  if (result.status === "expired") return panelExpired(origin);
+  if (result.status === "expired" || result.status === "social-taken") return panelExpired(origin);
   if (result.status === "sso-required") return panelSsoRequired(origin);
   if (result.status === "invalid-name") return panelError(origin, 400, "invalid-name", "Use a name of 1 to 60 characters.");
   return await finishPanelSignIn(ctx, origin, key, binding);

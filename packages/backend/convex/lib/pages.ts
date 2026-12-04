@@ -1,5 +1,6 @@
 import { REPORT_PATH } from "@critiqs/server";
 import { randomSecret, type ReviewerProfile } from "./tokens";
+import { SOCIAL_NAMES, type SocialProvider } from "./workos";
 
 /** What a sign-in is for, as the pages name it. Match `DEVICE_SITE` and `DEVICE_ACCESS_SITE` in deviceSignIn.ts. */
 const DEVICE_SITE = "Critiqs setup on another device";
@@ -31,6 +32,12 @@ const STYLE = `
   .note { margin-top: 16px; font-size: 13px; color: #666; }
   .secondary { margin-top: 12px; }
   .secondary button { border: 0; background: none; color: #0d63f3; padding: 0; font-weight: 500; }
+  .divider { display: flex; align-items: center; gap: 12px; margin: 20px 0 12px; color: #666; font-size: 13px; }
+  .divider::before, .divider::after { content: ""; flex: 1; border-top: 1px solid #e5e5e5; }
+  .social { display: grid; gap: 8px; }
+  .social button { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; font-weight: 500; }
+  .social button:hover { background: #f5f5f4; }
+  .social svg { width: 18px; height: 18px; flex: none; }
 `;
 
 function escape(text: string): string {
@@ -65,11 +72,10 @@ export function messagePage(title: string, message: string, status = 400): Respo
  * redirects, so they would stop the window at the first other site. A refresh
  * is an ordinary navigation, and the link covers browsers that ignore it.
  */
-export function redirectPage(location: string): Response {
+export function redirectPage(location: string, title = "Continuing to your organization's sign-in"): Response {
   const url = new URL(location);
   if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error("Only http and https addresses can be continued to");
   const href = escape(url.href);
-  const title = "Continuing to your organization's sign-in";
   return page(
     title,
     `<h1>${escape(title)}…</h1>
@@ -85,8 +91,41 @@ function attemptField(attemptKey: string): string {
   return `<input type="hidden" name="attempt" value="${escape(attemptKey)}">`;
 }
 
-/** First step: the reviewer's email address. The same page serves new and returning reviewers. */
-export function emailPage(attemptKey: string, origin: string, options: { development: boolean; error?: string; email?: string }): Response {
+/** Each social provider's button: its name and mark, drawn inline so the page loads nothing external. */
+const SOCIAL_BUTTONS: Record<SocialProvider, { label: string; mark: string }> = {
+  google: {
+    label: "Continue with Google",
+    mark: `<svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>`,
+  },
+  microsoft: {
+    label: "Continue with Microsoft",
+    mark: `<svg viewBox="0 0 21 21" aria-hidden="true"><path fill="#F25022" d="M0 0h10v10H0z"/><path fill="#7FBA00" d="M11 0h10v10H11z"/><path fill="#00A4EF" d="M0 11h10v10H0z"/><path fill="#FFB900" d="M11 11h10v10H11z"/></svg>`,
+  },
+  apple: {
+    label: "Continue with Apple",
+    mark: `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#000" d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.56-1.701"/></svg>`,
+  },
+};
+
+/** Buttons that sign in with a social provider through WorkOS (`/auth/social`), one per provider offered. */
+function socialChoices(attemptKey: string, providers: readonly SocialProvider[]): string {
+  if (providers.length === 0) return "";
+  const buttons = providers
+    .map((provider) => `<button type="submit" name="provider" value="${provider}">${SOCIAL_BUTTONS[provider].mark}<span>${escape(SOCIAL_BUTTONS[provider].label)}</span></button>`)
+    .join("");
+  return `<p class="divider">or</p>
+     <form method="post" action="/auth/social" class="social">${attemptField(attemptKey)}${buttons}</form>`;
+}
+
+/**
+ * First step: the reviewer's email address, and the social providers the
+ * deployment offers. The same page serves new and returning reviewers.
+ */
+export function emailPage(
+  attemptKey: string,
+  origin: string,
+  options: { development: boolean; social: readonly SocialProvider[]; error?: string; email?: string },
+): Response {
   return page(
     "Sign in to Critiqs",
     `<h1>Sign in to Critiqs</h1>
@@ -98,7 +137,8 @@ export function emailPage(attemptKey: string, origin: string, options: { develop
        <label for="email">Email</label>
        <input id="email" name="email" type="email" autocomplete="email" required autofocus value="${escape(options.email ?? "")}">
        <div class="actions"><button class="primary" type="submit">Send code</button></div>
-     </form>`,
+     </form>
+     ${socialChoices(attemptKey, options.social)}`,
   );
 }
 
@@ -107,13 +147,18 @@ export function codePage(
   attemptKey: string,
   origin: string,
   email: string,
-  options: { development: boolean; developmentCode?: string; error?: string; canResend: boolean },
+  options: { development: boolean; developmentCode?: string; error?: string; canResend: boolean; connecting?: SocialProvider | null },
 ): Response {
+  const connecting = options.connecting ?? null;
   return page(
     "Enter your code",
     `<h1>Check your email</h1>
      ${options.development ? DEV_WARNING : ""}
-     <p>If <strong>${escape(email)}</strong> can receive email, a 6-digit code is on its way. It works for 10 minutes.</p>
+     ${
+       connecting === null
+         ? `<p>If <strong>${escape(email)}</strong> can receive email, a 6-digit code is on its way. It works for 10 minutes.</p>`
+         : `<p>Enter the 6-digit code we sent to <strong>${escape(email)}</strong> to connect ${escape(SOCIAL_NAMES[connecting])} to Critiqs. You'll only do this once. The code works for 10 minutes.</p>`
+     }
      ${options.developmentCode === undefined ? "" : `<p>Development code: <strong id="development-code">${escape(options.developmentCode)}</strong></p>`}
      ${options.error === undefined ? "" : `<p class="error">${escape(options.error)}</p>`}
      <form method="post" action="/auth/code">
@@ -124,7 +169,7 @@ export function codePage(
      </form>
      ${
        options.canResend
-         ? `<form method="post" action="/auth/email" class="secondary">${attemptField(attemptKey)}<input type="hidden" name="email" value="${escape(email)}"><button type="submit">Send a new code</button></form>`
+         ? `<form method="post" action="/auth/email" class="secondary">${attemptField(attemptKey)}<input type="hidden" name="email" value="${escape(email)}">${connecting === null ? "" : '<input type="hidden" name="connect" value="1">'}<button type="submit">Send a new code</button></form>`
          : ""
      }
      <p class="note">Signing in to ${purpose(origin).replace(/<\/?strong>/g, "")}. Only type the code here.</p>`,

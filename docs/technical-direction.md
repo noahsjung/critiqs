@@ -1404,7 +1404,10 @@ sign-in, and `/critiqs/config` doesn't report `sso`.
   a name for a new reviewer (the identity provider's, when it fits), then the
   site's consent or the device approval. A reviewer who signed in with codes
   keeps their ID, name, projects, and site grants. Panels can't sign in
-  through SSO.
+  through SSO: when a review link's page asks for a code for such an address
+  (`sso-required`), its sign-in dialog offers "Sign in with your
+  organization", which opens the website's sign-in window and returns to the
+  page signed in, keeping the reviewer's place.
 - **Security rules**, each covered by `packages/backend/test/workos-sso.test.ts`:
   - Domains are hostnames, matched exactly (a subdomain is listed on its
     own). Wildcards, IP addresses, `localhost`, URLs, and free mail providers
@@ -1456,6 +1459,68 @@ sign-in, and `/critiqs/config` doesn't report `sso`.
   or email codes start working for its domains.
 
   Neither the website nor the panels show these settings yet.
+
+### Social sign-in (WorkOS)
+
+**Built (2026-12-04), switched off** until the operator lists providers.
+"Continue with Google", "Continue with Microsoft", and "Continue with Apple"
+on the sign-in window (popup and device approval), through the same WorkOS
+credentials as enterprise SSO. Code: `socialProviders` in
+`convex/lib/workos.ts`, `beginSocial`, `claimSso`, and `completeSocial` in
+`convex/signIn.ts`, and `/auth/social` and `/auth/sso/callback` in
+`convex/http.ts`.
+
+- **Settings.** `WORKOS_SOCIAL_PROVIDERS`: a comma-separated list of
+  `google`, `microsoft`, and `apple`, in any case; other names are ignored.
+  It counts only while `WORKOS_API_KEY` and `WORKOS_CLIENT_ID` are set.
+  `/critiqs/config` then reports `socialSignIn`, the providers in that order
+  (absent when none), and the sign-in window shows one button for each. In
+  WorkOS, turn on each provider's OAuth connection; the redirect URI is the
+  same `<sign-in service>/auth/sso/callback`.
+- **Sign-in.** A button posts the attempt and provider to `/auth/social`,
+  which answers with a same-origin continuation page (`redirectPage`, as
+  enterprise SSO's does, since a redirect answering a form post would be
+  stopped by `form-action 'self'`) that sends the window to WorkOS's
+  `/sso/authorize` with `provider` (`GoogleOAuth`, `MicrosoftOAuth`,
+  `AppleOAuth`) and a new random state, stored only as a hash with the
+  provider (`socialProvider` on the attempt). It clears any code, enterprise
+  SSO sign-in, or social account waiting for a code that the attempt started.
+  The callback claims the state once, only with the attempt's cookie, before
+  the code is exchanged, as enterprise SSO's does.
+- **What counts.** The profile's `connection_type` must be the requested
+  provider's, so another provider or an organization's connection can't stand
+  in for it, with a valid email address and a non-empty `idp_id` (the
+  provider's own ID for the person, trimmed; a missing one, or one longer than
+  512 characters, ends the sign-in). WorkOS's standalone `/sso/token` passes on
+  whatever address the provider claims, without verifying it: a multi-tenant
+  Microsoft account can name any address (`nOAuth`), a Google account can keep
+  an address its owner no longer controls, and Apple accounts can carry
+  unverified work addresses. So the address alone never signs anyone in.
+- **Connecting an account, once.** `socialIdentities` maps
+  `(provider, idp_id)` to a reviewer. The first time an account signs in (no
+  row yet), the callback records it on the attempt as waiting
+  (`pendingSocialProvider`, `pendingSocialSubject`, `pendingSocialEmail`,
+  `pendingSocialName`) and sends a 6-digit code to the address it reported,
+  through the same code, limits, lockout, and development display as email
+  sign-in, on a page that says the code connects the provider and is needed
+  only once. Nothing is verified, created, or linked until that code matches
+  (`verifyCode`): then the account is connected to that address's reviewer,
+  or, for a new reviewer, to the one created with the provider's name or the
+  name they choose (`verifiedSocialProvider`, `verifiedSocialSubject` carry it
+  to `registerReviewer`). Asking for a code to another address, or switching to
+  another provider or enterprise SSO, drops the waiting account. An account
+  already connected to a different reviewer is refused, never moved.
+- **Returning.** A connected account signs in the reviewer it was connected to
+  with no code, keeping their ID, name, organizations, invites, projects, and
+  site grants, whatever address the provider reports now; a reported address
+  never switches it to another reviewer. A connection whose reviewer no longer
+  exists is removed, and the account proves its address again.
+- **Enforced SSO wins.** The callback first refuses an address on a domain
+  whose organization enforces SSO ("Sign in with your organization"); a
+  returning account is refused also when its reviewer's address is on such a
+  domain. Every later step (the code, choosing a name, allowing a site,
+  approving a device, and the command line's poll) checks again, as for email
+  codes. Each rule is covered by `packages/backend/test/workos-social.test.ts`.
 
 ## Review links
 
