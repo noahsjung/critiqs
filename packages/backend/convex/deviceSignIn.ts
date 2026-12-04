@@ -3,7 +3,7 @@ import { v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import { internalMutation, type MutationCtx } from "./_generated/server";
 import { SESSION_DAYS, SESSION_MAX_DAYS } from "./lib/tokens";
-import { liveAttempt } from "./signIn";
+import { liveAttempt, signInStillAllowed } from "./signIn";
 
 // Approving setup from another device (see http.ts). The command line starts
 // a grant and keeps its device secret; the person types the grant's short code
@@ -129,10 +129,14 @@ export const decide = internalMutation({
     if (attempt === null || attempt.device === undefined || attempt.profile === undefined || attempt.consentHash !== consentHash) {
       return { status: "expired" as const };
     }
+    // Its organization has enforced SSO since an email code verified the address, or turned off the SSO that verified it.
+    if (!(await signInStillAllowed(ctx, attempt, attempt.profile.email))) return { status: "expired" as const };
     await ctx.db.delete(attempt._id);
     const grant = await ctx.db.get(attempt.device as Id<"deviceGrants">);
     if (grant === null || grant.status !== "pending" || grant.expiresAt <= Date.now()) return { status: "expired" as const };
-    await ctx.db.patch(grant._id, allow ? { status: "approved", profile: attempt.profile } : { status: "denied" });
+    // How the address was verified travels with the approval, for the poll to check again.
+    const verifiedBy = attempt.ssoVerified === true ? { ssoVerified: true, ssoOrganizationId: attempt.ssoOrganizationId } : {};
+    await ctx.db.patch(grant._id, allow ? { status: "approved", profile: attempt.profile, ...verifiedBy } : { status: "denied" });
     return { status: allow ? ("approved" as const) : ("denied" as const), profile: attempt.profile, keepSignedIn: grant.keepSignedIn === true };
   },
 });
@@ -159,6 +163,8 @@ export const poll = internalMutation({
     }
     if (grant.status === "approved" && grant.profile !== undefined) {
       await ctx.db.delete(grant._id);
+      // Settings changed since the approval: enforced SSO for an email code's, or no longer SSO for the identity provider's.
+      if (!(await signInStillAllowed(ctx, grant, grant.profile.email))) return { status: "denied" as const };
       // The current display name, as a refresh would give.
       const id = ctx.db.normalizeId("reviewers", grant.profile.subject);
       const reviewer = id === null ? null : await ctx.db.get(id);
