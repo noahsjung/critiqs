@@ -1,6 +1,6 @@
 import type { OrganizationDetails, OrganizationMember, OrganizationRole, OrganizationSsoState } from "@critiqs/core";
 import { Fragment, type ReactNode, type RefObject, useContext, useEffect, useRef, useState } from "react";
-import { errorMessage, type InviteAnswer, type SsoTransport, useTransport } from "../transport.ts";
+import { type CritiqsTransport, errorMessage, type InviteAnswer, type SsoTransport, useTransport } from "../transport.ts";
 import { OpenBillingContext, UpgradeButton } from "./BillingDialog.tsx";
 import { Avatar, copyText, Dialog } from "./common.tsx";
 import { Confirm, DialogHeader, NavRow, Select, SettingRow, Switch, usePageFocus } from "./ds.tsx";
@@ -68,6 +68,9 @@ export function OrganizationDialog({
     },
     [],
   );
+  // The SSO page shown now, set while drawing so a portal link that arrives the moment the page goes
+  // or changes, before any effect runs, already sees it gone.
+  const ssoContext = useRef<SsoContext | null>(null);
   const backToList = () => {
     visit.current++;
     setChosen(null);
@@ -103,6 +106,8 @@ export function OrganizationDialog({
     if (details.status === "loading") return <p className="note">Loading…</p>;
     return null;
   })();
+  // The SSO page draws its own context; anything else this draw shows ends the one before.
+  if (body !== null || details.status !== "ready" || ssoPageTransport(shown, details.data, transport) === undefined) enterSsoContext(ssoContext, visit, null);
 
   if (body !== null || details.status !== "ready") {
     return (
@@ -129,6 +134,7 @@ export function OrganizationDialog({
           setPage={(page) => setOpened({ organizationId: details.data.id, page })}
           onBackToList={several ? backToList : undefined}
           visit={visit}
+          ssoContext={ssoContext}
           onLeft={() => {
             notify(`You left ${details.data.name}`);
             if (several) backToList();
@@ -149,6 +155,7 @@ function OrganizationPages({
   setPage,
   onBackToList,
   visit,
+  ssoContext,
   onLeft,
   projectId,
   onClose,
@@ -160,6 +167,7 @@ function OrganizationPages({
   onBackToList: (() => void) | undefined;
   /** The dialog's count of page changes, which moving between these pages adds to. */
   visit: RefObject<number>;
+  ssoContext: RefObject<SsoContext | null>;
   onLeft: () => void;
   projectId: string | null;
   onClose: () => void;
@@ -260,15 +268,17 @@ function OrganizationPages({
     );
   }
 
-  if (page.kind === "sso" && admin && transport.sso !== undefined) {
+  const ssoTransport = ssoPageTransport(page, organization, transport);
+  if (ssoTransport !== undefined) {
     return (
       <SsoPage
         organizationId={organization.id}
-        sso={transport.sso}
+        sso={ssoTransport}
         busy={busy}
         error={errorLine("sso", "sso", "portal")}
         attempt={(action, work, done) => attempt(action, "sso", work, done)}
         visit={visit}
+        context={ssoContext}
         onBack={() => go({ kind: "organization" })}
         onClose={onClose}
         notify={notify}
@@ -435,8 +445,35 @@ function SsoRow({ organizationId, sso, onClick }: { organizationId: string; sso:
   return <NavRow label="Enterprise SSO" value={state.status === "ready" ? ssoStatus(state.data) : undefined} onClick={onClick} />;
 }
 
+/** The backend's SSO, when the SSO page is the page to show: only to an admin, and only where the backend offers it. */
+function ssoPageTransport(page: Page, organization: OrganizationDetails, transport: CritiqsTransport): SsoTransport | undefined {
+  return page.kind === "sso" && organization.role === "admin" ? transport.sso : undefined;
+}
+
+/**
+ * What the SSO page acts for: the organization, its WorkOS organization
+ * (null while not set up, loading, or failing), and the backend. A new one,
+ * compared by identity, starts each time any of them changes.
+ */
+type SsoContext = { organizationId: string; setup: string | null; sso: SsoTransport };
+
+/**
+ * Makes `next` the SSO page's context while the dialog draws, not in an
+ * effect after the draw, so a portal link that arrives between React
+ * showing a new page and running its effects already finds its page gone.
+ * A change counts as a page change. A draw React throws away can only
+ * leave an earlier action unreported, never report a stale one.
+ */
+function enterSsoContext(context: RefObject<SsoContext | null>, visit: RefObject<number>, next: SsoContext | null) {
+  const current = context.current;
+  if (current === next) return;
+  if (current !== null && next !== null && current.organizationId === next.organizationId && current.setup === next.setup && current.sso === next.sso) return;
+  context.current = next;
+  visit.current++;
+}
+
 /** A portal link the browser may not have used: after opening it, in case no tab opened; after a refused copy, to copy by hand. */
-type ShownLink = { link: string; after: "open" | "copy"; setup: string };
+type ShownLink = { link: string; after: "open" | "copy"; context: SsoContext };
 
 /** How long WorkOS's Admin Portal links work, and so how long one stays on the page. */
 const PORTAL_LINK_LIFETIME_MS = 5 * 60_000;
@@ -456,6 +493,7 @@ function SsoPage({
   error,
   attempt,
   visit,
+  context,
   onBack,
   onClose,
   notify,
@@ -466,8 +504,10 @@ function SsoPage({
   error: ReactNode;
   /** Runs one action, reporting only while the admin is still on this page with the dialog open. */
   attempt: <T>(action: Action, work: () => Promise<T>, done: (result: T) => void) => void;
-  /** The dialog's count of page changes, which this page adds to when it goes away. */
+  /** The dialog's count of page changes, which this page adds to when its context changes or it goes away. */
   visit: RefObject<number>;
+  /** The dialog's current SSO context, which this page sets as it draws. */
+  context: RefObject<SsoContext | null>;
   onBack: () => void;
   onClose: () => void;
   notify: (message: string) => void;
@@ -477,18 +517,16 @@ function SsoPage({
   const page = useRef<HTMLDivElement>(null);
   // The WorkOS organization portal links are for; null while SSO isn't set up, loading, or failing.
   const setup = state.status === "ready" ? (state.data.sso?.workosOrganizationId ?? null) : null;
-  // Counts this page's setups: it moves on when the admin leaves the page for any reason (Back,
-  // closing, another organization, no longer an admin, a backend without SSO) or the setup changes,
-  // which counts as a new page. A portal link asked for under an earlier one opens nothing, copies
-  // nothing, and shows nothing, and a change saved under it reports nothing.
-  const session = useRef(0);
+  // A new setup, organization, or backend counts as a new page: a portal link asked for under the
+  // earlier one opens nothing, copies nothing, and shows nothing, and a change saved under it reports
+  // nothing. Set while drawing, so it holds from the moment React shows the new page.
+  enterSsoContext(context, visit, { organizationId, setup, sso });
+  const here = context.current!;
   useEffect(
     () => () => {
-      session.current++;
       visit.current++;
-      setShown(null);
     },
-    [organizationId, setup, sso, visit],
+    [visit],
   );
   // A link shown here stops working after 5 minutes, so it goes then.
   useEffect(() => {
@@ -498,23 +536,24 @@ function SsoPage({
   }, [shown]);
 
   /**
-   * A portal link for this setup, refused once the page or its setup is no
-   * longer the one that asked; `current` says whether it still is.
+   * A portal link for this page, refused once the dialog moved to another
+   * page or SSO context than the one that asked; `current` says whether it
+   * still is the one, as the page stands right now.
    */
   const portalLink = async () => {
-    const started = { session: session.current, visit: visit.current, setup: setup ?? "" };
-    const current = () => session.current === started.session && visit.current === started.visit;
+    const started = { visit: visit.current, context: here };
+    const current = () => visit.current === started.visit && context.current === started.context;
     const { link } = await sso.portalLink({ organizationId, intent: "sso" });
     if (!current()) throw new LeftPage();
-    return { link, setup: started.setup, current };
+    return { link, current, context: started.context };
   };
   const open = () => {
     setShown(null);
-    attempt("portal", portalLink, ({ link, setup: asked, current }) => {
+    attempt("portal", portalLink, ({ link, current, context: asked }) => {
       if (!current()) return;
       // With noopener the browser never says whether a tab opened, so the link stays here too.
       window.open(link, "_blank", "noopener,noreferrer");
-      setShown({ link, after: "open", setup: asked });
+      setShown({ link, after: "open", context: asked });
     });
   };
   const copy = () => {
@@ -527,15 +566,18 @@ function SsoPage({
         // The clipboard is handed the link while the click is still being handled, as Safari requires.
         // A link for a page that is gone never arrives, so the clipboard keeps what it has.
         const copied = copyText(
-          asked.then((result) => result.link),
+          asked.then((result) => {
+            if (!result.current()) throw new LeftPage();
+            return result.link;
+          }),
           root instanceof ShadowRoot ? root : null,
         );
         return Promise.all([asked, copied]).then(([result, done]) => ({ ...result, copied: done }));
       },
-      ({ link, setup: asked, current, copied }) => {
+      ({ link, current, copied, context: asked }) => {
         if (!current()) return;
         if (copied) notify("Setup link copied (valid for 5 minutes)");
-        else setShown({ link, after: "copy", setup: asked });
+        else setShown({ link, after: "copy", context: asked });
       },
     );
   };
@@ -607,7 +649,7 @@ function SsoPage({
           <hr className="ds-divider" />
           <NavRow label="Open IT setup portal" disabled={busy} onClick={open} />
           <NavRow label="Copy setup link for IT" disabled={busy} onClick={copy} />
-          {shown !== null && shown.setup === setup && <PortalLink shown={shown} />}
+          {shown !== null && shown.context === here && <PortalLink shown={shown} />}
         </div>
       </>
     );

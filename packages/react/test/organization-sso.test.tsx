@@ -1,6 +1,6 @@
 import { afterEach, expect, jest, test } from "bun:test";
 import type { OrganizationDetails, OrganizationSsoSettings, OrganizationSsoState, OrganizationSummary } from "@critiqs/core";
-import { act, useSyncExternalStore } from "react";
+import { act, type ReactNode, useLayoutEffect, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { ConvexReactClient } from "convex/react";
 import { getFunctionName } from "convex/server";
@@ -57,6 +57,8 @@ function fakeSso(initial: QueryState<OrganizationSsoState>) {
   const control = {
     calls,
     publish,
+    /** Changes the state without telling the page, which reads it the next time it draws. */
+    replace: (next: QueryState<OrganizationSsoState>) => void (state = next),
     /** Replaces how each change answers; by default they succeed and update the state, as the backend does. */
     setEnabled: async (args: Parameters<SsoTransport["setEnabled"]>[0]) => {
       if (state.status !== "ready" || state.data.sso === null) return;
@@ -133,14 +135,16 @@ async function render(
   container = document.body.appendChild(document.createElement("div"));
   root = createRoot(container);
   const transport = { ...fakeTransport(data), ...(sso === undefined ? {} : { sso }) };
+  tree = () => (
+    <>
+      <TransportContext.Provider value={transport}>
+        <OrganizationDialog projectOrganizationId="acme" projectId="project" onClose={onClose} notify={notify} />
+      </TransportContext.Provider>
+      <CommitProbe />
+    </>
+  );
   redraw = async () => {
-    await act(async () =>
-      root!.render(
-        <TransportContext.Provider value={transport}>
-          <OrganizationDialog projectOrganizationId="acme" projectId="project" onClose={onClose} notify={notify} />
-        </TransportContext.Provider>,
-      ),
-    );
+    await act(async () => root!.render(tree()));
     await settle();
   };
   await redraw();
@@ -149,6 +153,45 @@ async function render(
 
 /** Draws the dialog again, as after the backend's organization data changed. */
 let redraw: () => Promise<void> = async () => undefined;
+let tree: () => ReactNode = () => null;
+
+/** Run once by the next commit's layout effects: after React commits a page, before its useEffect callbacks run. */
+let onCommit: (() => void) | null = null;
+function CommitProbe() {
+  useLayoutEffect(() => {
+    const run = onCommit;
+    onCommit = null;
+    if (run === null) return;
+    run();
+    // Holding the commit past the scheduler's 5ms slice makes React yield before running effects, so
+    // promise callbacks queued by `run` go first, as they do when a page's effects wait for paint.
+    const until = performance.now() + 20;
+    while (performance.now() < until);
+  });
+  return null;
+}
+
+/**
+ * Draws the dialog again outside act, as a backend update does, and calls
+ * `commit` once the new page is committed but before its effects run.
+ */
+async function redrawCommitted(commit: () => void) {
+  const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const order: string[] = [];
+  onCommit = () => {
+    order.push("commit");
+    commit();
+  };
+  env.IS_REACT_ACT_ENVIRONMENT = false;
+  try {
+    root!.render(tree());
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  } finally {
+    env.IS_REACT_ACT_ENVIRONMENT = true;
+  }
+  expect(order).toEqual(["commit"]);
+  await settle();
+}
 
 async function settle() {
   for (let i = 0; i < 3; i++) await act(async () => (faking ? void jest.advanceTimersByTime(10) : new Promise((resolve) => setTimeout(resolve, 10))));
@@ -587,6 +630,74 @@ test("a portal link that arrives after the admin lost admin access opens no tab 
     expect(heading(page)).toBe("Enterprise SSO");
     expect(alert(page)).toBeNull();
     expect(page.querySelector("a[href]")).toBeNull();
+
+    await act(async () => root!.unmount());
+    root = null;
+    container!.remove();
+  }
+});
+
+/** Each portal action, with what it should never do for a page that is gone: open a tab, or write the clipboard by either API. */
+const PORTAL_ACTIONS = [
+  { action: "Open IT setup portal", clipboard: "writeText" },
+  { action: "Copy setup link for IT", clipboard: "writeText" },
+  { action: "Copy setup link for IT", clipboard: "ClipboardItem" },
+] as const;
+
+test("a portal link that arrives right after the render that took admin away, before effects run, opens no tab and copies nothing", async () => {
+  for (const { action, clipboard } of PORTAL_ACTIONS) {
+    const opened: unknown[] = [];
+    window.open = ((...args: unknown[]) => void opened.push(args)) as unknown as typeof window.open;
+    const copied = recordingClipboard(clipboard);
+    const toasts: string[] = [];
+    const data = backend({ organizationDetails: { acme: asAdmin } });
+    const sso = fakeSso({ status: "ready", data: settings() });
+    const page = await render(data, sso.transport, { notify: (message) => toasts.push(message) });
+    await click(navRow(page, "Enterprise SSO"));
+    const link = deferred<{ link: string }>();
+    sso.control.portalLink = () => link.promise;
+    await click(navRow(page, action));
+
+    // Another admin makes Dana a member, and the link arrives as soon as that page is committed.
+    data.organizations = [{ ...acme, role: "member" }];
+    data.organizationDetails = { acme: { ...asAdmin, role: "member", members: [{ ...asAdmin.members[0]!, role: "member" }] } };
+    await redrawCommitted(() => link.resolve({ link: LINK }));
+
+    expect(heading(page)).toBe("Acme");
+    expect(navRow(page, "Enterprise SSO")).toBeNull();
+    expect(opened).toEqual([]);
+    expect(copied).toEqual([]);
+    expect(toasts).toEqual([]);
+    expect(alert(page)).toBeNull();
+    expect(page.querySelector("a[href], input.field")).toBeNull();
+
+    await act(async () => root!.unmount());
+    root = null;
+    container!.remove();
+  }
+});
+
+test("a portal link that arrives right after the render that replaced the WorkOS organization, before effects run, opens no tab and copies nothing", async () => {
+  for (const { action, clipboard } of PORTAL_ACTIONS) {
+    const opened: unknown[] = [];
+    window.open = ((...args: unknown[]) => void opened.push(args)) as unknown as typeof window.open;
+    const copied = recordingClipboard(clipboard);
+    const toasts: string[] = [];
+    const { page, control } = await openSsoPage({ status: "ready", data: settings() }, { notify: (message) => toasts.push(message) });
+    const link = deferred<{ link: string }>();
+    control.portalLink = () => link.promise;
+    await click(navRow(page, action));
+
+    // The operator moves Acme to another WorkOS organization, and org_01's link arrives as soon as that page is committed.
+    control.replace({ status: "ready", data: settings({ workosOrganizationId: "org_02" }) });
+    await redrawCommitted(() => link.resolve({ link: LINK }));
+
+    expect(heading(page)).toBe("Enterprise SSO");
+    expect(opened).toEqual([]);
+    expect(copied).toEqual([]);
+    expect(toasts).toEqual([]);
+    expect(alert(page)).toBeNull();
+    expect(page.querySelector("a[href], input.field")).toBeNull();
 
     await act(async () => root!.unmount());
     root = null;
