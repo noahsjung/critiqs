@@ -76,6 +76,8 @@ export interface Deployment {
   thumbnails?: boolean;
   /** The trackers people can connect in Your trackers, and how each connects; null or absent where the backend offers no tickets. */
   tickets?: TicketsConfig | null;
+  /** An organization's admins manage its enterprise SSO (`sso:get`, `sso:setEnabled`, `sso:portalLink`), on Critiqs Cloud; absent elsewhere. */
+  sso?: boolean;
 }
 
 /** What `/critiqs/config` reports; only `signInUrl` is always there. */
@@ -105,6 +107,7 @@ interface ServiceConfig {
   sites?: boolean;
   thumbnails?: boolean;
   tickets?: unknown;
+  sso?: boolean;
 }
 
 /** The website a backend reports for its thread pages, when it reports them and the address is a web address. */
@@ -166,6 +169,7 @@ async function readConfig(siteUrl: string, fetchFn: typeof fetch, unreachable: s
     sites: config.sites === true,
     thumbnails: config.thumbnails === true,
     tickets: ticketsOf(config.tickets),
+    sso: config.sso === true,
   };
 }
 
@@ -220,7 +224,7 @@ export async function resolveDeployment(given: string, fetchFn: typeof fetch = f
     );
     if (!signIn.current) throw new Error(`Critiqs's sign-in service at ${backend.signInUrl} isn't ready for this version of Critiqs yet.`);
   }
-  return { backendUrl, siteUrl, signInUrl: backend.signInUrl, transport: backend.transport, signIn: backend.signIn, mockups: backend.mockups, personalAi: backend.personalAi, modelLists: backend.modelLists, organizations: backend.organizations, organizationMembers: backend.organizationMembers, overageCap: backend.overageCap, billing: backend.billing, addressLists: backend.addressLists, addressEdits: backend.addressEdits, addressNotes: backend.addressNotes, createKeys: backend.createKeys, presetTags: backend.presetTags, connections: backend.connections, threadMadeWith: backend.threadMadeWith, threadMentions: backend.threadMentions, reviewLinks: backend.reviewLinks, sites: backend.sites, thumbnails: backend.thumbnails, tickets: backend.tickets, ...(backend.website === undefined ? {} : { website: backend.website }) };
+  return { backendUrl, siteUrl, signInUrl: backend.signInUrl, transport: backend.transport, signIn: backend.signIn, mockups: backend.mockups, personalAi: backend.personalAi, modelLists: backend.modelLists, organizations: backend.organizations, organizationMembers: backend.organizationMembers, overageCap: backend.overageCap, billing: backend.billing, addressLists: backend.addressLists, addressEdits: backend.addressEdits, addressNotes: backend.addressNotes, createKeys: backend.createKeys, presetTags: backend.presetTags, connections: backend.connections, threadMadeWith: backend.threadMadeWith, threadMentions: backend.threadMentions, reviewLinks: backend.reviewLinks, sites: backend.sites, thumbnails: backend.thumbnails, tickets: backend.tickets, ...(backend.sso ? { sso: true } : {}), ...(backend.website === undefined ? {} : { website: backend.website }) };
 }
 
 /** The thread mention suggestions are for, only for backends that take it (`threadMentions`); older ones offer the project's. */
@@ -231,6 +235,33 @@ export function mentionThreadArg(deployment: Deployment, threadId: string | null
 /** The usage query's `aiCredits` argument, only for backends that accept it: those that report `overageCap` came with it. */
 export function creditsArg(deployment: Deployment): { aiCredits?: true } {
   return deployment.overageCap === true ? { aiCredits: true } : {};
+}
+
+/** The longest `returnUrl` `sso:portalLink` accepts. */
+const MAX_PORTAL_RETURN_URL = 2000;
+
+/**
+ * Where WorkOS's Admin Portal links back to (`sso:portalLink`'s `returnUrl`):
+ * the page Critiqs runs on, without its query or fragment, only on Critiqs's
+ * own website, the one place the backend accepts, and only as an address the
+ * backend takes: https (or http on this computer) and at most 2000
+ * characters. Otherwise none, and the portal has no back link.
+ */
+export function portalReturnArg(deployment: Deployment, href: string | undefined): { returnUrl?: string } {
+  if (deployment.website === undefined || href === undefined) return {};
+  try {
+    const page = new URL(href);
+    if (page.origin !== new URL(deployment.website).origin) return {};
+    if (page.protocol !== "https:" && !(page.protocol === "http:" && isLoopback(page.hostname))) return {};
+    const returnUrl = `${page.origin}${page.pathname}`;
+    return returnUrl.length <= MAX_PORTAL_RETURN_URL ? { returnUrl } : {};
+  } catch {
+    return {};
+  }
+}
+
+function isLoopback(hostname: string): boolean {
+  return hostname === "localhost" || hostname.endsWith(".localhost") || hostname === "127.0.0.1" || hostname === "[::1]";
 }
 
 /**
