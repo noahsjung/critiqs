@@ -114,16 +114,19 @@ import {
   sameDigest,
   signInCodeMessage,
 } from "../signin.ts";
+import { openStore } from "../open-store.ts";
+import type { PgDriver } from "../postgres/driver.ts";
+import type { ServerRecords, ServerStore, SignInAttempt } from "../server-store.ts";
 import type { SqlDriver } from "../sqlite/driver.ts";
-import { SqliteStore } from "../sqlite/store.ts";
 import type { Identity, Store, UserRecord } from "../store.ts";
 import { codePage, donePage, emailPage, messagePage, namePage, preferencePage, reportPage } from "./pages.ts";
 import { ARGUMENTS } from "./validate.ts";
 
 // Critiqs's server inside the host app's own Node or Bun server, storing
-// feedback in a SQLite file. The host mounts one request handler at a path
-// such as /critiqs, and passes that URL as the component's `backend`. The
-// component checks for changes every few seconds instead of live updates.
+// feedback in a SQLite file, or in Postgres for several servers sharing one
+// database. The host mounts one request handler at a path such as /critiqs,
+// and passes that URL as the component's `backend`. The component checks for
+// changes every few seconds instead of live updates.
 
 /** The backend version this server provides; see the component's `BACKEND_PROTOCOL`. */
 const PROTOCOL = 5;
@@ -152,8 +155,13 @@ export interface HostUser {
 }
 
 export interface CritiqsHandlerOptions {
-  /** A SQLite file path, or an open database through a Critiqs SQL driver. */
-  database: string | SqlDriver;
+  /**
+   * Where feedback is stored: a SQLite file path, a Postgres URL
+   * (`postgres://` or `postgresql://`), or an open database through a Critiqs
+   * SQLite driver or Postgres driver (`pgDriver`, `bunPgDriver`). On Postgres,
+   * Critiqs keeps its tables in a schema named `critiqs`.
+   */
+  database: string | SqlDriver | PgDriver;
   /** Where the host mounts the handler; the component's `backend` is this URL. Default `/critiqs`. */
   basePath?: string;
   /** Resend key and sender for sign-in codes and mention emails. */
@@ -232,8 +240,8 @@ export interface CritiqsHandler {
   deliverMentionEmails(): Promise<void>;
   /** Groups tags waiting for automatic grouping now; also runs every minute. */
   groupTags(): Promise<void>;
-  store: SqliteStore;
-  /** Stops the mention email and grouping timer. */
+  store: ServerStore;
+  /** Stops the mention email and grouping timer, and closes the database connections the handler opened from a Postgres URL. */
   close(): void;
 }
 
@@ -247,23 +255,6 @@ const STATUS: Record<string, number> = {
   limit: 429,
   "setup-ai": 403,
 };
-
-async function openDatabase(path: string): Promise<SqlDriver> {
-  const { bunDriver, preparedDriver } = await import("../sqlite/driver.ts");
-  if (typeof (globalThis as { Bun?: unknown }).Bun !== "undefined") {
-    const { Database } = await import("bun:sqlite");
-    const db = new Database(path, { create: true });
-    db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
-    return bunDriver(db);
-  }
-  const { DatabaseSync } = await import("node:sqlite").catch((error: unknown) => {
-    if ((error as { code?: string }).code !== "ERR_UNKNOWN_BUILTIN_MODULE") throw error;
-    throw new Error("Critiqs's built-in SQLite server requires Node.js 22.13 or later, or Bun. Node.js 20 supports the browser package and CLI, but not this SQLite server.", { cause: error });
-  });
-  const db = new DatabaseSync(path);
-  db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
-  return preparedDriver(db as never);
-}
 
 /** Whether a connection's address is this computer: 127.0.0.0/8 or ::1, plain or IPv4-mapped. */
 export const isLoopbackAddress = (address: string | undefined) =>
@@ -308,11 +299,8 @@ const json = (value: unknown, status = 200, headers: Record<string, string> = {}
 /** Creates Critiqs's request handler for a host app's server. */
 export async function createCritiqsHandler(options: CritiqsHandlerOptions): Promise<CritiqsHandler> {
   const base = (options.basePath ?? "/critiqs").replace(/\/$/, "");
-  const sql = typeof options.database === "string" ? await openDatabase(options.database) : options.database;
-  const store = new SqliteStore(sql);
+  const store = await openStore(options.database);
   const mailer = options.mailer ?? (options.email ? resendMailer({ apiKey: options.email.resendApiKey, from: options.email.from }) : null);
-  /** Increases with every change, so the component knows when to look again. */
-  let version = Date.now();
   const aiOptions = options.ai ?? {};
   const deployment: AiDeployment = {
     // Critiqs-managed AI belongs to Critiqs Cloud; a server in the host app connects its own.
@@ -378,14 +366,9 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
   /** The address people reach this server at, learned from requests, for links in emails. */
   let publicOrigin: string | null = null;
 
-  const secret = (key: string) =>
-    store.withSql((db) => {
-      const existing = db.get<{ value: string }>("SELECT value FROM settings WHERE key = ?", [key]);
-      if (existing !== undefined) return existing.value;
-      const value = randomToken();
-      db.run("INSERT INTO settings (key, value) VALUES (?, ?)", [key, value]);
-      return value;
-    });
+  const secret = (key: string) => store.withServer((records) => records.secret(key, () => randomToken()));
+  /** Tells every component polling `/changes`, on any server sharing the database, to look again. */
+  const changed = () => store.bumpVersion();
 
   /** Each request's connection address, from the host's server; the Host header can't show where a request came from. */
   const clients = new WeakMap<Request, string | undefined>();
@@ -414,22 +397,19 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     const token = cookieValue(request, SESSION_COOKIE);
     if (token === null) return null;
     const tokenHash = await sha256(token);
-    const user = await store.withSql((db) => {
-      const session = db.get<{ user_id: string; ends_at: number }>("SELECT user_id, ends_at FROM sessions WHERE token_hash = ?", [tokenHash]);
-      if (session === undefined || session.ends_at <= Date.now()) return null;
-      return db.get<{ token: string; name: string; email: string | null; image_url: string | null; profile_version: number | null }>(
-        "SELECT token, name, email, image_url, profile_version FROM users WHERE id = ?",
-        [session.user_id],
-      ) ?? null;
+    const user = await store.withServer(async (records, s) => {
+      const session = await records.sessions.find(tokenHash);
+      if (session === null || session.endsAt <= Date.now()) return null;
+      return await s.users.get(session.userId);
     });
     if (user === null) return null;
     return {
-      tokenIdentifier: user.token,
+      tokenIdentifier: user.tokenIdentifier,
       name: user.name,
       email: user.email,
       emailVerified: user.email !== null,
-      pictureUrl: user.image_url,
-      profileVersion: user.profile_version,
+      pictureUrl: user.imageUrl,
+      profileVersion: user.profileVersion ?? null,
     };
   }
 
@@ -520,7 +500,7 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     inviteMember: async ({ projectId, ...args }: { organizationId: string; email: string; role: "admin" | "member"; projectId?: string }, identity) => {
       const result = await store.transaction((s) => inviteMember(s, identity, args, Date.now()));
       if (result.status !== "invited") return { status: result.status };
-      version++;
+      await changed();
       const message = mailer === null ? null : await store.transaction((s) => claimInviteEmail(s, { inviteId: result.inviteId, projectId }, Date.now()));
       // Without email, past an email limit, or when the send fails, the person still joins by signing in; `email` lets the interface say which.
       const sent =
@@ -600,7 +580,7 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
       if (developerEmails === null) fail("unavailable", "This Critiqs server can't send setup emails. Copy the message instead.");
       const { mailer: sender, web: site, publicBase: origin } = developerEmails;
       const { results, reserved } = await store.transaction((s) => reserveDeveloperSends(s, identity, args, Date.now()));
-      if (reserved.length > 0) version++;
+      if (reserved.length > 0) await changed();
       const reportSecret = await secret("preference-links");
       for (const { sendId, idempotencyKey } of reserved) {
         const reportUrl = `${origin}${base}${REPORT_PATH}?token=${encodeURIComponent(await reportToken(reportSecret, sendId))}`;
@@ -611,7 +591,7 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
           send: (message) => sender.send(message),
           record: async (attempt, answer) => {
             const status = await store.transaction((s) => recordDeveloperEmail(s, { sendId, idempotencyKey, attempt, answer }));
-            version++;
+            await changed();
             return status;
           },
         }).catch((error) => console.error("Critiqs couldn't send a setup email:", error instanceof Error ? error.message : "unknown error"));
@@ -694,7 +674,7 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
       const identity = await identityOf(request);
       const value = action !== undefined ? await action(args, identity) : await store.transaction((s) => make!(args)(s, identity));
       // Recording an opened project changes nothing anyone is shown.
-      if ((name in changes && name !== "recordProjectOpened") || name === "saveAiSettings" || name === "savePersonalAiSettings") version++;
+      if ((name in changes && name !== "recordProjectOpened") || name === "saveAiSettings" || name === "savePersonalAiSettings") await changed();
       // A reply's emails to everyone in its thread are queued right away, outside the request.
       if (name === "reply") void queueReplyEmails().catch(() => {});
       return json({ value: value ?? null });
@@ -738,7 +718,7 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
       // Read in the transaction that checks access, so no change to access can come between them.
       const file = await store.transaction(async (s) => {
         const fileId = key === null ? await ops.authorizedCapture(s, identity, { threadId }) : await ops.authorizedPageCapture(s, identity, { key });
-        return fileId === null ? null : store.readFile(fileId);
+        return fileId === null ? null : await store.readFile(fileId);
       });
       if (file === null) return new Response("No capture", { status: 404 });
       return new Response(file.data as Uint8Array<ArrayBuffer>, {
@@ -771,25 +751,12 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
   // -------------------------------------------------------------------------
   // Critiqs's own sign-in, when the host app doesn't provide one
 
-  type Attempt = {
-    key_hash: string;
-    binding_hash: string;
-    state: string;
-    email: string | null;
-    generation: number;
-    code_digest: string | null;
-    code_expires_at: number | null;
-    guesses: number;
-    verified: number;
-    expires_at: number;
-  };
-
-  async function attemptFor(request: Request, key: string): Promise<Attempt | null> {
+  async function attemptFor(request: Request, key: string): Promise<SignInAttempt | null> {
     const binding = cookieValue(request, ATTEMPT_COOKIE);
     if (binding === null || key === "") return null;
     const [keyHash, bindingHash] = [await sha256(key), await sha256(binding)];
-    const attempt = await store.withSql((db) => db.get<Attempt>("SELECT * FROM sign_in_attempts WHERE key_hash = ?", [keyHash]) ?? null);
-    if (attempt === null || attempt.expires_at <= Date.now() || !sameDigest(attempt.binding_hash, bindingHash)) return null;
+    const attempt = await store.withServer((records) => records.attempts.get(keyHash));
+    if (attempt === null || attempt.expiresAt <= Date.now() || !sameDigest(attempt.bindingHash, bindingHash)) return null;
     return attempt;
   }
 
@@ -809,42 +776,26 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     const binding = randomToken();
     const now = Date.now();
     const [keyHash, bindingHash] = [await sha256(key), await sha256(binding)];
-    await store.withSql((db) => {
-      db.run("DELETE FROM sign_in_attempts WHERE expires_at <= ?", [now]);
-      db.run("INSERT INTO sign_in_attempts (key_hash, binding_hash, state, expires_at) VALUES (?, ?, ?, ?)", [
-        keyHash,
-        bindingHash,
-        state,
-        now + ATTEMPT_MINUTES * 60_000,
-      ]);
-    });
+    await store.withServer((records) => records.attempts.start({ keyHash, bindingHash, state, expiresAt: now + ATTEMPT_MINUTES * 60_000 }, now));
     const response = emailPage(base, key);
     response.headers.append("Set-Cookie", cookie(request, ATTEMPT_COOKIE, binding, `${base}/auth`, ATTEMPT_MINUTES * 60));
     return response;
   }
 
   /** The attempt as stored now, inside the current transaction; null once it ended. */
-  function liveAttempt(db: SqlDriver, keyHash: string, now: number): Attempt | null {
-    const attempt = db.get<Attempt>("SELECT * FROM sign_in_attempts WHERE key_hash = ?", [keyHash]);
-    return attempt === undefined || attempt.expires_at <= now ? null : attempt;
+  async function liveAttempt(records: ServerRecords, keyHash: string, now: number): Promise<SignInAttempt | null> {
+    const attempt = await records.attempts.get(keyHash);
+    return attempt === null || attempt.expiresAt <= now ? null : attempt;
   }
 
   /** Ends the attempt and starts a session for the reviewer, in the transaction that verified them. */
-  async function startSession(db: SqlDriver, keyHash: string, userId: string, now: number): Promise<string> {
+  async function startSession(records: ServerRecords, keyHash: string, userId: string, now: number): Promise<string> {
     const token = randomToken();
-    db.run("DELETE FROM sign_in_attempts WHERE key_hash = ?", [keyHash]);
-    db.run("DELETE FROM sessions WHERE ends_at <= ?", [now]);
-    db.run("INSERT INTO sessions (token_hash, user_id, created_at, ends_at) VALUES (?, ?, ?, ?)", [
-      await sha256(token),
-      userId,
-      now,
-      now + SESSION_DAYS * 86_400_000,
-    ]);
+    await records.sessions.start(keyHash, { tokenHash: await sha256(token), userId, createdAt: now, endsAt: now + SESSION_DAYS * 86_400_000 }, now);
     return token;
   }
 
   const sessionCookie = (request: Request, token: string) => cookie(request, SESSION_COOKIE, token, base, SESSION_DAYS * 86_400);
-  const LOCAL_USER = "SELECT id FROM users WHERE email = ? AND token LIKE 'critiqs-local|%' ORDER BY seq LIMIT 1";
 
   async function sendCode(request: Request): Promise<Response> {
     const form = await readForm(request);
@@ -856,8 +807,8 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     const now = Date.now();
     const code = generateCode();
     const codeSecret = await secret("sign-in-codes");
-    const outcome = await store.withSql(async (db) => {
-      const current = liveAttempt(db, attempt.key_hash, now);
+    const outcome = await store.withServer(async (records) => {
+      const current = await liveAttempt(records, attempt.keyHash, now);
       if (current === null) return { expired: true as const };
       // Every code this sign-in sends counts, whichever address it goes to.
       if (current.generation >= MAX_CODE_SENDS) return { refused: "Too many codes for this sign-in. Close this window and start again." };
@@ -865,25 +816,14 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
         [`email:${email}`, EMAIL_SEND_LIMIT, EMAIL_SEND_WINDOW_MS],
         ["global", GLOBAL_SEND_LIMIT, GLOBAL_SEND_WINDOW_MS],
       ] as const) {
-        const row = db.get<{ count: number; expires_at: number }>("SELECT count, expires_at FROM sign_in_counters WHERE key = ?", [counterKey]);
-        const counted = countUse(row === undefined ? null : { count: row.count, expiresAt: row.expires_at }, limit, window, now);
+        const counted = countUse(await records.counters.get(counterKey), limit, window, now);
         if (!counted.allowed) return { refused: "Too many codes were sent. Wait a few minutes and try again." };
-        db.run("INSERT INTO sign_in_counters (key, count, expires_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET count = excluded.count, expires_at = excluded.expires_at", [
-          counterKey,
-          counted.next.count,
-          counted.next.expiresAt,
-        ]);
+        await records.counters.put(counterKey, counted.next);
       }
       const generation = current.generation + 1;
-      const digest = await codeDigest(codeSecret, { attempt: current.key_hash, email, generation, code });
+      const digest = await codeDigest(codeSecret, { attempt: current.keyHash, email, generation, code });
       // A new code replaces any verification: only the address its code proves can be signed in.
-      db.run("UPDATE sign_in_attempts SET email = ?, generation = ?, code_digest = ?, code_expires_at = ?, verified = 0 WHERE key_hash = ?", [
-        email,
-        generation,
-        digest,
-        now + CODE_MINUTES * 60_000,
-        current.key_hash,
-      ]);
+      await records.attempts.patch(current.keyHash, { email, generation, codeDigest: digest, codeExpiresAt: now + CODE_MINUTES * 60_000, verified: 0 });
       return { generation };
     });
     if ("expired" in outcome) return expired();
@@ -892,7 +832,7 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     if (mode === "development") return codePage(base, key, email, { developmentCode: code });
     try {
       await mailer!.send(
-        signInCodeMessage({ to: email, code, site: new URL(request.url).host, idempotencyKey: `critiqs-sign-in:${attempt.key_hash.slice(0, 16)}:${outcome.generation}` }),
+        signInCodeMessage({ to: email, code, site: new URL(request.url).host, idempotencyKey: `critiqs-sign-in:${attempt.keyHash.slice(0, 16)}:${outcome.generation}` }),
       );
     } catch (error) {
       if (!(error instanceof MailError)) throw error;
@@ -909,27 +849,27 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     const codeSecret = await secret("sign-in-codes");
     const now = Date.now();
     // Read, count the guess, and decide in one transaction, so simultaneous guesses can't exceed the limit.
-    const outcome = await store.withSql(async (db) => {
-      const current = liveAttempt(db, attempt.key_hash, now);
-      if (current === null || current.email === null || current.code_digest === null) return { kind: "expired" as const };
+    const outcome = await store.withServer(async (records) => {
+      const current = await liveAttempt(records, attempt.keyHash, now);
+      if (current === null || current.email === null || current.codeDigest === null) return { kind: "expired" as const };
       const email = current.email;
       if (current.guesses >= MAX_GUESSES) return { kind: "locked" as const };
-      if ((current.code_expires_at ?? 0) <= now) return { kind: "code-expired" as const };
-      db.run("UPDATE sign_in_attempts SET guesses = guesses + 1 WHERE key_hash = ?", [current.key_hash]);
+      if ((current.codeExpiresAt ?? 0) <= now) return { kind: "code-expired" as const };
+      await records.attempts.countGuess(current.keyHash);
       const digest = await codeDigest(codeSecret, {
-        attempt: current.key_hash,
+        attempt: current.keyHash,
         email,
         generation: current.generation,
         code: cleanCode(form.get("code") ?? ""),
       });
-      if (!sameDigest(digest, current.code_digest)) return { kind: "wrong" as const, email };
-      const user = db.get<{ id: string }>(LOCAL_USER, [email]);
-      if (user === undefined) {
+      if (!sameDigest(digest, current.codeDigest)) return { kind: "wrong" as const, email };
+      const userId = await records.localUser(email);
+      if (userId === null) {
         // Verified for this address and this code only; sending another code clears it.
-        db.run("UPDATE sign_in_attempts SET verified = ?, code_digest = NULL WHERE key_hash = ?", [current.generation, current.key_hash]);
+        await records.attempts.patch(current.keyHash, { verified: current.generation, codeDigest: null });
         return { kind: "needs-name" as const };
       }
-      return { kind: "signed-in" as const, token: await startSession(db, current.key_hash, user.id, now), state: current.state };
+      return { kind: "signed-in" as const, token: await startSession(records, current.keyHash, userId, now), state: current.state };
     });
     if (outcome.kind === "expired") return expired();
     if (outcome.kind === "locked") return messagePage("Too many tries", "Too many wrong codes. Close this window and sign in again.", 429);
@@ -947,14 +887,14 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     const name = displayName(form.get("name") ?? "");
     if (name === null) return namePage(base, key, "Enter a name of up to 60 characters.");
     const now = Date.now();
-    const outcome = await store.withSql(async (db, s) => {
-      const current = liveAttempt(db, attempt.key_hash, now);
+    const outcome = await store.withServer(async (records, s) => {
+      const current = await liveAttempt(records, attempt.keyHash, now);
       // Only the address the latest code verified.
       if (current === null || current.email === null || current.verified === 0 || current.verified !== current.generation) return null;
       const userId =
-        db.get<{ id: string }>(LOCAL_USER, [current.email])?.id ??
+        (await records.localUser(current.email)) ??
         (await s.users.insert({ tokenIdentifier: `critiqs-local|${crypto.randomUUID()}`, name, email: current.email, imageUrl: null, profileVersion: 1 }));
-      return { token: await startSession(db, current.key_hash, userId, now), state: current.state };
+      return { token: await startSession(records, current.keyHash, userId, now), state: current.state };
     });
     if (outcome === null) return expired();
     return donePage(outcome.state, sessionCookie(request, outcome.token));
@@ -965,7 +905,7 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     const token = cookieValue(request, SESSION_COOKIE);
     if (token !== null) {
       const tokenHash = await sha256(token);
-      await store.withSql((db) => db.run("DELETE FROM sessions WHERE token_hash = ?", [tokenHash]));
+      await store.withServer((records) => records.sessions.delete(tokenHash));
     }
     return json({ ok: true }, 200, { "Set-Cookie": cookie(request, SESSION_COOKIE, "", base, 0) });
   }
@@ -985,7 +925,7 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
         const user = (await s.users.byToken(identity.tokenIdentifier)) as UserRecord;
         await s.users.patch(user._id, { name, profileVersion: (user.profileVersion ?? 0) + 1 });
       });
-      version++;
+      await changed();
       return json({ name });
     } catch (error) {
       return failure(error);
@@ -1036,7 +976,7 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
           pageKey: () => store.transaction((s) => makeDeliveryPageKey(s, { id, claimToken }, Date.now())),
           freeze: ({ version, fileId, to }) => store.transaction((s) => freezeDelivery(s, { id, claimToken, version, fileId, to })),
           readFile: async (fileId) => {
-            const file = store.readFile(fileId);
+            const file = await store.readFile(fileId);
             return file === null ? null : new Blob([file.data as Uint8Array<ArrayBuffer>]);
           },
           saveFile: async (body) => await store.saveFile(new Uint8Array(await body.arrayBuffer()), "application/json"),
@@ -1060,9 +1000,9 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     groupDueTags({
       claim: (claimToken) => store.transaction((s) => claimGrouping(s, deployment, Date.now(), claimToken)),
       apply: async (claim, answer) => {
-        const changed = await store.transaction((s) => applyGrouping(s, claim, answer, Date.now()));
-        if (changed > 0) version++;
-        return changed;
+        const grouped = await store.transaction((s) => applyGrouping(s, claim, answer, Date.now()));
+        if (grouped > 0) await changed();
+        return grouped;
       },
       fail: (claim, message) => store.transaction((s) => failGrouping(s, claim, message, Date.now())),
       ...credits,
@@ -1137,11 +1077,9 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     const projectId = new URL(request.url).searchParams.get("projectId");
     const now = Date.now();
     const identity = projectId === null ? null : await identityOf(request);
-    const state = await store.withSql(async (db, s) => {
+    const state = await store.withServer(async (records, s) => {
       const [stuck] = await s.deliveries.due(now - OVERDUE_MS, 1);
-      const last = db.get<{ status: string; finished_at: number }>(
-        "SELECT status, finished_at FROM deliveries WHERE finished_at IS NOT NULL ORDER BY finished_at DESC LIMIT 1",
-      );
+      const last = await records.lastDelivery();
       const found = projectId === null ? undefined : await s.projects.get(projectId);
       const viewer = identity === null ? null : await s.users.byToken(identity.tokenIdentifier);
       const project = found === undefined || found === null || (await canReview(s, found, viewer?._id ?? null)) ? found : undefined;
@@ -1150,7 +1088,7 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
           // Due mention emails exist only when the worker is behind; it runs every minute while the server runs.
           overdue: stuck !== undefined,
           waitingSince: stuck === undefined ? null : stuck.status === "sending" ? (stuck.leaseUntil ?? stuck.dueAt) : stuck.dueAt,
-          last: last === undefined ? null : { status: last.status, at: last.finished_at },
+          last: last === null ? null : { status: last.status, at: last.finishedAt },
         },
         ...(project === undefined ? {} : project === null ? { project: "missing" } : { project: "found", reviewAddress: project.reviewUrl !== undefined, reviewAddressLocal: isLocalReviewAddress(project.reviewUrl) }),
       };
@@ -1238,7 +1176,7 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     if (path === "/critiqs/connected" && request.method === "POST") return await connected(request);
     if (path === "/critiqs/health" && get) return await health(request);
     if (path === "/me" && get) return await me(request);
-    if (path === "/changes" && get) return json({ version });
+    if (path === "/changes" && get) return json({ version: await store.readVersion() });
     if (path.startsWith("/api/")) return await api(request, path.slice("/api/".length));
     if (path === "/upload") return await upload(request);
     if (path === "/capture" && get) return await capture(request);
@@ -1273,6 +1211,10 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
       await grouping;
     },
     store,
-    close: () => clearInterval(timer),
+    close: () => {
+      clearInterval(timer);
+      // Connections the handler opened from a URL; a driver the host passed stays open for it to close.
+      if (typeof options.database === "string") void store.close().catch(() => undefined);
+    },
   };
 }

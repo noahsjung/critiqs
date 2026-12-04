@@ -120,7 +120,8 @@ const server = await Bun.build({
   format: "esm",
   splitting: true,
   naming: { entry: "[name].[ext]", chunk: "chunks/[name]-[hash].[ext]" },
-  external: ["bun:sqlite", "node:sqlite"],
+  // Postgres under Node uses the app's own `pg`, loaded only for a Postgres URL.
+  external: ["bun:sqlite", "node:sqlite", "pg"],
 });
 if (!server.success) throw new AggregateError(server.logs, "Critiqs's server build failed.");
 await cp(`${directory}src/server.d.ts`, `${directory}dist/server/index.d.ts`);

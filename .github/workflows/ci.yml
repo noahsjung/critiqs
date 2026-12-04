@@ -18,6 +18,22 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
+    # A real Postgres, so the server's Postgres tests (packages/server/test/postgres.test.ts) always run here.
+    services:
+      postgres:
+        image: postgres:16-alpine@sha256:16bc17c64a573ef34162af9298258d1aec548232985b33ed7b1eac33ba35c229
+        env:
+          POSTGRES_PASSWORD: critiqs
+          POSTGRES_DB: critiqs
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d critiqs"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      CRITIQS_TEST_POSTGRES_URL: postgres://postgres:critiqs@localhost:5432/critiqs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

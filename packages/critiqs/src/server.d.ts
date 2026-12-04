@@ -1,6 +1,8 @@
 // Public types for `critiqs-react/server`: Critiqs's server inside the host
-// app's own Node or Bun server, storing feedback in a SQLite file.
+// app's own Node or Bun server, storing feedback in a SQLite file, or in
+// Postgres when several servers share one database.
 // Built-in SQLite requires Node.js 22.13 or later, or Bun; the setup CLI also supports Node.js 20.
+// Postgres uses Bun's built-in client under Bun, and the `pg` package, which the app installs, under Node.
 
 /** Someone the host app has already signed in. */
 export interface HostUser {
@@ -20,9 +22,60 @@ export interface SqlDriver {
   all<T>(sql: string, params?: unknown[]): T[];
 }
 
+/**
+ * The few calls Critiqs needs from a Postgres library. Rows have `bigint` and
+ * `numeric` values as numbers and `bytea` as a Uint8Array.
+ */
+export interface PgQueryClient {
+  query<T>(text: string, params?: PgValue[]): Promise<T[]>;
+}
+
+/** A Postgres database: queries on any connection, and transactions on one. */
+export interface PgDriver extends PgQueryClient {
+  /** Runs `work` on one connection between BEGIN and COMMIT; rolls back and rethrows when it throws. */
+  transaction<T>(work: (client: PgQueryClient) => Promise<T>): Promise<T>;
+  /** Closes the connections, when the driver opened them itself. */
+  close?(): Promise<void>;
+}
+
+export type PgValue = string | number | bigint | boolean | null | Uint8Array;
+
+/** The part of `Bun.SQL` that `bunPgDriver` uses. */
+export interface BunSql {
+  unsafe(query: string, params?: unknown[]): PromiseLike<Record<string, unknown>[] & { columns?: readonly { name: string; type: number }[] }>;
+}
+
+/** One statement's result from `pg`. */
+export interface PgResult {
+  rows: Record<string, unknown>[];
+  fields: { name: string; dataTypeID: number }[];
+}
+
+/** The part of a `pg` Client that `pgDriver` uses. */
+export interface PgClient {
+  query(config: { text: string; values: unknown[] }): Promise<PgResult | PgResult[]>;
+}
+
+/** The part of a `pg` Pool that `pgDriver` uses. */
+export interface PgPool extends PgClient {
+  connect(): Promise<PgClient & { release(error?: Error | boolean): void }>;
+}
+
+/** A Postgres driver over `pg` (node-postgres): `pgDriver(new pg.Pool({ connectionString, ssl }))`. */
+export declare function pgDriver(pool: PgPool | PgClient): PgDriver;
+
+/** A Postgres driver over `Bun.SQL`, Bun's built-in client: `bunPgDriver(new Bun.SQL(url))`. */
+export declare function bunPgDriver(sql: BunSql & { begin<T>(work: (tx: BunSql) => Promise<T>): Promise<T> }): PgDriver;
+
 export interface CritiqsHandlerOptions {
-  /** A SQLite file path (Bun's SQLite under Bun, node:sqlite under Node), or a driver. */
-  database: string | SqlDriver;
+  /**
+   * Where feedback is stored: a SQLite file path (Bun's SQLite under Bun,
+   * node:sqlite under Node), a Postgres URL (`postgres://` or
+   * `postgresql://`; Bun's client under Bun, the `pg` package under Node),
+   * or a driver. Use Postgres when several servers share one database;
+   * Critiqs keeps its tables there in a schema named `critiqs`.
+   */
+  database: string | SqlDriver | PgDriver;
   /** Where the handler is mounted; the component's `backend` is this path. Default `/critiqs`. */
   basePath?: string;
   /** Resend key and sender, for sign-in codes and mention emails. */
@@ -93,7 +146,7 @@ export interface CritiqsHandler {
   deliverMentionEmails(): Promise<void>;
   /** Groups tags waiting for automatic grouping now; this also runs every minute. */
   groupTags(): Promise<void>;
-  /** Stops the mention email and grouping timer. */
+  /** Stops the mention email and grouping timer, and closes the connections the handler opened from a Postgres URL. */
   close(): void;
 }
 

@@ -1,0 +1,417 @@
+import { afterAll, expect, test } from "bun:test";
+import { createCritiqsHandler, type CritiqsHandler } from "../src/http/index.ts";
+import type { Plan } from "../src/limits.ts";
+import * as operations from "../src/operations.ts";
+import {
+  bunPgDriver,
+  migrate,
+  numberParameters,
+  openPostgres,
+  openWithPg,
+  type PgDriver,
+  PostgresStore,
+  pgDriver,
+  SCHEMA_VERSION,
+  searchQuery,
+} from "../src/postgres/index.ts";
+import type { MailMessage } from "../src/signin.ts";
+import { anchor, type ContractBackend, defineContract, reviewer } from "./contract.ts";
+import { defineAddressContract } from "./contract-addresses.ts";
+import { defineAiContract } from "./contract-ai.ts";
+import { defineDeveloperEmailContract, defineOnboardingContract } from "./contract-onboarding.ts";
+import { defineSitesContract } from "./contract-sites.ts";
+import { defineThumbnailsContract } from "./contract-thumbnails.ts";
+import { defineWorkspaceContract } from "./contract-workspace.ts";
+import { browser, signIn, SITE } from "./http-browser.ts";
+
+// Critiqs on a real Postgres: every contract the SQLite store passes, and what
+// only Postgres has to get right. Set CRITIQS_TEST_POSTGRES_URL to a database
+// these tests may create databases in, such as a throwaway container:
+// postgres://postgres:critiqs@127.0.0.1:55432/critiqs. CI sets it.
+
+const DATABASE_URL = process.env.CRITIQS_TEST_POSTGRES_URL;
+const page = { numItems: 40, cursor: null };
+const failed = { status: "failed" as const, failureReason: "x" };
+
+test("Postgres: search terms and parameters are translated without a database", () => {
+  // Each word or its beginning, phrases as written, search syntax as text, accents folded.
+  expect(searchQuery(["Le café", "ferm", '"quote"', "NEAR(x)", "!!!"])).toBe("('le' <-> 'cafe') | ('ferm':*) | ('quote':*) | ('near' <-> 'x':*)");
+  expect(searchQuery(["!!!", " "])).toBeNull();
+  expect(numberParameters("SELECT ? WHERE a = 'what?' AND \"b?\" = ? AND c = 'it''s?'")).toBe("SELECT $1 WHERE a = 'what?' AND \"b?\" = $2 AND c = 'it''s?'");
+});
+
+test("Postgres: without pg under Node, opening a URL says to install pg or pass pgDriver", async () => {
+  const missing = Object.assign(new Error("Cannot find package 'pg'"), { code: "ERR_MODULE_NOT_FOUND" });
+  const error = (await openWithPg("postgres://localhost/critiqs", () => Promise.reject(missing)).catch((caught: unknown) => caught)) as Error;
+  expect(error.message).toContain('"pg" package');
+  expect(error.message).toContain("pgDriver(pool)");
+  expect(error.cause).toBe(missing);
+});
+
+if (DATABASE_URL === undefined) {
+  test.skip("Postgres: contracts, migrations, transactions, and servers sharing a database (set CRITIQS_TEST_POSTGRES_URL to run)", () => {});
+  console.warn("Skipping the Postgres database tests: set CRITIQS_TEST_POSTGRES_URL to a Postgres database to run them.");
+} else {
+  definePostgresTests(DATABASE_URL);
+}
+
+function definePostgresTests(adminUrl: string) {
+  const run = crypto.randomUUID().replace(/-/g, "").slice(0, 10);
+  /** A database of this run's own, dropped at the end, so runs never see each other's data. */
+  const databaseUrl = (name: string) => {
+    const url = new URL(adminUrl);
+    url.pathname = `/${name}`;
+    return url.toString();
+  };
+  const admin = new Bun.SQL(adminUrl, { max: 2 });
+  const databases: string[] = [];
+  const createDatabase = async (suffix: string) => {
+    const name = `critiqs_test_${run}_${suffix}`;
+    await admin.unsafe(`CREATE DATABASE "${name}"`);
+    databases.push(name);
+    return databaseUrl(name);
+  };
+  const ready = createDatabase("main");
+  let sql: InstanceType<typeof Bun.SQL> | null = null;
+  const closers: (() => Promise<void>)[] = [];
+  /** The driver every store uses, each in a schema of its own. */
+  const shared: PgDriver = {
+    query: async (text, params) => (await connect()).query(text, params),
+    transaction: async (work) => (await connect()).transaction(work),
+  };
+  let connected: PgDriver | null = null;
+  async function connect(): Promise<PgDriver> {
+    if (connected !== null) return connected;
+    sql = new Bun.SQL(await ready, { max: 16 });
+    connected = bunPgDriver(sql);
+    return connected;
+  }
+  let schemas = 0;
+  const freshSchema = () => `store_${++schemas}`;
+
+  afterAll(async () => {
+    for (const close of closers.splice(0)) await close().catch(() => undefined);
+    await sql?.close();
+    for (const name of databases) await admin.unsafe(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+    await admin.close();
+  }, 120_000);
+
+  function postgresBackend(plans?: Record<string, Plan>): ContractBackend {
+    const live = { ...plans };
+    const store = new PostgresStore(shared, { schema: freshSchema(), ...(plans === undefined ? {} : { plans: live }) });
+    return {
+      run: (operation) => store.transaction(operation),
+      saveFile: (contentType, content = 64) => store.saveFile(typeof content === "number" ? new Uint8Array(content) : content, contentType),
+      storeFile: async (data) => await store.saveFile(new Uint8Array(await data.arrayBuffer()), data.type === "" ? null : data.type),
+      readFile: async (fileId) => {
+        const file = await store.readFile(fileId);
+        return file === null ? null : new Blob([file.data as Uint8Array<ArrayBuffer>]);
+      },
+      withPlans: (next) => postgresBackend(next),
+      changePlans: async (next) => {
+        for (const name of Object.keys(live)) delete live[name];
+        Object.assign(live, next);
+      },
+    };
+  }
+
+  defineContract("Postgres", () => postgresBackend());
+  defineAiContract("Postgres", () => postgresBackend());
+  defineOnboardingContract("Postgres", () => postgresBackend());
+  defineDeveloperEmailContract("Postgres", () => postgresBackend());
+  defineAddressContract("Postgres", () => postgresBackend());
+  defineWorkspaceContract("Postgres", () => postgresBackend());
+  defineSitesContract("Postgres", () => postgresBackend());
+  defineThumbnailsContract("Postgres", () => postgresBackend());
+
+  const freshStore = () => new PostgresStore(shared, { schema: freshSchema() });
+
+  test("Postgres: servers starting together create the schema once, and a newer database is refused", async () => {
+    const schema = freshSchema();
+    await Promise.all(Array.from({ length: 4 }, () => migrate(shared, schema)));
+    await migrate(shared, schema);
+    const version = async () => (await shared.query<{ value: string }>(`SELECT value FROM "${schema}".critiqs_meta WHERE key = 'schema_version'`))[0]!.value;
+    expect(await version()).toBe(String(SCHEMA_VERSION));
+    expect((await shared.query<{ count: number }>(`SELECT count(*) AS count FROM pg_tables WHERE schemaname = $1 AND tablename = 'projects'`, [schema]))[0]!.count).toBe(1);
+    await shared.query(`UPDATE "${schema}".critiqs_meta SET value = $1 WHERE key = 'schema_version'`, [String(SCHEMA_VERSION + 1)]);
+    await expect(migrate(shared, schema)).rejects.toThrow("upgrade Critiqs");
+    await expect(new PostgresStore(shared, { schema }).transaction(async () => "never")).rejects.toThrow("upgrade Critiqs");
+  });
+
+  test("Postgres: the version clients poll increases with every change, for every store on the database", async () => {
+    const schema = freshSchema();
+    const [first, second] = [new PostgresStore(shared, { schema }), new PostgresStore(shared, { schema })];
+    const start = await first.readVersion();
+    expect(start).toBeGreaterThan(Date.UTC(2026, 0, 1));
+    const bumped = await second.bumpVersion();
+    expect(bumped).toBe(start + 1);
+    expect(await first.readVersion()).toBe(bumped);
+    expect(await Promise.all([first.bumpVersion(), second.bumpVersion()]).then((versions) => versions.sort())).toEqual([bumped + 1, bumped + 2]);
+  });
+
+  test("Postgres: Critiqs keeps its tables in its own schema, beside an app's tables of the same names", async () => {
+    // The app's own users table, in the default schema.
+    await shared.query("CREATE TABLE IF NOT EXISTS public.users (id SERIAL PRIMARY KEY, login TEXT)");
+    const store = new PostgresStore(shared);
+    const id = await store.transaction((s) => s.users.insert({ tokenIdentifier: `t|${run}`, name: "Dana", email: null, imageUrl: null }));
+    expect(await store.transaction((s) => s.users.get(id))).toMatchObject({ name: "Dana" });
+    const schemas = (await shared.query<{ schemaname: string }>("SELECT schemaname FROM pg_tables WHERE tablename = 'sessions'")).map((row) => row.schemaname);
+    expect(schemas).toContain("critiqs");
+    expect(schemas).not.toContain("public");
+    expect((await shared.query<{ column_name: string }>("SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'users' ORDER BY ordinal_position")).map((row) => row.column_name)).toEqual(["id", "login"]);
+  });
+
+  test("Postgres: a failed operation rolls back everything it wrote, leaving no rows", async () => {
+    const schema = freshSchema();
+    const store = new PostgresStore(shared, { schema });
+    const dana = reviewer("Dana");
+    await expect(
+      store.transaction(async (s) => {
+        const projectId = await operations.createProject(s, dana, { name: "Dropped" });
+        await operations.createThread(s, dana, { projectId, anchor, body: "Gone", tags: [], capture: failed });
+        throw new Error("Failed late");
+      }),
+    ).rejects.toThrow("Failed late");
+    for (const table of ["users", "projects", "threads", "messages", "organizations"]) {
+      expect((await shared.query<{ count: number }>(`SELECT count(*) AS count FROM "${schema}".${table}`))[0]!.count).toBe(0);
+    }
+    expect((await store.transaction((s) => operations.listMyProjects(s, dana, page))).page).toEqual([]);
+  });
+
+  test("Postgres: stored files keep their bytes and type, and IDs that aren't files read nothing", async () => {
+    const store = freshStore();
+    const bytes = new Uint8Array([0, 1, 2, 250, 255]);
+    const id = await store.saveFile(bytes, "image/png");
+    const file = await store.readFile(id);
+    expect(file).toEqual({ data: bytes, contentType: "image/png" });
+    expect(file!.data.constructor).toBe(Uint8Array);
+    expect(await store.readFile(`f_${"0".repeat(32)}`)).toBeNull();
+    for (const bad of ["../etc/passwd", "f_../../etc/passwd", `${id}'; DROP TABLE files; --`, "", "f_XYZ"]) expect(await store.readFile(bad)).toBeNull();
+    // A file saved in a transaction is read in it before it commits, and gone when it rolls back.
+    let rolledBack = "";
+    await expect(
+      store.transaction(async () => {
+        rolledBack = await store.saveFile(new Uint8Array([9]), null);
+        expect((await store.readFile(rolledBack))?.data).toEqual(new Uint8Array([9]));
+        throw new Error("Undo");
+      }),
+    ).rejects.toThrow("Undo");
+    expect(await store.readFile(rolledBack)).toBeNull();
+  });
+
+  test("Postgres: text keeps NUL characters and the character that escapes them", async () => {
+    const store = freshStore();
+    const name = "Da\u0000na  0";
+    const id = await store.transaction((s) => s.users.insert({ tokenIdentifier: `t|${name}`, name, email: null, imageUrl: null }));
+    expect(await store.transaction((s) => s.users.byToken(`t|${name}`))).toMatchObject({ _id: id, name });
+  });
+
+  test("Postgres: work started inside an operation joins its transaction, and a store kept after it refuses every call", async () => {
+    const store = freshStore();
+    const dana = reviewer("Dana");
+    const fileId = await store.transaction(async () => {
+      expect(await store.transaction(async () => "inner")).toBe("inner");
+      return await store.saveFile(new Uint8Array([1]), "image/png");
+    });
+    expect((await store.readFile(fileId))?.contentType).toBe("image/png");
+    await store.transaction(async () => {
+      await store.transaction((s) => operations.createProject(s, dana, { name: "Kept" }));
+    });
+    await expect(
+      store.transaction(async (s) => {
+        await operations.createProject(s, dana, { name: "Dropped" });
+        await store
+          .transaction(async () => {
+            throw new Error("Joined failure");
+          })
+          .catch(() => undefined);
+      }),
+    ).rejects.toThrow("Work joined to this Critiqs transaction failed");
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let child!: Promise<unknown>;
+    await expect(
+      store.transaction(async () => {
+        child = store.transaction(async (s) => {
+          await held;
+          await operations.createProject(s, dana, { name: "Late" });
+        });
+        child.catch(() => undefined);
+      }),
+    ).rejects.toThrow("finished before work it started");
+    release();
+    await expect(child).rejects.toThrow("transaction has ended");
+    let kept!: Parameters<Parameters<typeof store.transaction>[0]>[0];
+    await store.transaction(async (s) => {
+      kept = s;
+    });
+    await expect(Promise.resolve().then(() => kept.users.byToken("x"))).rejects.toThrow("transaction has ended");
+    const names = (await store.transaction((s) => operations.listMyProjects(s, dana, page))).page.map((project) => project.name);
+    expect(names).toEqual(["Kept"]);
+  });
+
+  test("Postgres: operations that change the same rows at once all count, retried when they conflict", async () => {
+    const schema = freshSchema();
+    // Two stores on one schema, like two servers on one database.
+    const stores = [new PostgresStore(shared, { schema }), new PostgresStore(shared, { schema })];
+    const count = (store: PostgresStore) =>
+      store.transaction(async (s) => {
+        const usage = await s.usage.find("clicks");
+        if (usage === null) await s.usage.insert({ key: "clicks", count: 1 });
+        else await s.usage.patch(usage._id, { count: usage.count + 1 });
+      });
+    await Promise.all(Array.from({ length: 24 }, (_, i) => count(stores[i % 2]!)));
+    expect(await stores[0]!.transaction(async (s) => (await s.usage.find("clicks"))?.count)).toBe(24);
+    // A retried create with one key makes one project, whichever server each attempt reached.
+    const dana = reviewer("Dana");
+    const ids = await Promise.all(
+      Array.from({ length: 6 }, (_, i) => stores[i % 2]!.transaction((s) => operations.createProject(s, dana, { name: "Pilot", idempotencyKey: "create-1" }))),
+    );
+    expect(new Set(ids).size).toBe(1);
+    expect((await stores[1]!.transaction((s) => operations.listMyProjects(s, dana, page))).page).toHaveLength(1);
+  });
+
+  test("Postgres: message search finds word beginnings and accents, and treats search syntax as text", async () => {
+    const store = freshStore();
+    const dana = reviewer("Dana");
+    const projectId = await store.transaction((s) => operations.createProject(s, dana, { name: "P" }));
+    const other = await store.transaction((s) => operations.createProject(s, dana, { name: "Q" }));
+    await store.transaction((s) => operations.createThread(s, dana, { projectId, anchor, body: "Le café est fermé", tags: [], capture: failed }));
+    await store.transaction((s) => operations.createThread(s, dana, { projectId, anchor, body: 'Weird "quote" OR NEAR(x)', tags: [], capture: failed }));
+    await store.transaction((s) => operations.createThread(s, dana, { projectId: other, anchor, body: "Café elsewhere", tags: [], capture: failed }));
+    const search = (terms: string[]) => store.transaction(async (s) => (await s.messages.search(projectId, terms, 10)).map((message) => message.body));
+    expect(await search(["cafe"])).toEqual(["Le café est fermé"]);
+    expect(await search(["CAFÉ"])).toEqual(["Le café est fermé"]);
+    expect(await search(["ferm"])).toEqual(["Le café est fermé"]);
+    expect(await search(["est fermé"])).toEqual(["Le café est fermé"]);
+    expect(await search(['"quote"', "NEAR(x)"])).toEqual(['Weird "quote" OR NEAR(x)']);
+    expect(await search(["absent"])).toEqual([]);
+    expect(await search(["'); DROP TABLE messages; --"])).toEqual([]);
+    // The search uses the index on folded words.
+    const plan = await shared.transaction(async (client) => {
+      await client.query(`SET LOCAL search_path TO "${schemaOf(store)}"`);
+      await client.query("SET LOCAL enable_seqscan = off");
+      const rows = await client.query<{ "QUERY PLAN": string }>(
+        "EXPLAIN SELECT * FROM messages WHERE critiqs_search_vector(body) @@ to_tsquery('simple', 'cafe:*')",
+      );
+      return rows.map((row) => row["QUERY PLAN"]).join("\n");
+    });
+    expect(plan).toContain("messages_search");
+  });
+
+  test("Postgres: pg (node-postgres) runs the store too, with numbers, bytes, and transactions", async () => {
+    const pg = await openWithPg(await ready, () => import("pg"));
+    closers.push(() => pg.close!());
+    const store = new PostgresStore(pg, { schema: freshSchema() });
+    const dana = reviewer("Dana");
+    const projectId = await store.transaction((s) => operations.createProject(s, dana, { name: "Over pg" }));
+    const project = await store.transaction((s) => s.projects.get(projectId));
+    expect(project).toMatchObject({ name: "Over pg" });
+    expect(typeof project!.createdAt).toBe("number");
+    const fileId = await store.saveFile(new Uint8Array([7, 8]), "image/png");
+    const file = await store.readFile(fileId);
+    expect(file).toEqual({ data: new Uint8Array([7, 8]), contentType: "image/png" });
+    expect(file!.data.constructor).toBe(Uint8Array);
+    await expect(
+      store.transaction(async (s) => {
+        await operations.createProject(s, dana, { name: "Dropped" });
+        throw new Error("Undo");
+      }),
+    ).rejects.toThrow("Undo");
+    await Promise.all(
+      Array.from({ length: 8 }, () =>
+        store.transaction(async (s) => {
+          const usage = await s.usage.find("n");
+          if (usage === null) await s.usage.insert({ key: "n", count: 1 });
+          else await s.usage.patch(usage._id, { count: usage.count + 1 });
+        }),
+      ),
+    );
+    expect(await store.transaction(async (s) => (await s.usage.find("n"))?.count)).toBe(8);
+    expect((await store.transaction((s) => operations.listMyProjects(s, dana, page))).page.map((p) => p.name)).toEqual(["Over pg"]);
+    // A single connected Client runs transactions one at a time.
+    const { default: pgModule } = (await import("pg")) as unknown as { default: { Client: new (config: { connectionString: string }) => import("pg").Client } };
+    const client = new pgModule.Client({ connectionString: await ready });
+    await client.connect();
+    closers.push(() => client.end());
+    const single = new PostgresStore(pgDriver(client), { schema: freshSchema() });
+    const both = await Promise.all([
+      single.transaction((s) => operations.createProject(s, dana, { name: "One" })),
+      single.transaction((s) => operations.createProject(s, dana, { name: "Two" })),
+    ]);
+    expect(both).toHaveLength(2);
+  });
+
+  /** Two servers on one fresh database, as two instances of an app behind a load balancer. */
+  async function twoServers() {
+    const url = await createDatabase(`http_${databases.length}`);
+    const mail: MailMessage[][] = [[], []];
+    const servers: CritiqsHandler[] = [];
+    for (const sent of mail) {
+      const handler = await createCritiqsHandler({ database: url, mailer: { send: async (message) => void sent.push(message) } });
+      closers.push(async () => handler.close());
+      servers.push(handler);
+    }
+    return { a: servers[0]!, b: servers[1]!, mail };
+  }
+
+  test("Postgres: two servers on one database share sign-ins, sessions, and the changes clients poll", async () => {
+    const { a, b, mail } = await twoServers();
+    const version = async (handler: CritiqsHandler) => (await (await handler.fetch(new Request(`${SITE}/critiqs/changes`))).json()).version as number;
+    const before = await version(b);
+    expect(await version(a)).toBe(before);
+    // Signed in on one server, the session works on the other.
+    const dana = await signIn(a, mail[0]!, "dana@example.com", "Dana");
+    const onB = browser(b);
+    for (const [name, value] of dana.jar) onB.jar.set(name, value);
+    expect((await (await onB.request("/critiqs/me")).json()).reviewer).toMatchObject({ name: "Dana", email: "dana@example.com" });
+    const projectId = (await dana.api("createProject", { name: "Pilot" })).body.value as string;
+    // A change made through one server is seen at once by clients polling the other.
+    const changed = await version(b);
+    expect(changed).toBeGreaterThan(before);
+    expect((await onB.api("myProjects")).body.value.map((project: { _id: string }) => project._id)).toEqual([projectId]);
+    await onB.api("createThread", { projectId, anchor, body: "From B", tags: [], capture: failed });
+    expect(await version(a)).toBeGreaterThan(changed);
+    // Signing out on either server ends the session on both.
+    expect((await onB.request("/critiqs/auth/sign-out", { method: "POST", headers: { "X-Critiqs-Request": "1", Origin: SITE } })).status).toBe(200);
+    expect((await (await dana.request("/critiqs/me")).json()).reviewer).toBeNull();
+  });
+
+  test("Postgres: two servers sending mention emails at once send each email once", async () => {
+    const { a, b, mail } = await twoServers();
+    const dana = await signIn(a, mail[0]!, "dana@example.com", "Dana");
+    const lee = await signIn(b, mail[1]!, "lee@example.com", "Lee");
+    const leeId = (await (await lee.request("/critiqs/me")).json()).reviewer.id as string;
+    const projectId = (await dana.api("createProject", { name: "Pilot", reviewUrl: `${SITE}/app` })).body.value as string;
+    const threads = 6;
+    for (let i = 0; i < threads; i++) {
+      const threadId = (await lee.api("createThread", { projectId, anchor, body: `Thread ${i}`, tags: [], capture: failed })).body.value as string;
+      await dana.api("reply", { threadId, body: `@Lee look at ${i}`, revision: null, mentions: [{ userId: leeId, label: "Lee" }] });
+    }
+    // Mentions gather for a minute before sending.
+    await a.store.transaction(async (store) => {
+      for (const delivery of await store.deliveries.due(Date.now() + 120_000, 50)) await store.deliveries.patch(delivery._id, { dueAt: 0 });
+    });
+    const before = mail.map((sent) => sent.length);
+    await Promise.all([a.deliverMentionEmails(), b.deliverMentionEmails(), a.deliverMentionEmails(), b.deliverMentionEmails()]);
+    const emails = mail.flatMap((sent, i) => sent.slice(before[i])).filter((message) => message.to === "lee@example.com");
+    expect(emails).toHaveLength(threads);
+    expect(new Set(emails.map((message) => message.text.match(/look at \d/)?.[0])).size).toBe(threads);
+    // Both servers sent some, or one claimed them all first; either way, none twice.
+    await Promise.all([a.deliverMentionEmails(), b.deliverMentionEmails()]);
+    expect(mail.flatMap((sent, i) => sent.slice(before[i])).filter((message) => message.to === "lee@example.com")).toHaveLength(threads);
+  });
+
+  test("Postgres: a server opened from a URL reaches it with Bun's built-in client and closes it", async () => {
+    const url = await ready;
+    const driver = await openPostgres(url);
+    expect(await driver.query<{ one: number }>("SELECT 1::bigint AS one")).toEqual([{ one: 1 }]);
+    await driver.close!();
+    await expect(createCritiqsHandler({ database: databaseUrl(`critiqs_test_${run}_missing`) })).rejects.toThrow();
+  });
+}
+
+/** The schema a test store was given. */
+function schemaOf(store: PostgresStore): string {
+  return (store as unknown as { schema: string }).schema;
+}
