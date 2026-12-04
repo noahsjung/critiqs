@@ -7,6 +7,11 @@
 // organization claimed (sso.ts) signs in through that organization's identity
 // provider instead, while its SSO is enabled.
 //
+// The same credentials also offer social sign-in ("Continue with Google",
+// Microsoft, Apple) for the providers WORKOS_SOCIAL_PROVIDERS lists. WorkOS
+// verifies the address; the sign-in then continues as an email code's would,
+// so an organization that enforces SSO for the address's domain refuses it.
+//
 // Only Web standards (fetch, URL, URLSearchParams) are used, so the package's
 // bundle needs nothing new.
 
@@ -34,6 +39,30 @@ export function workosConfig(): WorkosConfig | null {
     return null;
   }
   return { apiKey, clientId, apiBase };
+}
+
+/** Social sign-in providers, in the order the sign-in page and `/critiqs/config` list them, with WorkOS's connection type for each. */
+export const SOCIAL_CONNECTION_TYPES = {
+  google: "GoogleOAuth",
+  microsoft: "MicrosoftOAuth",
+  apple: "AppleOAuth",
+} as const;
+
+export type SocialProvider = keyof typeof SOCIAL_CONNECTION_TYPES;
+
+export function isSocialProvider(value: string): value is SocialProvider {
+  return Object.hasOwn(SOCIAL_CONNECTION_TYPES, value);
+}
+
+/**
+ * The social providers this deployment offers: those WORKOS_SOCIAL_PROVIDERS
+ * lists (comma-separated, any case; unknown names are ignored), in canonical
+ * order. Empty while WorkOS isn't configured.
+ */
+export function socialProviders(): SocialProvider[] {
+  if (workosConfig() === null) return [];
+  const listed = new Set((process.env.WORKOS_SOCIAL_PROVIDERS ?? "").split(",").map((name) => name.trim().toLowerCase()));
+  return (Object.keys(SOCIAL_CONNECTION_TYPES) as SocialProvider[]).filter((provider) => listed.has(provider));
 }
 
 function apiOrigin(value: string | undefined): string | null {
@@ -97,22 +126,24 @@ export async function ssoSettingsOf(ctx: Pick<QueryCtx, "db">, organizationId: I
 // ---------------------------------------------------------------------------
 // WorkOS's API
 
+/** Whom WorkOS signs the person in with: an organization's connection, the organization, or a social provider. */
+export type AuthorizationTarget = { connection: string } | { organization: string } | { provider: SocialProvider };
+
 /**
  * Where the sign-in window goes to sign in with the organization's identity
- * provider: its connection when the settings name one, otherwise the
- * organization. Carries no address, attempt key or cookie.
+ * provider (its connection when the settings name one, otherwise the
+ * organization) or with a social provider. Carries no address, attempt key or
+ * cookie.
  */
-export function authorizationUrl(
-  config: WorkosConfig,
-  { redirectUri, state, organization, connection }: { redirectUri: string; state: string; organization: string; connection: string | null },
-): string {
+export function authorizationUrl(config: WorkosConfig, redirectUri: string, state: string, target: AuthorizationTarget): string {
   const url = new URL("/sso/authorize", config.apiBase);
   url.searchParams.set("client_id", config.clientId);
   url.searchParams.set("redirect_uri", redirectUri);
   url.searchParams.set("response_type", "code");
   url.searchParams.set("state", state);
-  if (connection === null) url.searchParams.set("organization", organization);
-  else url.searchParams.set("connection", connection);
+  if ("connection" in target) url.searchParams.set("connection", target.connection);
+  else if ("organization" in target) url.searchParams.set("organization", target.organization);
+  else url.searchParams.set("provider", SOCIAL_CONNECTION_TYPES[target.provider]);
   return url.href;
 }
 
@@ -123,6 +154,8 @@ export interface WorkosProfile {
   lastName: string | null;
   organizationId: string | null;
   connectionId: string | null;
+  /** The kind of connection that signed the person in, such as `OktaSAML` or `GoogleOAuth`. */
+  connectionType: string | null;
 }
 
 /** Exchanges an authorization code for the signed-in person's profile; null when WorkOS refuses it or answers unexpectedly. */
@@ -142,11 +175,11 @@ export async function exchangeCode(config: WorkosConfig, code: string): Promise<
       }).toString(),
     });
   } catch (error) {
-    console.error("WorkOS couldn't be reached to finish an SSO sign-in:", error instanceof Error ? error.message : String(error));
+    console.error("WorkOS couldn't be reached to finish a sign-in:", error instanceof Error ? error.message : String(error));
     return null;
   }
   if (!response.ok) {
-    console.warn(`WorkOS refused an SSO authorization code (${response.status}).`);
+    console.warn(`WorkOS refused an authorization code (${response.status}).`);
     return null;
   }
   let body: unknown;
@@ -167,6 +200,7 @@ export async function exchangeCode(config: WorkosConfig, code: string): Promise<
     lastName: text("last_name"),
     organizationId: text("organization_id"),
     connectionId: text("connection_id"),
+    connectionType: text("connection_type"),
   };
 }
 

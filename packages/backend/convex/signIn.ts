@@ -16,7 +16,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, type MutationCtx } from "./_generated/server";
 import { isPanelOrigin } from "./lib/origins";
 import { type ReviewerProfile, SESSION_DAYS, SESSION_MAX_DAYS } from "./lib/tokens";
-import { emailDomain, enabledSso, ssoRequired } from "./lib/workos";
+import { emailDomain, enabledSso, SOCIAL_CONNECTION_TYPES, socialProviders, ssoRequired } from "./lib/workos";
 
 // State behind Critiqs's sign-in popup (see http.ts). Each attempt is bound to
 // the browser that started it by a cookie, so a forwarded sign-in link or a
@@ -36,6 +36,12 @@ import { emailDomain, enabledSso, ssoRequired } from "./lib/workos";
 // address, including codes sent before it was turned on. A sign-in the
 // identity provider verified goes on only while the same organization still
 // has SSO enabled for the address's domain (`signInStillAllowed`).
+//
+// The popup can also sign in with a social provider WorkOS offers (Google,
+// Microsoft, Apple; `beginSocial`, `claimSso`, `completeSocial`). The
+// provider verifies the address in place of a code, so from then on the
+// attempt is treated as an email code's: an organization that enforces SSO
+// for the address's domain refuses it, at the callback and at every later step.
 
 /** Which kind of attempt a step continues: a popup's (default) or a panel's. */
 const panelArg = { panel: v.optional(v.boolean()) };
@@ -288,8 +294,8 @@ async function verified(ctx: MutationCtx, attempt: Doc<"signInAttempts">, review
   return { status: "verified" as const, origin: attempt.origin, allowed, device, keepSignedIn, backend: grant?.backend ?? null, site: grant?.site ?? null, profile };
 }
 
-/** No SSO sign-in in progress: what an attempt that turns to email codes clears. */
-const NO_SSO = { ssoStateHash: undefined, ssoExpectedDomain: undefined, ssoOrganizationId: undefined, ssoVerified: undefined };
+/** No SSO or social sign-in in progress: what an attempt that turns to email codes clears. */
+const NO_SSO = { ssoStateHash: undefined, ssoExpectedDomain: undefined, ssoOrganizationId: undefined, ssoVerified: undefined, socialProvider: undefined };
 
 /** How an attempt or device grant's address was verified: by its organization's identity provider, or by an email code. */
 export interface VerifiedBy {
@@ -326,6 +332,7 @@ export const beginSso = internalMutation({
     const sso = await enabledSso(ctx, domain);
     if (sso === null) return { status: "email" as const };
     await ctx.db.patch(attempt._id, {
+      ...NO_SSO,
       ssoStateHash: stateHash,
       ssoExpectedDomain: domain,
       ssoOrganizationId: sso.organizationId,
@@ -336,11 +343,32 @@ export const beginSso = internalMutation({
   },
 });
 
+/** The social providers WorkOS can sign a person in with. */
+const socialProviderArg = v.union(v.literal("google"), v.literal("microsoft"), v.literal("apple"));
+
 /**
- * Claims the OAuth state a window came back from the identity provider with,
- * once, before its authorization code is exchanged, so the same callback can
- * never be used again. Only the browser that started the attempt can claim it;
- * from another, the state stays unclaimed. Returns the attempt's key, or null.
+ * Sends a sign-in window to a social provider through WorkOS instead of
+ * sending a code. Records the hash of the OAuth state the window carries and
+ * the provider its answer must come from. Any code sent earlier, and any
+ * enterprise SSO sign-in begun earlier, stops working. The caller checks the
+ * deployment offers the provider.
+ */
+export const beginSocial = internalMutation({
+  args: { key: v.string(), bindingHash: v.string(), provider: socialProviderArg, stateHash: v.string() },
+  handler: async (ctx, { key, bindingHash, provider, stateHash }) => {
+    const attempt = await liveAttempt(ctx, key, bindingHash);
+    if (attempt === null || attempt.profile !== undefined || attempt.verifiedEmail !== undefined) return { status: "expired" as const };
+    await ctx.db.patch(attempt._id, { ...NO_SSO, ssoStateHash: stateHash, socialProvider: provider, codeDigest: undefined, codeExpiresAt: undefined });
+    return { status: "redirect" as const };
+  },
+});
+
+/**
+ * Claims the OAuth state a window came back from WorkOS with, once, before its
+ * authorization code is exchanged, so the same callback can never be used
+ * again. Only the browser that started the attempt can claim it; from another,
+ * the state stays unclaimed. Returns the attempt's key, with the social
+ * provider it went to unless it is an organization's SSO, or null.
  */
 export const claimSso = internalMutation({
   args: { stateHash: v.string(), bindingHash: v.string() },
@@ -348,7 +376,18 @@ export const claimSso = internalMutation({
     const found = await ctx.db.query("signInAttempts").withIndex("by_sso_state", (q) => q.eq("ssoStateHash", stateHash)).first();
     if (found === null) return null;
     const attempt = await liveAttempt(ctx, found.key, bindingHash);
-    if (attempt === null || attempt.ssoExpectedDomain === undefined || attempt.profile !== undefined) return null;
+    if (attempt === null || attempt.profile !== undefined || attempt.verifiedEmail !== undefined) return null;
+    if (attempt.ssoExpectedDomain === undefined) {
+      const provider = attempt.socialProvider;
+      if (provider === undefined) return null;
+      await ctx.db.patch(attempt._id, { ssoStateHash: undefined });
+      // Not worth asking WorkOS once the deployment stopped offering the provider.
+      if (!socialProviders().includes(provider)) {
+        await ctx.db.delete(attempt._id);
+        return null;
+      }
+      return { key: attempt.key, social: provider };
+    }
     await ctx.db.patch(attempt._id, { ssoStateHash: undefined });
     // Not worth asking WorkOS when the organization turned SSO off or gave up the domain meanwhile.
     const sso = await enabledSso(ctx, attempt.ssoExpectedDomain);
@@ -360,13 +399,18 @@ export const claimSso = internalMutation({
   },
 });
 
-const ssoProfileArg = v.object({
+/** A WorkOS profile, as `exchangeCode` reads it. */
+const profileFields = {
   email: v.union(v.string(), v.null()),
   firstName: v.union(v.string(), v.null()),
   lastName: v.union(v.string(), v.null()),
   organizationId: v.union(v.string(), v.null()),
   connectionId: v.union(v.string(), v.null()),
-});
+};
+/** An organization's SSO is checked by its WorkOS organization and connection, not the connection's type. */
+const ssoProfileArg = v.object({ ...profileFields, connectionType: v.optional(v.union(v.string(), v.null())) });
+/** A social sign-in is checked by its connection type, which names the provider. */
+const socialProfileArg = v.object({ ...profileFields, connectionType: v.union(v.string(), v.null()) });
 
 /**
  * Finishes a claimed SSO attempt with the profile WorkOS returned for its
@@ -407,16 +451,72 @@ export const completeSso = internalMutation({
     // The domain and organization stay, so each later step checks the organization still has SSO for it.
     const signedIn = { ...attempt, verifiedEmail: email, ssoVerified: true };
     await ctx.db.patch(attempt._id, { verifiedEmail: email, ssoVerified: true });
-    let reviewer = await ctx.db.query("reviewers").withIndex("by_email", (q) => q.eq("email", email)).unique();
-    if (reviewer === null) {
-      const name = displayName([profile.firstName, profile.lastName].filter((part) => part !== null).join(" "));
-      if (name === null) return { status: "needs-name" as const, origin: attempt.origin };
-      const id = await ctx.db.insert("reviewers", { email, name, nameVersion: 1, createdAt: Date.now() });
-      reviewer = (await ctx.db.get(id))!;
-    }
-    return await verified(ctx, signedIn, reviewer, consentHash);
+    return await continueVerified(ctx, signedIn, email, profile, consentHash);
   },
 });
+
+/**
+ * Finishes a claimed social sign-in with the profile WorkOS returned for its
+ * code. The profile must come from the provider the window went to (its
+ * connection type, so neither another provider nor an organization's
+ * connection can stand in for it), with a valid address, while the deployment
+ * still offers that provider. An address whose organization enforces SSO is
+ * refused, as its email codes are. Anything else ends the attempt. The
+ * address then counts as verified the way an email code's does, so the same
+ * reviewer, with their ID, name, organizations and site grants, signs in
+ * whichever way they verify it.
+ */
+export const completeSocial = internalMutation({
+  args: { key: v.string(), bindingHash: v.string(), consentHash: v.string(), profile: socialProfileArg },
+  handler: async (ctx, { key, bindingHash, consentHash, profile }) => {
+    const attempt = await liveAttempt(ctx, key, bindingHash);
+    if (
+      attempt === null ||
+      attempt.ssoStateHash !== undefined ||
+      attempt.socialProvider === undefined ||
+      attempt.ssoExpectedDomain !== undefined ||
+      attempt.profile !== undefined ||
+      attempt.verifiedEmail !== undefined
+    ) {
+      return { status: "expired" as const };
+    }
+    const provider = attempt.socialProvider;
+    const email = profile.email === null ? null : normalizeEmail(profile.email);
+    if (email === null || profile.connectionType !== SOCIAL_CONNECTION_TYPES[provider] || !socialProviders().includes(provider)) {
+      await ctx.db.delete(attempt._id);
+      return { status: "refused" as const };
+    }
+    if (await ssoRequired(ctx, email)) {
+      await ctx.db.delete(attempt._id);
+      return { status: "sso-required" as const };
+    }
+    // Not `ssoVerified`: each later step refuses it once the address's organization enforces SSO.
+    await ctx.db.patch(attempt._id, { verifiedEmail: email });
+    return await continueVerified(ctx, { ...attempt, verifiedEmail: email }, email, profile, consentHash);
+  },
+});
+
+/**
+ * Continues a sign-in WorkOS verified: a known reviewer keeps their ID and
+ * name; a new one takes the profile's name, or chooses one when it has none
+ * that fits.
+ */
+async function continueVerified(
+  ctx: MutationCtx,
+  attempt: Doc<"signInAttempts">,
+  email: string,
+  profile: { firstName: string | null; lastName: string | null },
+  consentHash: string,
+) {
+  let reviewer = await ctx.db.query("reviewers").withIndex("by_email", (q) => q.eq("email", email)).unique();
+  if (reviewer === null) {
+    const name = displayName([profile.firstName, profile.lastName].filter((part) => part !== null).join(" "));
+    if (name === null) return { status: "needs-name" as const, origin: attempt.origin };
+    const id = await ctx.db.insert("reviewers", { email, name, nameVersion: 1, createdAt: Date.now() });
+    reviewer = (await ctx.db.get(id))!;
+  }
+  return await verified(ctx, attempt, reviewer, consentHash);
+}
 
 /**
  * Changes a reviewer's display name, for the reviewer whose session this is.

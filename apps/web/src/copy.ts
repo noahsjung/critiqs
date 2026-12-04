@@ -380,6 +380,11 @@ export const copy = {
       rateLimited: (minutes: number) => `Too many tries. Wait ${minutes} min and try again.`,
       failed: "Sign-in failed. Try again.",
       button: "Sign in",
+      /** When the address's organization signs in only through its own sign-in page, which panels can't show. */
+      organizationTitle: "Sign in with your organization",
+      organizationLead: "Your organization signs in to Critiqs through its own sign-in page. It opens in a new window, and you come back here signed in.",
+      organizationButton: "Sign in with your organization",
+      otherEmail: "Use another email",
     },
     opening: "Opening the prototype…",
     unavailableTitle: "This review link isn't available",
