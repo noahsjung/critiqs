@@ -457,7 +457,7 @@ http.route({
       const sso = await redirectToSso(ctx, key, binding, email);
       if (sso !== null) return sso;
     }
-    const sent = await sendCode(ctx, { key, binding, email, mode, panel: false });
+    const sent = await sendCode(ctx, { key, binding, email, mode, panel: false, connecting: connecting !== null });
     return codeSentPage(sent, { key, email, mode, connecting, current: context !== null && context.email === email ? context.origin : null });
   }),
 });
@@ -523,12 +523,15 @@ type SendResult =
  * Sends a new code for an attempt to an address, within the attempt's and the
  * address's limits; a new code replaces the attempt's previous one. Email
  * sign-in emails it; development sign-in returns it to be shown instead.
+ * `connecting`: the page that follows says the code connects the social
+ * account waiting on the attempt; otherwise the code drops that account.
  */
 async function sendCode(
   ctx: ActionCtx,
-  { key, binding, email, mode, panel }: { key: string; binding: string; email: string; mode: SignInMode; panel: boolean },
+  { key, binding, email, mode, panel, connecting = false }:
+    { key: string; binding: string; email: string; mode: SignInMode; panel: boolean; connecting?: boolean },
 ): Promise<SendResult> {
-  const prepared = await ctx.runMutation(internal.signIn.prepareCode, { key, bindingHash: binding, email, panel });
+  const prepared = await ctx.runMutation(internal.signIn.prepareCode, { key, bindingHash: binding, email, connecting, panel });
   if (prepared.status !== "ready") return prepared;
   const code = generateCode();
   const digest = await codeDigest(codeSecret(), { attempt: key, email, generation: prepared.generation, code });
@@ -1061,7 +1064,7 @@ http.route({
     if (!OAUTH_STATE.test(state) || binding === "") return expiredPage();
     const claimed = await ctx.runMutation(internal.signIn.claimSso, { stateHash: await hashSecret(state), bindingHash: binding });
     if (claimed === null) return expiredPage();
-    const { key } = claimed;
+    const { key, generation } = claimed;
     const social = "social" in claimed;
     const failed = social ? socialFailedPage : ssoFailedPage;
     const code = params.get("code") ?? "";
@@ -1069,14 +1072,14 @@ http.route({
     const profile = await exchangeCode(config, code);
     if (profile === null) return failed();
     const consent = randomSecret();
-    const completion = { key, bindingHash: binding, consentHash: await hashSecret(consent), profile };
+    const completion = { key, bindingHash: binding, generation, consentHash: await hashSecret(consent), profile };
     const result = social
       ? await ctx.runMutation(internal.signIn.completeSocial, completion)
       : await ctx.runMutation(internal.signIn.completeSso, completion);
     switch (result.status) {
       case "code": {
         // An account seen for the first time: the address it reported must take a code first.
-        const sent = await sendCode(ctx, { key, binding, email: result.email, mode, panel: false });
+        const sent = await sendCode(ctx, { key, binding, email: result.email, mode, panel: false, connecting: true });
         return codeSentPage(sent, { key, email: result.email, mode, connecting: result.provider, current: null });
       }
       case "expired":

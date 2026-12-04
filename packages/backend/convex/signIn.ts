@@ -148,11 +148,13 @@ export const startAttempt = internalMutation({
  * a few codes at most; each address, and the deployment as a whole, a limited
  * number per window. A new code replaces any earlier one, but the attempt's
  * remaining guesses carry over. The caller generates the code and stores its
- * digest with `storeCode`.
+ * digest with `storeCode`. `connecting` means the caller tells the person the
+ * code connects the social account waiting on the attempt; any other code
+ * drops that account, so a code never connects one silently.
  */
 export const prepareCode = internalMutation({
-  args: { key: v.string(), bindingHash: v.string(), email: v.string(), ...panelArg },
-  handler: async (ctx, { key, bindingHash, email, panel }) => {
+  args: { key: v.string(), bindingHash: v.string(), email: v.string(), connecting: v.optional(v.boolean()), ...panelArg },
+  handler: async (ctx, { key, bindingHash, email, connecting, panel }) => {
     const attempt = await liveAttempt(ctx, key, bindingHash, panel);
     if (attempt === null || attempt.profile !== undefined || attempt.verifiedEmail !== undefined) {
       return { status: "expired" as const };
@@ -190,8 +192,8 @@ export const prepareCode = internalMutation({
       codeExpiresAt: undefined,
       // A window that went to an identity provider earlier can no longer come back from it.
       ...NO_SSO,
-      // A code to another address can't connect the social account that reported this one.
-      ...(email === attempt.pendingSocialEmail ? {} : NO_SOCIAL_LINK),
+      // A code to another address can't connect the social account that reported this one, nor can a code the page doesn't say connects it.
+      ...(connecting === true && email === attempt.pendingSocialEmail ? {} : NO_SOCIAL_LINK),
     });
     return { status: "ready" as const, generation, origin: attempt.origin };
   },
@@ -297,14 +299,15 @@ export const registerReviewer = internalMutation({
     const email = attempt.verifiedEmail;
     // Another window may have registered the same address meanwhile; its name stands.
     let reviewer = await ctx.db.query("reviewers").withIndex("by_email", (q) => q.eq("email", email)).unique();
-    if (reviewer === null) {
-      const id = await ctx.db.insert("reviewers", { email, name: chosen, nameVersion: 1, createdAt: Date.now() });
-      reviewer = (await ctx.db.get(id))!;
-    }
+    // Another window connected the same account to someone else meanwhile: refused before anyone is created.
     const { verifiedSocialProvider: provider, verifiedSocialSubject: subject } = attempt;
     if (provider !== undefined && subject !== undefined && (await connectedElsewhere(ctx, { provider, subject }, reviewer))) {
       await ctx.db.delete(attempt._id);
       return { status: "social-taken" as const };
+    }
+    if (reviewer === null) {
+      const id = await ctx.db.insert("reviewers", { email, name: chosen, nameVersion: 1, createdAt: Date.now() });
+      reviewer = (await ctx.db.get(id))!;
     }
     await connectSocial(ctx, attempt, reviewer);
     return await verified(ctx, attempt, reviewer, consentHash);
@@ -340,6 +343,7 @@ const NO_SOCIAL_LINK = {
   pendingSocialName: undefined,
   verifiedSocialProvider: undefined,
   verifiedSocialSubject: undefined,
+  socialReportedEmail: undefined,
 };
 
 /** The social account a right code for the attempt's current address connects, if one is waiting. */
@@ -379,22 +383,32 @@ async function socialIdentity(ctx: MutationCtx, provider: SocialProvider, subjec
     .unique();
 }
 
-/** How an attempt or device grant's address was verified: by its organization's identity provider, or by an email code. */
+/**
+ * How an attempt or device grant's address was verified: by its
+ * organization's identity provider, or by an email code (or a connected
+ * social account, with the other address it reported, if any).
+ */
 export interface VerifiedBy {
   ssoVerified?: boolean;
   ssoOrganizationId?: Id<"organizations">;
+  socialReportedEmail?: string;
 }
 
 /**
  * Whether a verified sign-in may still go on to a session or a device
  * approval, checked again at each step, since settings can change between
- * them. An email code's stops once the address's organization enforces SSO.
- * An identity provider's stops once the organization that verified it no
- * longer has SSO enabled for the address's domain: turned off, the domain
- * removed or claimed by another organization, or WorkOS unconfigured.
+ * them. An email code's stops once the address's organization enforces SSO,
+ * and a social account's also once an organization enforces SSO for the
+ * other address the provider reported. An identity provider's stops once the
+ * organization that verified it no longer has SSO enabled for the address's
+ * domain: turned off, the domain removed or claimed by another organization,
+ * or WorkOS unconfigured.
  */
 export async function signInStillAllowed(ctx: MutationCtx, verifiedBy: VerifiedBy, email: string): Promise<boolean> {
-  if (verifiedBy.ssoVerified !== true) return !(await ssoRequired(ctx, email));
+  if (verifiedBy.ssoVerified !== true) {
+    if (await ssoRequired(ctx, email)) return false;
+    return verifiedBy.socialReportedEmail === undefined || !(await ssoRequired(ctx, verifiedBy.socialReportedEmail));
+  }
   const sso = await enabledSso(ctx, emailDomain(email));
   return sso !== null && verifiedBy.ssoOrganizationId !== undefined && sso.organizationId === verifiedBy.ssoOrganizationId;
 }
@@ -416,11 +430,10 @@ export const beginSso = internalMutation({
     await ctx.db.patch(attempt._id, {
       ...NO_SSO,
       ...NO_SOCIAL_LINK,
+      ...nextWindow(attempt),
       ssoStateHash: stateHash,
       ssoExpectedDomain: domain,
       ssoOrganizationId: sso.organizationId,
-      codeDigest: undefined,
-      codeExpiresAt: undefined,
     });
     return { status: "redirect" as const, organization: sso.workosOrganizationId, connection: sso.workosConnectionId ?? null };
   },
@@ -444,21 +457,37 @@ export const beginSocial = internalMutation({
     await ctx.db.patch(attempt._id, {
       ...NO_SSO,
       ...NO_SOCIAL_LINK,
+      ...nextWindow(attempt),
       ssoStateHash: stateHash,
       socialProvider: provider,
-      codeDigest: undefined,
-      codeExpiresAt: undefined,
     });
     return { status: "redirect" as const };
   },
 });
 
 /**
+ * What sending a window to an identity provider or social provider changes
+ * besides its state: the current code stops working, a code still being
+ * prepared can't be stored (`storeCode`), and an answer from an earlier
+ * window still being exchanged can't finish the attempt (`completeSso`,
+ * `completeSocial`).
+ */
+function nextWindow(attempt: Doc<"signInAttempts">) {
+  return {
+    codeDigest: undefined,
+    codeExpiresAt: undefined,
+    codeGeneration: (attempt.codeGeneration ?? 0) + 1,
+    ssoGeneration: (attempt.ssoGeneration ?? 0) + 1,
+  };
+}
+
+/**
  * Claims the OAuth state a window came back from WorkOS with, once, before its
  * authorization code is exchanged, so the same callback can never be used
  * again. Only the browser that started the attempt can claim it; from another,
- * the state stays unclaimed. Returns the attempt's key, with the social
- * provider it went to unless it is an organization's SSO, or null.
+ * the state stays unclaimed. Returns the attempt's key and the window's
+ * generation, which the completion must still match, with the social provider
+ * it went to unless it is an organization's SSO, or null.
  */
 export const claimSso = internalMutation({
   args: { stateHash: v.string(), bindingHash: v.string() },
@@ -476,7 +505,7 @@ export const claimSso = internalMutation({
         await ctx.db.delete(attempt._id);
         return null;
       }
-      return { key: attempt.key, social: provider };
+      return { key: attempt.key, generation: attempt.ssoGeneration ?? 0, social: provider };
     }
     await ctx.db.patch(attempt._id, { ssoStateHash: undefined });
     // Not worth asking WorkOS when the organization turned SSO off or gave up the domain meanwhile.
@@ -485,7 +514,7 @@ export const claimSso = internalMutation({
       await ctx.db.delete(attempt._id);
       return null;
     }
-    return { key: attempt.key };
+    return { key: attempt.key, generation: attempt.ssoGeneration ?? 0 };
   },
 });
 
@@ -513,11 +542,13 @@ const socialProfileArg = v.object({ ...profileFields, connectionType: v.union(v.
  * the identity provider's name, or chooses one when it has none that fits.
  */
 export const completeSso = internalMutation({
-  args: { key: v.string(), bindingHash: v.string(), consentHash: v.string(), profile: ssoProfileArg },
-  handler: async (ctx, { key, bindingHash, consentHash, profile }) => {
+  args: { key: v.string(), bindingHash: v.string(), generation: v.number(), consentHash: v.string(), profile: ssoProfileArg },
+  handler: async (ctx, { key, bindingHash, generation, consentHash, profile }) => {
     const attempt = await liveAttempt(ctx, key, bindingHash);
     if (
       attempt === null ||
+      // The window went somewhere else since this answer's callback claimed it.
+      (attempt.ssoGeneration ?? 0) !== generation ||
       attempt.ssoStateHash !== undefined ||
       attempt.ssoExpectedDomain === undefined ||
       attempt.profile !== undefined ||
@@ -562,11 +593,13 @@ export const completeSso = internalMutation({
  * it reported, and only that code connects it (`verifyCode`).
  */
 export const completeSocial = internalMutation({
-  args: { key: v.string(), bindingHash: v.string(), consentHash: v.string(), profile: socialProfileArg },
-  handler: async (ctx, { key, bindingHash, consentHash, profile }) => {
+  args: { key: v.string(), bindingHash: v.string(), generation: v.number(), consentHash: v.string(), profile: socialProfileArg },
+  handler: async (ctx, { key, bindingHash, generation, consentHash, profile }) => {
     const attempt = await liveAttempt(ctx, key, bindingHash);
     if (
       attempt === null ||
+      // The window went somewhere else since this answer's callback claimed it.
+      (attempt.ssoGeneration ?? 0) !== generation ||
       attempt.ssoStateHash !== undefined ||
       attempt.socialProvider === undefined ||
       attempt.ssoExpectedDomain !== undefined ||
@@ -599,9 +632,11 @@ export const completeSocial = internalMutation({
         await ctx.db.delete(attempt._id);
         return { status: "sso-required" as const };
       }
-      // Not `ssoVerified`: each later step refuses it once the reviewer's organization enforces SSO.
-      const signedIn = { ...attempt, socialProvider: undefined, verifiedEmail: reviewer.email };
-      await ctx.db.patch(attempt._id, { socialProvider: undefined, verifiedEmail: reviewer.email });
+      // Not `ssoVerified`: each later step refuses it once the reviewer's organization enforces SSO,
+      // or the organization of the other address the provider reported.
+      const reported = email === reviewer.email ? {} : { socialReportedEmail: email };
+      const signedIn = { ...attempt, socialProvider: undefined, verifiedEmail: reviewer.email, ...reported };
+      await ctx.db.patch(attempt._id, { socialProvider: undefined, verifiedEmail: reviewer.email, ...reported });
       return await verified(ctx, signedIn, reviewer, consentHash);
     }
     const name = [profile.firstName, profile.lastName].filter((part) => part !== null).join(" ");
