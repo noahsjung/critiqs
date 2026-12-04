@@ -129,15 +129,19 @@ export function pgDriver(pool: PgPool | PgClient): PgDriver {
       },
     };
   }
-  // One connection holds one transaction at a time.
+  // One connection holds one query or transaction at a time, so standalone reads
+  // (such as polling `/critiqs/changes`) never run inside an open transaction
+  // on the same connection and read uncommitted changes.
   let queue: Promise<unknown> = Promise.resolve();
+  const serialize = <T>(work: () => Promise<T>): Promise<T> => {
+    const result = queue.then(work);
+    queue = result.catch(() => undefined);
+    return result;
+  };
+  const single = client(pool);
   return {
-    ...client(pool),
-    transaction: (work) => {
-      const result = queue.then(() => inTransaction(pool, work));
-      queue = result.catch(() => undefined);
-      return result;
-    },
+    query: <T>(text: string, params?: PgValue[]) => serialize(() => single.query<T>(text, params)),
+    transaction: (work) => serialize(() => inTransaction(pool, work)),
   };
 }
 
@@ -152,9 +156,16 @@ class RolledBackError extends Error {
   }
 }
 
-/** A pg Pool hands out connections; a Client is one (`connect` there opens it, and returns nothing). */
+/**
+ * A pg Pool (or any custom wrapper matching the published `PgPool` type with
+ * `query` and `connect`) hands out connections. A `pg.Client` also has a
+ * `connect()` method, which opens the client itself rather than returning a
+ * pooled connection, and carries single-connection state (`connectionParameters`,
+ * `processID`, or `release` on a checked-out PoolClient).
+ */
 function isPool(target: PgPool | PgClient): target is PgPool {
-  return "totalCount" in target && "idleCount" in target;
+  if (typeof (target as { connect?: unknown }).connect !== "function") return false;
+  return !("connectionParameters" in target || "processID" in target || "release" in target);
 }
 
 /** The Postgres error code (SQLSTATE) of a failed query, from either library: pg's `code`, Bun's `errno`. */

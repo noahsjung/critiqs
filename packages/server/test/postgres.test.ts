@@ -360,7 +360,12 @@ function definePostgresTests(adminUrl: string) {
 
   /** pg's Pool and Client, for tests that need a connection of their own. */
   const pgModule = async () =>
-    ((await import("pg")) as unknown as { default: { Pool: new (config: { connectionString: string; max?: number }) => import("pg").Pool } }).default;
+    ((await import("pg")) as unknown as {
+      default: {
+        Pool: new (config: { connectionString: string; max?: number }) => import("pg").Pool;
+        Client: new (config: { connectionString: string }) => import("pg").Client;
+      };
+    }).default;
   const user = (tokenIdentifier: string) => ({ tokenIdentifier, name: tokenIdentifier, email: null, imageUrl: null });
 
   test("Postgres: a pg pool opened from a URL keeps working after the database ends an idle connection", async () => {
@@ -437,17 +442,19 @@ function definePostgresTests(adminUrl: string) {
         const results = await query(config);
         return (Array.isArray(results) ? results : [results]).map(({ rows, fields }) => ({ rows, fields })).at(-1)!;
       };
-    const wrapper: PgPool & { totalCount: number; idleCount: number } = {
-      totalCount: 0,
-      idleCount: 0,
+    // A minimal wrapper matching only the published `PgPool` interface (query + connect, no totalCount/idleCount, no command tags).
+    let checkedOut = 0;
+    const wrapper: PgPool = {
       query: bare((config) => pool.query(config)),
       connect: async () => {
+        checkedOut++;
         const connection = await pool.connect();
         return { query: bare((config) => connection.query(config)), release: (error) => connection.release(error) };
       },
     };
     const store = new PostgresStore(pgDriver(wrapper), { schema: freshSchema() });
     await store.transaction((s) => s.users.insert(user("existing")));
+    expect(checkedOut).toBeGreaterThan(0);
     let caught: unknown = null;
     const outcome = await store
       .transaction(async (s) => {
@@ -499,6 +506,41 @@ function definePostgresTests(adminUrl: string) {
       ).rejects.toThrow("Failed late");
       expect({ name, version: await poller.readVersion(), lee: await poller.transaction((s) => s.users.byToken("lee")) }).toEqual({ name, version: start + 1, lee: null });
     }
+  });
+
+  test("Postgres: a single pg.Client serializes version reads behind an open write transaction instead of reading uncommitted bumps", async () => {
+    const pg = await pgModule();
+    const client = new pg.Client({ connectionString: await ready });
+    await client.connect();
+    closers.push(() => client.end());
+    const schema = freshSchema();
+    const singleStore = new PostgresStore(pgDriver(client), { schema });
+    const pooledStore = new PostgresStore(shared, { schema });
+    const start = await pooledStore.readVersion();
+    let bumped!: () => void;
+    const moved = new Promise<void>((resolve) => (bumped = resolve));
+    let commit!: () => void;
+    const held = new Promise<void>((resolve) => (commit = resolve));
+    const writing = singleStore.transaction(async (s) => {
+      await s.users.insert(user("dana"));
+      await singleStore.bumpVersion();
+      bumped();
+      await held;
+    });
+    await moved;
+    let polledEarly = false;
+    const pollOnSingle = singleStore.readVersion().then((v) => {
+      polledEarly = true;
+      return v;
+    });
+    // Give the event loop a tick: the single-client poll must wait behind the open transaction, not read uncommitted state.
+    await Bun.sleep(25);
+    expect(polledEarly).toBe(false);
+    expect(await pooledStore.readVersion()).toBe(start);
+    commit();
+    await writing;
+    expect(await pollOnSingle).toBe(start + 1);
+    expect(await pooledStore.readVersion()).toBe(start + 1);
   });
 
   test("Postgres: changes committing at once each move the version once, and a poller never sees a version ahead of its change", async () => {
