@@ -46,6 +46,7 @@ import { isLoopback, isPanelOrigin, normalizeOrigin } from "./lib/origins";
 import { deployment } from "./lib/ai";
 import { billingConfig, billingHealth, verifyWebhook } from "./lib/billing";
 import { emailConfigured } from "./lib/email";
+import { authorizationUrl, exchangeCode, workosConfig } from "./lib/workos";
 import { syncOrganization } from "./billing";
 import { upload as uploadBuildFile } from "./reviewBuilds";
 import { buildBlob, buildFile, resolve as resolveReviewHost, usage as reportReviewUsage } from "./reviewHttp";
@@ -166,6 +167,9 @@ http.route({
       // `remove`, and `critiqs share`); `allowCritiqs`: published egress.
       // `tickets`: each person's tracker accounts (`trackers:*`, `/trackers/linear/*`) and the trackers offered,
       // with how each connects. Absent until the operator sets CRITIQS_AI_ENCRYPTION_KEY, which encrypts tracker tokens.
+      // `sso`: enterprise SSO through WorkOS (Critiqs Cloud). Addresses on an organization's SSO domains sign in through its
+      // identity provider (`/auth/sso/callback`), and its admins manage it (`sso:get`, `sso:setEnabled`, `sso:portalLink`).
+      // Absent until the operator sets WORKOS_API_KEY and WORKOS_CLIENT_ID; neither is ever reported.
       // Its `ticketStatus`: opening a thread checks its tickets (`ticketStatus:checkStatus`), and projects' Resolve when
       // done (`ticketStatus:settings`, `ticketStatus:setResolveWhenDone`).
       // `workspace`: the signed-in person's projects across their organizations, newest activity first
@@ -216,6 +220,7 @@ http.route({
         insights: true,
         ...(reviewLinksCapability() === null ? {} : { reviewLinks: reviewLinksCapability() }),
         ...tickets(),
+        ...(workosConfig() === null ? {} : { sso: true }),
       },
       { headers: { "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store" } },
     ),
@@ -332,6 +337,10 @@ http.route({
 // 4. The first time a reviewer signs in from a site, they allow that site.
 // 5. The popup posts tokens to that site only. The component refreshes its
 //    short-lived access token through /auth/refresh from the same site.
+//
+// Where WorkOS is configured, step 2 sends an address on a domain whose
+// organization enabled SSO to its identity provider instead, which returns to
+// /auth/sso/callback in the same browser; step 3 is then that provider's.
 
 type SignInMode = "email" | "development" | "unavailable";
 
@@ -435,10 +444,14 @@ http.route({
       if (origin === null) return expiredPage();
       return emailPage(key, origin, { development: mode === "development", error: "Enter a valid email address.", email: typed });
     }
+    const sso = await redirectToSso(ctx, key, binding, email);
+    if (sso !== null) return sso;
     const sent = await sendCode(ctx, { key, binding, email, mode, panel: false });
     switch (sent.status) {
       case "expired":
         return expiredPage();
+      case "sso-required":
+        return ssoRequiredPage();
       case "locked":
         return lockedPage();
       case "too-many-codes":
@@ -475,7 +488,7 @@ http.route({
 });
 
 type SendResult =
-  | { status: "expired" | "locked" | "too-many-codes" }
+  | { status: "expired" | "sso-required" | "locked" | "too-many-codes" }
   | { status: "rate-limited"; retryAfter: number }
   | { status: "send-failed"; origin: string }
   | { status: "sent"; origin: string; code: string };
@@ -554,6 +567,8 @@ http.route({
     switch (result.status) {
       case "expired":
         return expiredPage();
+      case "sso-required":
+        return ssoRequiredPage();
       case "locked":
         return lockedPage();
       case "code-expired":
@@ -586,6 +601,7 @@ http.route({
       consentHash: await hashSecret(consent),
     });
     if (result.status === "expired") return expiredPage();
+    if (result.status === "sso-required") return ssoRequiredPage();
     if (result.status === "invalid-name") return namePage(key, { error: "Use a name of 1 to 60 characters." });
     if (result.device) return deviceApprovalPage(key, consent, result.profile, { keepSignedIn: result.keepSignedIn, backend: result.backend, site: result.site });
     if (result.allowed) return await finishSignIn(ctx, key, binding, null, true);
@@ -894,6 +910,96 @@ function expiredPage(): Response {
   );
 }
 
+function ssoRequiredPage(): Response {
+  return messagePage(
+    "Sign in with your organization",
+    "Your organization signs in to Critiqs through its own sign-in page, not with email codes. Close this window and start again.",
+    403,
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Enterprise SSO through WorkOS (Critiqs Cloud; see lib/workos.ts and sso.ts)
+
+/**
+ * Sends the sign-in window to the identity provider of the organization whose
+ * SSO covers the address's domain, with a new OAuth state whose hash the
+ * attempt keeps. Null when the address signs in with a code instead, which is
+ * always so while WorkOS isn't configured: nothing is read or called then.
+ */
+async function redirectToSso(ctx: ActionCtx, key: string, binding: string, email: string): Promise<Response | null> {
+  const config = workosConfig();
+  if (config === null) return null;
+  const state = randomSecret();
+  const begun = await ctx.runMutation(internal.signIn.beginSso, { key, bindingHash: binding, email, stateHash: await hashSecret(state) });
+  if (begun.status === "email") return null;
+  if (begun.status === "expired") return expiredPage();
+  const location = authorizationUrl(config, {
+    redirectUri: `${signInUrl()}/auth/sso/callback`,
+    state,
+    organization: begun.organization,
+    connection: begun.connection,
+  });
+  return new Response(null, { status: 302, headers: { Location: location, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } });
+}
+
+function ssoFailedPage(): Response {
+  return messagePage(
+    "Sign-in didn't finish",
+    "Your organization's sign-in didn't finish, or doesn't cover this address. Close this window and try again.",
+  );
+}
+
+/**
+ * Where WorkOS sends the window back. The OAuth state is claimed first, once
+ * and only in the browser that started the sign-in, so this address works a
+ * single time whatever happens next. Then the code is exchanged for the
+ * person's profile, which `completeSso` checks against the organization's
+ * settings as they are after the exchange. The sign-in then continues as an
+ * email code's would: a name for a new reviewer, and the site's consent or
+ * the device approval. Nothing from the query is ever shown.
+ */
+http.route({
+  path: "/auth/sso/callback",
+  method: "GET",
+  handler: httpAction(async (ctx, request) => {
+    const config = workosConfig();
+    if (config === null || signInMode() === "unavailable") {
+      return messagePage("Sign-in unavailable", "This Critiqs deployment doesn't offer sign-in through an organization.", 503);
+    }
+    const params = new URL(request.url).searchParams;
+    const state = params.get("state") ?? "";
+    const binding = await browserBinding(request);
+    if (state === "" || state.length > 200 || binding === "") return expiredPage();
+    const claimed = await ctx.runMutation(internal.signIn.claimSso, { stateHash: await hashSecret(state), bindingHash: binding });
+    if (claimed === null) return expiredPage();
+    const code = params.get("code") ?? "";
+    if (params.has("error") || code === "" || code.length > 2000) return ssoFailedPage();
+    const profile = await exchangeCode(config, code);
+    if (profile === null) return ssoFailedPage();
+    const { key } = claimed;
+    const consent = randomSecret();
+    const result = await ctx.runMutation(internal.signIn.completeSso, {
+      key,
+      bindingHash: binding,
+      consentHash: await hashSecret(consent),
+      profile,
+    });
+    switch (result.status) {
+      case "expired":
+        return expiredPage();
+      case "refused":
+        return ssoFailedPage();
+      case "needs-name":
+        return namePage(key, {});
+      case "verified":
+        if (result.device) return deviceApprovalPage(key, consent, result.profile, { keepSignedIn: result.keepSignedIn, backend: result.backend, site: result.site });
+        if (result.allowed) return await finishSignIn(ctx, key, binding, null, true);
+        return consentPage(key, consent, result.origin, result.profile);
+    }
+  }),
+});
+
 /** Returns a fresh access token for a session, only to the site that owns it. */
 http.route({
   path: "/auth/refresh",
@@ -1178,6 +1284,8 @@ panelRoute("/auth/panel/email", async (ctx, origin, body, mode) => {
   switch (sent.status) {
     case "expired":
       return panelExpired(origin);
+    case "sso-required":
+      return panelSsoRequired(origin);
     case "locked":
       return panelLocked(origin);
     case "too-many-codes":
@@ -1217,6 +1325,8 @@ panelRoute("/auth/panel/code", async (ctx, origin, body) => {
   switch (result.status) {
     case "expired":
       return panelExpired(origin);
+    case "sso-required":
+      return panelSsoRequired(origin);
     case "locked":
       return panelLocked(origin);
     case "code-expired":
@@ -1244,9 +1354,15 @@ panelRoute("/auth/panel/name", async (ctx, origin, body) => {
     panel: true,
   });
   if (result.status === "expired") return panelExpired(origin);
+  if (result.status === "sso-required") return panelSsoRequired(origin);
   if (result.status === "invalid-name") return panelError(origin, 400, "invalid-name", "Use a name of 1 to 60 characters.");
   return await finishPanelSignIn(ctx, origin, key, binding);
 });
+
+/** The address's organization enforces SSO, which needs the sign-in window: panels can't sign it in. */
+function panelSsoRequired(origin: string): Response {
+  return panelError(origin, 403, "sso-required", "Your organization signs in through its own sign-in page. Sign in from the sign-in window instead.");
+}
 
 function panelLocked(origin: string): Response {
   return panelError(origin, 429, "locked", "This sign-in is locked after too many wrong codes. Start again.");

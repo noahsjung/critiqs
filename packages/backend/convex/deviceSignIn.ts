@@ -3,7 +3,7 @@ import { v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import { internalMutation, type MutationCtx } from "./_generated/server";
 import { SESSION_DAYS, SESSION_MAX_DAYS } from "./lib/tokens";
-import { liveAttempt } from "./signIn";
+import { emailSignInRefused, liveAttempt } from "./signIn";
 
 // Approving setup from another device (see http.ts). The command line starts
 // a grant and keeps its device secret; the person types the grant's short code
@@ -129,6 +129,8 @@ export const decide = internalMutation({
     if (attempt === null || attempt.device === undefined || attempt.profile === undefined || attempt.consentHash !== consentHash) {
       return { status: "expired" as const };
     }
+    // An email code verified the address, and its organization has enforced SSO since.
+    if (await emailSignInRefused(ctx, attempt, attempt.profile.email)) return { status: "expired" as const };
     await ctx.db.delete(attempt._id);
     const grant = await ctx.db.get(attempt.device as Id<"deviceGrants">);
     if (grant === null || grant.status !== "pending" || grant.expiresAt <= Date.now()) return { status: "expired" as const };

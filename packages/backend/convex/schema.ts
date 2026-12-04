@@ -997,9 +997,48 @@ export default defineSchema({
      * binding then covers the attempt key and the panel's origin, not a cookie.
      */
     panel: v.optional(v.boolean()),
+    /**
+     * Enterprise SSO (lib/workos.ts). While the window is away at the identity
+     * provider: the hash of the OAuth state it carries, removed when the
+     * callback claims it, so a callback works once. From the redirect until the
+     * sign-in finishes: the domain the address had, and the organization that
+     * claimed it, which the identity provider's answer must still match.
+     */
+    ssoStateHash: v.optional(v.string()),
+    ssoExpectedDomain: v.optional(v.string()),
+    ssoOrganizationId: v.optional(v.id("organizations")),
+    /** Set once the organization's identity provider verified the address, rather than an email code. */
+    ssoVerified: v.optional(v.boolean()),
   })
     .index("by_key", ["key"])
-    .index("by_created", ["createdAt"]),
+    .index("by_created", ["createdAt"])
+    .index("by_sso_state", ["ssoStateHash"]),
+
+  /**
+   * An organization's enterprise SSO through WorkOS (sso.ts), set up by the
+   * operator. While `enabled` and WorkOS is configured, addresses on its
+   * domains sign in through its identity provider; `enforced` also refuses
+   * them email codes.
+   */
+  ssoSettings: defineTable({
+    organizationId: v.id("organizations"),
+    /** WorkOS's ID for the organization, `org_…`. */
+    workosOrganizationId: v.string(),
+    /** WorkOS's ID for one connection, `conn_…`; when set, only that connection's sign-ins are accepted. */
+    workosConnectionId: v.optional(v.string()),
+    enabled: v.boolean(),
+    enforced: v.boolean(),
+    updatedAt: v.number(),
+  }).index("by_organization", ["organizationId"]),
+
+  /** The email domains an organization's SSO covers. Each domain belongs to at most one organization. */
+  ssoDomains: defineTable({
+    /** Lowercased hostname, such as `acme.com`; matched exactly, never as a suffix. */
+    domain: v.string(),
+    organizationId: v.id("organizations"),
+  })
+    .index("by_domain", ["domain"])
+    .index("by_organization_domain", ["organizationId", "domain"]),
 
   /**
    * Setup waiting on another device (`critiqs init --remote`): the command

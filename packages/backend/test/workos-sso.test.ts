@@ -232,7 +232,8 @@ async function verifiedClaims(t: Deployment, token: string) {
     { name: "ECDSA", hash: "SHA-256" }, key, Buffer.from(signature, "base64url"), new TextEncoder().encode(`${header}.${payload}`),
   )).toBe(true);
   const claims = JSON.parse(Buffer.from(payload, "base64url").toString());
-  expect(claims).toMatchObject({ iss: new URL(ISSUER).origin, aud: "critiqs", email_verified: true, sub: expect.any(String) });
+  // A copy: Bun's toMatchObject writes asymmetric matchers into the object it checks, which would replace `sub`.
+  expect({ ...claims }).toMatchObject({ iss: new URL(ISSUER).origin, aud: "critiqs", email_verified: true, sub: expect.any(String) });
   return claims;
 }
 
@@ -797,5 +798,73 @@ describe("WorkOS callback security", () => {
     await refusedCallback(await callback(t, sso.state, sso.cookie));
     expect(workosCalls()).toHaveLength(1);
     await expectNoIdentity(t);
+  });
+});
+
+describe("Enforcing SSO while an email-code sign-in is under way", () => {
+  // The organization has SSO set up but off, so its addresses get codes; then an admin turns it on, enforced.
+  async function enforceLater() {
+    const setUp = await enterprise({ enabled: false, enforced: true });
+    const enforce = () => setUp.admin.mutation(setEnabled, { ...setUp.org, enabled: true });
+    return { ...setUp, enforce };
+  }
+
+  async function expectSsoRequired(response: Response) {
+    expect(response.status).toBe(403);
+    expect(await response.text()).toContain("Sign in with your organization");
+  }
+
+  test("a popup code sent before enforcement no longer verifies, even when typed again", async () => {
+    const { t, enforce } = await enforceLater();
+    const browser = await popup(t);
+    expect((await enterEmail(t, browser)).status).toBe(200);
+    const { code } = await emailedCode();
+    await enforce();
+    const typeCode = () => form(t, "/auth/code", { attempt: browser.key, code }, browser.cookie);
+    await expectSsoRequired(await typeCode());
+    expect(await (await typeCode()).text()).not.toContain("Choose your display name");
+    await expectNoIdentity(t);
+    expect(workosCalls()).toEqual([]);
+  });
+
+  test("a panel code sent before enforcement no longer verifies", async () => {
+    const { t, enforce } = await enforceLater();
+    const sent = await postJson(t, "/auth/panel/email", { email: EMAIL });
+    expect(sent.status).toBe(200);
+    const { attempt } = await sent.json();
+    const { code } = await emailedCode();
+    await enforce();
+    const refused = await postJson(t, "/auth/panel/code", { attempt, code });
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({ error: "sso-required" });
+    await expectNoIdentity(t);
+  });
+
+  test("a new reviewer verified before enforcement can't finish choosing a name", async () => {
+    const { t, enforce } = await enforceLater();
+    const browser = await popup(t);
+    await enterEmail(t, browser);
+    const { code } = await emailedCode();
+    const verified = await form(t, "/auth/code", { attempt: browser.key, code }, browser.cookie);
+    expect(await verified.text()).toContain("Choose your display name");
+    await enforce();
+    await expectSsoRequired(await form(t, "/auth/name", { attempt: browser.key, name: "Alice" }, browser.cookie));
+    await expectNoIdentity(t);
+  });
+
+  test("a reviewer verified by code before enforcement can't allow the site afterwards", async () => {
+    const { t, enforce } = await enforceLater();
+    await t.run(({ db }) => db.insert("reviewers", { email: EMAIL, name: "Alice", nameVersion: 1, createdAt: Date.now() }));
+    const browser = await popup(t);
+    await enterEmail(t, browser);
+    const { code } = await emailedCode();
+    const consent = await (await form(t, "/auth/code", { attempt: browser.key, code }, browser.cookie)).text();
+    expect(consent).toContain("Allow this site to use Critiqs?");
+    await enforce();
+    const allowed = await (await decide(t, browser, consent)).text();
+    expect(allowed).not.toContain("window.opener.postMessage");
+    expect(allowed).toContain("Sign-in expired");
+    expect(await sessions(t)).toEqual([]);
+    expect(await t.run(({ db }) => db.query("siteGrants").collect())).toEqual([]);
   });
 });

@@ -1351,13 +1351,84 @@ move into organizations with `organizations:backfill`.
 - **Invites** go by email. Accepting one uses email-code sign-in.
 - **Existing data.** Each person who has projects gets their own
   organization. Their projects move into it, and it takes their current plan.
-- **Later:** a verified company domain, and an enterprise sign-in (SSO)
-  connection through WorkOS, on Critiqs Cloud only, when a customer needs
-  Okta. Organization records leave room for both.
+- **Enterprise SSO** through WorkOS, on Critiqs Cloud only, below. A
+  verified company domain beyond what the operator checks is still later.
 - **No Clerk.** Critiqs must sign people in on any prototype's domain with
   nothing added to the host app, which its own popup and tokens already do.
   Self-hosted deployments must run with no outside sign-in service. Clerk
   charges for each monthly active user, while Pro allows unlimited reviewers.
+
+### Enterprise SSO (WorkOS)
+
+**Built (2026-12-03), switched off** until a customer needs Okta or another
+SAML or OIDC identity provider. Code: `packages/backend/convex/sso.ts`,
+`convex/lib/workos.ts`, the SSO steps in `convex/signIn.ts`, and
+`/auth/sso/callback` in `convex/http.ts`. It costs nothing while off: without
+both credentials below, no WorkOS call is made, no SSO table is read during
+sign-in, and `/critiqs/config` doesn't report `sso`.
+
+- **Settings** (Convex environment of the hosted deployment):
+  `WORKOS_API_KEY` (secret, never returned by any query or config) and
+  `WORKOS_CLIENT_ID`. `WORKOS_API_BASE` overrides `https://api.workos.com`,
+  for tests only. With both credentials set, `/critiqs/config` reports
+  `sso: true`.
+- **Records.** `ssoSettings`, one per organization: the WorkOS organization
+  (`org_…`), optionally one connection (`conn_…`), `enabled`, `enforced`, and
+  `updatedAt`. `ssoDomains`: each claimed email domain (index `by_domain`),
+  owned by one organization across the deployment. Sign-in attempts gain
+  `ssoStateHash`, `ssoExpectedDomain`, `ssoOrganizationId`, and `ssoVerified`.
+- **Functions.** Operator only: `sso:configure` and `sso:remove` (internal).
+  For the organization's admins: `sso:get`, `sso:setEnabled`, and
+  `sso:portalLink`, a one-time WorkOS Admin Portal link (`intent` `sso` or
+  `dsync`; `returnUrl` only on Critiqs's website, or loopback on a local
+  deployment).
+- **Sign-in.** In the popup or a device approval, an address whose exact
+  domain an organization claimed, with SSO enabled, goes to WorkOS's
+  `/sso/authorize` (by connection when set, else by organization) instead of
+  getting a code. The address, attempt key, and cookie never go to WorkOS;
+  only a new random state does, stored as a hash. WorkOS returns to
+  `/auth/sso/callback`, and the sign-in continues as an email code's would:
+  a name for a new reviewer (the identity provider's, when it fits), then the
+  site's consent or the device approval. A reviewer who signed in with codes
+  keeps their ID, name, projects, and site grants. Panels can't sign in
+  through SSO.
+- **Security rules**, each covered by `packages/backend/test/workos-sso.test.ts`:
+  - Domains are hostnames, matched exactly (a subdomain is listed on its
+    own). Wildcards, IP addresses, `localhost`, URLs, and free mail providers
+    (`gmail.com`, `googlemail.com`, `outlook.com`, `hotmail.com`, `live.com`,
+    `yahoo.com`, `icloud.com`, `me.com`, `proton.me`, `protonmail.com`,
+    `aol.com`) are refused, and so is a domain another organization holds.
+  - The callback works once and only in the browser that started it: the
+    `critiqs_sign_in` cookie must match, and the state is claimed before the
+    code is exchanged, so a replayed callback fails before or after consent
+    and never reaches WorkOS again.
+  - After the exchange, the organization must still have SSO enabled and
+    still own the domain, the profile's address must be on exactly the
+    domain the person typed (not another domain of the same organization),
+    the profile must name the organization's WorkOS organization, and its
+    connection when the settings name one. Otherwise nothing is created.
+  - Nothing from the callback's query is shown on its pages.
+  - `enforced` refuses email codes for the organization's domains, in the
+    popup and in panels, at every step: sending, checking a code sent
+    before enforcement, choosing a name, and allowing a site or a device.
+    While WorkOS isn't configured, enforced domains sign in with codes, so
+    removing the credentials never locks anyone out.
+- **Turning it on for a customer** (the operator):
+  1. Once per deployment, set `WORKOS_API_KEY` and `WORKOS_CLIENT_ID`, and
+     add `<sign-in service>/auth/sso/callback` as a redirect URI in WorkOS.
+  2. In WorkOS, create an organization for the customer with its domains.
+     Then claim them in Critiqs, switched off:
+     `npx convex run sso:configure '{"organizationId":"…","domains":["acme.com"],"workosOrganizationId":"org_…","enabled":false}'`
+     (add `"workosConnectionId":"conn_…"` to accept only one connection).
+  3. Send the customer's IT admin a WorkOS Admin Portal link (from the
+     WorkOS dashboard, or `sso:portalLink` as an admin of the organization)
+     to connect their identity provider. Then switch it on: run
+     `sso:configure` again with `"enabled":true`, or an admin calls
+     `sso:setEnabled`. Once a person on the domain has signed in through it,
+     add `"enforced":true` to stop email codes. To undo, set `enabled` to
+     false, or run `sso:remove` to release the domains.
+
+  Neither the website nor the panels show these settings yet.
 
 ## Review links
 
