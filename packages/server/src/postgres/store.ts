@@ -426,9 +426,12 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX sessions_by_user ON sessions (user_id);
   CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-  -- The version clients poll: a sequence, so servers on this database never wait on each other to change it.
-  CREATE SEQUENCE critiqs_version;
-  SELECT pg_catalog.setval('critiqs_version', (extract(epoch FROM pg_catalog.clock_timestamp()) * 1000)::bigint);
+  -- The version clients poll is the sum of these counts. A change adds one to a bucket in its own transaction, so
+  -- the new version and the change commit together; spread over buckets by connection, so changes on different
+  -- connections rarely wait on each other. It starts at the current time, as SQLite's does.
+  CREATE TABLE change_buckets (bucket SMALLINT PRIMARY KEY, n BIGINT NOT NULL DEFAULT 0);
+  INSERT INTO change_buckets (bucket) SELECT pg_catalog.generate_series(0, 63);
+  UPDATE change_buckets SET n = (extract(epoch FROM pg_catalog.clock_timestamp()) * 1000)::bigint WHERE bucket = 0;
   `,
 ];
 
@@ -493,8 +496,6 @@ export interface PostgresOptions {
 
 interface Transaction extends OpenTransaction {
   sql: Sql;
-  /** Whether the operation moved the version clients poll, to move it again once its change is committed. */
-  bumped: boolean;
   /** The store and records as this transaction's operation sees them. */
   store: Store;
   records: ServerRecords;
@@ -591,15 +592,15 @@ export class PostgresStore implements ServerStore {
   private readonly active = new AsyncLocalStorage<Transaction>();
   private migrated: Promise<void> | null = null;
   private readonly schema: string;
-  /** The version sequence, named in the store's schema. */
-  private readonly versionSequence: string;
+  /** The table whose counts add up to the version clients poll, named in the store's schema. */
+  private readonly changeBuckets: string;
 
   constructor(
     private readonly driver: PgDriver,
     private readonly options: PostgresOptions = {},
   ) {
     this.schema = options.schema ?? DEFAULT_SCHEMA;
-    this.versionSequence = `${quoteIdent(this.schema)}.critiqs_version`;
+    this.changeBuckets = `${quoteIdent(this.schema)}.change_buckets`;
   }
 
   /** A store on `driver`, once its schema is created or upgraded. */
@@ -641,21 +642,16 @@ export class PostgresStore implements ServerStore {
     await this.migrate();
     for (let attempt = 1; ; attempt++) {
       const state = { conflicted: false };
-      let bumped = false;
       try {
-        const result = await this.driver.transaction(async (client) => {
+        return await this.driver.transaction(async (client) => {
           await client.query("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE");
           await client.query(`SET LOCAL search_path TO ${searchPath(this.schema)}`);
           const sql = connectionSql(client, state);
-          const transaction: Transaction = { open: true, joined: [], sql, bumped: false, store: undefined!, records: undefined! };
+          const transaction: Transaction = { open: true, joined: [], sql, store: undefined!, records: undefined! };
           transaction.store = guard(sqlStore(sql, dialect, this.options), () => transaction.open);
           transaction.records = guard(sqlServerRecords(sql), () => transaction.open);
-          const value = await this.active.run(transaction, () => finish(transaction, () => work(transaction)));
-          bumped = transaction.bumped;
-          return value;
+          return await this.active.run(transaction, () => finish(transaction, () => work(transaction)));
         });
-        if (bumped) await this.announce();
-        return result;
       } catch (error) {
         const retry = state.conflicted || RETRY.has(sqlState(error) ?? "");
         if (!retry || attempt >= ATTEMPTS) throw error;
@@ -689,32 +685,28 @@ export class PostgresStore implements ServerStore {
     });
   }
 
-  /** The version clients poll: a sequence every server on this database shares, so each sees the others' changes. */
+  /**
+   * The version clients poll: the sum of the change counts every server on this database adds to. A change's count
+   * is hidden until the change commits, then seen with it, so a poller never sees a version ahead of the data.
+   */
   async readVersion(): Promise<number> {
     await this.migrate();
-    const [row] = await this.driver.query<{ last_value: number }>(`SELECT last_value FROM ${this.versionSequence}`);
-    return row!.last_value;
+    const [row] = await this.driver.query<{ version: number }>(`SELECT COALESCE(sum(n), 0)::bigint AS version FROM ${this.changeBuckets}`);
+    return row!.version;
   }
 
   /**
-   * Moves the version in the current transaction, or a transaction of its own, so it fails, and rolls back, with
-   * the change it announces. Pollers see a sequence move before the transaction commits, though; one that read the
-   * data in between would miss the change, so a change that moved it moves it again once committed (`announce`).
+   * Adds one to the version, in the current transaction or one of its own, so the change and the new version
+   * commit or roll back together. Each connection counts in a bucket of its own, chosen by its process ID. The row
+   * is found through its key, as an upsert always does, so a serializable transaction locks that row alone, not the
+   * whole table a scan would, and only changes on connections that share a bucket conflict over it.
    */
-  async bumpVersion(): Promise<number> {
-    const current = this.active.getStore();
-    if (current?.open === true) current.bumped = true;
-    return await this.run(async (transaction) => {
-      const row = await transaction.sql.get<{ version: number }>("SELECT nextval(?::regclass) AS version", [this.versionSequence]);
-      return row!.version;
-    });
-  }
-
-  /** Moves the version after a committed change. The change is saved and was announced once, so a failure is only logged. */
-  private async announce(): Promise<void> {
-    await this.driver.query("SELECT nextval($1::regclass)", [this.versionSequence]).catch((error: unknown) => {
-      console.error("Critiqs couldn't update the version clients poll after a change:", error instanceof Error ? error.message : error);
-    });
+  async bumpVersion(): Promise<void> {
+    await this.run((transaction) =>
+      transaction.sql.run(
+        "INSERT INTO change_buckets AS b (bucket, n) VALUES (abs(mod(pg_backend_pid(), 64)), 1) ON CONFLICT (bucket) DO UPDATE SET n = b.n + 1",
+      ),
+    );
   }
 
   /** Closes the driver's connections, when it opened them itself. */

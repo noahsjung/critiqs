@@ -78,10 +78,10 @@ export interface ServerStore {
   /** A number that increases with every change people are shown, shared by every server on the database. */
   readVersion(): Promise<number>;
   /**
-   * Increases the version, and returns it. Called inside an operation, it joins that operation's transaction, so
-   * the change and the new version commit or roll back together.
+   * Increases the version. Called inside an operation, it joins that operation's transaction, so the change and
+   * the new version commit or roll back together, and no reader sees the new version before the change.
    */
-  bumpVersion(): Promise<number>;
+  bumpVersion(): Promise<void>;
   /** Closes the database connections the store opened itself. */
   close(): Promise<void>;
 }

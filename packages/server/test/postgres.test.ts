@@ -14,7 +14,7 @@ import {
   SCHEMA_VERSION,
   searchQuery,
 } from "../src/postgres/index.ts";
-import { sqlState } from "../src/postgres/driver.ts";
+import { type PgPool, sqlState } from "../src/postgres/driver.ts";
 import type { MailMessage } from "../src/signin.ts";
 import { anchor, type ContractBackend, defineContract, reviewer } from "./contract.ts";
 import { defineAddressContract } from "./contract-addresses.ts";
@@ -159,10 +159,10 @@ function definePostgresTests(adminUrl: string) {
     const [first, second] = [new PostgresStore(shared, { schema }), new PostgresStore(shared, { schema })];
     const start = await first.readVersion();
     expect(start).toBeGreaterThan(Date.UTC(2026, 0, 1));
-    const bumped = await second.bumpVersion();
-    expect(bumped).toBe(start + 1);
-    expect(await first.readVersion()).toBe(bumped);
-    expect(await Promise.all([first.bumpVersion(), second.bumpVersion()]).then((versions) => versions.sort())).toEqual([bumped + 1, bumped + 2]);
+    await second.bumpVersion();
+    expect(await first.readVersion()).toBe(start + 1);
+    await Promise.all([first.bumpVersion(), second.bumpVersion()]);
+    expect(await second.readVersion()).toBe(start + 3);
   });
 
   test("Postgres: Critiqs keeps its tables in its own schema, beside an app's tables of the same names", async () => {
@@ -426,28 +426,119 @@ function definePostgresTests(adminUrl: string) {
     }
   });
 
-  test("Postgres: a change moves the version clients poll in its transaction, and again once committed", async () => {
-    const store = freshStore();
+  test("Postgres: an operation that catches a failed statement fails over a pg wrapper that leaves out command tags", async () => {
+    const pg = await pgModule();
+    const pool = new pg.Pool({ connectionString: await ready, max: 2 });
+    closers.push(() => pool.end());
+    // As a host's wrapper around pg might: each result's rows and fields, without the command tag COMMIT answers with.
+    const bare =
+      (query: (config: { text: string; values: unknown[] }) => Promise<import("pg").QueryResult | import("pg").QueryResult[]>) =>
+      async (config: { text: string; values: unknown[] }) => {
+        const results = await query(config);
+        return (Array.isArray(results) ? results : [results]).map(({ rows, fields }) => ({ rows, fields })).at(-1)!;
+      };
+    const wrapper: PgPool & { totalCount: number; idleCount: number } = {
+      totalCount: 0,
+      idleCount: 0,
+      query: bare((config) => pool.query(config)),
+      connect: async () => {
+        const connection = await pool.connect();
+        return { query: bare((config) => connection.query(config)), release: (error) => connection.release(error) };
+      },
+    };
+    const store = new PostgresStore(pgDriver(wrapper), { schema: freshSchema() });
+    await store.transaction((s) => s.users.insert(user("existing")));
+    let caught: unknown = null;
+    const outcome = await store
+      .transaction(async (s) => {
+        await s.users.insert(user("written-before-the-failure"));
+        await s.users.insert(user("existing")).catch((error: unknown) => void (caught = error));
+        return "reported success";
+      })
+      .catch((error: unknown) => error);
+    expect({ caught: sqlState(caught), outcome: sqlState(outcome) }).toEqual({ caught: "23505", outcome: "25P02" });
+    expect(await store.transaction((s) => s.users.byToken("written-before-the-failure"))).toBeNull();
+    // Work without a failed statement still commits over the same wrapper.
+    await store.transaction((s) => s.users.insert(user("saved")));
+    expect(await store.transaction((s) => s.users.byToken("saved"))).toMatchObject({ name: "saved" });
+  });
+
+  test("Postgres: a change's new version stays hidden until the change commits, then shows with it", async () => {
+    const pg = await openWithPg(await ready, () => import("pg"));
+    closers.push(() => pg.close!());
+    for (const [name, driver] of [["Bun.SQL", shared], ["pg", pg]] as const) {
+      const schema = freshSchema();
+      const [writer, poller] = [new PostgresStore(driver, { schema }), new PostgresStore(driver, { schema })];
+      const start = await poller.readVersion();
+      let bumped!: () => void;
+      const moved = new Promise<void>((resolve) => (bumped = resolve));
+      let commit!: () => void;
+      const held = new Promise<void>((resolve) => (commit = resolve));
+      const writing = writer.transaction(async (s) => {
+        await s.users.insert(user("dana"));
+        await writer.bumpVersion();
+        bumped();
+        await held;
+      });
+      try {
+        await moved;
+        // A poller between the bump and the commit sees neither the new version nor the change.
+        expect({ name, version: await poller.readVersion(), dana: await poller.transaction((s) => s.users.byToken("dana")) }).toEqual({ name, version: start, dana: null });
+      } finally {
+        commit();
+        await writing;
+      }
+      expect({ name, version: await poller.readVersion(), dana: (await poller.transaction((s) => s.users.byToken("dana")))?.name }).toEqual({ name, version: start + 1, dana: "dana" });
+      // A change that fails after moving the version takes the new version with it.
+      await expect(
+        writer.transaction(async (s) => {
+          await s.users.insert(user("lee"));
+          await writer.bumpVersion();
+          throw new Error("Failed late");
+        }),
+      ).rejects.toThrow("Failed late");
+      expect({ name, version: await poller.readVersion(), lee: await poller.transaction((s) => s.users.byToken("lee")) }).toEqual({ name, version: start + 1, lee: null });
+    }
+  });
+
+  test("Postgres: changes committing at once each move the version once, and a poller never sees a version ahead of its change", async () => {
+    const schema = freshSchema();
+    const store = new PostgresStore(shared, { schema });
     const start = await store.readVersion();
-    let during = 0;
-    await store.transaction(async (s) => {
-      await s.users.insert(user("dana"));
-      await store.bumpVersion();
-      // Others see the sequence move before the change commits.
-      during = await store.readVersion();
-    });
-    expect(during).toBe(start + 1);
-    // A poller that read `during` before the commit, then the data without the change, still sees a newer version.
-    expect(await store.readVersion()).toBeGreaterThan(during);
-    // A change that fails takes nothing with it but the versions it used.
-    await expect(
-      store.transaction(async (s) => {
-        await s.users.insert(user("lee"));
-        await store.bumpVersion();
-        throw new Error("Failed late");
-      }),
-    ).rejects.toThrow("Failed late");
-    expect(await store.transaction((s) => s.users.byToken("lee"))).toBeNull();
+    // Analyzed, a table this small is read by scanning it whole, unless a statement finds its row through the key.
+    await shared.query(`ANALYZE "${schema}".change_buckets`);
+    const writes = 48;
+    let attempts = 0;
+    const users = async () => (await shared.query<{ n: number }>(`SELECT count(*)::bigint AS n FROM "${schema}".users`))[0]!.n;
+    let writing = true;
+    const seen: { version: number; users: number }[] = [];
+    const polling = (async () => {
+      while (writing) {
+        const version = await store.readVersion();
+        seen.push({ version, users: await users() });
+      }
+    })();
+    await Promise.all(
+      Array.from({ length: writes }, (_, index) =>
+        store.transaction(async (s) => {
+          attempts++;
+          await s.users.insert(user(`writer-${index}`));
+          await store.bumpVersion();
+        }),
+      ),
+    );
+    writing = false;
+    await polling;
+    // Changes on different connections count in different rows, so they rarely run again; scanning the whole table
+    // would make nearly every one conflict with the others and run three or four times.
+    expect(attempts).toBeLessThan(writes * 1.5);
+    expect({ version: await store.readVersion(), users: await users() }).toEqual({ version: start + writes, users: writes });
+    expect(seen.length).toBeGreaterThan(0);
+    // Each version a poller saw came after the one before it, and every change it counts was already readable.
+    for (const [index, sample] of seen.entries()) {
+      if (index > 0) expect(sample.version).toBeGreaterThanOrEqual(seen[index - 1]!.version);
+      expect(sample.users).toBeGreaterThanOrEqual(sample.version - start);
+    }
   });
 
   test("Postgres: a change and the version clients poll commit together; when the version can't move, the change rolls back", async () => {
@@ -473,7 +564,7 @@ function definePostgresTests(adminUrl: string) {
     const projectId = (await dana.api("createProject", { name: "Pilot" })).body.value as string;
     const before = await version();
     const comments = async (body: string) => (await ownerSql.unsafe("SELECT count(*)::int AS n FROM critiqs.messages WHERE body = $1", [body]))[0].n as number;
-    await ownerSql.unsafe(`REVOKE USAGE ON SEQUENCE critiqs.critiqs_version FROM "${role}"`);
+    await ownerSql.unsafe(`REVOKE UPDATE ON critiqs.change_buckets FROM "${role}"`);
     const original = console.error;
     console.error = () => {};
     try {
@@ -485,7 +576,7 @@ function definePostgresTests(adminUrl: string) {
     expect(await comments("Never announced")).toBe(0);
     expect(await version()).toBe(before);
     // Once the version can move again, so can changes.
-    await ownerSql.unsafe(`GRANT USAGE ON SEQUENCE critiqs.critiqs_version TO "${role}"`);
+    await ownerSql.unsafe(`GRANT UPDATE ON critiqs.change_buckets TO "${role}"`);
     expect((await dana.api("createThread", { projectId, anchor, body: "Announced", tags: [], capture: failed })).status).toBe(200);
     expect(await comments("Announced")).toBe(1);
     expect(await version()).toBeGreaterThan(before);

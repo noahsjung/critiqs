@@ -89,10 +89,22 @@ export function pgDriver(pool: PgPool | PgClient): PgDriver {
   const inTransaction = async <T>(connection: PgClient, work: (client: PgQueryClient) => Promise<T>): Promise<T> => {
     await connection.query({ text: "BEGIN", values: [] });
     try {
-      const result = await work(client(connection));
+      // After a statement fails, even one whose error the work caught, Postgres refuses the rest of the transaction
+      // and answers COMMIT by rolling it back. Critiqs never uses savepoints, so one failed statement fails the work.
+      let failed = false;
+      const watched: PgClient = {
+        query: (config) =>
+          connection.query(config).catch((error: unknown) => {
+            failed = true;
+            throw error;
+          }),
+      };
+      const result = await work(client(watched));
+      if (failed) throw new RolledBackError();
       const committed = await connection.query({ text: "COMMIT", values: [] });
-      // After a statement fails, even one whose error the work caught, Postgres answers COMMIT by rolling back.
-      if ((Array.isArray(committed) ? committed.at(-1) : committed)?.command === "ROLLBACK") throw new RolledBackError();
+      // A wrapper around pg may leave the command tag out; when it's there, anything but COMMIT means rolled back.
+      const command = (Array.isArray(committed) ? committed.at(-1) : committed)?.command;
+      if (command !== undefined && command !== null && command !== "COMMIT") throw new RolledBackError();
       return result;
     } catch (error) {
       await connection.query({ text: "ROLLBACK", values: [] }).catch(() => undefined);

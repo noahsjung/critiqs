@@ -820,11 +820,9 @@ export class SqliteStore implements ServerStore {
     return this.transaction(async () => this.version());
   }
 
-  bumpVersion(): Promise<number> {
+  bumpVersion(): Promise<void> {
     return this.transaction(async () => {
-      const next = this.version() + 1;
-      this.sql.run("UPDATE settings SET value = ? WHERE key = ?", [String(next), VERSION_KEY]);
-      return next;
+      this.sql.run("UPDATE settings SET value = ? WHERE key = ?", [String(this.version() + 1), VERSION_KEY]);
     });
   }
 
