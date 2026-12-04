@@ -66,7 +66,7 @@ export interface PgPool extends PgClient {
 /** A Postgres driver over `pg` (node-postgres): `pgDriver(new pg.Pool({ connectionString, ssl }))`. */
 export declare function pgDriver(pool: PgPool | PgClient): PgDriver;
 
-/** A Postgres driver over `Bun.SQL`, Bun's built-in client: `bunPgDriver(new Bun.SQL(url))`. */
+/** A Postgres driver over `Bun.SQL`, Bun's built-in client: `bunPgDriver(new Bun.SQL({ url, bigint: true }))`. */
 export declare function bunPgDriver(sql: BunSql & { begin<T>(work: (tx: BunSql) => Promise<T>): Promise<T> }): PgDriver;
 
 export interface CritiqsHandlerOptions {

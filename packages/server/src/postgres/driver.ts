@@ -23,15 +23,20 @@ export type PgValue = string | number | bigint | boolean | null | Uint8Array;
 /** Postgres type IDs whose text Critiqs reads as a number: int8, and numeric, which `sum` returns. */
 const NUMERIC_TYPES = new Set([20, 1700]);
 
-/** A row with big integers as numbers and bytes as a plain Uint8Array, whichever library read it. */
+/** A row with big integers as numbers and bytes as a plain Uint8Array, whichever library or Bun version read it. */
 function normalize<T>(row: Record<string, unknown>, columns: readonly { name: string; type: number }[]): T {
+  // Always normalize JS bigints (from `Bun.SQL({ bigint: true })`, needed on Bun 1.4.2 where `rows.columns` is absent)
+  // and Buffer instances, even when column metadata is unavailable.
+  for (const [name, value] of Object.entries(row)) {
+    if (typeof value === "bigint") row[name] = Number(value);
+    else if (value instanceof Uint8Array && value.constructor !== Uint8Array) {
+      row[name] = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+    }
+  }
   for (const column of columns) {
     const value = row[column.name];
     if (value === null || value === undefined) continue;
     if (NUMERIC_TYPES.has(column.type) && typeof value !== "number") row[column.name] = Number(value);
-    else if (value instanceof Uint8Array && value.constructor !== Uint8Array) {
-      row[column.name] = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
-    }
   }
   return row as T;
 }
@@ -42,7 +47,7 @@ export interface BunSql {
 }
 export type BunRows = Record<string, unknown>[] & { columns?: readonly { name: string; type: number }[] };
 
-/** A driver over `Bun.SQL`, Bun's built-in Postgres client: `bunPgDriver(new Bun.SQL(url))`. */
+/** A driver over `Bun.SQL`, Bun's built-in Postgres client: `bunPgDriver(new Bun.SQL({ url, bigint: true }))`. */
 export function bunPgDriver(sql: BunSql & { begin<T>(work: (tx: BunSql) => Promise<T>): Promise<T> }): PgDriver {
   const client = (target: BunSql): PgQueryClient => ({
     query: async <T>(text: string, params: PgValue[] = []) => {
@@ -53,7 +58,23 @@ export function bunPgDriver(sql: BunSql & { begin<T>(work: (tx: BunSql) => Promi
   });
   return {
     ...client(sql),
-    transaction: (work) => sql.begin((tx) => work(client(tx))),
+    transaction: (work) =>
+      sql.begin(async (tx) => {
+        // After a statement fails, even one whose error the work caught, Postgres aborts the transaction.
+        // Bun 1.4.2 resolves `begin` when COMMIT answers ROLLBACK, so track failed statements here too.
+        let failed = false;
+        const inner = client(tx);
+        const watched: PgQueryClient = {
+          query: <T>(text: string, params?: PgValue[]) =>
+            inner.query<T>(text, params).catch((error: unknown) => {
+              failed = true;
+              throw error;
+            }),
+        };
+        const result = await work(watched);
+        if (failed) throw new RolledBackError();
+        return result;
+      }),
   };
 }
 
@@ -194,11 +215,13 @@ export function isPostgresUrl(database: string): boolean {
  * connections with `close()`.
  */
 export async function openPostgres(url: string): Promise<PgDriver> {
-  const bun = (globalThis as { Bun?: { SQL: new (url: string) => Parameters<typeof bunPgDriver>[0] & { close(): Promise<void> } } }).Bun;
+  const bun = (globalThis as { Bun?: { SQL: new (options: { url: string; bigint: true }) => Parameters<typeof bunPgDriver>[0] & { close(): Promise<void> } } }).Bun;
   // Named in a variable, so bundlers of apps that never use pg don't look for it.
   const pg = "pg";
   if (bun === undefined) return await openWithPg(url, () => import(pg));
-  const sql = new bun.SQL(url);
+  // `bigint: true` returns Postgres int8 columns as JS bigint instead of string, so `normalize` distinguishes them
+  // from TEXT columns even on Bun 1.4.2 where `rows.columns` metadata isn't populated.
+  const sql = new bun.SQL({ url, bigint: true });
   return { ...bunPgDriver(sql), close: () => sql.close() };
 }
 

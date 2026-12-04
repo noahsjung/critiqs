@@ -461,6 +461,13 @@ export async function migrate(driver: PgDriver, schema = DEFAULT_SCHEMA): Promis
     // Each statement sees what committed before it, even where the database's default isolation is stricter, so a
     // server that waited for the lock sees the schema the server before it created.
     await client.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
+    // Verify the driver returns BIGINT columns as numbers (on Bun 1.4.2, Bun.SQL needs `{ bigint: true }`).
+    const [probe] = await client.query<{ one: unknown }>("SELECT 1::bigint AS one");
+    if (typeof probe?.one !== "number") {
+      throw new Error(
+        "Critiqs's Postgres driver must return BIGINT columns as numbers. With Bun.SQL, pass `new Bun.SQL({ url, bigint: true })` to `bunPgDriver`, or pass the URL directly to `createCritiqsHandler`.",
+      );
+    }
     await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`critiqs:migrate:${schema}`]);
     // Created only when missing, so a schema made ahead of time needs no right to create schemas.
     const [exists] = await client.query("SELECT 1 FROM pg_namespace WHERE nspname = $1", [schema]);

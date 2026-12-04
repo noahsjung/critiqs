@@ -97,7 +97,7 @@ function definePostgresTests(adminUrl: string) {
   let connected: PgDriver | null = null;
   async function connect(): Promise<PgDriver> {
     if (connected !== null) return connected;
-    sql = new Bun.SQL(await ready, { max: 16 });
+    sql = new Bun.SQL({ url: await ready, max: 16, bigint: true });
     connected = bunPgDriver(sql);
     return connected;
   }
@@ -629,7 +629,7 @@ function definePostgresTests(adminUrl: string) {
   test("Postgres: servers starting together create the schema once where transactions default to serializable", async () => {
     const url = await createDatabase("serializable");
     await admin.unsafe(`ALTER DATABASE "${new URL(url).pathname.slice(1)}" SET default_transaction_isolation = 'serializable'`);
-    const sql = new Bun.SQL(url, { max: 4 });
+    const sql = new Bun.SQL({ url, max: 4, bigint: true });
     closers.push(() => sql.close());
     const driver = bunPgDriver(sql);
     expect(await driver.query("SHOW default_transaction_isolation")).toEqual([{ default_transaction_isolation: "serializable" }]);

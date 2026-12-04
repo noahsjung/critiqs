@@ -1150,7 +1150,7 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
 
     creditHolds: {
       held: async (scope, now) =>
-        (await sql.get<{ held: number }>("SELECT coalesce(sum(credits), 0) AS held FROM credit_holds WHERE scope = ? AND expires_at > ?", [scope, now]))!.held,
+        (await sql.get<{ held: number }>("SELECT CAST(coalesce(sum(credits), 0) AS BIGINT) AS held FROM credit_holds WHERE scope = ? AND expires_at > ?", [scope, now]))!.held,
       insert: async (hold, now) => {
         (await sql.run("DELETE FROM credit_holds WHERE scope = ? AND expires_at <= ?", [hold.scope, now]));
         const id = newId("creditHolds");
