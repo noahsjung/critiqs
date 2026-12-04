@@ -1,6 +1,6 @@
 import type { OrganizationDetails, OrganizationMember, OrganizationRole, OrganizationSsoState } from "@critiqs/core";
-import { Fragment, type ReactNode, type RefObject, useContext, useEffect, useRef, useState } from "react";
-import { type CritiqsTransport, errorMessage, type InviteAnswer, type SsoTransport, useTransport } from "../transport.ts";
+import { Fragment, type ReactNode, type RefObject, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { CritiqsRequestError, type CritiqsTransport, errorMessage, type InviteAnswer, type SsoTransport, useTransport } from "../transport.ts";
 import { OpenBillingContext, UpgradeButton } from "./BillingDialog.tsx";
 import { Avatar, copyText, Dialog } from "./common.tsx";
 import { Confirm, DialogHeader, NavRow, Select, SettingRow, Switch, usePageFocus } from "./ds.tsx";
@@ -60,16 +60,16 @@ export function OrganizationDialog({
   const details = transport.useOrganization(organizationId);
   const shown: Page = organizationId === null ? { kind: "list" } : opened?.organizationId === organizationId ? opened.page : { kind: "organization" };
   // Counts the pages the reviewer moved between, here and in OrganizationPages, and the dialog closing:
-  // an action that ends after either reports nothing and moves nowhere.
+  // an action that ends after either reports nothing and moves nowhere. Closing counts as React
+  // removes the dialog, before any promise callback or passive effect runs after that commit.
   const visit = useRef(0);
-  useEffect(
+  useLayoutEffect(
     () => () => {
       visit.current++;
     },
     [],
   );
-  // The SSO page shown now, set while drawing so a portal link that arrives the moment the page goes
-  // or changes, before any effect runs, already sees it gone.
+  // The SSO page shown now, which SsoPage sets and clears as React commits it.
   const ssoContext = useRef<SsoContext | null>(null);
   const backToList = () => {
     visit.current++;
@@ -106,9 +106,6 @@ export function OrganizationDialog({
     if (details.status === "loading") return <p className="note">Loading…</p>;
     return null;
   })();
-  // The SSO page draws its own context; anything else this draw shows ends the one before.
-  if (body !== null || details.status !== "ready" || ssoPageTransport(shown, details.data, transport) === undefined) enterSsoContext(ssoContext, visit, null);
-
   if (body !== null || details.status !== "ready") {
     return (
       <Dialog label="Organization" onClose={onClose}>
@@ -458,22 +455,11 @@ function ssoPageTransport(page: Page, organization: OrganizationDetails, transpo
 type SsoContext = { organizationId: string; setup: string | null; sso: SsoTransport };
 
 /**
- * Makes `next` the SSO page's context while the dialog draws, not in an
- * effect after the draw, so a portal link that arrives between React
- * showing a new page and running its effects already finds its page gone.
- * A change counts as a page change. A draw React throws away can only
- * leave an earlier action unreported, never report a stale one.
+ * A portal link the browser may not have used: after opening it, in case no
+ * tab opened; after a refused copy, to copy by hand. It goes at `expiresAt`,
+ * 5 minutes after the backend made it.
  */
-function enterSsoContext(context: RefObject<SsoContext | null>, visit: RefObject<number>, next: SsoContext | null) {
-  const current = context.current;
-  if (current === next) return;
-  if (current !== null && next !== null && current.organizationId === next.organizationId && current.setup === next.setup && current.sso === next.sso) return;
-  context.current = next;
-  visit.current++;
-}
-
-/** A portal link the browser may not have used: after opening it, in case no tab opened; after a refused copy, to copy by hand. */
-type ShownLink = { link: string; after: "open" | "copy"; context: SsoContext };
+type ShownLink = { link: string; after: "open" | "copy"; context: SsoContext; expiresAt: number };
 
 /** How long WorkOS's Admin Portal links work, and so how long one stays on the page. */
 const PORTAL_LINK_LIFETIME_MS = 5 * 60_000;
@@ -506,7 +492,7 @@ function SsoPage({
   attempt: <T>(action: Action, work: () => Promise<T>, done: (result: T) => void) => void;
   /** The dialog's count of page changes, which this page adds to when its context changes or it goes away. */
   visit: RefObject<number>;
-  /** The dialog's current SSO context, which this page sets as it draws. */
+  /** The dialog's current SSO context, which this page sets and clears as React commits it. */
   context: RefObject<SsoContext | null>;
   onBack: () => void;
   onClose: () => void;
@@ -519,41 +505,47 @@ function SsoPage({
   const setup = state.status === "ready" ? (state.data.sso?.workosOrganizationId ?? null) : null;
   // A new setup, organization, or backend counts as a new page: a portal link asked for under the
   // earlier one opens nothing, copies nothing, and shows nothing, and a change saved under it reports
-  // nothing. Set while drawing, so it holds from the moment React shows the new page.
-  enterSsoContext(context, visit, { organizationId, setup, sso });
-  const here = context.current!;
-  useEffect(
-    () => () => {
+  // nothing. The context changes as React commits the page and ends as React removes it, before any
+  // promise callback or passive effect runs after that commit; a draw React throws away changes nothing.
+  const here = useMemo<SsoContext>(() => ({ organizationId, setup, sso }), [organizationId, setup, sso]);
+  useLayoutEffect(() => {
+    context.current = here;
+    return () => {
+      context.current = null;
       visit.current++;
-    },
-    [visit],
-  );
-  // A link shown here stops working after 5 minutes, so it goes then.
+    };
+  }, [here, context, visit]);
+  // A link shown here stops working 5 minutes after the backend made it, so it goes then.
   useEffect(() => {
     if (shown === null) return;
-    const expire = setTimeout(() => setShown(null), PORTAL_LINK_LIFETIME_MS);
+    const expire = setTimeout(() => setShown(null), Math.max(0, shown.expiresAt - Date.now()));
     return () => clearTimeout(expire);
   }, [shown]);
 
+  /** Says, each time it is asked, whether the dialog is still on this page and SSO context, as now. */
+  const stillHere = () => {
+    const started = { visit: visit.current, context: here };
+    return () => visit.current === started.visit && context.current === started.context;
+  };
   /**
    * A portal link for this page, refused once the dialog moved to another
    * page or SSO context than the one that asked; `current` says whether it
    * still is the one, as the page stands right now.
    */
-  const portalLink = async () => {
-    const started = { visit: visit.current, context: here };
-    const current = () => visit.current === started.visit && context.current === started.context;
+  const portalLink = async (current = stillHere()) => {
     const { link } = await sso.portalLink({ organizationId, intent: "sso" });
+    // Its 5 minutes run from when the backend made it, not from when it shows.
+    const expiresAt = Date.now() + PORTAL_LINK_LIFETIME_MS;
     if (!current()) throw new LeftPage();
-    return { link, current, context: started.context };
+    return { link, current, context: here, expiresAt };
   };
   const open = () => {
     setShown(null);
-    attempt("portal", portalLink, ({ link, current, context: asked }) => {
+    attempt("portal", portalLink, ({ link, current, context: asked, expiresAt }) => {
       if (!current()) return;
       // With noopener the browser never says whether a tab opened, so the link stays here too.
       window.open(link, "_blank", "noopener,noreferrer");
-      setShown({ link, after: "open", context: asked });
+      if (Date.now() < expiresAt) setShown({ link, after: "open", context: asked, expiresAt });
     });
   };
   const copy = () => {
@@ -562,22 +554,32 @@ function SsoPage({
     attempt(
       "portal",
       () => {
-        const asked = portalLink();
+        const current = stillHere();
+        const asked = portalLink(current);
         // The clipboard is handed the link while the click is still being handled, as Safari requires.
-        // A link for a page that is gone never arrives, so the clipboard keeps what it has.
+        // A link for a page that is gone never arrives, and a browser that refuses the promised link
+        // copies it another way only while the page is still the one and the link still works, so
+        // the clipboard keeps what it has.
+        let expiresAt = Number.POSITIVE_INFINITY;
         const copied = copyText(
           asked.then((result) => {
             if (!result.current()) throw new LeftPage();
+            expiresAt = result.expiresAt;
             return result.link;
           }),
           root instanceof ShadowRoot ? root : null,
+          () => current() && Date.now() < expiresAt,
         );
-        return Promise.all([asked, copied]).then(([result, done]) => ({ ...result, copied: done }));
+        return Promise.all([asked, copied]).then(([result, done]) => {
+          // A refused copy shows the link to copy by hand, unless its 5 minutes ran out while the browser decided.
+          if (!done && Date.now() >= result.expiresAt) throw new CritiqsRequestError("invalid", "The setup link expired before it could be copied. Copy it again.");
+          return { ...result, copied: done };
+        });
       },
-      ({ link, current, copied, context: asked }) => {
+      ({ link, current, copied, context: asked, expiresAt }) => {
         if (!current()) return;
         if (copied) notify("Setup link copied (valid for 5 minutes)");
-        else setShown({ link, after: "copy", context: asked });
+        else setShown({ link, after: "copy", context: asked, expiresAt });
       },
     );
   };

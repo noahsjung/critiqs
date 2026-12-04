@@ -288,9 +288,11 @@ export function Toasts({ toasts, dismiss }: { toasts: Toast[]; dismiss: (id: num
  * Text still on its way, such as a link the backend makes, fails the copy
  * with its own error if it fails. Where the clipboard refuses, such as under
  * a page's `Permissions-Policy`, a hidden field copies it instead, inside
- * Critiqs's own `shadow` root when given, out of the page's sight.
+ * Critiqs's own `shadow` root when given, out of the page's sight. Before
+ * each try after the first, `wanted` says whether the text is still wanted:
+ * once it isn't, nothing more is copied and the copy reports false.
  */
-export async function copyText(text: string | Promise<string>, shadow: ShadowRoot | null = null): Promise<boolean> {
+export async function copyText(text: string | Promise<string>, shadow: ShadowRoot | null = null, wanted: () => boolean = () => true): Promise<boolean> {
   if (typeof text !== "string") {
     // Safari copies only while the click is being handled, so the clipboard is handed the text as a promise there.
     if (typeof ClipboardItem !== "undefined" && typeof navigator.clipboard?.write === "function") {
@@ -305,11 +307,13 @@ export async function copyText(text: string | Promise<string>, shadow: ShadowRoo
       }
     }
     text = await text;
+    if (!wanted()) return false;
   }
   try {
     await navigator.clipboard.writeText(text);
     return true;
   } catch {
+    if (!wanted()) return false;
     const field = document.createElement("textarea");
     field.value = text;
     field.style.position = "fixed";

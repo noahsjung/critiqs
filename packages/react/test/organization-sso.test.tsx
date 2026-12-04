@@ -1,6 +1,6 @@
 import { afterEach, expect, jest, test } from "bun:test";
 import type { OrganizationDetails, OrganizationSsoSettings, OrganizationSsoState, OrganizationSummary } from "@critiqs/core";
-import { act, type ReactNode, useLayoutEffect, useSyncExternalStore } from "react";
+import { act, type ReactNode, StrictMode, Suspense, startTransition, use, useLayoutEffect, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { ConvexReactClient } from "convex/react";
 import { getFunctionName } from "convex/server";
@@ -116,6 +116,8 @@ let faking = false;
 afterEach(async () => {
   jest.useRealTimers();
   faking = false;
+  dialogShown = true;
+  suspendWith = null;
   await act(async () => root?.unmount());
   root = null;
   container?.remove();
@@ -126,23 +128,29 @@ afterEach(async () => {
   Object.defineProperty(document, "execCommand", { configurable: true, value: () => true });
 });
 
-/** The Organization dialog as Dana sees it, with `sso` as the backend's SSO when given. */
+/** The Organization dialog as Dana sees it, with `sso` as the backend's SSO when given; `strict` draws it under StrictMode. */
 async function render(
   data: FakeBackend,
   sso: SsoTransport | undefined,
-  { notify = () => undefined, onClose = () => undefined }: { notify?: (message: string) => void; onClose?: () => void } = {},
+  { notify = () => undefined, onClose = () => undefined, strict = false }: { notify?: (message: string) => void; onClose?: () => void; strict?: boolean } = {},
 ) {
   container = document.body.appendChild(document.createElement("div"));
   root = createRoot(container);
   const transport = { ...fakeTransport(data), ...(sso === undefined ? {} : { sso }) };
-  tree = () => (
-    <>
-      <TransportContext.Provider value={transport}>
-        <OrganizationDialog projectOrganizationId="acme" projectId="project" onClose={onClose} notify={notify} />
-      </TransportContext.Provider>
-      <CommitProbe />
-    </>
-  );
+  tree = () => {
+    const drawn = (
+      <Suspense fallback={null}>
+        {dialogShown && (
+          <TransportContext.Provider value={transport}>
+            <OrganizationDialog projectOrganizationId="acme" projectId="project" onClose={onClose} notify={notify} />
+          </TransportContext.Provider>
+        )}
+        {suspendWith !== null && <Suspender promise={suspendWith} />}
+        <CommitProbe />
+      </Suspense>
+    );
+    return strict ? <StrictMode>{drawn}</StrictMode> : drawn;
+  };
   redraw = async () => {
     await act(async () => root!.render(tree()));
     await settle();
@@ -154,6 +162,13 @@ async function render(
 /** Draws the dialog again, as after the backend's organization data changed. */
 let redraw: () => Promise<void> = async () => undefined;
 let tree: () => ReactNode = () => null;
+/** Whether the host app still shows the dialog; false as when it closes it. */
+let dialogShown = true;
+/** While set, the next draw suspends after drawing the dialog, so React throws that draw away. */
+let suspendWith: Promise<never> | null = null;
+function Suspender({ promise }: { promise: Promise<never> }) {
+  return use(promise);
+}
 
 /** Run once by the next commit's layout effects: after React commits a page, before its useEffect callbacks run. */
 let onCommit: (() => void) | null = null;
@@ -698,6 +713,212 @@ test("a portal link that arrives right after the render that replaced the WorkOS
     expect(toasts).toEqual([]);
     expect(alert(page)).toBeNull();
     expect(page.querySelector("a[href], input.field")).toBeNull();
+
+    await act(async () => root!.unmount());
+    root = null;
+    container!.remove();
+  }
+});
+
+test("a portal link that arrives right after the host app closed the dialog, before effects run, opens no tab and copies nothing", async () => {
+  for (const { action, clipboard } of PORTAL_ACTIONS) {
+    const opened: unknown[] = [];
+    window.open = ((...args: unknown[]) => void opened.push(args)) as unknown as typeof window.open;
+    const copied = recordingClipboard(clipboard);
+    const toasts: string[] = [];
+    const { page, control } = await openSsoPage({ status: "ready", data: settings() }, { notify: (message) => toasts.push(message) });
+    const link = deferred<{ link: string }>();
+    control.portalLink = () => link.promise;
+    await click(navRow(page, action));
+
+    // The host app closes the dialog, and the link arrives as soon as React has removed it.
+    dialogShown = false;
+    await redrawCommitted(() => link.resolve({ link: LINK }));
+
+    expect(page.textContent).toBe("");
+    expect(opened).toEqual([]);
+    expect(copied).toEqual([]);
+    expect(toasts).toEqual([]);
+
+    dialogShown = true;
+    await act(async () => root!.unmount());
+    root = null;
+    container!.remove();
+  }
+});
+
+test("a draw React throws away while the SSO page stays shown leaves the portal link it asked for working", async () => {
+  for (const { action, clipboard } of PORTAL_ACTIONS) {
+    const opened: unknown[] = [];
+    window.open = ((...args: unknown[]) => void opened.push(args)) as unknown as typeof window.open;
+    const copied = recordingClipboard(clipboard);
+    const toasts: string[] = [];
+    const { page, control } = await openSsoPage({ status: "ready", data: settings() }, { notify: (message) => toasts.push(message) });
+    const link = deferred<{ link: string }>();
+    control.portalLink = () => link.promise;
+    await click(navRow(page, action));
+
+    // A draw that reads another WorkOS organization suspends, so React throws it away and keeps the page it shows.
+    control.replace({ status: "ready", data: settings({ workosOrganizationId: "org_02" }) });
+    suspendWith = new Promise<never>(() => undefined);
+    await act(async () => startTransition(() => root!.render(tree())));
+    control.replace({ status: "ready", data: settings() });
+
+    await act(async () => link.resolve({ link: LINK }));
+    await settle();
+    expect(heading(page)).toBe("Enterprise SSO");
+    expect(alert(page)).toBeNull();
+    if (action === "Open IT setup portal") {
+      expect(opened).toEqual([[LINK, "_blank", "noopener,noreferrer"]]);
+      expect(page.querySelector(`a[href="${LINK}"]`)).not.toBeNull();
+    } else {
+      expect(copied).toEqual([LINK]);
+      expect(toasts).toEqual(["Setup link copied (valid for 5 minutes)"]);
+    }
+
+    suspendWith = null;
+    await act(async () => root!.unmount());
+    root = null;
+    container!.remove();
+  }
+});
+
+test("under StrictMode, portal links open and copy, and one that arrives after Back opens nothing", async () => {
+  const opened: unknown[] = [];
+  window.open = ((...args: unknown[]) => void opened.push(args)) as unknown as typeof window.open;
+  const copied = recordingClipboard("writeText");
+  const toasts: string[] = [];
+  const sso = fakeSso({ status: "ready", data: settings() });
+  const page = await render(backend(), sso.transport, { strict: true, notify: (message) => toasts.push(message) });
+  await click(navRow(page, "Enterprise SSO"));
+  expect(heading(page)).toBe("Enterprise SSO");
+
+  await click(navRow(page, "Open IT setup portal"));
+  expect(opened).toEqual([[LINK, "_blank", "noopener,noreferrer"]]);
+  expect(page.querySelector(`a[href="${LINK}"]`)).not.toBeNull();
+  await click(navRow(page, "Copy setup link for IT"));
+  expect(copied).toEqual([LINK]);
+  expect(toasts).toEqual(["Setup link copied (valid for 5 minutes)"]);
+
+  // A new WorkOS organization still takes the shown link away.
+  await click(navRow(page, "Open IT setup portal"));
+  expect(page.querySelector(`a[href="${LINK}"]`)).not.toBeNull();
+  await act(async () => sso.control.publish({ status: "ready", data: settings({ workosOrganizationId: "org_02" }) }));
+  await settle();
+  expect(page.querySelector("a[href]")).toBeNull();
+
+  const link = deferred<{ link: string }>();
+  sso.control.portalLink = () => link.promise;
+  await click(navRow(page, "Open IT setup portal"));
+  await click(back(page));
+  await act(async () => link.resolve({ link: LINK }));
+  await settle();
+  expect(heading(page)).toBe("Acme");
+  expect(opened).toHaveLength(2);
+});
+
+test("when the browser refuses the promised link after the page went or changed, nothing copies it another way", async () => {
+  for (const change of ["none", "demoted", "workos"] as const) {
+    const written: string[] = [];
+    const refuse = deferred<void>();
+    (globalThis as { ClipboardItem?: unknown }).ClipboardItem = class {
+      constructor(readonly items: Record<string, Promise<Blob>>) {}
+    };
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        // Takes the link, then refuses it, as a browser may once the page lost focus.
+        write: async (items: { items: Record<string, Promise<Blob>> }[]) => {
+          await items[0]!.items["text/plain"];
+          await refuse.promise;
+          throw new DOMException("Write permission denied.", "NotAllowedError");
+        },
+        writeText: async (text: string) => void written.push(text),
+      },
+    });
+    Object.defineProperty(document, "execCommand", { configurable: true, value: () => written.push("execCommand") > 0 });
+    const toasts: string[] = [];
+    const data = backend({ organizationDetails: { acme: asAdmin } });
+    const sso = fakeSso({ status: "ready", data: settings() });
+    const page = await render(data, sso.transport, { notify: (message) => toasts.push(message) });
+    await click(navRow(page, "Enterprise SSO"));
+    // The link arrives at once, for this page, and the browser holds on to it.
+    await click(navRow(page, "Copy setup link for IT"));
+    expect(written).toEqual([]);
+
+    if (change === "demoted") {
+      data.organizations = [{ ...acme, role: "member" }];
+      data.organizationDetails = { acme: { ...asAdmin, role: "member", members: [{ ...asAdmin.members[0]!, role: "member" }] } };
+      await redraw();
+      expect(heading(page)).toBe("Acme");
+    } else if (change === "workos") {
+      await act(async () => sso.control.publish({ status: "ready", data: settings({ workosOrganizationId: "org_02" }) }));
+      await settle();
+    }
+    await act(async () => refuse.resolve());
+    await settle();
+
+    if (change === "none") {
+      // Still on the page it was asked from, the link is copied the other way.
+      expect(written).toEqual([LINK]);
+      expect(toasts).toEqual(["Setup link copied (valid for 5 minutes)"]);
+    } else {
+      expect(written).toEqual([]);
+      expect(toasts).toEqual([]);
+      expect(page.querySelector("input.field")).toBeNull();
+      expect(alert(page)).toBeNull();
+    }
+
+    await act(async () => root!.unmount());
+    root = null;
+    container!.remove();
+  }
+});
+
+test("a refused copy shows the link only for what is left of its 5 minutes from when the backend made it", async () => {
+  jest.useFakeTimers();
+  faking = true;
+  for (const refusedAfter of [5 * 60_000 + 1, 200_000]) {
+    const refuse = deferred<void>();
+    (globalThis as { ClipboardItem?: unknown }).ClipboardItem = class {
+      constructor(readonly items: Record<string, Promise<Blob>>) {}
+    };
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        // Holds the link, as a browser asking for permission, then refuses it; the other ways refuse too.
+        write: async (items: { items: Record<string, Promise<Blob>> }[]) => {
+          await items[0]!.items["text/plain"];
+          await refuse.promise;
+          throw new DOMException("Write permission denied.", "NotAllowedError");
+        },
+        writeText: async () => Promise.reject(new Error("Not allowed")),
+      },
+    });
+    Object.defineProperty(document, "execCommand", { configurable: true, value: () => false });
+    const { page, control } = await openSsoPage({ status: "ready", data: settings() });
+    const link = deferred<{ link: string }>();
+    control.portalLink = () => link.promise;
+    await click(navRow(page, "Copy setup link for IT"));
+    const madeAt = Date.now();
+    await act(async () => link.resolve({ link: LINK }));
+    const at = (elapsed: number) => act(async () => void jest.advanceTimersByTime(madeAt + elapsed - Date.now()));
+
+    await at(refusedAfter);
+    await act(async () => refuse.resolve());
+    await settle();
+    if (refusedAfter > 5 * 60_000) {
+      // The link no longer works, so it isn't shown; the admin is asked to copy again.
+      expect(page.querySelector("input.field")).toBeNull();
+      expect(page.textContent).not.toContain(LINK);
+      expect(alert(page)).toBe("The setup link expired before it could be copied. Copy it again.");
+    } else {
+      expect(page.querySelector<HTMLInputElement>("input.field")?.value).toBe(LINK);
+      await at(5 * 60_000 - 1_000);
+      expect(page.querySelector<HTMLInputElement>("input.field")?.value).toBe(LINK);
+      await at(5 * 60_000);
+      expect(page.querySelector("input.field")).toBeNull();
+    }
 
     await act(async () => root!.unmount());
     root = null;
