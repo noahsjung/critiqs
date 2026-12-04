@@ -155,12 +155,9 @@ export function ReviewSignIn({
   );
 }
 
-/**
- * The sign-in service's `sso-required` answer (`/auth/panel/*`, 403): the address's organization signs in only
- * through its own sign-in page. Compared as a string, since `PanelSignInErrorCode` doesn't list it yet.
- */
+/** The sign-in service's `sso-required` answer (`/auth/panel/*`, 403): the address's organization signs in only through its own sign-in page. */
 function organizationRequired(failure: unknown): boolean {
-  return failure instanceof PanelSignInError && (failure.code as string) === "sso-required";
+  return failure instanceof PanelSignInError && failure.code === "sso-required";
 }
 
 function messageOf(error: unknown): string {

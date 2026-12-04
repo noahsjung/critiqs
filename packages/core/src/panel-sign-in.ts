@@ -57,6 +57,8 @@ export type PanelSignInErrorCode =
   /** Wait `retryAfter` seconds: */
   | "rate-limited"
   | "send-failed"
+  /** The address's organization signs in only through its own sign-in page, which needs the sign-in window. */
+  | "sso-required"
   /** The session ended; sign in again. */
   | "signed-out"
   /** This page isn't one of Critiqs's panels, or the service can't sign anyone in. */
@@ -129,7 +131,7 @@ const CODE_MESSAGES: Partial<Record<PanelSignInErrorCode, string>> = {
 
 const KNOWN_ERRORS = new Set<string>([
   "invalid-email", "invalid-code", "invalid-name", "wrong-code", "code-expired", "expired", "locked", "too-many-codes",
-  "rate-limited", "send-failed", "signed-out", "origin-not-allowed", "unavailable", "invalid-request",
+  "rate-limited", "send-failed", "sso-required", "signed-out", "origin-not-allowed", "unavailable", "invalid-request",
 ]);
 
 /**
