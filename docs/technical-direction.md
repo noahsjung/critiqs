@@ -16,14 +16,17 @@ pilot** are implemented in this repository but not yet agreed. Choices marked
 | Convex | Selected backend for Critiqs Cloud, and for teams that run Critiqs on their own Convex deployment. Stores feedback and capture metadata (and optionally capture files), keeps the sidebar live, and runs scheduled work such as notification email. |
 | Cloudflare R2 | Optional private screenshot storage for Convex deployments; Convex keeps access checks and image metadata. |
 | Resend | Selected email delivery for Critiqs Cloud: sign-in codes and mention notifications. Self-hosted teams supply their own key. |
-| SQLite | Selected backend for embedded self-hosting, inside the host app's own server (`critiqs-react/server`). Built after Critiqs Cloud. |
+| SQLite | Selected backend for embedded self-hosting on one server, inside the host app's own server (`critiqs-react/server`), and for local development. Built after Critiqs Cloud. |
+| Postgres | Backend for embedded self-hosting when several servers share one database, beside SQLite: the same server code in `critiqs-react/server`, given a `postgres://` URL. Uses Bun's built-in client under Bun, and the app's `pg` package under Node. Proposed, built in the pilot. |
 | AI SDK | Model calls for automatic tag grouping, search, and insights, with explicit provider instances (OpenAI, Anthropic, Google, OpenRouter through the OpenAI-compatible provider, Vercel AI Gateway, OpenAI-compatible). Runs only on servers: Convex Node actions and the self-hosted server. |
 | WorkOS AuthKit | No longer used for sign-in. Agreed for later: enterprise sign-in (SSO) such as Okta, on Critiqs Cloud only, when a customer needs it ([Sign-in and organizations](#sign-in-and-organizations)). |
 | Autumn | Built, off unless turned on: Critiqs Cloud's billing on Stripe. Holds the plans, prices, checkout, and the `ai_credits` meter. Unused elsewhere. |
 
-**Agreed (2026-11-23), not built:** Postgres replaces SQLite as the
-self-hosted database inside the host app's server. Supported React/browser versions and routing
-support remain open. The package builds browser ES modules and public
+**Proposed, built in the pilot (2026-12-03):** Postgres runs alongside
+SQLite as the self-hosted database inside the host app's server: SQLite for
+local development and a single server, Postgres for several servers sharing
+one database. This revises the agreement of 2026-11-23 that Postgres replaces
+SQLite. Supported React/browser versions and routing support remain open. The package builds browser ES modules and public
 TypeScript declarations, with React and React DOM as peer dependencies.
 
 ## Ways to run Critiqs
@@ -40,16 +43,25 @@ possible: install the package and, at most, enter the keys a service needs.
   - **Team-owned Convex:** Critiqs's Convex functions deployed to the team's own
     Convex deployment. First release.
   - **Embedded SQLite:** Critiqs's server mounted in the host app's own
-    long-running Node or Bun server, storing feedback in a SQLite file and
-    captures on disk. Follows Critiqs Cloud.
+    long-running Node or Bun server, storing feedback and captures in a SQLite
+    file. Follows Critiqs Cloud.
+  - **Embedded Postgres:** the same server, storing feedback and captures in a
+    Postgres database that any number of the app's servers share. Proposed,
+    built in the pilot.
 
 Embedded SQLite needs a server process and a disk that survives restarts.
 Static sites with no server, and serverless hosts with temporary file systems
-such as Vercel and Netlify, cannot keep a SQLite file; they use Critiqs Cloud or
-a team-owned Convex deployment. One SQLite file serves one server: an app running
-on several machines would split its feedback and should use Convex instead. Every
-copy of a prototype (local, preview, deployed) must reach the same backend so a
-project keeps one set of feedback.
+such as Vercel and Netlify, cannot keep a SQLite file; they use Critiqs Cloud, a
+team-owned Convex deployment, or a Postgres database. One SQLite file serves one
+server: an app running on several machines would split its feedback and should
+use Postgres or Convex instead. A single server can back up its SQLite file
+continuously with [Litestream](https://litestream.io), which copies the file's
+write-ahead log (Critiqs opens SQLite in WAL mode) to object storage. On
+Postgres, each operation runs in a serializable transaction that runs again
+when another server's changes conflict with it, and the version clients check
+for changes is kept in the database, so every server's clients see the others'
+changes. Every copy of a prototype (local, preview, deployed) must reach the
+same backend so a project keeps one set of feedback.
 
 **Agreed:** Critiqs's code is released under the MIT license ([LICENSE](../LICENSE)),
 so teams can embed and self-host it freely, and `critiqs-react` is published

@@ -307,7 +307,9 @@ version need not remain runnable for its feedback to remain readable.
 - Restrict a project to reviewers with a verified email at the same company domain.
 - Enterprise sign-in (SSO), such as Okta, as a Critiqs Cloud add-on through
   WorkOS, when a customer needs it.
-- Postgres replaces SQLite for self-hosting (agreed 2026-11-23, not built).
+- Postgres beside SQLite for self-hosting, for several servers sharing one
+  database (agreed 2026-11-23 as a replacement for SQLite; built in the pilot
+  alongside SQLite, 2026-12-03).
 - Additional storage integrations, such as GitHub Issues/Discussions, sign-in
   integrations, project configuration, and tools to switch services.
 - A browser extension and standalone URL-based review. Opening arbitrary sites

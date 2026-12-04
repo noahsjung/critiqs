@@ -6,8 +6,7 @@ import { ADDRESS_CHECKS_PER_HOUR, ADDRESS_CHECKS_PER_PERSON_PER_HOUR, claimAddre
 import { MailError, type Mailer, type MailMessage } from "../src/signin.ts";
 import { bunDriver } from "../src/sqlite/index.ts";
 import { anchor } from "./contract.ts";
-
-const SITE = "http://localhost:3000";
+import { browser, signIn, SITE } from "./http-browser.ts";
 const handlers: CritiqsHandler[] = [];
 afterEach(() => {
   for (const handler of handlers.splice(0)) handler.close();
@@ -41,46 +40,30 @@ async function server(
   return { handler, sent };
 }
 
-/** A browser on the site: keeps cookies, and sends API calls as the component does. */
-function browser(handler: CritiqsHandler) {
-  const jar = new Map<string, string>();
-  const request = async (path: string, init: RequestInit = {}) => {
-    const headers = new Headers(init.headers);
-    if (jar.size > 0) headers.set("Cookie", [...jar].map(([name, value]) => `${name}=${value}`).join("; "));
-    const response = await handler.fetch(new Request(`${SITE}${path}`, { ...init, headers }));
-    for (const line of response.headers.getSetCookie()) {
-      const [pair] = line.split(";");
-      const [name, value] = pair!.split("=");
-      if (value === "") jar.delete(name!);
-      else jar.set(name!, value!);
-    }
-    return response;
-  };
-  const form = (path: string, fields: Record<string, string>) =>
-    request(path, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(fields).toString() });
-  const api = async (name: string, args: Record<string, unknown> = {}) => {
-    const response = await request(`/critiqs/api/${name}`, {
-      method: "POST",
-      headers: { "X-Critiqs-Request": "1", "Content-Type": "application/json", Origin: SITE },
-      body: JSON.stringify(args),
-    });
-    return { status: response.status, body: (await response.json()) as { value?: any; error?: { code: string; message: string } } };
-  };
-  return { request, form, api, jar };
-}
-
-async function signIn(handler: CritiqsHandler, sent: MailMessage[], email: string, name: string) {
-  const b = browser(handler);
-  const start = await b.request("/critiqs/auth/start?state=nonce-1");
-  const key = /name="key" value="([^"]+)"/.exec(await start.text())![1]!;
-  await b.form("/critiqs/auth/email", { key, email });
-  const code = /(\d{6})/.exec(sent.at(-1)!.subject)![1]!;
-  const checked = await b.form("/critiqs/auth/code", { key, code });
-  const page = await checked.text();
-  const done = page.includes('name="name"') ? await (await b.form("/critiqs/auth/name", { key, name })).text() : page;
-  expect(done).toContain('"type":"critiqs:sign-in","state":"nonce-1"');
-  return b;
-}
+test("a change and the version clients poll commit together: when the version can't move, the change rolls back", async () => {
+  const database = new Database(":memory:");
+  const mail: MailMessage[] = [];
+  const { handler } = await server({ database, mail });
+  const dana = await signIn(handler, mail, "dana@example.com", "Dana");
+  const version = async () => (await (await handler.fetch(new Request(`${SITE}/critiqs/changes`))).json()).version as number;
+  const projectId = (await dana.api("createProject", { name: "Pilot" })).body.value as string;
+  const before = await version();
+  const comments = (body: string) => database.query<{ n: number }, [string]>("SELECT count(*) AS n FROM messages WHERE body = ?").get(body)!.n;
+  database.exec("CREATE TRIGGER stuck_version BEFORE UPDATE ON settings WHEN NEW.key = 'revision' BEGIN SELECT RAISE(ABORT, 'version unavailable'); END");
+  const original = console.error;
+  console.error = () => {};
+  try {
+    expect((await dana.api("createThread", { projectId, anchor, body: "Never announced", tags: [], capture: { status: "failed", failureReason: "x" } })).status).toBe(500);
+  } finally {
+    console.error = original;
+  }
+  expect(comments("Never announced")).toBe(0);
+  expect(await version()).toBe(before);
+  database.exec("DROP TRIGGER stuck_version");
+  expect((await dana.api("createThread", { projectId, anchor, body: "Announced", tags: [], capture: { status: "failed", failureReason: "x" } })).status).toBe(200);
+  expect(comments("Announced")).toBe(1);
+  expect(await version()).toBe(before + 1);
+});
 
 test("reports itself as a server in the host app, current with the component", async () => {
   const { handler } = await server();
@@ -1287,4 +1270,20 @@ test("several presses of Send at once send one email, even through a mailer that
   expect(presses.map((press) => press.body.value?.[0]?.status ?? press.body.error)).toEqual(["sent", "sent", "sent"]);
   const signups = delivered.filter((message) => message.to === "sam@acme.test" && message.idempotencyKey.startsWith("critiqs-developer:"));
   expect(signups).toHaveLength(1);
+});
+
+test("servers sharing one database see each other's changes when they poll, and the version survives a restart", async () => {
+  const database = new Database(":memory:");
+  const identify = () => ({ id: "1", name: "Pat", email: "pat@acme.test" });
+  const { handler: first } = await server({ identify, database });
+  const { handler: second } = await server({ identify, database });
+  const version = async (handler: CritiqsHandler) => (await (await handler.fetch(new Request(`${SITE}/critiqs/changes`))).json()).version as number;
+  const before = await version(second);
+  expect(await version(first)).toBe(before);
+  expect((await browser(first).api("createProject", { name: "Pilot" })).status).toBe(200);
+  expect(await version(second)).toBeGreaterThan(before);
+  const after = await version(first);
+  first.close();
+  const { handler: restarted } = await server({ identify, database });
+  expect(await version(restarted)).toBe(after);
 });

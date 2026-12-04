@@ -14,7 +14,12 @@ const emailLinks: Same<Pick<Published.CritiqsHandlerOptions, "webUrl" | "publicU
 const user: Same<Published.HostUser, Real.HostUser> = true;
 const ai: Same<Published.CritiqsAiOptions, Real.CritiqsAiOptions> = true;
 const handler: Same<Omit<Published.CritiqsHandler, never>, Omit<Real.CritiqsHandler, "store">> = true;
+// Postgres: the drivers and what they take, and a URL, a SQLite driver, or a Postgres driver as the database.
+const pg: Same<[Published.PgDriver, Published.PgQueryClient, Published.PgValue], [Real.PgDriver, Real.PgQueryClient, Real.PgValue]> = true;
+const pgInputs: Same<[Published.BunSql, Published.PgClient, Published.PgPool, Published.PgResult], [Real.BunSql, Real.PgClient, Real.PgPool, Real.PgResult]> = true;
+const drivers: Same<[typeof Published.pgDriver, typeof Published.bunPgDriver], [typeof Real.pgDriver, typeof Real.bunPgDriver]> = true;
+const database: Same<Exclude<Published.CritiqsHandlerOptions["database"], Published.SqlDriver>, Exclude<Real.CritiqsHandlerOptions["database"], Real.CritiqsHandlerOptions["database"] & { exec: unknown }>> = true;
 
 test("critiqs/server's published types match the server", () => {
-  expect([options, optionNames, addressCheck, emailLinks, user, ai, handler]).toEqual([true, true, true, true, true, true, true]);
+  expect([options, optionNames, addressCheck, emailLinks, user, ai, handler, pg, pgInputs, drivers, database]).toEqual(Array(11).fill(true));
 });

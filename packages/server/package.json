@@ -2,11 +2,12 @@
   "name": "@critiqs/server",
   "version": "0.0.0",
   "private": true,
-  "description": "Critiqs's server rules: who may do what, validation, and limits, shared by every backend (Convex, or SQLite in the host app's server).",
+  "description": "Critiqs's server rules: who may do what, validation, and limits, shared by every backend (Convex, or SQLite or Postgres in the host app's server).",
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
     "./sqlite": "./src/sqlite/index.ts",
+    "./postgres": "./src/postgres/index.ts",
     "./http": "./src/http/index.ts",
     "./public-web": "./src/public-web.ts",
     "./review-links": "./src/review-links.ts",
@@ -45,6 +46,8 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@types/bun": "^1.4.5"
+    "@types/bun": "^1.4.5",
+    "@types/pg": "8.23.1",
+    "pg": "8.23.1"
   }
 }
