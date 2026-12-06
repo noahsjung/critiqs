@@ -56,7 +56,7 @@ Mockup mode saves a copy of the page's HTML as you see it, so you and Critiqs AI
 
 For plan limits, Critiqs Cloud counts, per project or organization: projects, threads, comments, people who commented this month, image storage, mention emails, and Critiqs AI credits. These are counts, not content. To count each person once a month, we record who has already been counted.
 
-The website has no analytics, advertising, or tracking cookies, and the Critiqs packages that sites install contain no analytics.
+The website has no advertising or tracking cookies. It counts page views with Vercel Web Analytics, as [The website](#the-website) describes. The Critiqs packages that sites install contain no analytics.
 
 ### Email
 
@@ -115,6 +115,8 @@ A review link shows a prototype on the website through Critiqs's review proxy, s
 
 critiqs.app is hosted on Vercel. Its pages load fonts from Google Fonts, so your browser asks Google's servers for them. When you sign in on the website, it keeps your sign-in in your browser's storage. The review page also remembers if you dismissed its notice about the extension.
 
+> **Note:** Draft for Noah to review. The website uses Vercel Web Analytics, which sets no cookies and reports aggregated page views. Before a page view is sent, the website removes review-link keys, thread keys, setup and project IDs, and any query or fragment from its address, so a page view records only which kind of page was opened.
+
 ## What the browser extension does and doesn't do
 
 The extension:
@@ -145,7 +147,7 @@ Other people in your projects see your display name, your comments, and their sc
 | Convex | Runs Critiqs Cloud's database and server code, and stores page copies, shared builds, and prepared emails | Everything in this policy that Critiqs Cloud stores (stored in the United States, AWS `us-east-1`) |
 | Cloudflare R2 | Stores screenshots | Screenshots |
 | Resend | Sends email | Each email's address and content, including the thread and its screenshot |
-| Vercel | Hosts the critiqs.app website | Your IP address and browser details with each request |
+| Vercel | Hosts the critiqs.app website and counts its page views | Your IP address and browser details with each request, and each page view's address with keys and IDs removed |
 | Google Fonts | Serves the website's fonts | Your IP address and browser details |
 | Google Web Risk | Checks review links' addresses for malware, phishing, and unwanted software | The prototype's origin and path |
 | Cloudflare | Runs the review proxy (when review links are enabled) | Your IP address and the pages it fetches for you |
