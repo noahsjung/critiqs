@@ -18,7 +18,7 @@ export type ErrorReportingEnv = {
 const PAGE_ID = /\/(r|t|setup|projects|mockups|sites|review-links)(?:\/|#)[^\s/?#"'<>)]+/g;
 const ABSOLUTE_URL = /https?:\/\/[^\s"'<>)]+/g;
 /** A path in free text, such as `/projects?code=…`, that isn't part of an absolute address. */
-const RELATIVE_URL = /(?<![\w.:/])\/[^\s"'<>)]*/g;
+const RELATIVE_URL = /(?<![\w./])\/(?!\/)[^\s"'<>)]*/g;
 
 const placeholder = (_match: string, page: string) => `/${page}/${page === "r" || page === "t" ? ":key" : ":id"}`;
 

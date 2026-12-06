@@ -91,6 +91,8 @@ describe("scrubbing addresses", () => {
   test("addresses inside text are scrubbed and the rest is kept", () => {
     expect(scrubText(`TypeError at https://critiqs.app/r/${REVIEW_KEY}?x=1 while opening /t/${THREAD_KEY}`)).toBe("TypeError at https://critiqs.app/r/:key while opening /t/:key");
     expect(scrubText("GET /projects?code=SSO-CODE&state=SSO-STATE failed")).toBe("GET /projects failed");
+    expect(scrubText(`url:/r/${REVIEW_KEY}?code=C1`)).toBe("url:/r/:key");
+    expect(scrubText("at app:///assets/index.js:1:2")).toBe("at app:///assets/index.js:1:2");
   });
 
   test("console and click breadcrumbs are dropped; navigation keeps scrubbed addresses", () => {
