@@ -175,7 +175,6 @@ function Thread(props: ThreadViewProps & { thread: ThreadDetail }) {
     props.onCreateTicketStarted?.();
     if (ticketsOffer !== undefined) openTicketDialog("create");
     // Runs once per request; the props it reads are current then.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.startCreateTicket, accountsKnown]);
   const addLinkBack = async (ticket: { _id: string; key: string }) => {
     try {

@@ -128,7 +128,6 @@ export function BulkCreateTicketsDialog({
       cancelled = true;
     };
     // The selection is fixed while the dialog is open.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tickets, tracker]);
 
   const loaded = destinations.tracker === tracker ? destinations.loaded : ({ status: "loading" } as const);
@@ -152,7 +151,7 @@ export function BulkCreateTicketsDialog({
     return () => {
       cancelled = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // The selection is fixed while the dialog is open.
   }, [tickets, drafting, tracker, destinationId]);
   const required = blocked?.destinationId === destinationId ? blocked.fields : null;
   const checked = !drafting || required !== null;

@@ -370,7 +370,6 @@ export function CreateTicketDialog({
       latestDraft.current++;
     };
     // `replaceDraft` only sets this dialog's state.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tickets, threadId, tracker]);
 
   const options = destinations.status === "ready" ? destinations.data : [];
