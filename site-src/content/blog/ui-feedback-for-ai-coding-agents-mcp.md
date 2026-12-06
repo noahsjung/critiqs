@@ -22,7 +22,7 @@ An MCP server solves this by handing the agent structured thread data, component
 
 ## How the Critiqs MCP server works
 
-[Critiqs](/docs/install) mounts `<Critiqs />` inside your React 18 or 19 staging, preview, and QA builds. As product managers, designers, QA testers, and clients comment on elements or create design proposals in [Mockup mode](/docs/mockup-mode), Critiqs stores each thread with its capture, page, view state, and build revision.
+[Critiqs](/docs/install) adds a toolbar and sidebar to your staging, preview, and QA builds through the package for your framework (`<Critiqs />` in a React app). As product managers, designers, QA testers, and clients comment on elements or create design proposals in [Mockup mode](/docs/mockup-mode), Critiqs stores each thread with its capture, page, view state, and build revision.
 
 The `critiqs-react` package includes an MCP server (`npx critiqs-react mcp`) that works with Critiqs Cloud and self-hosted Convex deployments. Add it to your coding agent's MCP configuration:
 

@@ -91,8 +91,8 @@ No. With Critiqs, clients open the staging URL you share, click the toolbar, and
 
 ### Does collecting feedback on staging work for non-React websites?
 
-The workflow principles (on-page pins, environment gating, one central channel, and tag-based triage) apply to any website. Critiqs itself is built specifically for React 18 and 19 apps. If your staging site runs on WordPress, Webflow, or another stack, tools like Pastel, BugHerd, or Marker.io cover non-React sites. See our [comparison of website feedback tools in 2026](/blog/best-website-feedback-tools-2026).
+The workflow principles (on-page pins, environment gating, one central channel, and tag-based triage) apply to any website. Critiqs has packages for React, Vue, Nuxt, Svelte, Angular, Astro, Solid, Rails, Django, and Flask, and a script tag for other sites whose code you can change. If you can't change the site's code, a URL proxy such as Pastel works with no install. See our [comparison of website feedback tools in 2026](/blog/best-website-feedback-tools-2026).
 
 ### How much does on-page staging review cost to start?
 
-Critiqs Cloud has a [Free plan](/#pricing) covering 1 project, 5 monthly reviewers, 500 monthly comments, 200 AI credits, and 500 MB of captures. Teams that want feedback stored on their own infrastructure can self-host Critiqs for $0 under the MIT license.
+Critiqs Cloud has a [Free plan](/#pricing) covering 1 project, 5 monthly reviewers, 500 monthly comments, and 500 MB of captures. Teams that want feedback stored on their own infrastructure can self-host Critiqs for $0 under the MIT license.

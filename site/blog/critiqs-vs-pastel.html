@@ -133,17 +133,17 @@
         <header class="post-header">
           <nav class="crumbs caption-4" aria-label="Breadcrumb"><ol><li><a href="/blog">Blog</a></li><li>comparison</li></ol></nav>
           <h1 class="heading-3">Critiqs vs Pastel: which website feedback tool fits your team</h1>
-          <p class="post-meta body-6"><time datetime="2026-11-24">November 24, 2026</time><span aria-hidden="true">·</span><span>7 min read</span></p>
+          <p class="post-meta body-6"><time datetime="2026-11-24">November 24, 2026</time><span aria-hidden="true">·</span><span>8 min read</span></p>
         </header>
-<p>Pastel and Critiqs solve website review from two different starting points. Pastel proxies any live URL or uploaded file with comments layered on top and no code install, which fits agencies and non-React websites. Critiqs is a React component (<code>&lt;Critiqs /&gt;</code>) installed in your staging, preview, and QA builds, which lets it restore dynamic tabs and records, share one thread list across environments, run AI page mockups, and self-host under the MIT license.</p>
-<p>If you review marketing sites, WordPress builds, Webflow pages, PDFs, or client sites where you do not control the code, Pastel is the better fit. If you build a React 18 or 19 app and want feedback pinned inside real app states across staging and pull request previews, Critiqs is built for that workflow.</p>
+<p>Pastel and Critiqs solve website review from two different starting points. Pastel proxies any live URL or uploaded file with comments layered on top and no code install, which fits agencies and sites whose code you can&#39;t change. Critiqs is installed in your staging, preview, and QA builds with a package for your framework or a script tag, which lets it restore dynamic tabs and records, share one thread list across environments, run AI page mockups, and self-host under the MIT license.</p>
+<p>If you review marketing sites, WordPress builds, Webflow pages, PDFs, or client sites where you do not control the code, Pastel is the better fit. If you build a web app whose code you control, such as a React, Vue, Svelte, Angular, Rails, or Django app, and want feedback pinned inside real app states across staging and pull request previews, Critiqs is built for that workflow.</p>
 <h2 id="how-pastel-and-critiqs-work-under-the-hood">How Pastel and Critiqs work under the hood<a class="anchor" href="#how-pastel-and-critiqs-work-under-the-hood"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
 <p>The main difference between the two tools is where the feedback layer runs.</p>
 <p>Pastel uses a proxy canvas. You paste a website URL into Pastel, and Pastel displays the live site through its own review link with commenting controls on top. You can also upload HTML files, ZIP archives, images, PDFs, and videos. Because nothing is installed in the host site, you can review almost any URL immediately.</p>
-<p>Critiqs runs inside your React app. You install <code>critiqs-react</code> and render <code>&lt;Critiqs /&gt;</code> in your staging, preview, and QA builds. Living inside the running app lets Critiqs see the live DOM and talk to your app about which screen, tab, dialog, or customer record is active. The tradeoff is clear: Critiqs only supports React 18 and 19 apps (Vite, Next.js, Remix, and similar setups), and you must have access to the codebase.</p>
+<p>Critiqs runs inside your app. You install the package for your framework (in a React app, <code>critiqs-react</code> with <code>&lt;Critiqs /&gt;</code>) in your staging, preview, and QA builds. Living inside the running app lets Critiqs see the live DOM and talk to your app about which screen, tab, dialog, or customer record is active. The tradeoff is clear: you must have access to the codebase. Critiqs has packages for React and Next.js, Vue, Nuxt, Svelte, SvelteKit, Angular, Astro, Solid, Rails, Django, and Flask, and a script tag for other sites.</p>
 <h2 id="setup-and-rollout">Setup and rollout<a class="anchor" href="#setup-and-rollout"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
 <p>Pastel needs no code changes. Create a canvas in the Pastel dashboard, paste a URL, and share the link. On a login-protected site, a reviewer switches to Browse mode to sign in, then switches back to Comment mode.</p>
-<p>Critiqs installs with two commands:</p>
+<p>In a React app, Critiqs installs with two commands:</p>
 <div class="code-block"><div class="code-head"><span class="code-lang caption-4">sh</span><button class="code-copy caption-3" type="button"><svg class="icon i-copy" aria-hidden="true"><use href="/icons.svg#copy"></use></svg><svg class="icon i-check" aria-hidden="true"><use href="/icons.svg#check"></use></svg><span class="copy-label">Copy</span></button></div><pre><code class="hljs language-sh">npm install critiqs-react
 npx critiqs-react init</code></pre></div>
 <p>The <code>init</code> command adds <code>&lt;Critiqs /&gt;</code> to your app entry, opens sign-in, creates a project on Critiqs Cloud, and wires an environment variable with <code>requireProjectId</code>. In Vite and Next.js apps, leaving that variable unset in production means Critiqs renders nothing and contacts no server. See the <a href="/docs/install">install guide</a> for setup details.</p>
@@ -168,7 +168,7 @@ npx critiqs-react init</code></pre></div>
 <p>Pastel is hosted cloud software. Its Enterprise plan adds a SOC 2 report, SAML SSO, and custom legal terms, with no self-hosted option.</p>
 <p>Critiqs is MIT-licensed. Teams that need feedback and captures on their own infrastructure can run <code>npx critiqs-react init --own-convex</code> to deploy on their own Convex backend with no usage limits. By default, that setup still uses Critiqs Cloud&#39;s sign-in service; follow the extra sign-in setup in the <a href="/docs/self-hosting">self-hosting guide</a> to run with no Critiqs service involved.</p>
 <h2 id="side-by-side-comparison-checked-november-24-2026">Side-by-side comparison (checked November 24, 2026)<a class="anchor" href="#side-by-side-comparison-checked-november-24-2026"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
-<p>Pastel facts come from <a rel="noopener" href="https://usepastel.com/plans">usepastel.com/plans</a> and <a rel="noopener" href="https://usepastel.com/agents">usepastel.com/agents</a>. Critiqs prices come from <a href="/#pricing">critiqs.app/#pricing</a> (beta pricing active November 24, 2026).</p>
+<p>Pastel facts come from <a rel="noopener" href="https://usepastel.com/plans">usepastel.com/plans</a> and <a rel="noopener" href="https://usepastel.com/agents">usepastel.com/agents</a>. Critiqs prices come from <a href="/#pricing">critiqs.app/#pricing</a>. Critiqs details were updated December 6, 2026: Plus and Pro are planned and can&#39;t be bought yet.</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
@@ -179,12 +179,12 @@ npx critiqs-react init</code></pre></div>
 </thead>
 <tbody><tr>
 <td>Architecture</td>
-<td>React 18/19 component (<code>&lt;Critiqs /&gt;</code>)</td>
+<td>Framework package or script tag in your app</td>
 <td>Proxied URL canvas or file upload</td>
 </tr>
 <tr>
 <td>Supported targets</td>
-<td>React 18 and 19 web apps</td>
+<td>Web apps you can edit: React, Vue, Nuxt, Svelte, Angular, Astro, Solid, Rails, Django, Flask, or any site via script tag</td>
 <td>Any URL, HTML/ZIP, images, PDFs, videos</td>
 </tr>
 <tr>
@@ -214,7 +214,7 @@ npx critiqs-react init</code></pre></div>
 </tr>
 <tr>
 <td>PM integrations</td>
-<td>Export and MCP</td>
+<td>Linear, GitHub Issues, and Jira Cloud tickets; Markdown/JSON export; MCP</td>
 <td>Trello, Asana, Jira, ClickUp, Monday, Zapier, webhooks (Team+)</td>
 </tr>
 <tr>
@@ -229,12 +229,12 @@ npx critiqs-react init</code></pre></div>
 </tr>
 <tr>
 <td>Mid tier</td>
-<td>Plus: $10/mo beta ($20 regular), 10 projects, 25 reviewers/mo</td>
+<td>Plus (planned, not on sale yet): $10/mo beta ($20 regular), 10 projects, 25 reviewers/mo</td>
 <td>Pro: $35/mo ($29/mo yearly), 2 users, 3 canvases</td>
 </tr>
 <tr>
 <td>Team tier</td>
-<td>Pro: $50/mo beta ($100 regular), unlimited projects/reviewers</td>
+<td>Pro (planned, not on sale yet): $50/mo beta ($100 regular), unlimited projects/reviewers</td>
 <td>Team: $119/mo ($99/mo yearly), 5 users (+$24/user), unlimited canvases</td>
 </tr>
 <tr>
@@ -247,25 +247,26 @@ npx critiqs-react init</code></pre></div>
 <h2 id="when-pastel-is-the-better-choice">When Pastel is the better choice<a class="anchor" href="#when-pastel-is-the-better-choice"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
 <p>Choose Pastel if you:</p>
 <ul>
-<li>Review non-React sites (Webflow, WordPress, Shopify, static marketing pages) or cannot edit the site&#39;s code.</li>
+<li>Review sites whose code you cannot edit (Webflow, WordPress, Shopify, static marketing pages).</li>
 <li>Review PDFs, images, and videos alongside websites in one tool.</li>
-<li>Run an agency process that needs pause-commenting toggles, review deadlines with reminders, private team-only notes, and direct Jira, Asana, Trello, ClickUp, or Monday.com sync.</li>
+<li>Run an agency process that needs pause-commenting toggles, review deadlines with reminders, private team-only notes, and direct Asana, Trello, ClickUp, or Monday.com sync.</li>
 </ul>
 <h2 id="when-critiqs-is-the-better-choice">When Critiqs is the better choice<a class="anchor" href="#when-critiqs-is-the-better-choice"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
 <p>Choose Critiqs if you:</p>
 <ul>
-<li>Build a React 18 or 19 app with dynamic tabs, modals, and customer records.</li>
+<li>Build a web app with dynamic tabs, modals, and customer records.</li>
 <li>Want staging, pull request previews, and QA builds sharing one thread list under one project ID.</li>
+<li>Want threads turned into Linear, GitHub Issues, or Jira Cloud tickets.</li>
 <li>Want reviewers to try layout and styling changes in AI Mockup mode and pass structured diffs to developers or coding agents.</li>
 <li>Need MIT-licensed self-hosting on your own infrastructure.</li>
 </ul>
 <h2 id="frequently-asked-questions">Frequently asked questions<a class="anchor" href="#frequently-asked-questions"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
-<h3 id="can-critiqs-review-a-website-without-installing-the-react-package">Can Critiqs review a website without installing the React package?<a class="anchor" href="#can-critiqs-review-a-website-without-installing-the-react-package"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h3>
-<p>No. Critiqs requires installing <code>critiqs-react</code> and rendering <code>&lt;Critiqs /&gt;</code> in a React 18 or 19 build. It is not a URL proxy. For no-install reviews on any URL, Pastel is built for that job.</p>
+<h3 id="can-critiqs-review-a-website-without-installing-anything">Can Critiqs review a website without installing anything?<a class="anchor" href="#can-critiqs-review-a-website-without-installing-anything"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h3>
+<p>Critiqs is installed in the build you review, with a package for your framework or a script tag. It is not a URL proxy. For no-install reviews on any URL, Pastel is built for that job.</p>
 <h3 id="does-pastel-work-with-claude-code-and-cursor-too">Does Pastel work with Claude Code and Cursor too?<a class="anchor" href="#does-pastel-work-with-claude-code-and-cursor-too"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h3>
-<p>Yes. Pastel runs a hosted MCP server (<code>https://api.usepastel.com/mcp</code>) and a CLI (<code>@usepastel/cli</code>) for Claude, Claude Code, Codex, and Cursor. The main difference is the source context: Pastel reads proxied canvas comments, while Critiqs reads in-app React threads with view state, <code>data-critiqs-id</code> anchors, and Mockup mode diffs.</p>
+<p>Yes. Pastel runs a hosted MCP server (<code>https://api.usepastel.com/mcp</code>) and a CLI (<code>@usepastel/cli</code>) for Claude, Claude Code, Codex, and Cursor. The main difference is the source context: Pastel reads proxied canvas comments, while Critiqs reads in-app threads with view state, <code>data-critiqs-id</code> anchors, and Mockup mode diffs.</p>
 <h3 id="how-does-pricing-compare-for-a-five-person-team">How does pricing compare for a five-person team?<a class="anchor" href="#how-does-pricing-compare-for-a-five-person-team"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h3>
-<p>Five team users on Pastel require the Team plan at $119/month billed monthly ($99/month yearly), which includes unlimited canvases, unlimited guest reviewers, and PM integrations. On Critiqs Cloud, Plus covers 10 projects and 25 monthly reviewers per project for $10/month at beta pricing ($20/month regular), and MIT self-hosting is $0.</p>
+<p>Five team users on Pastel require the Team plan at $119/month billed monthly ($99/month yearly), which includes unlimited canvases, unlimited guest reviewers, and PM integrations. On Critiqs Cloud, Plus is planned to cover 10 projects and 25 monthly reviewers per project for $10/month at beta pricing ($20/month regular), but it can&#39;t be bought yet. The Free plan and MIT self-hosting are $0.</p>
 <h3 id="will-critiqs-appear-for-production-visitors">Will Critiqs appear for production visitors?<a class="anchor" href="#will-critiqs-appear-for-production-visitors"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h3>
 <p>Only where you set a project ID. In Vite and Next.js apps, <code>npx critiqs-react init</code> adds <code>requireProjectId</code>, so a production build with no project ID renders nothing and contacts no server.</p>
       </article>

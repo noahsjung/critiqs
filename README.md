@@ -26,10 +26,11 @@ These are working definitions. Proposed choices remain open.
 
 ## Repository
 
-The first release is published on npm as
-[`critiqs-react`](https://www.npmjs.com/package/critiqs-react) under the
-[MIT license](LICENSE): 0.3.0 is its first regular release, after an earlier
-`0.0.0-stage` pre-release. Critiqs Cloud still runs an earlier backend.
+Critiqs is published under the [MIT license](LICENSE). As of 2026-12-06, every
+package in the table below is at 0.5.0 on its registry (npm, RubyGems, or
+PyPI). `critiqs-react` was first released at 0.3.0. Critiqs Cloud's
+`/critiqs/health` reports backend protocol 5, the same protocol as this
+repository's backend.
 [First-release status](docs/first-release.md#implementation-status)
 lists what works and what remains.
 
@@ -39,17 +40,17 @@ build on the shared `critiqs` package:
 
 | Package | Registry | For | Status |
 | --- | --- | --- | --- |
-| `critiqs` | npm | Any web app: `mountCritiqs` and the `<critiqs-app>` element; the base of every framework package | Built, not published yet |
-| `critiqs-react` | npm | React and Next.js | On npm (0.3.0) |
-| `critiqs-vue` | npm | Vue | Built, not published yet |
-| `critiqs-nuxt` | npm | Nuxt | Built, not published yet |
-| `critiqs-svelte` | npm | Svelte and SvelteKit | Built, not published yet |
-| `critiqs-angular` | npm | Angular | Built, not published yet |
-| `critiqs-astro` | npm | Astro | Built, not published yet |
-| `critiqs-solid` | npm | Solid and SolidStart | Built, not published yet |
-| `critiqs-rails` | RubyGems | Rails | Built, not published yet |
-| `django-critiqs` | PyPI | Django | Built, not published yet |
-| `flask-critiqs` | PyPI | Flask | Built, not published yet |
+| `critiqs` | npm | Any web app: `mountCritiqs` and the `<critiqs-app>` element; the base of every framework package | On npm (0.5.0) |
+| `critiqs-react` | npm | React and Next.js | On npm (0.5.0) |
+| `critiqs-vue` | npm | Vue | On npm (0.5.0) |
+| `critiqs-nuxt` | npm | Nuxt | On npm (0.5.0) |
+| `critiqs-svelte` | npm | Svelte and SvelteKit | On npm (0.5.0) |
+| `critiqs-angular` | npm | Angular | On npm (0.5.0) |
+| `critiqs-astro` | npm | Astro | On npm (0.5.0) |
+| `critiqs-solid` | npm | Solid and SolidStart | On npm (0.5.0) |
+| `critiqs-rails` | RubyGems | Rails | On RubyGems (0.5.0) |
+| `django-critiqs` | PyPI | Django | On PyPI (0.5.0) |
+| `flask-critiqs` | PyPI | Flask | On PyPI (0.5.0) |
 
 | Path | Contents |
 | --- | --- |

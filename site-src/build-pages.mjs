@@ -32,7 +32,7 @@ const CONTENT = join(HERE, "content");
 const SECTIONS = ["Get started", "Review", "Mockup mode", "Agents", "Teams and plans", "Guides", "Reference"];
 
 const SUMMARY =
-  "Critiqs is a React component that lets teams comment on staging and preview builds. " +
+  "Critiqs is a toolbar and sidebar that lets teams comment on staging and preview builds. " +
   "Reviewers click an element and comment on the real app; every thread keeps a capture and the screen it was left on, " +
   "for developers and coding agents.";
 

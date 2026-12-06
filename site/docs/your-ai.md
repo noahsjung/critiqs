@@ -2,11 +2,11 @@
 
 > Use Your AI to pick models or connect your own OpenAI, Anthropic, Gemini, OpenRouter, or Vercel AI Gateway key, and control who pays.
 
-Critiqs lets both individual reviewers and project owners choose how they connect to AI. You can use Critiqs AI on a Critiqs plan with no setup, or connect your own API key from a supported provider.
+Critiqs lets both individual reviewers and project owners choose how they connect to AI. Today, connect your own API key from a supported provider. Critiqs AI credits, which need no setup, are planned but not available yet on Critiqs Cloud.
 
 ## What Your AI is
 
-Every signed-in reviewer on a deployment with Critiqs AI has Critiqs AI ready by default. To check or change your personal setup, click your avatar on the toolbar and choose **Your AI…**.
+On a deployment that offers Critiqs AI, every signed-in reviewer has it ready by default. Critiqs Cloud doesn't offer it yet. To check or change your personal setup, click your avatar on the toolbar and choose **Your AI…**.
 
 In **Your AI**, you can:
 

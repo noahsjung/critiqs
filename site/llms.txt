@@ -1,6 +1,6 @@
 # Critiqs
 
-> Critiqs is a React component that lets teams comment on staging and preview builds. Reviewers click an element and comment on the real app; every thread keeps a capture and the screen it was left on, for developers and coding agents.
+> Critiqs is a toolbar and sidebar that lets teams comment on staging and preview builds. Reviewers click an element and comment on the real app; every thread keeps a capture and the screen it was left on, for developers and coding agents.
 
 Critiqs is installed with the package for the app's framework (`critiqs-react` for React and Next.js, `critiqs-vue`, `critiqs-nuxt`, `critiqs-svelte`, `critiqs-angular`, `critiqs-astro`, `critiqs-solid`, `critiqs-rails`, `django-critiqs`, or `flask-critiqs`), or a script tag on any other site, and set up with `npx critiqs init`. It runs on Critiqs Cloud or a team's own Convex deployment, under the MIT license. Coding agents read threads through the Critiqs MCP server (`npx critiqs mcp`). Each doc below links to a plain Markdown copy.
 
@@ -21,7 +21,7 @@ Critiqs is installed with the package for the app's framework (`critiqs-react` f
 ## Mockup mode
 
 - [Mockup mode](https://critiqs.app/docs/mockup-mode.md): Freeze a page copy, ask Critiqs AI for HTML and CSS design changes, manage versions, compare with the live page, and add width copies.
-- [AI models and credits](https://critiqs.app/docs/ai-models-and-credits.md): Understand Critiqs AI models, token pricing, how credits are calculated per request, monthly plan allowances, and what affects cost.
+- [AI models and credits](https://critiqs.app/docs/ai-models-and-credits.md): Critiqs AI credits aren't available yet, so AI features use your own key. How credits, model prices and plan allowances are planned to work.
 - [Your AI and provider keys](https://critiqs.app/docs/your-ai.md): Use Your AI to pick models or connect your own OpenAI, Anthropic, Gemini, OpenRouter, or Vercel AI Gateway key, and control who pays.
 
 ## Agents
@@ -34,7 +34,7 @@ Critiqs is installed with the package for the app's framework (`critiqs-react` f
 ## Teams and plans
 
 - [Organizations and roles](https://critiqs.app/docs/organizations.md): Manage Critiqs organizations, invite teammates by email, and see what admins, members, and reviewers can do.
-- [Plans and limits](https://critiqs.app/docs/plans-and-limits.md): Compare Critiqs Cloud Free, Plus, and Pro plans, beta pricing, AI credits, overage caps, image storage, and limit behavior.
+- [Plans and limits](https://critiqs.app/docs/plans-and-limits.md): Critiqs Cloud's Free plan, the planned Plus and Pro plans and their beta prices, AI credits, overage caps, image storage, and limit behavior.
 
 ## Guides
 

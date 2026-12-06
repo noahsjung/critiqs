@@ -1,8 +1,8 @@
 # Plans and limits
 
-> Compare Critiqs Cloud Free, Plus, and Pro plans, beta pricing, AI credits, overage caps, image storage, and limit behavior.
+> Critiqs Cloud's Free plan, the planned Plus and Pro plans and their beta prices, AI credits, overage caps, image storage, and limit behavior.
 
-> **Plan:** Beta pricing applies while Critiqs is in beta. Plus is **$10 a month** (regular price $20) and Pro is **$50 a month** (regular price $100). Free is **$0**. All prices are in US dollars, billed monthly.
+> **Plan:** Plus and Pro can't be bought yet. They are planned at a beta price of **$10 a month** for Plus (regular price $20) and **$50 a month** for Pro (regular price $100). Free is **$0**. Critiqs AI credits aren't available yet either, so AI features use your own provider key (see [Your AI](/docs/your-ai)). All prices are in US dollars and will be billed monthly.
 
 On Critiqs Cloud, each [organization](/docs/organizations) has one plan: **Free**, **Plus**, or **Pro**. Monthly limits and paid billing periods follow UTC calendar months and renew at the start of each month in UTC.
 
@@ -10,10 +10,10 @@ Self-hosted deployments on your own Convex have no plans or plan limits. See [se
 
 ## Plan comparison
 
-| Limit | Counted per | Free ($0) | Plus ($10/mo beta; $20 regular) | Pro ($50/mo beta; $100 regular) |
+| Limit | Counted per | Free ($0) | Plus (planned: $10/mo beta; $20 regular) | Pro (planned: $50/mo beta; $100 regular) |
 | --- | --- | --- | --- | --- |
-| Critiqs AI credits | Organization / month | 200 | 2,000 | 10,000 |
-| Extra AI credits | Organization / month | Not available | $1 per 100 credits, up to overage cap | $1 per 100 credits, up to overage cap |
+| Critiqs AI credits (planned) | Organization / month | 200 | 2,000 | 10,000 |
+| Extra AI credits (planned) | Organization / month | Not available | $1 per 100 credits, up to overage cap | $1 per 100 credits, up to overage cap |
 | Default overage cap | Organization / month | None | 2,000 extra credits ($20) | 10,000 extra credits ($100) |
 | Projects | Organization (total) | 1 | 10 | No limit |
 | Reviewers | Project / month | 5 | 25 | No limit |
@@ -37,7 +37,7 @@ On **Plus** and **Pro**, Critiqs AI continues working after your included monthl
 - **Default cap:** Starts equal to your plan's included credits (2,000 extra credits on Plus, 10,000 extra credits on Pro).
 - **Adjust or remove the cap:** Organization admins can raise, lower, or remove the overage cap in **Plan and billing** under **Cap on extra credits**.
 - **Alert emails:** Organization admins receive one email per month when included credits run out (and extra credits begin), and another email if the overage cap is reached (or when Free credits run out).
-- **Free plan:** Has no overage. Critiqs AI requests stop at 200 credits until the next month starts or an admin upgrades.
+- **Free plan:** Has no overage. Critiqs AI requests stop at 200 credits until the next month starts.
 
 ## Image storage and extra storage on Pro
 
@@ -54,18 +54,18 @@ Deleting a thread hides it from normal views without erasing its history, so its
 | Limit reached | Behavior |
 | --- | --- |
 | Projects | Creating a new project is refused. Existing projects keep working (for example, if an organization has more projects than Free allows, only creating new projects is blocked). |
-| Reviewers | Each reviewer counts once per project per UTC month regardless of how many comments they post. Past the limit, additional reviewers cannot post comments in that project until next month or an upgrade. |
-| Comments | New comments and replies in that project are refused until next month or an upgrade. |
+| Reviewers | Each reviewer counts once per project per UTC month regardless of how many comments they post. Past the limit, additional reviewers cannot post comments in that project until next month, or an upgrade once paid plans are on sale. |
+| Comments | New comments and replies in that project are refused until next month, or an upgrade once paid plans are on sale. |
 | Image storage | New capture uploads and Mockup mode page copies are refused. Comments still save without an automatic capture. |
 | Mention emails (Free) | Past 100 mention emails in a UTC day on a project, mentions still post and highlight in the thread, but Critiqs skips sending emails. |
-| Critiqs AI credits | AI searches fall back to Basic search, Mockup mode refuses new AI turns, and automatic tag grouping pauses. Switch to your own API key, wait for the next UTC month, raise the overage cap (Plus/Pro), or upgrade. |
+| Critiqs AI credits | AI searches fall back to Basic search, Mockup mode refuses new AI turns, and automatic tag grouping pauses. Switch to your own API key, wait for the next UTC month, or, once paid plans are on sale, raise the overage cap (Plus/Pro) or upgrade. |
 
 > **Note:** Reaching any plan limit never blocks sign-in. Plans marked "No limit" still sit under operational limits against abuse (such as sign-in code rate limits, 10 MB per capture image, 500 messages per thread, and 200 threads per export).
 
 ## View usage and manage your plan
 
 - **Project owners** (organization admins and the project's creator while they remain a member) see current usage under the **\<plan name\> plan** block in the **Project panel** (Browse mode) and in **Project setup**, including organization-wide counts for projects, image storage, and Critiqs AI credits.
-- **Organization admins** upgrade, downgrade, cancel, change the **Cap on extra credits**, add Pro storage, or update payment details in **Plan and billing** (opened via **Upgrade**).
+- **Organization admins** will upgrade, downgrade, cancel, change the **Cap on extra credits**, add Pro storage, or update payment details in **Plan and billing** (opened via **Upgrade**) once paid plans are on sale.
 
 
 ## Self-hosted
