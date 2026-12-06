@@ -7,20 +7,61 @@ import { Glob } from "bun";
 
 const ROOT = join(import.meta.dir, "..");
 const GUARD = join(import.meta.dir, "element-equality-guard.ts");
-// Joins once its own branch adds the import; nothing else may be missing.
-const NOT_YET = new Set(["packages/extension"]);
+const GUARD_IMPORT = 'import "../../../scripts/element-equality-guard.ts";';
+
+/** Finds workspaces under `root` that use Happy DOM without preloading `element-equality-guard.ts`. */
+async function workspacesMissingGuard(root: string): Promise<string[]> {
+  const missing: string[] = [];
+  const workspaces = new Set<string>();
+  for (const pattern of ["packages/*/package.json", "apps/*/package.json", "examples/*/package.json"]) {
+    for await (const manifest of new Glob(pattern).scan(root)) {
+      workspaces.add(manifest.slice(0, -"/package.json".length));
+    }
+  }
+  for (const workspace of [...workspaces].sort()) {
+    const manifest = (await Bun.file(join(root, workspace, "package.json")).json()) as {
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
+    const hasHappyDomDep =
+      "@happy-dom/global-registrator" in (manifest.dependencies ?? {}) ||
+      "@happy-dom/global-registrator" in (manifest.devDependencies ?? {});
+    const bunfigPath = join(root, workspace, "bunfig.toml");
+    const bunfigText = (await Bun.file(bunfigPath).exists()) ? await readFile(bunfigPath, "utf8") : "";
+    const preloads = [...bunfigText.matchAll(/"(\.\/[^"]+)"/g)].map((match) => match[1]!);
+    const sources = await Promise.all(preloads.map((path) => readFile(join(root, workspace, path), "utf8")));
+    const loadsDom = hasHappyDomDep || sources.some((source) => source.includes("GlobalRegistrator"));
+    const loadsGuard = sources.some((source) => source.includes(GUARD_IMPORT));
+    if (loadsDom && !loadsGuard) {
+      missing.push(
+        `${workspace}: uses @happy-dom/global-registrator without preloading \`${GUARD_IMPORT}\` from its bunfig.toml test setup.`,
+      );
+    }
+  }
+  return missing;
+}
 
 test("every workspace whose tests run in a DOM loads the element guard first", async () => {
-  const missing: string[] = [];
-  for await (const bunfig of new Glob("{packages,apps}/*/bunfig.toml").scan(ROOT)) {
-    const workspace = bunfig.slice(0, -"/bunfig.toml".length);
-    const preloads = [...(await readFile(join(ROOT, bunfig), "utf8")).matchAll(/"(\.\/[^"]+)"/g)].map((match) => match[1]!);
-    const sources = await Promise.all(preloads.map((path) => readFile(join(ROOT, workspace, path), "utf8")));
-    const loadsDom = sources.some((source) => source.includes("GlobalRegistrator"));
-    const loadsGuard = sources.some((source) => source.includes('import "../../../scripts/element-equality-guard.ts";'));
-    if (loadsDom && !loadsGuard && !NOT_YET.has(workspace)) missing.push(workspace);
+  expect(await workspacesMissingGuard(ROOT)).toEqual([]);
+});
+
+test("workspacesMissingGuard catches a Happy DOM workspace missing bunfig.toml or the guard import", async () => {
+  const dir = await mkdtemp(join(process.env.TMPDIR ?? tmpdir(), "element-guard-workspaces-"));
+  try {
+    const ext = join(dir, "packages/extension");
+    const missingBunfig = join(dir, "packages/no-bunfig");
+    await Bun.write(join(ext, "package.json"), JSON.stringify({ devDependencies: { "@happy-dom/global-registrator": "^21.0.0" } }));
+    await Bun.write(join(ext, "bunfig.toml"), '[test]\npreload = ["./test/setup-dom.ts"]\n');
+    await Bun.write(join(ext, "test/setup-dom.ts"), 'import { GlobalRegistrator } from "@happy-dom/global-registrator";\nGlobalRegistrator.register();\n');
+    await Bun.write(join(missingBunfig, "package.json"), JSON.stringify({ devDependencies: { "@happy-dom/global-registrator": "^21.0.0" } }));
+
+    expect(await workspacesMissingGuard(dir)).toEqual([
+      expect.stringContaining("packages/extension: uses @happy-dom/global-registrator without preloading"),
+      expect.stringContaining("packages/no-bunfig: uses @happy-dom/global-registrator without preloading"),
+    ]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
-  expect(missing).toEqual([]);
 });
 
 /** Runs `body` as a test file with the guard preloaded; its output and exit code. */
