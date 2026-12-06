@@ -159,7 +159,7 @@ npx critiqs-react init</code></pre></div>
 <p>In Critiqs, feedback follows a project ID rather than a hostname. Give your staging build, pull request previews, and QA environment the same <a href="/docs/projects">project ID</a>, and every comment lands in one shared thread list tagged with the build it came from.</p>
 <h2 id="design-changes-and-ai-mockups">Design changes and AI mockups<a class="anchor" href="#design-changes-and-ai-mockups"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
 <p>Pastel offers inline copy editing on a website canvas so reviewers can propose text changes directly on the page.</p>
-<p>Critiqs adds <a href="/docs/mockup-mode">Mockup mode</a>. Clicking <strong>Mockup</strong> freezes the current page into a static copy of its HTML and stylesheets (no scripts run, and the live app stays untouched). Reviewers describe wording, spacing, color, or layout edits in plain words, or attach existing comment threads for Critiqs AI to read. Critiqs AI updates the frozen copy and saves each change as a numbered version. Reviewers can restore any version or press <strong>Hold to compare</strong> (or hold <code>O</code>) to view the live page underneath.</p>
+<p>Critiqs adds <a href="/docs/mockup-mode">Mockup mode</a>. Clicking <strong>Mockup</strong> freezes the current page into a static copy of its HTML and stylesheets (no scripts run, and the live app stays untouched). Reviewers describe wording, spacing, color, or layout edits in plain words, or attach existing comment threads for Critiqs AI to read. Critiqs AI updates the frozen copy and saves each change as a numbered version. Reviewers can restore any version or press <strong>Hold to compare</strong> (or hold <code>O</code>) to view the live page underneath. Mockup mode needs your team&#39;s own AI provider key today.</p>
 <h2 id="coding-agent-handoff-and-mcp">Coding agent handoff and MCP<a class="anchor" href="#coding-agent-handoff-and-mcp"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
 <p>Both tools support the Model Context Protocol (MCP) for coding agents such as Claude Code, Codex, and Cursor.</p>
 <p>Pastel offers a hosted MCP server (<code>https://api.usepastel.com/mcp</code>) and a CLI (<code>@usepastel/cli</code>). Agents can list canvases, read comments with element and screenshot guidance, reply, mark comments resolved, and upload local HTML files directly into a canvas.</p>
@@ -204,7 +204,7 @@ npx critiqs-react init</code></pre></div>
 </tr>
 <tr>
 <td>Visual proposals</td>
-<td>AI Mockup mode (HTML/CSS copy, versions)</td>
+<td>AI Mockup mode (HTML/CSS copy, versions), with your team&#39;s own AI provider key today</td>
 <td>Inline copy editing on canvas</td>
 </tr>
 <tr>

@@ -54,7 +54,7 @@ In Critiqs, feedback follows a project ID rather than a hostname. Give your stag
 
 Pastel offers inline copy editing on a website canvas so reviewers can propose text changes directly on the page.
 
-Critiqs adds [Mockup mode](/docs/mockup-mode). Clicking **Mockup** freezes the current page into a static copy of its HTML and stylesheets (no scripts run, and the live app stays untouched). Reviewers describe wording, spacing, color, or layout edits in plain words, or attach existing comment threads for Critiqs AI to read. Critiqs AI updates the frozen copy and saves each change as a numbered version. Reviewers can restore any version or press **Hold to compare** (or hold `O`) to view the live page underneath.
+Critiqs adds [Mockup mode](/docs/mockup-mode). Clicking **Mockup** freezes the current page into a static copy of its HTML and stylesheets (no scripts run, and the live app stays untouched). Reviewers describe wording, spacing, color, or layout edits in plain words, or attach existing comment threads for Critiqs AI to read. Critiqs AI updates the frozen copy and saves each change as a numbered version. Reviewers can restore any version or press **Hold to compare** (or hold `O`) to view the live page underneath. Mockup mode needs your team's own AI provider key today.
 
 ## Coding agent handoff and MCP
 
@@ -81,7 +81,7 @@ Pastel facts come from [usepastel.com/plans](https://usepastel.com/plans) and [u
 | Reviewer sign-in | Email plus one-time code | Guest name and email, no account |
 | App state capture | Optional `getContext` and `restoreContext` | URL, screenshot, browser, viewport |
 | Multi-environment list | One project ID across staging, preview, QA | One canvas per URL with version rounds |
-| Visual proposals | AI Mockup mode (HTML/CSS copy, versions) | Inline copy editing on canvas |
+| Visual proposals | AI Mockup mode (HTML/CSS copy, versions), with your team's own AI provider key today | Inline copy editing on canvas |
 | Coding agent MCP | `npx critiqs-react mcp`, Markdown/JSON export | `api.usepastel.com/mcp` and `@usepastel/cli` |
 | PM integrations | Linear, GitHub Issues, and Jira Cloud tickets; Markdown/JSON export; MCP | Trello, Asana, Jira, ClickUp, Monday, Zapier, webhooks (Team+) |
 | Self-hosting | Free, MIT license, on your own Convex | Hosted cloud only |

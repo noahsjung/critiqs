@@ -25,7 +25,7 @@ Replacing screenshots takes four concrete decisions before you send out the next
 
 ### 1. Decide how reviewers reach staging
 
-Keep staging behind your normal access boundary (VPN, basic auth, preview protection, or staging login) and avoid adding extra friction on top of it. Non-developers should not need Git, Node.js, a Jira seat, or a browser extension just to leave a comment on a button.
+Keep staging behind your normal access boundary and avoid adding extra friction on top of it. Critiqs works wherever your reviewers can already sign in. Non-developers should not need Git, Node.js, a Jira seat, or a browser extension just to leave a comment on a button.
 
 With [Critiqs](/docs/install), reviewers open the staging URL in any browser and sign in with their email address and a one-time code. Their first sign-in creates their account, and there is nothing to install. Because the company already controls who can reach the staging site, you do not have to maintain a second invitation list inside the feedback tool.
 
@@ -67,7 +67,7 @@ Tools remove capture friction, but clear review rules keep the thread list usefu
 1. **Name what is in scope.** Tell reviewers before they open the link whether you want copy, layout, and bug checks or only functional sign-off.
 2. **Use one channel.** Put every note on the page itself. If someone drops a staging bug in Slack, ask them to pin it on the build (or pin it once and link the thread) so status stays accurate.
 3. **Tag threads for triage.** In Critiqs, reviewers can apply project tags (Bug, UX copy change, Design change request, User feedback) or write hashtags like `#wording` inline. Triage can then filter by tag or tag group.
-4. **Show visual tweaks instead of writing paragraphs.** When a layout or wording comment is hard to explain in text, reviewers in [Mockup mode](/docs/mockup-mode) can describe the tweak to Critiqs AI on a frozen copy of the page and attach the versioned result straight to the feedback.
+4. **Show visual tweaks instead of writing paragraphs.** When a layout or wording comment is hard to explain in text, reviewers in [Mockup mode](/docs/mockup-mode) can describe the tweak to Critiqs AI on a frozen copy of the page and attach the versioned result straight to the feedback. Mockup mode needs your team's own AI provider key today.
 5. **Resolve only when verified on a build.** Keep thread statuses simple: Open while work is pending, Resolved once the fix is checked on the updated build. Personal unread state stays separate from shared status so reading a comment never hides it from the rest of the team.
 
 ## Turning staging threads into fixes

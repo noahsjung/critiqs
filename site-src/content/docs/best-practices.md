@@ -70,7 +70,7 @@ If your staging build shows real or sensitive customer data, add `data-critiqs-m
 
 ## 6. Use Mockup mode for visual changes only
 
-[Mockup mode](/docs/mockup-mode) (`M`) freezes a static HTML and CSS copy of the current page so reviewers can explore wording, spacing, colors, or layout ideas with Critiqs AI.
+[Mockup mode](/docs/mockup-mode) (`M`) freezes a static HTML and CSS copy of the current page so reviewers can explore wording, spacing, colors, or layout ideas with Critiqs AI. Mockup mode needs your team's own AI provider key today.
 
 - Use Mockup mode for visual and copy tweaks where showing the result is faster than writing a paragraph.
 - Do not expect Mockup mode to run interactive JavaScript flows, form submissions, or API calls; scripts do not run inside page copies.

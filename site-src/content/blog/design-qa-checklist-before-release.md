@@ -76,7 +76,7 @@ Even a thorough checklist stalls if feedback arrives as vague messages in chat. 
 
 On React staging and preview builds, [Critiqs](/docs/install) captures the first three automatically: switch to Comment mode (press `C`), click the element, and tag the thread (`Design change request`, `UX copy change`, or `Bug`). Critiqs pins the comment to the element, saves a capture with the element outlined, and records the page, viewport, and view state (when wired with `getContext` and `restoreContext`) so developers can jump straight back to that tab or dialog.
 
-For the fourth part, showing what it should look like instead, open [Mockup mode](/docs/mockup-mode) (press `M`). Describe the spacing, typography, color, or copy adjustment in plain words and let Critiqs AI edit a frozen HTML and CSS copy of the page. Save the version in the thread, check it against the live build with **Hold to compare**, and hand the thread to a developer or a coding agent over [Critiqs MCP](/docs/mcp).
+For the fourth part, showing what it should look like instead, open [Mockup mode](/docs/mockup-mode) (press `M`). Describe the spacing, typography, color, or copy adjustment in plain words and let Critiqs AI edit a frozen HTML and CSS copy of the page. Save the version in the thread, check it against the live build with **Hold to compare**, and hand the thread to a developer or a coding agent over [Critiqs MCP](/docs/mcp). Mockup mode needs your team's own AI provider key today.
 
 ## Frequently asked questions
 

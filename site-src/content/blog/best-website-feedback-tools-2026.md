@@ -33,7 +33,7 @@ Critiqs is MIT-licensed. Its package for your framework (such as `critiqs-react`
 
 Each thread saves an outlined element capture plus page, viewport, browser, and optional build version. Optional `getContext` and `restoreContext` callbacks let Critiqs reopen the exact tab, dialog, or customer record when a teammate opens the thread later. One [project ID](/docs/projects) links staging, preview, and QA builds into one thread list, and `requireProjectId` keeps production builds clean.
 
-Critiqs also offers [Mockup mode](/docs/mockup-mode), where reviewers ask Critiqs AI for layout, spacing, color, or wording changes on a frozen HTML and CSS copy with saved versions and **Hold to compare**, plus an [MCP server](/docs/mcp) so Claude Code, Codex, and Cursor read threads, captures, and mockup diffs and reply marked "via coding agent".
+Critiqs also offers [Mockup mode](/docs/mockup-mode), where reviewers ask Critiqs AI for layout, spacing, color, or wording changes on a frozen HTML and CSS copy with saved versions and **Hold to compare**, plus an [MCP server](/docs/mcp) so Claude Code, Codex, and Cursor read threads, captures, and mockup diffs and reply marked "via coding agent". Mockup mode needs your team's own AI provider key today.
 
 **Pricing:** Free ($0: 1 project, 5 monthly reviewers, 500 monthly comments; AI uses your own provider key). Plus and Pro are planned but not on sale yet: Plus ($10/month beta, $20 regular: 10 projects, 25 reviewers/month); Pro ($50/month beta, $100 regular: unlimited projects and reviewers). Self-hosted ($0, MIT license on your own Convex deployment). See [Critiqs pricing](/#pricing).
 

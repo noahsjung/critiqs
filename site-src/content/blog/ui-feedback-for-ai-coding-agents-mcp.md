@@ -18,7 +18,7 @@ Giving an agent a cropped screenshot and a paraphrased note ("the seat label loo
 3. **The full discussion.** A review thread often starts with one idea from product, gets refined by design, and ends with a decision in reply four. Pasting only the first message makes the agent build the wrong version.
 4. **The visual target.** Words like "quieter button" or "tighter spacing" leave the agent guessing at padding, borders, and copy unless a concrete visual proposal is attached.
 
-An MCP server solves this by handing the agent structured thread data, component identifiers, saved captures, and (with Critiqs Mockup mode) the exact HTML and CSS changes a reviewer already approved visually.
+An MCP server solves this by handing the agent structured thread data, component identifiers, saved captures, and (with Critiqs Mockup mode) the exact HTML and CSS changes a reviewer already approved visually. Mockup mode needs your team's own AI provider key today.
 
 ## How the Critiqs MCP server works
 
