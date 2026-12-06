@@ -2,7 +2,7 @@
 
 ## Summary
 
-Replace `site/og.png` (`1200x630`) with a dedicated share card built from the standalone HTML/CSS prototype in `design/og-prototype/`. The new card displays the Critiqs pin-dot mark and "Critiqs" wordmark in Geist, a short headline matching the landing pitch, and a full, uncropped product frame with no overlapping hint bar.
+Replace `site/og.png` (`1200x630`) with a dedicated share card built from the standalone HTML/CSS prototype in `design/og-prototype/`. The new card displays the Critiqs pin-dot mark and "Critiqs" wordmark in Geist, the headline "Comment on your live build. Hand threads straight to your coding agent." (Geist 600, 42px, four lines broken at sentence boundaries), and a full, uncropped product frame with no overlapping hint bar.
 
 Replacing `site/og.png` in production is a later Dev step after Noah signs off on the prototype and brand color call. Do not deploy or overwrite `site/og.png` on `main` from this branch.
 
@@ -60,7 +60,7 @@ cp design/og-prototype/og.png site/og.png
 1. Verify `site/og.png` dimensions are exactly `1200x630` pixels (`sips -g pixelWidth -g pixelHeight site/og.png` or `file site/og.png`).
 2. Inspect `site/og.png` visually at full size and at social-card thumbnail size (~400 px wide):
    - Pin-dot mark and "Critiqs" wordmark are legible at thumbnail width.
-   - Headline reads cleanly in Geist without wrapping awkwardly.
+   - Headline reads exactly "Comment on your live build. Hand threads straight to your coding agent." in Geist, wrapping as "Comment on your / live build. / Hand threads straight / to your coding agent." with no overlap into the product frame.
    - The Acme product frame is completely uncropped: breadcrumb `"Customers / Harbor Logistics"` is fully visible with no hint bar covering it, the pinned comment thread card and reply input fit inside the frame with clear bottom breathing room, and the Comments sidebar is crisp.
    - No mascot appears anywhere in the image.
 3. Verify `og:image`, `og:image:width` (`1200`), `og:image:height` (`630`), `og:image:alt`, and `twitter:image` in `site/index.html` and generated docs/blog pages resolve to `/og.png` with HTTP `200`.
