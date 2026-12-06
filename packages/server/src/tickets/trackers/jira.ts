@@ -1,4 +1,4 @@
-import { type TicketDestination, type TicketField, type TicketFieldValue, type TicketStatus, type TicketStatusCategory, TRACKER_LIMITS, webAddress } from "@critiqs/core";
+import { decodeBase64Url, decodeBase64UrlText, type TicketDestination, type TicketField, type TicketFieldValue, type TicketStatus, type TicketStatusCategory, TRACKER_LIMITS, webAddress } from "@critiqs/core";
 import { CritiqsError, fail } from "../../errors.ts";
 import { type AdfDocument, markdownToAdf, plainAdf } from "./adf.ts";
 import {
@@ -786,23 +786,11 @@ export type JiraWebhook =
    */
   | { status: "notice"; webhookIds: string[]; site: JiraDeliverySite; issueId: string; deleted: boolean };
 
-function base64UrlBytes(value: string): Uint8Array<ArrayBuffer> | null {
-  if (!/^[A-Za-z0-9_-]*$/.test(value)) return null;
-  try {
-    const binary = atob(value.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(value.length / 4) * 4, "="));
-    const bytes = new Uint8Array(binary.length);
-    for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
-    return bytes;
-  } catch {
-    return null;
-  }
-}
-
 function base64UrlJson(value: string): unknown {
-  const bytes = base64UrlBytes(value);
-  if (bytes === null) return null;
+  const decoded = decodeBase64UrlText(value);
+  if (decoded === null) return null;
   try {
-    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    return JSON.parse(decoded);
   } catch {
     return null;
   }
@@ -818,7 +806,7 @@ export async function checkJiraWebhookToken(secret: string, authorization: strin
   const match = /^Bearer ([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)$/.exec(authorization?.trim() ?? "");
   if (match === null) return "missing or malformed token";
   const [, head, payload, signature] = match as unknown as [string, string, string, string];
-  const given = base64UrlBytes(signature);
+  const given = decodeBase64Url(signature);
   if (given === null) return "malformed signature";
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
   if (!(await crypto.subtle.verify("HMAC", key, given, new TextEncoder().encode(`${head}.${payload}`)))) return "wrong signature";

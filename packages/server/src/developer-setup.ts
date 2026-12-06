@@ -1,5 +1,6 @@
 import {
   backendSetting,
+  encodeBase64Url,
   DEVELOPER_INVITES_PER_PERSON_PER_DAY,
   DEVELOPER_RESEND_AFTER_MS,
   MAX_DEVELOPER_RESENDS,
@@ -685,5 +686,5 @@ async function sign(secret: string, payload: string): Promise<string> {
   const encoder = new TextEncoder();
   const key = await crypto.subtle.importKey("raw", encoder.encode(`critiqs-developer-report:${secret}`), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(payload)));
-  return btoa(String.fromCharCode(...signature)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return encodeBase64Url(signature);
 }

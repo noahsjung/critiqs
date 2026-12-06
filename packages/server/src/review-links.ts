@@ -1,4 +1,4 @@
-import { canonicalHost, hostOf, isHostWithin, isLocalAddress, MAX_REVIEW_URL_LENGTH, parseProjectAddress, siteOf } from "@critiqs/core";
+import { canonicalHost, encodeBase64Url, hostOf, isHostWithin, isLocalAddress, MAX_REVIEW_URL_LENGTH, parseProjectAddress, siteOf } from "@critiqs/core";
 import { fail } from "./errors.ts";
 import { isPublicAddress } from "./public-web.ts";
 import { isBuildOrigin } from "./review-builds.ts";
@@ -79,12 +79,6 @@ export function base32(bytes: Uint8Array): string {
   return out;
 }
 
-function base64url(bytes: Uint8Array): string {
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
 const encoder = new TextEncoder();
 
 async function sha256(text: string): Promise<Uint8Array> {
@@ -103,22 +97,22 @@ export function newFrameLabel(): string {
 
 /** A random one-use secret, such as a lease's renewal secret. */
 export function newSecret(): string {
-  return base64url(crypto.getRandomValues(new Uint8Array(32)));
+  return encodeBase64Url(crypto.getRandomValues(new Uint8Array(32)));
 }
 
 /** Hash of a frame host label, as the proxy sends it and the backend stores it. */
 export async function frameHostHash(label: string): Promise<string> {
-  return base64url(await sha256(`critiqs-frame-host:${label.toLowerCase()}`));
+  return encodeBase64Url(await sha256(`critiqs-frame-host:${label.toLowerCase()}`));
 }
 
 /** Hash of a link key, as the backend stores it. */
 export async function linkKeyHash(key: string): Promise<string> {
-  return base64url(await sha256(`critiqs-review-link:${key}`));
+  return encodeBase64Url(await sha256(`critiqs-review-link:${key}`));
 }
 
 /** Hash of a renewal secret, as the backend stores it. */
 export async function renewalHash(secret: string): Promise<string> {
-  return base64url(await sha256(`critiqs-review-renewal:${secret}`));
+  return encodeBase64Url(await sha256(`critiqs-review-renewal:${secret}`));
 }
 
 /**
@@ -496,7 +490,7 @@ export const ALLOW_RECHECK_MS = 60 * 60_000;
  * it is good for that project and origin only, and a new version replaces it.
  */
 export async function allowToken(secret: string, projectId: string, origin: string, version: number): Promise<string> {
-  return base64url(await hmac(secret, `critiqs-allow\n${projectId}\n${origin}\n${version}`));
+  return encodeBase64Url(await hmac(secret, `critiqs-allow\n${projectId}\n${origin}\n${version}`));
 }
 
 /**
@@ -506,7 +500,7 @@ export async function allowToken(secret: string, projectId: string, origin: stri
  * site and handed to them as theirs.
  */
 export async function allowProof(secret: string, projectId: string, origin: string, version: number): Promise<string> {
-  return base64url(await hmac(secret, `critiqs-allow-proof\n${projectId}\n${origin}\n${version}`)).slice(0, 32);
+  return encodeBase64Url(await hmac(secret, `critiqs-allow-proof\n${projectId}\n${origin}\n${version}`)).slice(0, 32);
 }
 
 /** The line the proof file holds. */

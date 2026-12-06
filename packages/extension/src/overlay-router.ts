@@ -1,4 +1,4 @@
-import { type PanelSignIn, PanelSignInError, type ProjectInfo } from "@critiqs/core";
+import { decodeBase64UrlText, encodeBase64Url, type PanelSignIn, PanelSignInError, type ProjectInfo } from "@critiqs/core";
 import { backendMessage, convexProjects } from "./backend.ts";
 import { captureTab } from "./capture.ts";
 import type { CardAnswers, CardRequest, ResumedStep } from "./card-protocol.ts";
@@ -136,7 +136,9 @@ function traced(answer: unknown): Record<string, unknown> {
   if (!("token" in value)) return { signIn };
   if (typeof value.token !== "string") return { signIn, token: null };
   try {
-    const claims = JSON.parse(atob(value.token.split(".")[1]!.replace(/-/g, "+").replace(/_/g, "/"))) as { exp?: number };
+    const json = decodeBase64UrlText(value.token.split(".")[1] ?? "");
+    if (json === null) return { signIn, token: true };
+    const claims = JSON.parse(json) as { exp?: number };
     return { signIn, token: true, expiresAt: (claims.exp ?? 0) * 1000 };
   } catch {
     return { signIn, token: true };
@@ -527,6 +529,5 @@ function failureMessage(error: unknown): string {
 
 /** 32 random bytes, base64url: an opaque handle for a sign-in attempt. */
 function newHandle(): SignInHandle {
-  const bytes = crypto.getRandomValues(new Uint8Array(32));
-  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") as SignInHandle;
+  return encodeBase64Url(crypto.getRandomValues(new Uint8Array(32))) as SignInHandle;
 }

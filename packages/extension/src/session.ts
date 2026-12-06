@@ -1,4 +1,4 @@
-import { type PanelSignedIn, type PanelSignIn, PanelSignInError, type PanelTokens } from "@critiqs/core";
+import { decodeBase64UrlText, encodeBase64Url, type PanelSignedIn, type PanelSignIn, PanelSignInError, type PanelTokens } from "@critiqs/core";
 import type { Reviewer, TokenSession } from "../../react/src/session.ts";
 import type { ChromeApi, StorageArea } from "./chrome.ts";
 
@@ -383,8 +383,7 @@ function tokensOf(session: StoredSession): string[] {
 
 /** 32 random bytes, base64url: the form the sign-in service accepts for a refresh token a client chooses. */
 function randomRefreshToken(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(32));
-  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return encodeBase64Url(crypto.getRandomValues(new Uint8Array(32)));
 }
 
 function tokensIn(value: unknown): string[] {
@@ -394,8 +393,8 @@ function tokensIn(value: unknown): string[] {
 /** The display name a token carries, so a rename made elsewhere shows after the next renewal. Display only. */
 function nameIn(token: string): string | null {
   try {
-    const payload = token.split(".")[1] ?? "";
-    const json = new TextDecoder().decode(Uint8Array.from(atob(payload.replace(/-/g, "+").replace(/_/g, "/")), (char) => char.charCodeAt(0)));
+    const json = decodeBase64UrlText(token.split(".")[1] ?? "");
+    if (json === null) return null;
     const { name } = JSON.parse(json) as { name?: unknown };
     return typeof name === "string" ? name : null;
   } catch {

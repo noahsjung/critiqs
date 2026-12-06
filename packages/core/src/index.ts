@@ -1,4 +1,5 @@
 export * from "./types.ts";
+export * from "./base64url.ts";
 export * from "./anchor.ts";
 export * from "./read-state.ts";
 export * from "./sidebar.ts";
