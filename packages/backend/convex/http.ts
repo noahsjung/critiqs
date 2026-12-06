@@ -1211,15 +1211,6 @@ async function readRefreshBody(request: Request): Promise<{ refreshToken: string
   }
 }
 
-async function readRefreshToken(request: Request): Promise<string | null> {
-  try {
-    const { refreshToken } = (await request.json()) as { refreshToken?: unknown };
-    return typeof refreshToken === "string" && refreshToken !== "" ? refreshToken : null;
-  } catch {
-    return null;
-  }
-}
-
 // ---------------------------------------------------------------------------
 // Signing in inside Critiqs's own panels, without a popup
 //

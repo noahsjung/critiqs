@@ -26,7 +26,7 @@ import { api } from "@critiqs/backend/api";
 import { Browser, EXTENSION_ID, waitUntil } from "./acceptance/browser.ts";
 import { NotRun, Run } from "./acceptance/cases.ts";
 import { beside, capturePixel, clickForToolbar, comment, commentMode, type Open, openPage, showCritiqs } from "./acceptance/flows.ts";
-import { type Act, armLastMoment, hijackPlainInput, hijackStep, lastMoment, quietEdit, readDuringPresses, readWords, silence, stoppedEvents } from "./acceptance/silencer.ts";
+import { type Act, armLastMoment, hijackPlainInput, hijackStep, lastMoment, quietEdit, readDuringPresses, readWords, silence } from "./acceptance/silencer.ts";
 import { type AttackResult, attackTable, fieldText, tryAttacks } from "./acceptance/edit-attacks.ts";
 import { armReads, copiedByPage, defineCritiqsRoot, moveAndRead, readAgain, readCritiqs } from "./acceptance/page-reads.ts";
 import { box, type Find, Missing, Overlay, type Seen } from "./acceptance/overlay.ts";

@@ -35,7 +35,7 @@ import { fileURLToPath } from "node:url";
 import { Browser, EXTENSION_ID, type Page, waitUntil } from "./acceptance/browser.ts";
 import { NotRun, Run, selected } from "./acceptance/cases.ts";
 import { clickForToolbar, comment, commentMode, type Open, openPage, savedThread, showCritiqs } from "./acceptance/flows.ts";
-import { box, Missing, Overlay, type Rect, type Seen } from "./acceptance/overlay.ts";
+import { box, Missing, Overlay, type Rect } from "./acceptance/overlay.ts";
 import { api } from "@critiqs/backend/api";
 import { panelSignIn } from "@critiqs/core";
 import { type FaultMode, startFaultProxy } from "./acceptance/fault-proxy.ts";

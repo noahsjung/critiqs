@@ -6,7 +6,7 @@
 // `chrome.dom.openOrClosedShadowRoot`, which content scripts have. Every action
 // is the real mouse or keyboard (`page.mouse`, `page.keyboard`): no
 // `element.click()` and no made-up events, which Critiqs refuses by design.
-import { EXTENSION_ID, type Page, type Tab, waitUntil } from "./browser.ts";
+import { EXTENSION_ID, type Page, type Tab } from "./browser.ts";
 
 /** Something on Critiqs's interface, found the way a person names it. */
 export type Find =

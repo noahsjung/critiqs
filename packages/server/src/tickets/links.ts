@@ -5,7 +5,6 @@ import {
   type TicketDestination,
   type TicketLinkInput,
   type TicketLinkView,
-  type TicketRef,
   type TicketSearchResult,
   ticketBody,
   ticketLinkComment,

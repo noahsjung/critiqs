@@ -21,7 +21,6 @@ import {
   setTrackerAttribution,
   startTrackerSignIn,
   trackerGrantInUse,
-  trackerSignIn,
   type TrackerToken,
 } from "@critiqs/server";
 import { v } from "convex/values";

@@ -2,10 +2,10 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { PanelSignIn, ProjectInfo, ProjectSite } from "@critiqs/core";
 import { act } from "react";
-import type { ReviewLinkSummary, ReviewOpen, ReviewReady } from "../src/backend.ts";
+import type { ReviewOpen, ReviewReady } from "../src/backend.ts";
 import type { PanelOptions } from "../src/shared.ts";
 import { type ReviewHost, ReviewHostContext, ReviewPage } from "../src/ui/ReviewPage.tsx";
-import { button, click, fakeAuth, fakeBackend, reload, render, settle, text } from "./render.tsx";
+import { click, fakeAuth, fakeBackend, reload, render, settle, text } from "./render.tsx";
 
 // The review page's site control: a project open on several sites (QA,
 // production, an admin app) switches between them from the bar, keeping the
@@ -80,16 +80,11 @@ async function open(backend: ReturnType<typeof fakeBackend>, signedIn = true) {
 
 /** The site control's button, which is the site's name and its chevron: only with more than one site. */
 const siteMenu = (container: Element) => container.querySelector<HTMLButtonElement>('.review-source button[aria-haspopup="menu"]') ?? undefined;
-/** The open menu's sites, the current one checked. */
-const menuItems = () => [...document.querySelectorAll(".menu .menu-item")].map((item) => `${item.getAttribute("aria-checked") === "true" ? "✓ " : ""}${text(item).replace(/^✓/, "")}`);
 
 async function choose(name: string) {
   await click([...document.querySelectorAll<HTMLElement>(".menu .menu-item")].find((item) => text(item).replace(/^✓/, "") === name));
   await settle();
 }
-
-const links = [{ linkId: "admin", kind: "site", origin: "https://admin.shop.example.com", startPath: "/", status: "active", paused: false, createdAt: 1 } as ReviewLinkSummary];
-
 
 test("a site switch answered after the review page has gone opens nothing", async () => {
   let answer!: (url: string) => void;

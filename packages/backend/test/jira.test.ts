@@ -1,5 +1,4 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
-import { decryptToken, trackerTokenBinding } from "@critiqs/server";
 import { addJiraIssue, adfText, JIRA_STANDIN_CLIENT_ID, JIRA_STANDIN_SECRET, type JiraStandIn, jiraIssueWebhook, jiraStandIn, jiraTimestamp, validAdf } from "@critiqs/server/jira-standin";
 import { api, internal } from "../convex/_generated/api";
 import { anchor, reviewer, setup, upload } from "./harness";
@@ -70,8 +69,6 @@ async function project() {
   await sam.query(api.trackers.mine, {});
   return { t, dana, lee, sam, projectId, threadId };
 }
-
-const userId = async (t: ReturnType<typeof setup>, name: string) => (await t.run((ctx) => ctx.db.query("users").collect())).find((user) => user.name === name)!._id;
 
 /** Signs Lee in to Jira through the backend's window and the stand-in's consent page, for `site`. */
 async function signIn(t: ReturnType<typeof setup>, as: ReturnType<ReturnType<typeof setup>["withIdentity"]>, site: string, account = "557058:lee") {
