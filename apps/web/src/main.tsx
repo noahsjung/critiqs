@@ -1,5 +1,7 @@
+import { Analytics } from "@vercel/analytics/react";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { redactAnalyticsEvent } from "./analytics.ts";
 import { App } from "./App.tsx";
 import { STYLES } from "./shared.ts";
 import { APP_STYLES } from "./styles.ts";
@@ -17,5 +19,6 @@ shadow.append(style, mount);
 createRoot(mount).render(
   <StrictMode>
     <App />
+    <Analytics beforeSend={redactAnalyticsEvent} />
   </StrictMode>,
 );

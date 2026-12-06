@@ -361,6 +361,8 @@ ${head}
   <script>document.documentElement.classList.add("js")</script>
   <script src="/main.js" defer></script>
   <script src="/docs.js" defer></script>
+  <script src="/analytics.js"></script>
+  <script src="/_vercel/insights/script.js" defer></script>
 
 ${structured.map(jsonLd).join("\n")}
 </head>
