@@ -20,7 +20,7 @@ Critiqs is installed with the package for the app's framework (`critiqs-react` f
 
 ## Mockup mode
 
-- [Mockup mode](https://critiqs.app/docs/mockup-mode.md): Freeze a page copy, ask Critiqs AI for HTML and CSS design changes, manage versions, compare with the live page, and add width copies.
+- [Mockup mode](https://critiqs.app/docs/mockup-mode.md): Freeze a page copy, ask AI for HTML and CSS design changes with your team's own AI provider key, manage versions, and compare with the live page.
 - [AI models and credits](https://critiqs.app/docs/ai-models-and-credits.md): Critiqs AI credits aren't available yet, so AI features use your own key. How credits, model prices and plan allowances are planned to work.
 - [Your AI and provider keys](https://critiqs.app/docs/your-ai.md): Use Your AI to pick models or connect your own OpenAI, Anthropic, Gemini, OpenRouter, or Vercel AI Gateway key, and control who pays.
 

@@ -80,7 +80,7 @@ A project ID is public configuration, not a secret: it ships in your app's JavaS
 
 With **Your organization only**, only people in the project's organization can review. To add a reviewer, [invite them to the organization](/docs/organizations) as a member; they join the next time they sign in with that email address. People outside the organization are not suggested for mentions and get no emails about the project.
 
-With **Anyone signed in with the link**, there is no invitation list or member roster, so sharing a staging link with a client works without inviting them. Control who can review by controlling who can reach your staging, preview, or QA build (for example, through your hosting provider's preview authentication, VPN, or app login), and remember that the project ID alone is enough to read the feedback. Existing projects created before the default changed keep their existing setting.
+With **Anyone signed in with the link**, there is no invitation list or member roster, so sharing a staging link with a client works without inviting them. Control who can review by controlling who can reach your staging, preview, or QA build (Critiqs works wherever your reviewers can already sign in), and remember that the project ID alone is enough to read the feedback. Existing projects created before the default changed keep their existing setting.
 
 ### Change who can review
 
