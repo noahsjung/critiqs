@@ -5,9 +5,9 @@ date: 2026-11-24
 tags: [comparison, pastel, staging-review, react, visual-feedback]
 ---
 
-Pastel and Critiqs solve website review from two different starting points. Pastel proxies any live URL or uploaded file with comments layered on top and no code install, which fits agencies and non-React websites. Critiqs is a React component (`<Critiqs />`) installed in your staging, preview, and QA builds, which lets it restore dynamic tabs and records, share one thread list across environments, run AI page mockups, and self-host under the MIT license.
+Pastel and Critiqs solve website review from two different starting points. Pastel proxies any live URL or uploaded file with comments layered on top and no code install, which fits agencies and sites whose code you can't change. Critiqs is installed in your staging, preview, and QA builds with a package for your framework or a script tag, which lets it restore dynamic tabs and records, share one thread list across environments, run AI page mockups, and self-host under the MIT license.
 
-If you review marketing sites, WordPress builds, Webflow pages, PDFs, or client sites where you do not control the code, Pastel is the better fit. If you build a React 18 or 19 app and want feedback pinned inside real app states across staging and pull request previews, Critiqs is built for that workflow.
+If you review marketing sites, WordPress builds, Webflow pages, PDFs, or client sites where you do not control the code, Pastel is the better fit. If you build a web app whose code you control, such as a React, Vue, Svelte, Angular, Rails, or Django app, and want feedback pinned inside real app states across staging and pull request previews, Critiqs is built for that workflow.
 
 ## How Pastel and Critiqs work under the hood
 
@@ -15,13 +15,13 @@ The main difference between the two tools is where the feedback layer runs.
 
 Pastel uses a proxy canvas. You paste a website URL into Pastel, and Pastel displays the live site through its own review link with commenting controls on top. You can also upload HTML files, ZIP archives, images, PDFs, and videos. Because nothing is installed in the host site, you can review almost any URL immediately.
 
-Critiqs runs inside your React app. You install `critiqs-react` and render `<Critiqs />` in your staging, preview, and QA builds. Living inside the running app lets Critiqs see the live DOM and talk to your app about which screen, tab, dialog, or customer record is active. The tradeoff is clear: Critiqs only supports React 18 and 19 apps (Vite, Next.js, Remix, and similar setups), and you must have access to the codebase.
+Critiqs runs inside your app. You install the package for your framework (in a React app, `critiqs-react` with `<Critiqs />`) in your staging, preview, and QA builds. Living inside the running app lets Critiqs see the live DOM and talk to your app about which screen, tab, dialog, or customer record is active. The tradeoff is clear: you must have access to the codebase. Critiqs has packages for React and Next.js, Vue, Nuxt, Svelte, SvelteKit, Angular, Astro, Solid, Rails, Django, and Flask, and a script tag for other sites.
 
 ## Setup and rollout
 
 Pastel needs no code changes. Create a canvas in the Pastel dashboard, paste a URL, and share the link. On a login-protected site, a reviewer switches to Browse mode to sign in, then switches back to Comment mode.
 
-Critiqs installs with two commands:
+In a React app, Critiqs installs with two commands:
 
 ```sh
 npm install critiqs-react
@@ -72,54 +72,55 @@ Critiqs is MIT-licensed. Teams that need feedback and captures on their own infr
 
 ## Side-by-side comparison (checked November 24, 2026)
 
-Pastel facts come from [usepastel.com/plans](https://usepastel.com/plans) and [usepastel.com/agents](https://usepastel.com/agents). Critiqs prices come from [critiqs.app/#pricing](/#pricing) (beta pricing active November 24, 2026).
+Pastel facts come from [usepastel.com/plans](https://usepastel.com/plans) and [usepastel.com/agents](https://usepastel.com/agents). Critiqs prices come from [critiqs.app/#pricing](/#pricing). Critiqs details were updated December 6, 2026: Plus and Pro are planned and can't be bought yet.
 
 | Dimension | Critiqs | Pastel |
 | --- | --- | --- |
-| Architecture | React 18/19 component (`<Critiqs />`) | Proxied URL canvas or file upload |
-| Supported targets | React 18 and 19 web apps | Any URL, HTML/ZIP, images, PDFs, videos |
+| Architecture | Framework package or script tag in your app | Proxied URL canvas or file upload |
+| Supported targets | Web apps you can edit: React, Vue, Nuxt, Svelte, Angular, Astro, Solid, Rails, Django, Flask, or any site via script tag | Any URL, HTML/ZIP, images, PDFs, videos |
 | Reviewer sign-in | Email plus one-time code | Guest name and email, no account |
 | App state capture | Optional `getContext` and `restoreContext` | URL, screenshot, browser, viewport |
 | Multi-environment list | One project ID across staging, preview, QA | One canvas per URL with version rounds |
 | Visual proposals | AI Mockup mode (HTML/CSS copy, versions) | Inline copy editing on canvas |
 | Coding agent MCP | `npx critiqs-react mcp`, Markdown/JSON export | `api.usepastel.com/mcp` and `@usepastel/cli` |
-| PM integrations | Export and MCP | Trello, Asana, Jira, ClickUp, Monday, Zapier, webhooks (Team+) |
+| PM integrations | Linear, GitHub Issues, and Jira Cloud tickets; Markdown/JSON export; MCP | Trello, Asana, Jira, ClickUp, Monday, Zapier, webhooks (Team+) |
 | Self-hosting | Free, MIT license, on your own Convex | Hosted cloud only |
 | Free tier | $0: 1 project, 5 reviewers/mo, 500 comments/mo | $0: 1 user, 1 canvas, unlimited guests |
-| Mid tier | Plus: $10/mo beta ($20 regular), 10 projects, 25 reviewers/mo | Pro: $35/mo ($29/mo yearly), 2 users, 3 canvases |
-| Team tier | Pro: $50/mo beta ($100 regular), unlimited projects/reviewers | Team: $119/mo ($99/mo yearly), 5 users (+$24/user), unlimited canvases |
+| Mid tier | Plus (planned, not on sale yet): $10/mo beta ($20 regular), 10 projects, 25 reviewers/mo | Pro: $35/mo ($29/mo yearly), 2 users, 3 canvases |
+| Team tier | Pro (planned, not on sale yet): $50/mo beta ($100 regular), unlimited projects/reviewers | Team: $119/mo ($99/mo yearly), 5 users (+$24/user), unlimited canvases |
 | Enterprise | Self-host free under MIT | $450/mo yearly ($5,400/yr), 10+ users, SSO, SOC 2 |
 
 ## When Pastel is the better choice
 
 Choose Pastel if you:
 
-- Review non-React sites (Webflow, WordPress, Shopify, static marketing pages) or cannot edit the site's code.
+- Review sites whose code you cannot edit (Webflow, WordPress, Shopify, static marketing pages).
 - Review PDFs, images, and videos alongside websites in one tool.
-- Run an agency process that needs pause-commenting toggles, review deadlines with reminders, private team-only notes, and direct Jira, Asana, Trello, ClickUp, or Monday.com sync.
+- Run an agency process that needs pause-commenting toggles, review deadlines with reminders, private team-only notes, and direct Asana, Trello, ClickUp, or Monday.com sync.
 
 ## When Critiqs is the better choice
 
 Choose Critiqs if you:
 
-- Build a React 18 or 19 app with dynamic tabs, modals, and customer records.
+- Build a web app with dynamic tabs, modals, and customer records.
 - Want staging, pull request previews, and QA builds sharing one thread list under one project ID.
+- Want threads turned into Linear, GitHub Issues, or Jira Cloud tickets.
 - Want reviewers to try layout and styling changes in AI Mockup mode and pass structured diffs to developers or coding agents.
 - Need MIT-licensed self-hosting on your own infrastructure.
 
 ## Frequently asked questions
 
-### Can Critiqs review a website without installing the React package?
+### Can Critiqs review a website without installing anything?
 
-No. Critiqs requires installing `critiqs-react` and rendering `<Critiqs />` in a React 18 or 19 build. It is not a URL proxy. For no-install reviews on any URL, Pastel is built for that job.
+Critiqs is installed in the build you review, with a package for your framework or a script tag. It is not a URL proxy. For no-install reviews on any URL, Pastel is built for that job.
 
 ### Does Pastel work with Claude Code and Cursor too?
 
-Yes. Pastel runs a hosted MCP server (`https://api.usepastel.com/mcp`) and a CLI (`@usepastel/cli`) for Claude, Claude Code, Codex, and Cursor. The main difference is the source context: Pastel reads proxied canvas comments, while Critiqs reads in-app React threads with view state, `data-critiqs-id` anchors, and Mockup mode diffs.
+Yes. Pastel runs a hosted MCP server (`https://api.usepastel.com/mcp`) and a CLI (`@usepastel/cli`) for Claude, Claude Code, Codex, and Cursor. The main difference is the source context: Pastel reads proxied canvas comments, while Critiqs reads in-app threads with view state, `data-critiqs-id` anchors, and Mockup mode diffs.
 
 ### How does pricing compare for a five-person team?
 
-Five team users on Pastel require the Team plan at $119/month billed monthly ($99/month yearly), which includes unlimited canvases, unlimited guest reviewers, and PM integrations. On Critiqs Cloud, Plus covers 10 projects and 25 monthly reviewers per project for $10/month at beta pricing ($20/month regular), and MIT self-hosting is $0.
+Five team users on Pastel require the Team plan at $119/month billed monthly ($99/month yearly), which includes unlimited canvases, unlimited guest reviewers, and PM integrations. On Critiqs Cloud, Plus is planned to cover 10 projects and 25 monthly reviewers per project for $10/month at beta pricing ($20/month regular), but it can't be bought yet. The Free plan and MIT self-hosting are $0.
 
 ### Will Critiqs appear for production visitors?
 

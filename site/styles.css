@@ -305,6 +305,8 @@ section.block { padding: var(--s-900) 0; }
 .face.client, .cur.client { --c: #5b6ee1; } .face.client { background: var(--c); }
 .cur { position: absolute; display: flex; align-items: flex-start; pointer-events: none; --c: var(--agent); }
 .cur.priya { --c: var(--priya); } .cur.mei { --c: var(--mei); } .cur.daniel { --c: var(--daniel); }
+/* A comment pin: the author's face, then their name tag */
+.cur.pin .face { width: 22px; height: 22px; border: 2px solid #fff; border-radius: 50% 50% 50% 0; font-size: 9px; font-weight: 600; box-shadow: 0 1px 2px rgb(0 0 0 / 0.4); }
 /* Name tags a shade darker than the cursor, so white text reads at 4.5:1 */
 .cur.priya { --l: #c2305f; } .cur.mei { --l: #b45f06; } .cur.daniel { --l: #0b7a53; } .cur.client { --l: #4a5bd0; }
 .cur svg { width: 18px; height: 18px; fill: var(--c); stroke: #fff; stroke-width: 1.2; filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.4)); }

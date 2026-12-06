@@ -339,10 +339,10 @@ access into a link, and removes the list's department column.
 ## Implementation status
 
 Built in this repository and exercised against a local Convex deployment with
-development sign-in. The Critiqs packages are published publicly under the MIT
-license across npm, RubyGems, and PyPI, while Critiqs Cloud's deployment still
-runs an earlier backend, which the component refuses until the current one is
-deployed. Local development shows sign-in codes in the sign-in window
+development sign-in. Released publicly under the MIT license: all eleven Critiqs
+packages are published across npm, RubyGems, and PyPI (see the
+[README](../README.md#repository)), and Critiqs Cloud reports the same backend
+protocol (5) as this repository. Local development shows sign-in codes in the sign-in window
 instead of emailing them. Pilot data is
 test data and will not be migrated. Choices the pilot
 made for open questions are listed in [technical direction](technical-direction.md#open-choices).

@@ -27,10 +27,12 @@ These are working definitions. Proposed choices remain open.
 ## Repository
 
 All Critiqs packages are published under the [MIT license](LICENSE) at one
-shared version ([what is released](docs/releasing.md#what-is-released));
+shared version ([what is released](docs/releasing.md#what-is-released)) across
+npm, RubyGems, and PyPI;
 [`critiqs-react`](https://www.npmjs.com/package/critiqs-react) 0.3.0 was the
-first regular release, after an earlier `0.0.0-stage` pre-release. Critiqs Cloud
-still runs an earlier backend.
+first regular release, after an earlier `0.0.0-stage` pre-release. Critiqs
+Cloud's `/critiqs/health` reports backend protocol 5, the same protocol as this
+repository's backend.
 [First-release status](docs/first-release.md#implementation-status)
 lists what works and what remains.
 
