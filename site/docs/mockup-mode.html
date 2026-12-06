@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Mockup mode · Critiqs docs</title>
-  <meta name="description" content="Freeze a page copy, ask Critiqs AI for HTML and CSS design changes, manage versions, compare with the live page, and add width copies.">
+  <meta name="description" content="Freeze a page copy, ask AI for HTML and CSS design changes with your team's own AI provider key, manage versions, and compare with the live page.">
   <link rel="canonical" href="https://critiqs.app/docs/mockup-mode">
   <meta name="theme-color" content="#fbfbfa">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -15,14 +15,14 @@
   <meta property="og:url" content="https://critiqs.app/docs/mockup-mode">
   <meta property="og:site_name" content="Critiqs">
   <meta property="og:title" content="Mockup mode · Critiqs docs">
-  <meta property="og:description" content="Freeze a page copy, ask Critiqs AI for HTML and CSS design changes, manage versions, compare with the live page, and add width copies.">
+  <meta property="og:description" content="Freeze a page copy, ask AI for HTML and CSS design changes with your team's own AI provider key, manage versions, and compare with the live page.">
   <meta property="og:image" content="https://critiqs.app/og.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="Critiqs running in a customer accounts app, with comments from Priya, Mei and Daniel on the same page">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Mockup mode · Critiqs docs">
-  <meta name="twitter:description" content="Freeze a page copy, ask Critiqs AI for HTML and CSS design changes, manage versions, compare with the live page, and add width copies.">
+  <meta name="twitter:description" content="Freeze a page copy, ask AI for HTML and CSS design changes with your team's own AI provider key, manage versions, and compare with the live page.">
   <meta name="twitter:image" content="https://critiqs.app/og.png">
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -39,7 +39,7 @@
   "@context": "https://schema.org",
   "@type": "TechArticle",
   "headline": "Mockup mode",
-  "description": "Freeze a page copy, ask Critiqs AI for HTML and CSS design changes, manage versions, compare with the live page, and add width copies.",
+  "description": "Freeze a page copy, ask AI for HTML and CSS design changes with your team's own AI provider key, manage versions, and compare with the live page.",
   "url": "https://critiqs.app/docs/mockup-mode",
   "mainEntityOfPage": "https://critiqs.app/docs/mockup-mode",
   "articleSection": "Mockup mode",
@@ -169,9 +169,11 @@
           <header class="doc-header">
             <nav class="crumbs caption-4" aria-label="Breadcrumb"><ol><li><a href="/docs">Docs</a></li><li>Mockup mode</li></ol></nav>
             <h1 class="heading-3">Mockup mode</h1>
-            <p class="doc-lede title-2">Freeze a page copy, ask Critiqs AI for HTML and CSS design changes, manage versions, compare with the live page, and add width copies.</p>
+            <p class="doc-lede title-2">Freeze a page copy, ask AI for HTML and CSS design changes with your team's own AI provider key, manage versions, and compare with the live page.</p>
           </header>
 <p>Mockup mode lets you propose visual and copy changes directly on a page during a review. Instead of describing a layout change in a paragraph, you ask Critiqs AI to edit a frozen copy of the page so developers and coding agents see what you mean.</p>
+<div class="callout callout-note" role="note"><p class="callout-label caption-3"><svg class="icon" aria-hidden="true"><use href="/icons.svg#chat"></use></svg>Note</p><p>Mockup mode needs your team&#39;s own AI provider key today. Connect it in <a href="/docs/your-ai">Your AI</a>. Critiqs AI credits are planned but not available yet.</p>
+</div>
 <h2 id="how-mockup-mode-works">How Mockup mode works<a class="anchor" href="#how-mockup-mode-works"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
 <p>When you enter <strong>Mockup mode</strong>, Critiqs freezes the current page into a <strong>page copy</strong>. The copy keeps the page&#39;s HTML, collected CSS stylesheets, form values, scroll positions, and canvases converted to images. Scripts and event handlers are removed, and elements marked with <code>data-critiqs-mask</code> are covered. Since no script runs in a copy, it also leaves out what only the page&#39;s scripts read: hidden form values, comments, the content of meta tags other than <code>viewport</code>, <code>color-scheme</code>, <code>supported-color-schemes</code>, <code>referrer</code> and <code>format-detection</code>, and framework state such as Inertia&#39;s <code>data-page</code>, Phoenix LiveView&#39;s <code>data-phx-session</code> and <code>data-phx-static</code>, Livewire&#39;s <code>wire:snapshot</code>, Turbo&#39;s <code>signed-stream-name</code> and Astro islands&#39; <code>props</code> (see <a href="/docs/captures#privacy-and-masking-sensitive-content">captures</a>).</p>
 <p>Critiqs displays the page copy in a sandboxed iframe over your app. Critiqs AI edits only the copy&#39;s HTML and CSS, never your running app or source code. You cannot navigate the live app until you leave <strong>Mockup mode</strong> (<code>V</code>).</p>

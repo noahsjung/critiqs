@@ -314,7 +314,7 @@ version need not remain runnable for its feedback to remain readable.
   integrations, project configuration, and tools to switch services.
 - A browser extension and standalone URL-based review. Opening arbitrary sites
   requires a separate approach to browser access and embedding. Frameworks
-  beyond React are built, not published yet: a shared `critiqs` package with a
+  beyond React are built and published: a shared `critiqs` package with a
   package per framework, all released at one version
   ([what is released](releasing.md#what-is-released)).
 - Scrollable historical page snapshots and element/source tracking to help
@@ -337,17 +337,17 @@ access into a link, and removes the list's department column.
 ## Implementation status
 
 Built in this repository and exercised against a local Convex deployment with
-development sign-in. Not yet released: Critiqs Cloud's deployment exists but still runs an
-earlier backend, which the component refuses until the current one is deployed,
-and the npm package, approved for public release under the MIT license, is not
-published yet. Local development shows sign-in codes in the sign-in window
+development sign-in. Released under the MIT license: as of 2026-12-06, all eleven
+Critiqs packages are at 0.5.0 on npm, RubyGems, and PyPI (see the
+[README](../README.md#repository)), and Critiqs Cloud reports the same backend
+protocol (5) as this repository. Local development shows sign-in codes in the sign-in window
 instead of emailing them. Pilot data is
 test data and will not be migrated. Choices the pilot
 made for open questions are listed in [technical direction](technical-direction.md#open-choices).
 
 | ID | Status |
 | --- | --- |
-| F1 | Built: one component, setup in the sidebar, Browse/Comment toolbar, in any React 18 or 19 app; its entry is a client component for server-component frameworks such as Next.js's App Router. The package (`critiqs-react`, MIT) has an ES module/declaration build and Node CLI and is ready to publish; not published. Vite and Next.js builds are checked. The pilot still names its local backend. |
+| F1 | Built: one component, setup in the sidebar, Browse/Comment toolbar, in any React 18 or 19 app; its entry is a client component for server-component frameworks such as Next.js's App Router. The package (`critiqs-react`, MIT) has an ES module/declaration build and Node CLI and is published on npm. Vite and Next.js builds are checked. The pilot still names its local backend. |
 | F2 | Built: email-code sign-in through Resend, registration with a chosen display name, permanent reviewer IDs, refresh rotation, and sign-in limits, all covered by local tests. Real email delivery through Critiqs's Resend account is untested until its domain is set up. |
 | F3–F5 | Built: replies, reactions, author-only editing, shared status, personal read state, Mark unread. |
 | F6 | Built: DOM capture with the target outlined, leaving out every mounted Critiqs, responsive and bounded to ten seconds on large design systems; failures, including an undrawable page or a view that changed while copying, save the comment and offer an attached screenshot. Convex deployments can store screenshot bytes in private R2, preserving metadata, access checks, and existing Convex captures. Live R2 verification awaits bucket access and deployment. |

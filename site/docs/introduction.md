@@ -38,7 +38,7 @@ A typical review cycle runs in five steps:
 
 By default, Critiqs stores feedback and handles sign-in and email on Critiqs Cloud. Teams that must keep feedback on their own infrastructure can deploy Critiqs to their own Convex deployment instead. See [Backends](/docs/backends).
 
-AI is optional. Commenting, threads, mentions, tags, filters, basic search, and exports work without AI. When enabled, AI powers Mockup mode, plain-language search with cited insights, and automatic tag grouping, using either Critiqs AI credits or your own AI provider key. See [AI models and credits](/docs/ai-models-and-credits) and [Your AI](/docs/your-ai).
+AI is optional. Commenting, threads, mentions, tags, filters, basic search, and exports work without AI. When enabled, AI powers Mockup mode, plain-language search with cited insights, and automatic tag grouping, using your own AI provider key. Critiqs AI credits are planned but not available yet. See [AI models and credits](/docs/ai-models-and-credits) and [Your AI](/docs/your-ai).
 
 ## Next steps
 

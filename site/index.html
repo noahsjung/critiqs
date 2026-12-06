@@ -137,7 +137,7 @@
                 <figcaption class="vs-label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 1 0 20H4a2 2 0 0 1-2-2v-8A10 10 0 0 1 12 2Z" fill="currentColor"/><circle cx="12" cy="12" r="3.5" fill="var(--accent)"/></svg>With Critiqs</figcaption>
                 <div class="vs-shot frame"><div class="frame-inner">
                   <div class="browser-bar" aria-hidden="true"><div class="dots"><span></span><span></span><span></span></div><div class="url caption-5">staging.acme.example/customers/harbor-logistics</div></div>
-                  <img src="/media/comment.jpg" width="1440" height="900" loading="lazy" alt="Priya writes her comment right on the Ops cell of the build, while Mei's and Daniel's cursors are on the same page.">
+                  <img src="/media/comment.jpg" width="1440" height="900" loading="lazy" alt="Priya writes her comment right on the Ops cell of the build, with the comment box open beside it.">
                 </div></div>
               </figure>
             </div>
@@ -186,7 +186,7 @@
           <article class="vs">
             <div class="vs-head">
               <h3 class="heading-5">Feedback from every build, in one place</h3>
-              <p class="body-3">Give staging, preview and QA builds the same project ID. Every comment lands in one list, tagged with the build it came from.</p>
+              <p class="body-3">Give staging, preview and QA builds the same project ID. Every comment lands in one list, tagged with the build it came from. The <a href="/projects">Projects page</a> shows each of your projects with its open and unread threads.</p>
             </div>
             <div class="vs-pair">
               <figure class="vs-side today">
@@ -246,14 +246,14 @@
               </figure>
               <figure class="vs-side ours">
                 <figcaption class="vs-label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 1 0 20H4a2 2 0 0 1-2-2v-8A10 10 0 0 1 12 2Z" fill="currentColor"/><circle cx="12" cy="12" r="3.5" fill="var(--accent)"/></svg>With Critiqs</figcaption>
-                <div class="room ours" role="img" aria-label="The build at its staging link, with Priya, Mei, the client and Daniel all on it at once. Each has left a comment, and a coding agent has replied to one.">
+                <div class="room ours" role="img" aria-label="The build at its staging link, with comments pinned to it by Priya, Mei, the client and Daniel. A coding agent has replied to one.">
                   <div class="room-screen">
                     <div class="mini-bar"><div class="dots"><span></span><span></span><span></span></div><div class="url caption-5">staging.acme.example</div></div>
                     <img src="/media/screen.jpg" width="1920" height="1200" loading="lazy" alt="">
-                    <span class="cur priya" style="left: 26%; top: 24%"><svg viewBox="0 0 16 16"><path d="M1 1l5.5 13 2-5.5L14 6.5z"/></svg><b>Priya · Product</b></span>
-                    <span class="cur mei" style="left: 64%; top: 18%"><svg viewBox="0 0 16 16"><path d="M1 1l5.5 13 2-5.5L14 6.5z"/></svg><b>Mei · Design</b></span>
-                    <span class="cur client" style="left: 74%; top: 62%"><svg viewBox="0 0 16 16"><path d="M1 1l5.5 13 2-5.5L14 6.5z"/></svg><b>Client</b></span>
-                    <span class="cur daniel" style="left: 46%; top: 60%"><svg viewBox="0 0 16 16"><path d="M1 1l5.5 13 2-5.5L14 6.5z"/></svg><b>Daniel · Dev</b></span>
+                    <span class="cur pin priya" style="left: 26%; top: 24%"><span class="face priya">PR</span><b>Priya · Product</b></span>
+                    <span class="cur pin mei" style="left: 64%; top: 18%"><span class="face mei">MT</span><b>Mei · Design</b></span>
+                    <span class="cur pin client" style="left: 74%; top: 62%"><span class="face client">CL</span><b>Client</b></span>
+                    <span class="cur pin daniel" style="left: 46%; top: 60%"><span class="face daniel">DO</span><b>Daniel · Dev</b></span>
                     <div class="note-card"><span class="face agent"><svg class="icon" aria-hidden="true"><use href="/icons.svg#agent"></use></svg></span><span class="body-6"><b>Coding agent</b> Seats now show as a bar. Ready to check.</span></div>
                   </div>
                 </div>
@@ -325,7 +325,7 @@
       <div class="wrap">
         <div class="section-head center">
           <h2 id="mockups-title" class="heading-2">Try a change on the page before anyone builds it</h2>
-          <p class="title-2">Describe a design change in plain words: wording, spacing, colors or layout. Critiqs AI edits the HTML and CSS of a frozen copy of the page, never your app, so your feedback arrives with the picture you had in mind.</p>
+          <p class="title-2">Describe a design change in plain words: wording, spacing, colors or layout. Critiqs AI edits the HTML and CSS of a frozen copy of the page, never your app, so your feedback arrives with the picture you had in mind. Today it needs your team’s own AI provider key.</p>
         </div>
         <figure class="clip">
           <div class="frame">
@@ -427,7 +427,7 @@ npx critiqs init</code></pre>
           <li class="step">
             <span class="step-num caption-3" aria-hidden="true">3</span>
             <h3 class="title-1">Build from the threads</h3>
-            <p class="body-3">Export threads for an issue, or add the Critiqs MCP server to your coding agent so it reads them with their context.</p>
+            <p class="body-3">Turn a thread into a Linear, GitHub Issues or Jira Cloud ticket, share a link to its thread page with your team, export threads as Markdown or JSON, or add the Critiqs MCP server to your coding agent so it reads them with their context.</p>
             <pre><code>npx critiqs mcp</code></pre>
           </li>
         </ol>
@@ -438,8 +438,8 @@ npx critiqs init</code></pre>
     <section class="block" id="pricing" aria-labelledby="pricing-title">
       <div class="wrap">
         <div class="section-head">
-          <h2 id="pricing-title" class="heading-2">Start free, upgrade as the team grows</h2>
-          <p class="title-2">Critiqs Cloud is free to start. While Critiqs is in beta, Plus and Pro are half price. Billed monthly.</p>
+          <h2 id="pricing-title" class="heading-2">Start free today</h2>
+          <p class="title-2">Critiqs Cloud is free to use. Plus and Pro are planned and can’t be bought yet. Their prices below are the planned beta prices, billed monthly.</p>
         </div>
         <div class="plans">
           <article class="plan">
@@ -452,15 +452,15 @@ npx critiqs init</code></pre>
               <li><svg class="icon" aria-hidden="true"><use href="/icons.svg#check"></use></svg>1 project</li>
               <li><svg class="icon" aria-hidden="true"><use href="/icons.svg#check"></use></svg>5 reviewers a month per project</li>
               <li><svg class="icon" aria-hidden="true"><use href="/icons.svg#check"></use></svg>500 comments a month per project</li>
-              <li><svg class="icon" aria-hidden="true"><use href="/icons.svg#check"></use></svg><span>200 Critiqs AI credits a month<span class="credit-hint">About 12 to 200 Mockup changes</span></span></li>
+              <li><svg class="icon" aria-hidden="true"><use href="/icons.svg#check"></use></svg><span>AI with your own provider key<span class="credit-hint">200 Critiqs AI credits a month are planned</span></span></li>
               <li><svg class="icon" aria-hidden="true"><use href="/icons.svg#check"></use></svg>500 MB of captures</li>
             </ul>
             <a class="btn btn-outline button-md" href="#how">Start free</a>
           </article>
           <article class="plan featured">
             <div class="plan-head">
-              <div class="plan-name"><h3 class="title-1">Plus</h3><span class="plan-tag caption-3">Beta price</span></div>
-              <p class="price"><s class="was title-1"><span class="visually-hidden">Regular price </span>$20</s><span class="heading-3"><span class="visually-hidden">Beta price </span>$10</span><span class="per body-6">a month</span></p>
+              <div class="plan-name"><h3 class="title-1">Plus</h3><span class="plan-tag caption-3">Coming soon</span></div>
+              <p class="price"><s class="was title-1"><span class="visually-hidden">Regular price </span>$20</s><span class="heading-3"><span class="visually-hidden">Planned beta price </span>$10</span><span class="per body-6">a month</span></p>
               <p class="body-6">For a team reviewing a few apps every week.</p>
             </div>
             <ul class="body-6">
@@ -470,12 +470,12 @@ npx critiqs init</code></pre>
               <li><svg class="icon" aria-hidden="true"><use href="/icons.svg#check"></use></svg><span>2,000 Critiqs AI credits a month, then $1 per 100<span class="credit-hint">About 125 to 2,000 Mockup changes</span></span></li>
               <li><svg class="icon" aria-hidden="true"><use href="/icons.svg#check"></use></svg>10 GB of captures</li>
             </ul>
-            <a class="btn btn-primary button-md" href="#how">Start with Plus</a>
+            <a class="btn btn-primary button-md" href="mailto:CRITIQS_CONTACT_EMAIL?subject=Critiqs%20Plus">Ask about Plus</a>
           </article>
           <article class="plan">
             <div class="plan-head">
-              <div class="plan-name"><h3 class="title-1">Pro</h3><span class="plan-tag caption-3">Beta price</span></div>
-              <p class="price"><s class="was title-1"><span class="visually-hidden">Regular price </span>$100</s><span class="heading-3"><span class="visually-hidden">Beta price </span>$50</span><span class="per body-6">a month</span></p>
+              <div class="plan-name"><h3 class="title-1">Pro</h3><span class="plan-tag caption-3">Coming soon</span></div>
+              <p class="price"><s class="was title-1"><span class="visually-hidden">Regular price </span>$100</s><span class="heading-3"><span class="visually-hidden">Planned beta price </span>$50</span><span class="per body-6">a month</span></p>
               <p class="body-6">For organizations with many apps and reviewers.</p>
             </div>
             <ul class="body-6">
@@ -484,7 +484,7 @@ npx critiqs init</code></pre>
               <li><svg class="icon" aria-hidden="true"><use href="/icons.svg#check"></use></svg><span>10,000 Critiqs AI credits a month, then $1 per 100<span class="credit-hint">About 625 to 10,000 Mockup changes</span></span></li>
               <li><svg class="icon" aria-hidden="true"><use href="/icons.svg#check"></use></svg>100 GB of captures, then $10 a month per 100 GB</li>
             </ul>
-            <a class="btn btn-outline button-md" href="#how">Start with Pro</a>
+            <a class="btn btn-outline button-md" href="mailto:CRITIQS_CONTACT_EMAIL?subject=Critiqs%20Pro">Ask about Pro</a>
           </article>
         </div>
         <article class="self-host">
@@ -499,14 +499,14 @@ npx critiqs init</code></pre>
             <li><svg class="icon" aria-hidden="true"><use href="/icons.svg#check"></use></svg>No limits on projects, reviewers or comments</li>
             <li><svg class="icon" aria-hidden="true"><use href="/icons.svg#check"></use></svg>Bring your own AI provider key</li>
           </ul>
-          <a class="btn btn-outline button-md" href="https://www.npmjs.com/package/critiqs-react">Read the setup guide</a>
+          <a class="btn btn-outline button-md" href="/docs/self-hosting">Read the setup guide</a>
         </article>
         <div class="credits">
           <div class="credits-head">
-            <h3 class="title-1">What a credit buys</h3>
-            <p class="body-6">A Mockup change is one request in a Mockup thread. Its cost depends on the model you pick and how much of the page and thread it reads.</p>
+            <h3 class="title-1">What a credit will buy</h3>
+            <p class="body-6">Critiqs AI credits aren’t available yet, so AI features use your own provider key for now. When credits launch, a Mockup change will be one request in a Mockup thread, and its cost will depend on the model you pick and how much of the page and thread it reads.</p>
           </div>
-          <div class="credits-table" role="region" aria-label="Credits per Mockup change by model" tabindex="0">
+          <div class="credits-table" role="region" aria-label="Planned credits per Mockup change by model" tabindex="0">
             <table class="body-6">
               <thead><tr><th scope="col">Model</th><th scope="col">Credits per change</th><th scope="col" class="opt">Changes on Free</th><th scope="col">Changes on Plus</th><th scope="col" class="opt">Changes on Pro</th></tr></thead>
               <tbody>
@@ -519,7 +519,7 @@ npx critiqs init</code></pre>
           </div>
           <p class="caption-5 credits-note">Estimates from measured requests: about 3,000 to 10,000 tokens in and 500 to 2,000 out. A request costs twice the model provider’s price for its tokens, rounded up to whole credits. Long pages and long threads cost more.</p>
         </div>
-        <p class="pricing-note caption-5">Prices in US dollars. One Critiqs AI credit is one cent of usage, and on Plus and Pro admins set a cap on extra credits. Commenting never uses credits, and teams can use their own AI provider key instead.</p>
+        <p class="pricing-note caption-5">Planned prices in US dollars. One Critiqs AI credit will be one cent of usage, and on Plus and Pro admins will set a cap on extra credits. Commenting never uses AI or credits.</p>
       </div>
     </section>
 
@@ -540,7 +540,7 @@ npx critiqs init</code></pre>
           </details>
           <details>
             <summary class="title-2">Does Mockup mode change our code?<svg class="icon" aria-hidden="true"><use href="/icons.svg#plus"></use></svg></summary>
-            <div class="answer body-3">No. Mockup mode freezes the current page into a copy in the browser, and Critiqs AI only changes that copy. Your running app stays as it is until a developer or coding agent builds the change. Mockup mode runs on Critiqs Cloud or a team’s own Convex deployment.</div>
+            <div class="answer body-3">No. Mockup mode freezes the current page into a copy in the browser, and the AI only changes that copy. Your running app stays as it is until a developer or coding agent builds the change. Mockup mode runs on Critiqs Cloud or a team’s own Convex deployment, and today it needs the team’s own AI provider key.</div>
           </details>
           <details>
             <summary class="title-2">How do coding agents use the feedback?<svg class="icon" aria-hidden="true"><use href="/icons.svg#plus"></use></svg></summary>
@@ -560,7 +560,7 @@ npx critiqs init</code></pre>
           </details>
           <details>
             <summary class="title-2">Does Critiqs need AI?<svg class="icon" aria-hidden="true"><use href="/icons.svg#plus"></use></svg></summary>
-            <div class="answer body-3">No. Commenting, threads, mentions, tags and exports never depend on AI. Mockup mode, automatic tag grouping and plain-language search use Critiqs AI, or your own key for OpenAI, Anthropic, Google Gemini, OpenRouter or Vercel AI Gateway.</div>
+            <div class="answer body-3">No. Commenting, threads, mentions, tags and exports never depend on AI. Mockup mode, automatic tag grouping and plain-language search need your team’s own AI provider key today (OpenAI, Anthropic, Google Gemini, OpenRouter, Vercel AI Gateway or an OpenAI-compatible endpoint). Critiqs AI credits, which need no key, are planned but not available yet.</div>
           </details>
         </div>
       </div>

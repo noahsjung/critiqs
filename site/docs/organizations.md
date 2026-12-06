@@ -11,7 +11,7 @@ An organization owns Critiqs projects and holds their [Critiqs Cloud plan](/docs
 When you set up your first Critiqs project, Critiqs creates a home organization for you (named `<Your name>'s organization`) and makes you its admin.
 
 - **Multiple organizations:** You can belong to more than one organization. When creating a new project in Project setup, choose which organization owns it (it defaults to your home organization).
-- **Home organization and personal AI:** When a project's AI usage rule is set to **Each person pays** (or when you save your own Critiqs AI choice in [Your AI](/docs/your-ai)), your Critiqs AI credits count against your home organization's plan while you belong to it. If you do not belong to an eligible home organization, Critiqs falls back to your own usage account on the default plan.
+- **Home organization and personal AI:** When a project's AI usage rule is set to **Each person pays** (or when you save your own Critiqs AI choice in [Your AI](/docs/your-ai)), your Critiqs AI credits (planned, not available yet) count against your home organization's plan while you belong to it. If you do not belong to an eligible home organization, Critiqs falls back to your own usage account on the default plan.
 - **Self-hosted deployments:** Team-owned Convex deployments also use organizations and roles to manage who owns projects, while plans and billing stay off.
 
 ## Roles and permissions

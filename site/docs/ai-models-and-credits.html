@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>AI models and credits · Critiqs docs</title>
-  <meta name="description" content="Understand Critiqs AI models, token pricing, how credits are calculated per request, monthly plan allowances, and what affects cost.">
+  <meta name="description" content="Critiqs AI credits aren't available yet, so AI features use your own key. How credits, model prices and plan allowances are planned to work.">
   <link rel="canonical" href="https://critiqs.app/docs/ai-models-and-credits">
   <meta name="theme-color" content="#fbfbfa">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -15,14 +15,14 @@
   <meta property="og:url" content="https://critiqs.app/docs/ai-models-and-credits">
   <meta property="og:site_name" content="Critiqs">
   <meta property="og:title" content="AI models and credits · Critiqs docs">
-  <meta property="og:description" content="Understand Critiqs AI models, token pricing, how credits are calculated per request, monthly plan allowances, and what affects cost.">
+  <meta property="og:description" content="Critiqs AI credits aren't available yet, so AI features use your own key. How credits, model prices and plan allowances are planned to work.">
   <meta property="og:image" content="https://critiqs.app/og.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="Critiqs running in a customer accounts app, with comments from Priya, Mei and Daniel on the same page">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="AI models and credits · Critiqs docs">
-  <meta name="twitter:description" content="Understand Critiqs AI models, token pricing, how credits are calculated per request, monthly plan allowances, and what affects cost.">
+  <meta name="twitter:description" content="Critiqs AI credits aren't available yet, so AI features use your own key. How credits, model prices and plan allowances are planned to work.">
   <meta name="twitter:image" content="https://critiqs.app/og.png">
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -39,7 +39,7 @@
   "@context": "https://schema.org",
   "@type": "TechArticle",
   "headline": "AI models and credits",
-  "description": "Understand Critiqs AI models, token pricing, how credits are calculated per request, monthly plan allowances, and what affects cost.",
+  "description": "Critiqs AI credits aren't available yet, so AI features use your own key. How credits, model prices and plan allowances are planned to work.",
   "url": "https://critiqs.app/docs/ai-models-and-credits",
   "mainEntityOfPage": "https://critiqs.app/docs/ai-models-and-credits",
   "articleSection": "Mockup mode",
@@ -169,9 +169,12 @@
           <header class="doc-header">
             <nav class="crumbs caption-4" aria-label="Breadcrumb"><ol><li><a href="/docs">Docs</a></li><li>Mockup mode</li></ol></nav>
             <h1 class="heading-3">AI models and credits</h1>
-            <p class="doc-lede title-2">Understand Critiqs AI models, token pricing, how credits are calculated per request, monthly plan allowances, and what affects cost.</p>
+            <p class="doc-lede title-2">Critiqs AI credits aren't available yet, so AI features use your own key. How credits, model prices and plan allowances are planned to work.</p>
           </header>
-<p>Critiqs AI works on Critiqs Cloud with no provider account or API key to set up. Usage is measured in <strong>Critiqs AI credits</strong>, where <strong>1 credit equals 1 US cent ($0.01)</strong>.</p>
+<blockquote>
+<p><strong>Not available yet:</strong> Critiqs Cloud doesn&#39;t offer Critiqs AI credits yet. Today, Mockup mode, AI search, and automatic tag grouping need your own AI provider key. See <a href="/docs/your-ai">Your AI</a>. This page describes how credits are planned to work. The models, prices, and allowances may change before they launch.</p>
+</blockquote>
+<p>When credits launch, Critiqs AI will work on Critiqs Cloud with no provider account or API key to set up. Usage will be measured in <strong>Critiqs AI credits</strong>, where <strong>1 credit equals 1 US cent ($0.01)</strong>.</p>
 <p>Commenting, replying, mentioning reviewers, tagging, filtering, basic search, and exporting never use credits. Credits apply only when you run <strong>Mockup mode</strong>, AI search (plain-language questions and cited insights), or automatic tag grouping through Critiqs AI. If you connect your own AI provider key instead, Critiqs charges no credits. See <a href="/docs/your-ai">Your AI</a>.</p>
 <h2 id="how-credits-are-calculated">How credits are calculated<a class="anchor" href="#how-credits-are-calculated"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
 <p>Before calling a model, Critiqs reserves the request&#39;s estimated worst-case cost against the payer&#39;s remaining balance (including allowed extra credits, minus active holds). Because of that hold, a small balance above zero can still be refused if it cannot cover the worst-case estimate.</p>
@@ -267,7 +270,7 @@
 <li><strong>AI search:</strong> A plain-language search makes one model call to interpret the question into filters. It makes a second call for cited insights (from up to 24,000 characters of matching threads) only when the first call succeeds and finds matching threads.</li>
 </ul>
 <h2 id="monthly-credits-by-plan">Monthly credits by plan<a class="anchor" href="#monthly-credits-by-plan"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
-<div class="callout callout-plan" role="note"><p class="callout-label caption-3"><svg class="icon" aria-hidden="true"><use href="/icons.svg#signoff"></use></svg>Plan</p><p>On Critiqs Cloud, monthly credits are included with each plan. While Critiqs is in beta, Plus is $10/month (regularly $20) and Pro is $50/month (regularly $100).</p>
+<div class="callout callout-plan" role="note"><p class="callout-label caption-3"><svg class="icon" aria-hidden="true"><use href="/icons.svg#signoff"></use></svg>Plan</p><p>These allowances are planned. Critiqs AI credits and the paid Plus and Pro plans aren&#39;t available yet. The planned beta prices are $10/month for Plus (regularly $20) and $50/month for Pro (regularly $100).</p>
 </div>
 <div class="table-wrap"><table>
 <thead>
@@ -280,7 +283,7 @@
 <tbody><tr>
 <td>Free</td>
 <td>200 credits</td>
-<td>Not available; use your own API key or upgrade</td>
+<td>Not available; use your own API key</td>
 </tr>
 <tr>
 <td>Plus</td>
@@ -298,7 +301,7 @@
 <h2 id="checking-usage-and-controlling-spend">Checking usage and controlling spend<a class="anchor" href="#checking-usage-and-controlling-spend"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
 <ul>
 <li><strong>Project usage:</strong> Organization admins and the project creator (while a member) see project credit usage under the <strong>&lt;plan name&gt; plan</strong> block (for example, <strong>Free plan</strong> or <strong>Plus plan</strong>) in the <strong>Project</strong> panel and in the <strong>AI</strong> tab of <strong>Tags and AI</strong>.</li>
-<li><strong>Personal usage:</strong> Any signed-in reviewer can open <strong>Your AI…</strong> from their avatar menu to see their personal credit usage and click <strong>Upgrade</strong> if needed.</li>
+<li><strong>Personal usage:</strong> Any signed-in reviewer can open <strong>Your AI…</strong> from their avatar menu to see their personal credit usage.</li>
 <li><strong>Allowed models:</strong> Organization admins and the project creator (while a member) can open <strong>Tags and AI</strong>, switch to the <strong>AI</strong> tab, and open <strong>Allowed models</strong> to restrict which Critiqs AI models reviewers can select when the project pays. For example, you can allow Claude Haiku 5.5 and GPT-6.2 Sol while turning off Claude Opus 5.5 on a shared budget.</li>
 <li><strong>Who pays:</strong> Organization admins and the project creator (while a member) choose whether the project or each individual reviewer pays for requests they start. See <a href="/docs/your-ai">Your AI</a>.</li>
 </ul>

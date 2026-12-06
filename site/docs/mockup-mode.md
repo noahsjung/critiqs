@@ -1,8 +1,10 @@
 # Mockup mode
 
-> Freeze a page copy, ask Critiqs AI for HTML and CSS design changes, manage versions, compare with the live page, and add width copies.
+> Freeze a page copy, ask AI for HTML and CSS design changes with your team's own AI provider key, manage versions, and compare with the live page.
 
 Mockup mode lets you propose visual and copy changes directly on a page during a review. Instead of describing a layout change in a paragraph, you ask Critiqs AI to edit a frozen copy of the page so developers and coding agents see what you mean.
+
+> **Note:** Mockup mode needs your team's own AI provider key today. Connect it in [Your AI](/docs/your-ai). Critiqs AI credits are planned but not available yet.
 
 ## How Mockup mode works
 
