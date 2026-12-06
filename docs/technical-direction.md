@@ -1346,12 +1346,16 @@ project** and onboarding's extension way add the page's origin.
 **Built (2026-12-06):** the critiqs.app website app (`apps/web`) reports
 errors to Sentry (project `critiqs-web`) only when its build names a DSN, so
 development, tests and other people's builds report nothing.
-`apps/web/src/errors.ts` sends errors only: no tracing, Session Replay,
-feedback or screenshots, and no console or click breadcrumbs. Before an
-event leaves the browser it replaces review-link and thread-page keys
-(`/r/<key>`, `/t/<key>`, `/t#<key>`) with `:key`, drops every address's query
-and hash (sign-in codes, SSO `code` and `state`), and drops request bodies,
-cookies, headers, and the person's email, name and IP address.
+`apps/web/src/errors.ts` sends errors only, so nothing leaves the browser
+until one happens: no tracing, page-load sessions, client reports, Session
+Replay, feedback or screenshots, no console or click breadcrumbs, and no
+locale or time zone. Before an event leaves the browser it replaces
+review-link and thread-page keys (`/r/<key>`, `/t/<key>`, `/t#<key>`) with
+`:key` and setup, project, mockup and site IDs with `:id`, drops every
+address's query and hash (sign-in codes, SSO `code` and `state`), and drops
+request bodies, cookies, headers, `extra` data, and the person's email, name
+and IP address (Sentry 11 replaced `sendDefaultPii` with `dataCollection`,
+which collects none of these).
 
 | Variable | Read by | Purpose |
 | --- | --- | --- |
