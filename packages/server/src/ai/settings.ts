@@ -63,8 +63,6 @@ export interface AiDeployment {
   endpoints: EndpointPolicy;
 }
 
-export const NO_AI: AiDeployment = { managed: null, defaultProvider: null, encryptionKey: null, endpoints: { allowed: [], allowLocal: false } };
-
 const PROVIDER_IDS = AI_PROVIDERS.map((provider) => provider.id);
 
 function isProvider(value: string | undefined): value is AiProvider {

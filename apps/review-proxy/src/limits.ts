@@ -207,8 +207,6 @@ export function windowCounter(limits: WindowLimits, now: () => number = Date.now
   };
 }
 
-export type WindowCounter = ReturnType<typeof windowCounter>;
-
 /**
  * A budget per key that refills evenly: `capacity` at most, all of it back
  * over `windowMs`. `take` spends one if there is one; `spend` counts an
@@ -251,5 +249,3 @@ export function budget(options: { capacity: number; windowMs: number }, now: () 
     },
   };
 }
-
-export type Budget = ReturnType<typeof budget>;

@@ -536,11 +536,6 @@ async function linearRefuses(endpoint: TrackerEndpointOptions, access: string): 
   }
 }
 
-/** Whether a person has an account for a tracker now, as after connecting it again. One transaction. */
-export async function hasTrackerAccount(store: Store, args: { userId: string; tracker: TrackerId }): Promise<boolean> {
-  return (await ticketStore(store).accounts.find(args.userId, args.tracker)) !== null;
-}
-
 /** Sets whether the person's new tickets in a tracker say they came from Critiqs, by default. */
 export async function setTrackerAttribution(store: Store, identity: Identity | null, args: { tracker: TrackerId; attribution: boolean }, now: number): Promise<TrackerAccountView> {
   const accounts = ticketStore(store).accounts;

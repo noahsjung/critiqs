@@ -259,9 +259,6 @@ export async function claimStatusChecks(store: Store, identity: Identity | null,
   return due.map((link) => link._id);
 }
 
-/** The status a ticket the tracker deleted has: the work is closed there. */
-export const DELETED_STATUS = { label: "Deleted", category: "canceled" } as const;
-
 /** A check of one link's status, as the person who linked it. */
 export type StatusCheck =
   | {
