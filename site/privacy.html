@@ -200,6 +200,7 @@
 </ul>
 <h3 id="the-website">The website<a class="anchor" href="#the-website"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h3>
 <p>critiqs.app is hosted on Vercel. Its pages load fonts from Google Fonts, so your browser asks Google&#39;s servers for them. When you sign in on the website, it keeps your sign-in in your browser&#39;s storage. The review page also remembers if you dismissed its notice about the extension.</p>
+<!-- DRAFT for Noah's review: Sentry error reporting. Not final copy; approve or rewrite before it goes live. --><p><strong>Draft, pending review:</strong> When the website hits an error, it sends an error report to Sentry: the error and where in the website&#39;s code it happened, the page&#39;s address with its keys, IDs, query, and hash removed, and the website&#39;s recent page changes and requests, with their addresses removed the same way. The website doesn&#39;t add your comments, email address, or name to reports, and Sentry doesn&#39;t store your IP address. Nothing is sent when no error happens, and the website records no screens or sessions.</p>
 <h2 id="what-the-browser-extension-does-and-doesnt-do">What the browser extension does and doesn&#39;t do<a class="anchor" href="#what-the-browser-extension-does-and-doesnt-do"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
 <p>The extension:</p>
 <ul>
@@ -254,6 +255,11 @@
 <td>Your IP address and browser details</td>
 </tr>
 <tr>
+<td>Sentry (Functional Software, Inc.), draft pending review</td>
+<td>Receives the website&#39;s error reports</td>
+<td>What the section on <a href="#the-website">The website</a> lists, only when an error happens</td>
+</tr>
+<tr>
 <td>Google Web Risk</td>
 <td>Checks review links&#39; addresses for malware, phishing, and unwanted software</td>
 <td>The prototype&#39;s origin and path</td>
@@ -280,7 +286,7 @@
 </tr>
 </tbody></table>
 </div>
-<p>We may also disclose data if required by valid legal process (such as a subpoena or court order), to prevent fraud or security harm, or as part of a merger, acquisition, or asset sale, in which case we&#39;ll notify account holders.</p>
+<!-- DRAFT for Noah's review: the Sentry row above. --><p>We may also disclose data if required by valid legal process (such as a subpoena or court order), to prevent fraud or security harm, or as part of a merger, acquisition, or asset sale, in which case we&#39;ll notify account holders.</p>
 <h2 id="how-long-we-keep-it">How long we keep it<a class="anchor" href="#how-long-we-keep-it"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
 <div class="table-wrap"><table>
 <thead>

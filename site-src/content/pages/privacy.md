@@ -115,6 +115,10 @@ A review link shows a prototype on the website through Critiqs's review proxy, s
 
 critiqs.app is hosted on Vercel. Its pages load fonts from Google Fonts, so your browser asks Google's servers for them. When you sign in on the website, it keeps your sign-in in your browser's storage. The review page also remembers if you dismissed its notice about the extension.
 
+<!-- DRAFT for Noah's review: Sentry error reporting. Not final copy; approve or rewrite before it goes live. -->
+
+**Draft, pending review:** When the website hits an error, it sends an error report to Sentry: the error and where in the website's code it happened, the page's address with its keys, IDs, query, and hash removed, and the website's recent page changes and requests, with their addresses removed the same way. The website doesn't add your comments, email address, or name to reports, and Sentry doesn't store your IP address. Nothing is sent when no error happens, and the website records no screens or sessions.
+
 ## What the browser extension does and doesn't do
 
 The extension:
@@ -147,11 +151,14 @@ Other people in your projects see your display name, your comments, and their sc
 | Resend | Sends email | Each email's address and content, including the thread and its screenshot |
 | Vercel | Hosts the critiqs.app website | Your IP address and browser details with each request |
 | Google Fonts | Serves the website's fonts | Your IP address and browser details |
+| Sentry (Functional Software, Inc.), draft pending review | Receives the website's error reports | What the section on [The website](#the-website) lists, only when an error happens |
 | Google Web Risk | Checks review links' addresses for malware, phishing, and unwanted software | The prototype's origin and path |
 | Cloudflare | Runs the review proxy (when review links are enabled) | Your IP address and the pages it fetches for you |
 | AI providers | Answer AI requests | What the table under [AI](#ai) lists, only when AI is used |
 | Linear, GitHub, Atlassian (Jira) | Hold the tickets you create | What the section on [Trackers](#trackers) lists, only when you connect one |
 | Autumn and Stripe | Run plans, checkout, and payments | What the section on [Billing](#billing) lists, only for paid plans |
+
+<!-- DRAFT for Noah's review: the Sentry row above. -->
 
 We may also disclose data if required by valid legal process (such as a subpoena or court order), to prevent fraud or security harm, or as part of a merger, acquisition, or asset sale, in which case we'll notify account holders.
 
