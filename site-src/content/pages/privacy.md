@@ -133,7 +133,7 @@ This covers critiqs.app only. The Critiqs packages that sites install, and the b
 
 When the critiqs.app web app hits an error, it sends a report to Sentry so we can find and fix it. The web app is the part of critiqs.app where you sign in, set up and open projects, and open threads and review links. The home page, docs, blog, and this policy don't send error reports.
 
-A report holds the error and where in the code it happened (a stack trace), your browser and operating system with their versions, the time, the page's address, and the addresses of the web app's recent page changes and requests. Every address in a report has its keys, IDs, query, and fragment removed.
+A report holds the error and where in the code it happened (a stack trace), your browser and operating system with their versions, the time, the page's address, and the addresses of the web app's recent page changes and requests. Addresses in a report have their query and fragment removed, and critiqs.app's own addresses also have their keys and IDs removed.
 
 The web app doesn't add your name, email address, or comments to reports, though an error's own message is sent as written, with its addresses removed. Like any request, a report reaches Sentry with your IP address, and the web app asks Sentry not to store it. Nothing is sent when no error happens, and the web app doesn't use Sentry's session replays or record your screen.
 
