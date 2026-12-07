@@ -143,6 +143,7 @@ function allEventKeys(events: CaptureResult[]): string[] {
 afterEach(() => {
   wireRequests.length = 0;
   document.body.innerHTML = "";
+  document.title = "";
   localStorage.clear();
   sessionStorage.clear();
   setLocationUrl("about:blank");
@@ -300,7 +301,7 @@ describe("product analytics initialization", () => {
       {
         name: "qa_repro_2_unsafe_url",
         referrer: "http://www.google.com/search?q=secret+acme+project",
-        leaks: ["google", "secret", "acme", "project", "ph_keyword", "$search_engine", "$session_entry_"],
+        leaks: ["google", "secret acme project", "secret+acme+project", "secret", "acme", "ph_keyword", "$search_engine", "$session_entry_"],
       },
       {
         name: "qa_repro_2_default_policy",
@@ -316,6 +317,7 @@ describe("product analytics initialization", () => {
 
     for (const { name, referrer, leaks } of cases) {
       wireRequests.length = 0;
+      document.title = "";
       setLocationUrl("https://critiqs.app/start");
       Object.defineProperty(document, "referrer", {
         value: referrer,

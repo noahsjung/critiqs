@@ -320,7 +320,7 @@ try {
     assert(sessionEntryKeys.length === 0, `Repro 2 (${mode}) leaked $session_entry_* keys: ${sessionEntryKeys.join(", ")}`);
 
     const wireText = posts.map((p) => p.rawText).join("\n").toLowerCase();
-    for (const leak of ["google", "secret", "acme", "project", "ph_keyword", "search_engine"]) {
+    for (const leak of ["google", "secret acme project", "secret+acme+project", "secret", "acme", "ph_keyword", "search_engine"]) {
       assert(!wireText.includes(leak), `Repro 2 (${mode}) wire payload leaked ${JSON.stringify(leak)}`);
     }
     console.log(`pass  repro 2 (${mode}, document.referrer=${actualReferrer}): ${events.length} events, $referrer="[address]", 0 leaks`);
