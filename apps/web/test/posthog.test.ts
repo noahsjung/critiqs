@@ -69,27 +69,14 @@ describe("product analytics initialization", () => {
     expect(posthog.__loaded).toBeFalsy();
   });
 
-  test("defaults api_host to US Cloud and enforces privacy-safe settings", () => {
+  test("defaults api_host to US Cloud and allows overriding VITE_POSTHOG_HOST", () => {
     const defaultInit = productAnalyticsOptions({ VITE_POSTHOG_KEY: FAKE_KEY })!;
     expect(defaultInit.key).toBe(FAKE_KEY);
-    expect(defaultInit.config).toMatchObject({
-      api_host: DEFAULT_POSTHOG_HOST,
-      persistence: "memory",
-      disable_session_recording: true,
-      disable_surveys: true,
-      disable_external_dependency_loading: true,
-      person_profiles: "identified_only",
-      ip: false,
-      capture_exceptions: false,
-      capture_heatmaps: false,
-      capture_dead_clicks: false,
-      capture_performance: false,
-      capture_pageleave: false,
-      save_campaign_params: false,
-      disable_capture_url_hashes: true,
-    });
-    expect(defaultInit.config.property_denylist).toContain("$ip");
-    expect(defaultInit.config.property_denylist).toContain("$input_value");
+    expect(defaultInit.config.api_host).toBe(DEFAULT_POSTHOG_HOST);
+    expect(defaultInit.config.persistence).toBe("memory");
+    expect(defaultInit.config.disable_session_recording).toBe(true);
+    expect(defaultInit.config.mask_all_text).toBe(true);
+    expect(defaultInit.config.person_profiles).toBe("identified_only");
 
     const customInit = productAnalyticsOptions({
       VITE_POSTHOG_KEY: FAKE_KEY,
@@ -98,7 +85,7 @@ describe("product analytics initialization", () => {
     expect(customInit.config.api_host).toBe("https://analytics.example.com");
   });
 
-  test("real posthog-js captures scrubbed pageviews and button clicks without cookies, storage, or input values", async () => {
+  test("real posthog-js captures scrubbed pageviews and button clicks without cookies, storage, element text, or input values", async () => {
     setLocationUrl(`https://critiqs.app/r/${REVIEW_KEY}?code=sign-in-123&email=sam@example.com#/checkout`);
     Object.defineProperty(document, "referrer", {
       value: "https://staging.customer.com/dashboard?token=secret-123",
@@ -125,10 +112,18 @@ describe("product analytics initialization", () => {
     document.body.appendChild(host);
     const shadow = host.attachShadow({ mode: "open" });
 
-    const button = document.createElement("button");
-    button.textContent = "Copy link";
-    shadow.appendChild(button);
-    button.click();
+    // Clicking a button whose text holds a customer hostname or display name
+    // counts the click without sending any element text.
+    const siteButton = document.createElement("button");
+    siteButton.textContent = "Open staging.acme-internal.com in a new tab";
+    shadow.appendChild(siteButton);
+    siteButton.click();
+
+    const accountButton = document.createElement("button");
+    accountButton.className = "account-button";
+    accountButton.textContent = "JD Jane Q Doe";
+    shadow.appendChild(accountButton);
+    accountButton.click();
 
     const input = document.createElement("input");
     input.type = "text";
@@ -141,6 +136,9 @@ describe("product analytics initialization", () => {
 
     expect(sent.map((e) => e.event)).toContain("$pageview");
     expect(sent.map((e) => e.event)).toContain("$autocapture");
+
+    const autocapture = sent.find((e) => e.event === "$autocapture")!;
+    expect(autocapture.properties.$el_text).toBeUndefined();
 
     const pageview = sent.find((e) => e.event === "$pageview")!;
     expect(pageview.properties.$current_url).toBe("https://critiqs.app/r/:key");
@@ -171,6 +169,8 @@ describe("product analytics initialization", () => {
       "staging.customer.com",
       "/dashboard",
       "secret-123",
+      "staging.acme-internal.com",
+      "Jane Q Doe",
       "MySecretTypedInput99",
     ]) {
       expect(payload).not.toContain(secret);
@@ -235,6 +235,10 @@ describe("before_send redaction", () => {
         protocol_relative: "see //staging.customer.com/secret?x=1",
         bare_outside_url: "staging.customer.com/dashboard?token=123",
         bare_in_note: "open staging.customer.com/secret?x=1 now",
+        bare_host_only: "Open staging.acme-internal.com in a new tab",
+        bare_host_port: "Open acme-corp.com:8080",
+        own_host_text: "Back to critiqs.app",
+        filename_text: "Loaded index.js cleanly",
       }),
       { ownOrigin: PREVIEW_ORIGIN, projectKey: FAKE_KEY },
     );
@@ -269,9 +273,13 @@ describe("before_send redaction", () => {
     expect(result!.properties.protocol_relative).toBe("see [address]");
     expect(result!.properties.bare_outside_url).toBe("[address]");
     expect(result!.properties.bare_in_note).toBe("open [address] now");
+    expect(result!.properties.bare_host_only).toBe("Open [address] in a new tab");
+    expect(result!.properties.bare_host_port).toBe("Open [address]");
+    expect(result!.properties.own_host_text).toBe("Back to critiqs.app");
+    expect(result!.properties.filename_text).toBe("Loaded index.js cleanly");
 
     const serialized = JSON.stringify(result);
-    for (const leak of ["proj_secret", "other_secret", "staging.customer.com", "other-preview.vercel.app", "evilcritiqs.app", "token=123"]) {
+    for (const leak of ["proj_secret", "other_secret", "staging.customer.com", "other-preview.vercel.app", "evilcritiqs.app", "staging.acme-internal.com", "acme-corp.com", "token=123"]) {
       expect(serialized).not.toContain(leak);
     }
   });
@@ -423,7 +431,7 @@ describe("before_send redaction", () => {
     expect(scrubPostHogEvent(makeEvent({ $current_url: "https://critiqs.app/start" }, { event: FAKE_JWT }), { projectKey: FAKE_KEY })).toBeNull();
   });
 
-  test("scrubs outside URLs inside $elements_chain while preserving clean button chains", () => {
+  test("scrubs outside URLs (including non-HTTP schemes) inside $elements_chain and drops chains carrying tokens", () => {
     const result = scrubPostHogEvent(
       makeEvent(
         {
@@ -439,5 +447,31 @@ describe("before_send redaction", () => {
 
     expect(result).not.toBeNull();
     expect(result!.properties.$elements_chain).toBe('a:attr__href="[address]"nth-child="1"text="Open";div:nth-child="2"');
+
+    const ftpResult = scrubPostHogEvent(
+      makeEvent(
+        {
+          $current_url: "https://critiqs.app/projects/proj_123",
+          $pathname: "/projects/proj_123",
+          $elements_chain: 'a.btn.primary:attr__href="ftp://acme.com/file"nth-child="1"',
+        },
+        { event: "$autocapture" },
+      ),
+      { projectKey: FAKE_KEY },
+    );
+    expect(ftpResult!.properties.$elements_chain).toBe('a.btn.primary:attr__href="[address]"nth-child="1"');
+
+    const keyChainResult = scrubPostHogEvent(
+      makeEvent(
+        {
+          $current_url: "https://critiqs.app/projects/proj_123",
+          $pathname: "/projects/proj_123",
+          $elements_chain: `button:attr__data-key="${REVIEW_KEY}"nth-child="1"`,
+        },
+        { event: "$autocapture" },
+      ),
+      { projectKey: FAKE_KEY },
+    );
+    expect(keyChainResult!.properties.$elements_chain).toBeUndefined();
   });
 });

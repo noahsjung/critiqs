@@ -1382,12 +1382,16 @@ build sets `VITE_POSTHOG_KEY`, so development, tests, and forks send nothing.
 no cookies or browser storage), disables session recording, surveys, heatmaps,
 dead clicks, performance capture, exception capture, and external script
 loading, sets `person_profiles: "identified_only"` without calling `identify`,
-sets `ip: false` alongside the PostHog project's IP-anonymization setting, and
-ignores form inputs so input values are never captured. Its `before_send` hook
-reuses `scrubUrl` and `scrubText` from `apps/web/src/errors.ts` on URLs, paths,
-referrers, referring domains, and free-text properties, strips input values and
-IP properties, and drops properties (or the whole event when the event name,
-identity, or page path is affected) that carry emails or tokens.
+sets `mask_all_text: true` (so element text such as reviewer display names,
+project names, and customer hostnames is never sent), and ignores form inputs
+so input values are never captured. Because `posthog-js`'s legacy `ip: false`
+option is a deprecated no-op, IP discarding relies on the `Critiqs` PostHog
+project's **Discard client IP data** setting alongside `property_denylist` and
+`before_send` stripping `$ip`. Its `before_send` hook reuses `scrubUrl` and
+`scrubText` from `apps/web/src/errors.ts` on URLs, paths, referrers, referring
+domains, and free-text properties, strips input values and IP properties, and
+drops properties (or the whole event when the event name, identity, or page
+path is affected) that carry emails or tokens.
 
 | Variable | Read by | Purpose |
 | --- | --- | --- |

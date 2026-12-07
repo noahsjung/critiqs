@@ -84,10 +84,43 @@ const DOMAIN_KEY_PATTERN = /(?:^|_)(?:domain|host)$/i;
 const EMAIL_PATTERN = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i;
 const SENSITIVE_SCHEME = /^(?:mailto|tel|javascript|data):/i;
 const NETWORK_URL = /^(?:(?:blob:)?(?:https?|wss?):\/\/|\/\/[^/])/i;
+const OTHER_SCHEME_URL = /\b(?:ftp|ftps|sftp|file|ssh|git):\/\/[^\s"'<>)]+/gi;
 const RELATIVE_PATH = /^\/(?!\/)/;
 const PROTOCOL_RELATIVE_IN_TEXT = /(?<![\w:/])\/\/[^\s"'<>)]+/g;
 const BARE_HOST_URL_IN_TEXT = /(?<![\w@./:-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}(?::\d{2,5})?\/[^\s"'<>)]*/gi;
+const BARE_HOST_IN_TEXT = /(?<![\w@.%:/-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+([a-z]{2,})(?::\d{2,5})?(?![\w./-])/gi;
+const NON_HOST_EXTENSIONS = new Set([
+  "js",
+  "mjs",
+  "cjs",
+  "ts",
+  "tsx",
+  "jsx",
+  "css",
+  "html",
+  "htm",
+  "json",
+  "md",
+  "svg",
+  "png",
+  "jpg",
+  "jpeg",
+  "gif",
+  "webp",
+  "ico",
+  "map",
+  "txt",
+  "xml",
+  "yml",
+  "yaml",
+  "toml",
+  "lock",
+  "pdf",
+  "zip",
+  "wasm",
+]);
 const ELEMENTS_CHAIN_VALUE = /\battr__value\s*=/i;
+const ELEMENTS_CHAIN_QUOTED = /="([^"]*)"/g;
 
 const JWT_PATTERN = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/;
 const AUTH_HEADER_PATTERN = /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/i;
@@ -204,6 +237,18 @@ function scrubPathValue(value: string, ownOrigin: string | undefined): string | 
   return scrubbed;
 }
 
+function scrubFreeText(value: string, ownOrigin: string | undefined): string | undefined {
+  const urlsScrubbed = scrubText(value, ownOrigin)
+    .replace(OTHER_SCHEME_URL, ADDRESS_PLACEHOLDER)
+    .replace(PROTOCOL_RELATIVE_IN_TEXT, (match) => scrubUrl(match, ownOrigin))
+    .replace(BARE_HOST_URL_IN_TEXT, (match) => scrubUrl(`https://${match}`, ownOrigin));
+  if (containsEmail(urlsScrubbed) || looksLikeToken(urlsScrubbed)) return undefined;
+  return urlsScrubbed.replace(BARE_HOST_IN_TEXT, (match, tld: string) => {
+    if (NON_HOST_EXTENSIONS.has(tld.toLowerCase())) return match;
+    return scrubDomain(match, ownOrigin);
+  });
+}
+
 function scrubStringValue(value: string, ownOrigin: string | undefined): string | undefined {
   const trimmed = value.trim();
   if (trimmed === "") return value;
@@ -211,11 +256,24 @@ function scrubStringValue(value: string, ownOrigin: string | undefined): string 
   const scrubbed =
     NETWORK_URL.test(trimmed) || RELATIVE_PATH.test(trimmed)
       ? scrubUrl(trimmed, ownOrigin)
-      : scrubText(value, ownOrigin)
-          .replace(PROTOCOL_RELATIVE_IN_TEXT, (match) => scrubUrl(match, ownOrigin))
-          .replace(BARE_HOST_URL_IN_TEXT, (match) => scrubUrl(`https://${match}`, ownOrigin));
-  if (containsEmail(scrubbed) || looksLikeToken(scrubbed)) return undefined;
+      : scrubFreeText(value, ownOrigin);
+  if (scrubbed === undefined || containsEmail(scrubbed) || looksLikeToken(scrubbed)) return undefined;
   if ((NETWORK_URL.test(trimmed) || RELATIVE_PATH.test(trimmed)) && pathHasUnscrubbedToken(scrubbed)) return undefined;
+  return scrubbed;
+}
+
+function scrubElementsChain(chain: string, ownOrigin: string | undefined): string | undefined {
+  if (ELEMENTS_CHAIN_VALUE.test(chain)) return undefined;
+  let dropped = false;
+  const scrubbed = chain.replace(ELEMENTS_CHAIN_QUOTED, (_full, rawVal: string) => {
+    const clean = scrubStringValue(rawVal, ownOrigin);
+    if (clean === undefined) {
+      dropped = true;
+      return '=""';
+    }
+    return `="${clean}"`;
+  });
+  if (dropped || containsEmail(scrubbed) || containsExplicitSecret(scrubbed)) return undefined;
   return scrubbed;
 }
 
@@ -257,8 +315,7 @@ function scrubRecord(
     }
 
     if (key === "$elements_chain" && typeof value === "string") {
-      if (ELEMENTS_CHAIN_VALUE.test(value)) continue;
-      const scrubbed = scrubStringValue(value, options.ownOrigin);
+      const scrubbed = scrubElementsChain(value, options.ownOrigin);
       if (scrubbed !== undefined) result[key] = scrubbed;
       continue;
     }
@@ -370,7 +427,10 @@ export function productAnalyticsOptions(env: ProductAnalyticsEnv): ProductAnalyt
       disable_capture_url_hashes: true,
       person_profiles: "identified_only",
       internal_or_test_user_hostname: null,
-      ip: false,
+      mask_all_text: true,
+      // posthog-js's legacy `ip: false` option is a deprecated no-op; IP
+      // discarding is enforced by the PostHog project's "Discard client IP
+      // data" setting alongside stripping `$ip` here.
       property_denylist: ["$ip", "$input_value"],
       autocapture: {
         dom_event_allowlist: ["click", "submit"],
