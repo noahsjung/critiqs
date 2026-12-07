@@ -1,6 +1,8 @@
 import { reactErrorHandler } from "@sentry/react";
+import { Analytics } from "@vercel/analytics/react";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { redactAnalyticsEvent } from "./analytics.ts";
 import { App } from "./App.tsx";
 import { startErrorReporting } from "./errors.ts";
 import { STYLES } from "./shared.ts";
@@ -22,5 +24,6 @@ shadow.append(style, mount);
 createRoot(mount, reporting ? { onUncaughtError: reactErrorHandler(), onCaughtError: reactErrorHandler() } : {}).render(
   <StrictMode>
     <App />
+    <Analytics beforeSend={redactAnalyticsEvent} />
   </StrictMode>,
 );

@@ -16,6 +16,7 @@
     "@critiqs/backend": "workspace:*",
     "@critiqs/core": "workspace:*",
     "@sentry/react": "^11.23.0",
+    "@vercel/analytics": "^2.0.1",
     "convex": "^1.51.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
