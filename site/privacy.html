@@ -143,7 +143,7 @@
 <p>Mockup mode saves a copy of the page&#39;s HTML as you see it, so you and Critiqs AI can propose changes to it. The copy holds the page&#39;s visible text and form values. Password fields are replaced with bullets, regions the site marked as hidden are blanked, and some values only the page&#39;s scripts read, such as hidden form fields and security tokens, are left out. We keep copies until the mockup is deleted. Deleting a mockup deletes its copies and versions at once.</p>
 <h3 id="usage-counts">Usage counts<a class="anchor" href="#usage-counts"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h3>
 <p>For plan limits, Critiqs Cloud counts, per project or organization: projects, threads, comments, people who commented this month, image storage, mention emails, and Critiqs AI credits. These are counts, not content. To count each person once a month, we record who has already been counted.</p>
-<p>The website has no analytics, advertising, or tracking cookies, and the Critiqs packages that sites install contain no analytics.</p>
+<p>The website has no advertising or tracking cookies. It counts visits with Vercel Web Analytics, which sets no cookies; see <a href="#website-analytics">Website analytics</a>. The Critiqs packages that sites install contain no analytics.</p>
 <h3 id="email">Email<a class="anchor" href="#email"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h3>
 <p>We send these emails:</p>
 <ul>
@@ -202,6 +202,18 @@
 </ul>
 <h3 id="the-website">The website<a class="anchor" href="#the-website"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h3>
 <p>critiqs.app is hosted on Vercel. Its pages load fonts from Google Fonts, so your browser asks Google&#39;s servers for them. When you sign in on the website, it keeps your sign-in in your browser&#39;s storage. The review page also remembers if you dismissed its notice about the extension.</p>
+<h3 id="website-analytics">Website analytics<a class="anchor" href="#website-analytics"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h3>
+<p><strong>Draft, pending review:</strong> this section, <a href="#error-reports">Error reports</a>, the line about Vercel Web Analytics under <a href="#usage-counts">Usage counts</a>, the Vercel and Sentry rows under <a href="#who-we-share-data-with">Who we share data with</a>, and the error reports row under <a href="#how-long-we-keep-it">How long we keep it</a>.</p>
+<p>On every critiqs.app page, including the docs, the blog, and the pages where you sign in and open projects, threads, and review links, we use Vercel Web Analytics to count visits. For each page view it records the time, the page&#39;s address, the site that linked to it, an approximate location (such as country, region, and city), the device type (phone, tablet, or computer), the operating system and browser with their versions, and the analytics script&#39;s version.</p>
+<p>Before a page view is sent, the website removes from its address the key in a review link or thread page, setup and project IDs, and the address&#39;s query and fragment (the parts after <code>?</code> and <code>#</code>). A page view records only which kind of page was opened, such as <code>/r/[key]</code> for any review link. A page that isn&#39;t found is recorded as <code>/404</code>, not as the address someone typed or followed.</p>
+<p>If you arrive from another site, the full address of the page you came from may be recorded as the referrer.</p>
+<p>Web Analytics sets no cookies, doesn&#39;t follow you to other sites, and records no screens or sessions, only page views. Vercel tells visits apart with a hash made from the incoming request, and discards it after 24 hours. We look at the results only as totals, such as page views per page or per country, and don&#39;t use them to build a lasting profile of anyone.</p>
+<p>This covers critiqs.app only. The Critiqs packages that sites install, and the browser extension, don&#39;t include it.</p>
+<h3 id="error-reports">Error reports<a class="anchor" href="#error-reports"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h3>
+<p>When the critiqs.app web app hits an error, it sends a report to Sentry so we can find and fix it. The web app is the part of critiqs.app where you sign in, set up and open projects, and open threads and review links. The home page, docs, blog, and this policy don&#39;t send error reports.</p>
+<p>A report holds the error and where in the code it happened (a stack trace), your browser and operating system with their versions, the time, the page&#39;s address, and the addresses of the web app&#39;s recent page changes and requests. Every address in a report has its keys, IDs, query, and fragment removed.</p>
+<p>The web app doesn&#39;t add your name, email address, or comments to reports, though an error&#39;s own message is sent as written, with its addresses removed. Like any request, a report reaches Sentry with your IP address, and the web app asks Sentry not to store it. Nothing is sent when no error happens, and the web app doesn&#39;t use Sentry&#39;s session replays or record your screen.</p>
+<p>This covers the critiqs.app web app only. The Critiqs packages that sites install, and the browser extension, don&#39;t send error reports to us.</p>
 <h2 id="what-the-browser-extension-does-and-doesnt-do">What the browser extension does and doesn&#39;t do<a class="anchor" href="#what-the-browser-extension-does-and-doesnt-do"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
 <p>The extension:</p>
 <ul>
@@ -246,9 +258,14 @@
 <td>Each email&#39;s address and content, including the thread and its screenshot</td>
 </tr>
 <tr>
-<td>Vercel</td>
-<td>Hosts the critiqs.app website</td>
-<td>Your IP address and browser details with each request</td>
+<td>Vercel (Vercel, Inc.)</td>
+<td>Hosts the critiqs.app website and counts its visits (Web Analytics)</td>
+<td>Your IP address and browser details with each request, and the page-view details under <a href="#website-analytics">Website analytics</a>. Vercel&#39;s primary processing facilities are in the United States.</td>
+</tr>
+<tr>
+<td>Sentry (Functional Software, Inc.)</td>
+<td>Receives the critiqs.app web app&#39;s error reports</td>
+<td>Your IP address and browser details with each report, and what the section on <a href="#error-reports">Error reports</a> lists, only when an error happens (stored in the United States, Iowa)</td>
 </tr>
 <tr>
 <td>Google Fonts</td>
@@ -342,6 +359,10 @@
 <tr>
 <td>Review links&#39; daily traffic counts</td>
 <td>Until the next day</td>
+</tr>
+<tr>
+<td>Error reports</td>
+<td>30 days</td>
 </tr>
 <tr>
 <td>Shared builds</td>
