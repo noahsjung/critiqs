@@ -75,7 +75,7 @@ const POSTHOG_ID_PROPERTIES = new Set([
 const SENSITIVE_KEY =
   /(?:^|[_\-.$])(?:ip|input_value|password|passwd|pwd|secret|email|cookie|cookies|authorization|token|auth_token|access_token|refresh_token|id_token|api_key|apikey|private_key|client_secret|session_token)(?:$|[_\-.])/i;
 
-const ELEMENT_DROPPED_KEYS = new Set(["value", "attr__value", "attr__placeholder", "attr__aria-label", "attr__title"]);
+const ELEMENT_DROPPED_KEYS = new Set(["value", "attr__value", "attr__placeholder", "attr__aria-label", "attr__title", "attr__alt"]);
 
 const URL_KEY_PATTERN = /(?:^|_)(?:url|href|src|referrer|origin|link)$/i;
 const PATH_KEY_PATTERN = /(?:^|_)(?:pathname|path)$/i;
@@ -88,7 +88,8 @@ const OTHER_SCHEME_URL = /\b(?:ftp|ftps|sftp|file|ssh|git):\/\/[^\s"'<>)]+/gi;
 const RELATIVE_PATH = /^\/(?!\/)/;
 const PROTOCOL_RELATIVE_IN_TEXT = /(?<![\w:/])\/\/[^\s"'<>)]+/g;
 const BARE_HOST_URL_IN_TEXT = /(?<![\w@./:-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}(?::\d{2,5})?\/[^\s"'<>)]*/gi;
-const BARE_HOST_IN_TEXT = /(?<![\w@.%:/-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+([a-z]{2,})(?::\d{2,5})?(?![\w./-])/gi;
+const BARE_HOST_IN_TEXT = /(?<![\w@.%:/-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+([a-z]{2,})(?::\d{2,5})?(?![\w/-]|\.[a-z0-9])/gi;
+const LOCAL_OR_IP_HOST_IN_TEXT = /(?<![\w@.%:/-])(?:localhost:\d{2,5}|(?:\d{1,3}\.){3}\d{1,3}(?::\d{2,5})?)(?![\w/-]|\.[a-z0-9])/gi;
 const NON_HOST_EXTENSIONS = new Set([
   "js",
   "mjs",
@@ -120,7 +121,7 @@ const NON_HOST_EXTENSIONS = new Set([
   "wasm",
 ]);
 const ELEMENTS_CHAIN_VALUE = /\battr__value\s*=/i;
-const ELEMENTS_CHAIN_QUOTED = /="([^"]*)"/g;
+const ELEMENTS_CHAIN_QUOTED = /="((?:[^"\\]|\\.)*)"/g;
 
 const JWT_PATTERN = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/;
 const AUTH_HEADER_PATTERN = /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/i;
@@ -243,10 +244,12 @@ function scrubFreeText(value: string, ownOrigin: string | undefined): string | u
     .replace(PROTOCOL_RELATIVE_IN_TEXT, (match) => scrubUrl(match, ownOrigin))
     .replace(BARE_HOST_URL_IN_TEXT, (match) => scrubUrl(`https://${match}`, ownOrigin));
   if (containsEmail(urlsScrubbed) || looksLikeToken(urlsScrubbed)) return undefined;
-  return urlsScrubbed.replace(BARE_HOST_IN_TEXT, (match, tld: string) => {
-    if (NON_HOST_EXTENSIONS.has(tld.toLowerCase())) return match;
-    return scrubDomain(match, ownOrigin);
-  });
+  return urlsScrubbed
+    .replace(BARE_HOST_IN_TEXT, (match, tld: string) => {
+      if (NON_HOST_EXTENSIONS.has(tld.toLowerCase())) return match;
+      return scrubDomain(match, ownOrigin);
+    })
+    .replace(LOCAL_OR_IP_HOST_IN_TEXT, (match) => scrubDomain(match, ownOrigin));
 }
 
 function scrubStringValue(value: string, ownOrigin: string | undefined): string | undefined {
@@ -435,7 +438,7 @@ export function productAnalyticsOptions(env: ProductAnalyticsEnv): ProductAnalyt
       autocapture: {
         dom_event_allowlist: ["click", "submit"],
         css_selector_ignorelist: [".ph-no-autocapture", "[data-ph-no-autocapture]", "input", "textarea", "select", "[contenteditable]"],
-        element_attribute_ignorelist: ["value", "placeholder", "aria-label", "title"],
+        element_attribute_ignorelist: ["value", "placeholder", "aria-label", "title", "alt"],
         capture_copied_text: false,
         capture_value_css_selector_allowlist: [],
       },

@@ -237,6 +237,9 @@ describe("before_send redaction", () => {
         bare_in_note: "open staging.customer.com/secret?x=1 now",
         bare_host_only: "Open staging.acme-internal.com in a new tab",
         bare_host_port: "Open acme-corp.com:8080",
+        bare_host_period: "Visit acme.com.",
+        local_host_port: "Open localhost:5173",
+        lan_address_note: "Open 192.168.1.20:3000",
         own_host_text: "Back to critiqs.app",
         filename_text: "Loaded index.js cleanly",
       }),
@@ -275,11 +278,14 @@ describe("before_send redaction", () => {
     expect(result!.properties.bare_in_note).toBe("open [address] now");
     expect(result!.properties.bare_host_only).toBe("Open [address] in a new tab");
     expect(result!.properties.bare_host_port).toBe("Open [address]");
+    expect(result!.properties.bare_host_period).toBe("Visit [address].");
+    expect(result!.properties.local_host_port).toBe("Open [address]");
+    expect(result!.properties.lan_address_note).toBe("Open [address]");
     expect(result!.properties.own_host_text).toBe("Back to critiqs.app");
     expect(result!.properties.filename_text).toBe("Loaded index.js cleanly");
 
     const serialized = JSON.stringify(result);
-    for (const leak of ["proj_secret", "other_secret", "staging.customer.com", "other-preview.vercel.app", "evilcritiqs.app", "staging.acme-internal.com", "acme-corp.com", "token=123"]) {
+    for (const leak of ["proj_secret", "other_secret", "staging.customer.com", "other-preview.vercel.app", "evilcritiqs.app", "staging.acme-internal.com", "acme-corp.com", "acme.com", "localhost:5173", "192.168.1.20", "token=123"]) {
       expect(serialized).not.toContain(leak);
     }
   });
@@ -371,6 +377,7 @@ describe("before_send redaction", () => {
             attr__value: "typed-input-value",
             value: "typed-input-value-2",
             attr__placeholder: "Enter email",
+            attr__alt: "Secret Project's thumbnail",
             $el_text: "Open on https://staging.customer.com/dashboard",
           },
         ],
@@ -419,6 +426,7 @@ describe("before_send redaction", () => {
       "short-token",
       "typed-input-value",
       "Enter email",
+      "Secret Project's thumbnail",
       "staging.customer.com",
     ]) {
       expect(serialized).not.toContain(secret);
@@ -473,5 +481,18 @@ describe("before_send redaction", () => {
       { projectKey: FAKE_KEY },
     );
     expect(keyChainResult!.properties.$elements_chain).toBeUndefined();
+
+    const escapedQuoteChain = scrubPostHogEvent(
+      makeEvent(
+        {
+          $current_url: "https://critiqs.app/projects/proj_123",
+          $pathname: "/projects/proj_123",
+          $elements_chain: 'div:attr__data-x="foo \\"staging.acme.com\\" bar"nth-child="1"',
+        },
+        { event: "$autocapture" },
+      ),
+      { projectKey: FAKE_KEY },
+    );
+    expect(escapedQuoteChain!.properties.$elements_chain).toBe('div:attr__data-x="foo \\"[address]\\" bar"nth-child="1"');
   });
 });
