@@ -5,11 +5,13 @@ import { createRoot } from "react-dom/client";
 import { redactAnalyticsEvent } from "./analytics.ts";
 import { App } from "./App.tsx";
 import { startErrorReporting } from "./errors.ts";
+import { startProductAnalytics } from "./posthog.ts";
 import { STYLES } from "./shared.ts";
 import { APP_STYLES } from "./styles.ts";
 
 // Without a DSN, React keeps its own error logging.
 const reporting = startErrorReporting();
+startProductAnalytics();
 
 // The design system's tokens and styles are scoped to `:host`, as Critiqs
 // draws inside a shadow root on a prototype, so the website's app renders in

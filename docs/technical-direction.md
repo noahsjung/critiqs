@@ -1373,6 +1373,27 @@ both the error reports and their source maps. The website's Content-Security-Pol
 headers (`site/vercel.json`) allow the ingest host as they are: only the mockup
 page sets `connect-src`, and it already allows any `https:` address.
 
+### Product analytics on the website
+
+**Built (2026-12-06):** the critiqs.app website app (`apps/web`) sends
+privacy-safe product analytics (page views and clicks) to PostHog only when its
+build sets `VITE_POSTHOG_KEY`, so development, tests, and forks send nothing.
+`apps/web/src/posthog.ts` keeps state in memory only (`persistence: "memory"`,
+no cookies or browser storage), disables session recording, surveys, heatmaps,
+dead clicks, performance capture, exception capture, and external script
+loading, sets `person_profiles: "identified_only"` without calling `identify`,
+sets `ip: false` alongside the PostHog project's IP-anonymization setting, and
+ignores form inputs so input values are never captured. Its `before_send` hook
+reuses `scrubUrl` and `scrubText` from `apps/web/src/errors.ts` on URLs, paths,
+referrers, referring domains, and free-text properties, strips input values and
+IP properties, and drops properties (or the whole event when the event name,
+identity, or page path is affected) that carry emails or tokens.
+
+| Variable | Read by | Purpose |
+| --- | --- | --- |
+| `VITE_POSTHOG_KEY` | The browser build | Turns product analytics on. Critiqs Cloud's is the public client key of the `Critiqs` PostHog project, set only in the host's environment settings. |
+| `VITE_POSTHOG_HOST` | The browser build | PostHog ingest host; defaults to `https://us.i.posthog.com` when unset. |
+
 ## Sign-in and organizations
 
 **Agreed (2026-11-23), built** on Convex and SQLite. Existing Convex projects
