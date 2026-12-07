@@ -203,7 +203,6 @@
 <h3 id="the-website">The website<a class="anchor" href="#the-website"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h3>
 <p>critiqs.app is hosted on Vercel. Its pages load fonts from Google Fonts, so your browser asks Google&#39;s servers for them. When you sign in on the website, it keeps your sign-in in your browser&#39;s storage. The review page also remembers if you dismissed its notice about the extension.</p>
 <h3 id="website-analytics">Website analytics<a class="anchor" href="#website-analytics"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h3>
-<p><strong>Draft, pending review:</strong> this section, <a href="#error-reports">Error reports</a>, the line about Vercel Web Analytics under <a href="#usage-counts">Usage counts</a>, the Vercel and Sentry rows under <a href="#who-we-share-data-with">Who we share data with</a>, and the error reports row under <a href="#how-long-we-keep-it">How long we keep it</a>.</p>
 <p>On every critiqs.app page, including the docs, the blog, and the pages where you sign in and open projects, threads, and review links, we use Vercel Web Analytics to count visits. For each page view it records the time, the page&#39;s address, the site that linked to it, an approximate location (such as country, region, and city), the device type (phone, tablet, or computer), the operating system and browser with their versions, and the analytics script&#39;s version.</p>
 <p>Before a page view is sent, the website removes from its address the key in a review link or thread page, setup and project IDs, and the address&#39;s query and fragment (the parts after <code>?</code> and <code>#</code>). A page view records only which kind of page was opened, such as <code>/r/[key]</code> for any review link. A page that isn&#39;t found is recorded as <code>/404</code>, not as the address someone typed or followed.</p>
 <p>If you arrive from another site, the full address of the page you came from may be recorded as the referrer.</p>
@@ -211,8 +210,8 @@
 <p>This covers critiqs.app only. The Critiqs packages that sites install, and the browser extension, don&#39;t include it.</p>
 <h3 id="error-reports">Error reports<a class="anchor" href="#error-reports"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h3>
 <p>When the critiqs.app web app hits an error, it sends a report to Sentry so we can find and fix it. The web app is the part of critiqs.app where you sign in, set up and open projects, and open threads and review links. The home page, docs, blog, and this policy don&#39;t send error reports.</p>
-<p>A report holds the error and where in the code it happened (a stack trace), your browser and operating system with their versions, the time, the page&#39;s address, and recent page changes and requests in the web app (breadcrumbs). Before a report leaves your browser, addresses in error messages, exception values, stack frames, the page&#39;s address, and breadcrumbs are scrubbed: any third-party address (outside critiqs.app and the web app&#39;s own origin) is replaced with <code>[address]</code>, while addresses on critiqs.app or the web app&#39;s own origin, and relative paths, keep their path with keys and IDs removed and their query and fragment dropped.</p>
-<p>The web app doesn&#39;t add your name, email address, or comments to reports, though an error&#39;s own message is sent as written after addresses are scrubbed as above. The web app doesn&#39;t include your IP address in the report, though Sentry still receives it at the network layer with the request, as any web host does. Nothing is sent when no error happens, and the web app doesn&#39;t use Sentry&#39;s session replays or record your screen.</p>
+<p>A report holds the error and where in the code it happened (a stack trace), your browser and operating system with their versions, the time, the page&#39;s address, and the addresses of the web app&#39;s recent page changes and requests. Addresses in a report have their query and fragment removed, and critiqs.app&#39;s own addresses also have their keys and IDs removed.</p>
+<p>The web app doesn&#39;t add your name, email address, or comments to reports, though an error&#39;s own message is sent as written, with its addresses removed. Like any request, a report reaches Sentry with your IP address, and the web app asks Sentry not to store it. Nothing is sent when no error happens, and the web app doesn&#39;t use Sentry&#39;s session replays or record your screen.</p>
 <p>This covers the critiqs.app web app only. The Critiqs packages that sites install, and the browser extension, don&#39;t send error reports to us.</p>
 <h2 id="what-the-browser-extension-does-and-doesnt-do">What the browser extension does and doesn&#39;t do<a class="anchor" href="#what-the-browser-extension-does-and-doesnt-do"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
 <p>The extension:</p>
@@ -265,7 +264,7 @@
 <tr>
 <td>Sentry (Functional Software, Inc.)</td>
 <td>Receives the critiqs.app web app&#39;s error reports</td>
-<td>Your IP address at the network layer with each request, your browser details, and what the section on <a href="#error-reports">Error reports</a> lists, only when an error happens (stored in the United States)</td>
+<td>Your IP address and browser details with each report, and what the section on <a href="#error-reports">Error reports</a> lists, only when an error happens (stored in the United States, Iowa)</td>
 </tr>
 <tr>
 <td>Google Fonts</td>
@@ -362,7 +361,7 @@
 </tr>
 <tr>
 <td>Error reports</td>
-<td>Kept for a limited time (currently up to 30 days)</td>
+<td>30 days</td>
 </tr>
 <tr>
 <td>Shared builds</td>
