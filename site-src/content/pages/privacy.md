@@ -133,9 +133,9 @@ This covers critiqs.app only. The Critiqs packages that sites install, and the b
 
 When the critiqs.app web app hits an error, it sends a report to Sentry so we can find and fix it. The web app is the part of critiqs.app where you sign in, set up and open projects, and open threads and review links. The home page, docs, blog, and this policy don't send error reports.
 
-A report holds the error and where in the code it happened (a stack trace), your browser and operating system with their versions, the time, the page's address, and the addresses of the web app's recent page changes and requests. Addresses in a report have their query and fragment removed, and critiqs.app's own addresses also have their keys and IDs removed.
+A report holds the error and where in the code it happened (a stack trace), your browser and operating system with their versions, the time, the page's address, and recent page changes and requests in the web app (breadcrumbs). Before a report leaves your browser, addresses in error messages, exception values, stack frames, the page's address, and breadcrumbs are scrubbed: any third-party address (outside critiqs.app and the web app's own origin) is replaced with `[address]`, while addresses on critiqs.app or the web app's own origin, and relative paths, keep their path with keys and IDs removed and their query and fragment dropped.
 
-The web app doesn't add your name, email address, or comments to reports, though an error's own message is sent as written, with its addresses removed. Like any request, a report reaches Sentry with your IP address, and the web app asks Sentry not to store it. Nothing is sent when no error happens, and the web app doesn't use Sentry's session replays or record your screen.
+The web app doesn't add your name, email address, or comments to reports, though an error's own message is sent as written after addresses are scrubbed as above. The web app doesn't include your IP address in the report, though Sentry still receives it at the network layer with the request, as any web host does. Nothing is sent when no error happens, and the web app doesn't use Sentry's session replays or record your screen.
 
 This covers the critiqs.app web app only. The Critiqs packages that sites install, and the browser extension, don't send error reports to us.
 
@@ -170,7 +170,7 @@ Other people in your projects see your display name, your comments, and their sc
 | Cloudflare R2 | Stores screenshots | Screenshots |
 | Resend | Sends email | Each email's address and content, including the thread and its screenshot |
 | Vercel (Vercel, Inc.) | Hosts the critiqs.app website and counts its visits (Web Analytics) | Your IP address and browser details with each request, and the page-view details under [Website analytics](#website-analytics). Vercel's primary processing facilities are in the United States. |
-| Sentry (Functional Software, Inc.) | Receives the critiqs.app web app's error reports | Your IP address and browser details with each report, and what the section on [Error reports](#error-reports) lists, only when an error happens (stored in the United States, Iowa) |
+| Sentry (Functional Software, Inc.) | Receives the critiqs.app web app's error reports | Your IP address at the network layer with each request, your browser details, and what the section on [Error reports](#error-reports) lists, only when an error happens (stored in the United States) |
 | Google Fonts | Serves the website's fonts | Your IP address and browser details |
 | Google Web Risk | Checks review links' addresses for malware, phishing, and unwanted software | The prototype's origin and path |
 | Cloudflare | Runs the review proxy (when review links are enabled) | Your IP address and the pages it fetches for you |
@@ -197,7 +197,7 @@ We may also disclose data if required by valid legal process (such as a subpoena
 | Addresses that reported our email as unwanted | Kept, so we don't email them again |
 | Usage counts | Kept |
 | Review links' daily traffic counts | Until the next day |
-| Error reports | 30 days |
+| Error reports | Kept for a limited time (currently up to 30 days) |
 | Shared builds | 7 days by default (1 to 30), then their files are deleted |
 
 Convex maintains encrypted backups for disaster recovery for up to 30 days. Deleted data rolls out of backups as they expire.
