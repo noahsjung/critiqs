@@ -1341,6 +1341,36 @@ project** and onboarding's extension way add the page's origin.
   those only where reported, since an older backend refuses arguments it
   doesn't know.
 
+### Error reporting on the website
+
+**Built (2026-12-06):** the critiqs.app website app (`apps/web`) reports
+errors to Sentry (project `critiqs-web`) only when its build names a DSN, so
+development, tests and other people's builds report nothing.
+`apps/web/src/errors.ts` sends errors only, so nothing leaves the browser
+until one happens: no tracing, page-load sessions, client reports, Session
+Replay, feedback or screenshots, no console or click breadcrumbs, and no
+locale or time zone. Before an event leaves the browser it replaces third-party addresses (anything
+outside `critiqs.app` and the app's own origin) with `[address]`, and for
+`critiqs.app`, own-origin, and relative addresses replaces review-link and
+thread-page keys (`/r/<key>`, `/t/<key>`, `/t#<key>`) with `:key` and setup,
+project, mockup and site IDs with `:id` while dropping every query and
+fragment (sign-in codes, SSO `code` and `state`). It also drops request
+bodies, cookies, headers, `extra` data, and the person's email, name and IP
+address (Sentry 11 replaced `sendDefaultPii` with `dataCollection`, which
+collects none of these, and the SDK sends `infer_ip: "never"`).
+
+| Variable | Read by | Purpose |
+| --- | --- | --- |
+| `VITE_SENTRY_DSN` | The browser build | Turns reporting on. Critiqs Cloud's is the public DSN of the `critiqs-web` project. |
+| `VITE_SENTRY_ENVIRONMENT` | The browser build | `production` or `preview`; the build's mode when unset. |
+| `SENTRY_AUTH_TOKEN` | `vite.config.ts` | A Sentry organization token, set only in the host's build settings and never in the repository. With it, the build makes hidden source maps, uploads them, and deletes them from the output. Without it, the build makes no source maps. |
+| `SENTRY_ORG`, `SENTRY_PROJECT` | `vite.config.ts` | Where the source maps go; `noah-jung` and `critiqs-web` when unset. |
+
+The release is the commit Vercel builds (`VERCEL_GIT_COMMIT_SHA`), which names
+both the error reports and their source maps. The website's Content-Security-Policy
+headers (`site/vercel.json`) allow the ingest host as they are: only the mockup
+page sets `connect-src`, and it already allows any `https:` address.
+
 ## Sign-in and organizations
 
 **Agreed (2026-11-23), built** on Convex and SQLite. Existing Convex projects
