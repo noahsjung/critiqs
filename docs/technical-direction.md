@@ -1349,13 +1349,15 @@ development, tests and other people's builds report nothing.
 `apps/web/src/errors.ts` sends errors only, so nothing leaves the browser
 until one happens: no tracing, page-load sessions, client reports, Session
 Replay, feedback or screenshots, no console or click breadcrumbs, and no
-locale or time zone. Before an event leaves the browser it replaces
-review-link and thread-page keys (`/r/<key>`, `/t/<key>`, `/t#<key>`) with
-`:key` and setup, project, mockup and site IDs with `:id`, drops every
-address's query and hash (sign-in codes, SSO `code` and `state`), and drops
-request bodies, cookies, headers, `extra` data, and the person's email, name
-and IP address (Sentry 11 replaced `sendDefaultPii` with `dataCollection`,
-which collects none of these).
+locale or time zone. Before an event leaves the browser it replaces third-party addresses (anything
+outside `critiqs.app` and the app's own origin) with `[address]`, and for
+`critiqs.app`, own-origin, and relative addresses replaces review-link and
+thread-page keys (`/r/<key>`, `/t/<key>`, `/t#<key>`) with `:key` and setup,
+project, mockup and site IDs with `:id` while dropping every query and
+fragment (sign-in codes, SSO `code` and `state`). It also drops request
+bodies, cookies, headers, `extra` data, and the person's email, name and IP
+address (Sentry 11 replaced `sendDefaultPii` with `dataCollection`, which
+collects none of these, and the SDK sends `infer_ip: "never"`).
 
 | Variable | Read by | Purpose |
 | --- | --- | --- |

@@ -16,24 +16,55 @@ export type ErrorReportingEnv = {
  * projects, their mockups and sites name someone's work.
  */
 const PAGE_ID = /\/(r|t|setup|projects|mockups|sites|review-links)(?:\/|#)[^\s/?#"'<>)]+/g;
-const ABSOLUTE_URL = /https?:\/\/[^\s"'<>)]+/g;
+const OWN_ORIGINS = new Set(["https://critiqs.app", "https://www.critiqs.app"]);
+const ADDRESS_PLACEHOLDER = "[address]";
+const ABSOLUTE_URL = /(?:blob:)?(?:https?|wss?):\/\/[^\s"'<>)]+/gi;
+const NETWORK_URL = /^(?:(?:blob:)?(?:https?|wss?):\/\/|\/\/[^/])/i;
 /** A path in free text, such as `/projects?code=…`, that isn't part of an absolute address. */
 const RELATIVE_URL = /(?<![\w./])\/(?!\/)[^\s"'<>)]*/g;
 
 const placeholder = (_match: string, page: string) => `/${page}/${page === "r" || page === "t" ? ":key" : ":id"}`;
 
+function currentOrigin(): string | undefined {
+  if (typeof location !== "object" || location === null) return undefined;
+  const origin = location.origin;
+  return typeof origin === "string" && /^https?:\/\//i.test(origin) ? origin : undefined;
+}
+
+function isOwnOrigin(parsed: URL, ownOrigin: string | undefined): boolean {
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+  if (OWN_ORIGINS.has(parsed.origin)) return true;
+  return ownOrigin !== undefined && parsed.origin === ownOrigin;
+}
+
+function scrubOwnPath(path: string): string {
+  return path.replace(PAGE_ID, placeholder).replace(/[?#].*$/s, "");
+}
+
 /**
- * An address with its keys and IDs replaced by `:key` or `:id` and its query
- * and hash dropped: sign-in codes, SSO `code` and `state`, a review page's
- * path, and any other token an address carries.
+ * Scrubs an address before it leaves the browser. Any third-party address
+ * (outside critiqs.app and the web app's own origin) becomes `[address]`.
+ * Addresses on critiqs.app, on the web app's own origin, and relative paths
+ * keep their path with keys and IDs replaced by `:key` or `:id` and their
+ * query and fragment dropped.
  */
-export function scrubUrl(url: string): string {
-  return url.replace(PAGE_ID, placeholder).replace(/[?#].*$/s, "");
+export function scrubUrl(url: string, ownOrigin: string | undefined = currentOrigin()): string {
+  if (NETWORK_URL.test(url)) {
+    let parsed: URL;
+    try {
+      parsed = new URL(url.startsWith("//") ? `https:${url}` : url);
+    } catch {
+      return ADDRESS_PLACEHOLDER;
+    }
+    if (!isOwnOrigin(parsed, ownOrigin)) return ADDRESS_PLACEHOLDER;
+    return scrubOwnPath(`${parsed.origin}${parsed.pathname}${parsed.search}${parsed.hash}`);
+  }
+  return scrubOwnPath(url);
 }
 
 /** Free text, such as an error's message, with every address in it scrubbed. */
-export function scrubText(text: string): string {
-  return text.replace(ABSOLUTE_URL, scrubUrl).replace(RELATIVE_URL, scrubUrl);
+export function scrubText(text: string, ownOrigin: string | undefined = currentOrigin()): string {
+  return text.replace(ABSOLUTE_URL, (match) => scrubUrl(match, ownOrigin)).replace(RELATIVE_URL, scrubOwnPath);
 }
 
 const URL_FIELDS = ["url", "from", "to"] as const;
