@@ -10,7 +10,8 @@
     "build:site": "vite build --base=/app/ --outDir ../../site/app --emptyOutDir",
     "typecheck": "tsc -p tsconfig.json",
     "test": "bun test",
-    "check:referrer": "bun scripts/check-copy-referrer.ts"
+    "check:referrer": "bun scripts/check-copy-referrer.ts",
+    "check:posthog": "bun scripts/check-posthog-wire.ts"
   },
   "dependencies": {
     "@critiqs/backend": "workspace:*",

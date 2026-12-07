@@ -1,4 +1,3 @@
-import posthog from "posthog-js";
 import type { CaptureResult, PostHogConfig } from "posthog-js";
 import { scrubText, scrubUrl } from "./errors.ts";
 
@@ -28,8 +27,6 @@ const URL_PROPERTIES = new Set([
   "$current_url",
   "$referrer",
   "$initial_referrer",
-  "$session_entry_referrer",
-  "$session_entry_url",
   "$initial_current_url",
   "$prev_pageview_url",
   "url",
@@ -44,7 +41,6 @@ const URL_PROPERTIES = new Set([
 const PATH_PROPERTIES = new Set([
   "$pathname",
   "$initial_pathname",
-  "$session_entry_pathname",
   "$prev_pageview_pathname",
   "pathname",
   "path",
@@ -53,11 +49,72 @@ const PATH_PROPERTIES = new Set([
 const DOMAIN_PROPERTIES = new Set([
   "$referring_domain",
   "$initial_referring_domain",
-  "$session_entry_referring_domain",
   "$host",
   "$initial_host",
-  "$session_entry_host",
 ]);
+
+/** Only `$initial_*` URL, path, and domain properties survive (each is scrubbed above); all other `$initial_*` and all `$session_entry_*` properties are dropped. */
+const ALLOWED_INITIAL_PROPERTIES = new Set([
+  "$initial_current_url",
+  "$initial_pathname",
+  "$initial_referrer",
+  "$initial_referring_domain",
+  "$initial_host",
+]);
+
+const UTM_KEYS = ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term"] as const;
+
+const CLICK_ID_KEYS = [
+  "gclid",
+  "gad_source",
+  "gclsrc",
+  "dclid",
+  "gbraid",
+  "wbraid",
+  "fbclid",
+  "msclkid",
+  "twclid",
+  "li_fat_id",
+  "mc_cid",
+  "mc_eid",
+  "igshid",
+  "ttclid",
+  "rdt_cid",
+  "epik",
+  "qclid",
+  "sccid",
+  "sscid",
+  "oppref",
+  "bfcid",
+  "irclid",
+  "_kx",
+] as const;
+
+const SEARCH_REFERRER_KEYS = ["search_engine", "ph_keyword"] as const;
+
+const DROPPED_TRACKING_KEYS = new Set<string>([...CLICK_ID_KEYS, ...SEARCH_REFERRER_KEYS]);
+
+const PROPERTY_DENYLIST: string[] = [
+  "$ip",
+  "$input_value",
+  "$search_engine",
+  "ph_keyword",
+  "$session_entry_search_engine",
+  "$session_entry_ph_keyword",
+  "$initial_search_engine",
+  "$initial_ph_keyword",
+  "$session_entry_url",
+  "$session_entry_pathname",
+  "$session_entry_referrer",
+  "$session_entry_referring_domain",
+  "$session_entry_host",
+  ...UTM_KEYS,
+  ...UTM_KEYS.map((key) => `$session_entry_${key}`),
+  ...UTM_KEYS.map((key) => `$initial_${key}`),
+  ...CLICK_ID_KEYS,
+  ...CLICK_ID_KEYS.map((key) => `$session_entry_${key}`),
+  ...CLICK_ID_KEYS.map((key) => `$initial_${key}`),
+];
 
 /** PostHog's own opaque random IDs that should not be flagged as arbitrary secrets. */
 const POSTHOG_ID_PROPERTIES = new Set([
@@ -280,8 +337,13 @@ function scrubElementsChain(chain: string, ownOrigin: string | undefined): strin
   return scrubbed;
 }
 
-function isSensitiveKey(key: string, insideElements: boolean): boolean {
+function isDroppedKey(key: string, insideElements: boolean): boolean {
   if (insideElements && ELEMENT_DROPPED_KEYS.has(key)) return true;
+  const lower = key.toLowerCase();
+  const bare = lower.startsWith("$") ? lower.slice(1) : lower;
+  if (bare.startsWith("session_entry_")) return true;
+  if (lower.startsWith("$initial_") && !ALLOWED_INITIAL_PROPERTIES.has(lower)) return true;
+  if (bare.startsWith("utm_") || DROPPED_TRACKING_KEYS.has(bare)) return true;
   return SENSITIVE_KEY.test(key);
 }
 
@@ -302,7 +364,7 @@ function scrubRecord(
       continue;
     }
 
-    if (isSensitiveKey(key, insideElements)) continue;
+    if (isDroppedKey(key, insideElements)) continue;
 
     if (POSTHOG_ID_PROPERTIES.has(key) && typeof value === "string") {
       if (containsEmail(value) || containsExplicitSecret(value) || NETWORK_URL.test(value.trim())) continue;
@@ -434,9 +496,9 @@ export function productAnalyticsOptions(env: ProductAnalyticsEnv): ProductAnalyt
       // posthog-js's legacy `ip: false` option is a deprecated no-op; IP
       // discarding is enforced by the PostHog project's "Discard client IP
       // data" setting alongside stripping `$ip` here.
-      property_denylist: ["$ip", "$input_value"],
+      property_denylist: PROPERTY_DENYLIST,
       autocapture: {
-        dom_event_allowlist: ["click", "submit"],
+        dom_event_allowlist: ["click"],
         css_selector_ignorelist: [".ph-no-autocapture", "[data-ph-no-autocapture]", "input", "textarea", "select", "[contenteditable]"],
         element_attribute_ignorelist: ["value", "placeholder", "aria-label", "title", "alt"],
         capture_copied_text: false,
@@ -448,9 +510,10 @@ export function productAnalyticsOptions(env: ProductAnalyticsEnv): ProductAnalyt
 }
 
 /** Starts product analytics when the build names a PostHog key; returns whether it started. */
-export function startProductAnalytics(env: ProductAnalyticsEnv = import.meta.env as ProductAnalyticsEnv): boolean {
+export async function startProductAnalytics(env: ProductAnalyticsEnv = import.meta.env as ProductAnalyticsEnv): Promise<boolean> {
   const init = productAnalyticsOptions(env);
   if (init === null) return false;
+  const { default: posthog } = await import("posthog-js");
   posthog.init(init.key, init.config);
   return true;
 }

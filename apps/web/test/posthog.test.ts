@@ -1,22 +1,92 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { gunzipSync } from "node:zlib";
 import type { CaptureResult } from "posthog-js";
 
+type CapturedWireRequest = {
+  url: string;
+  rawText: string;
+  events: CaptureResult[];
+};
+
+const wireRequests: CapturedWireRequest[] = [];
+
+function decodePostHogBody(url: string, body: unknown): { rawText: string; events: CaptureResult[] } {
+  let bytes: Uint8Array;
+  if (typeof body === "string") {
+    bytes = new TextEncoder().encode(body);
+  } else if (body instanceof Uint8Array) {
+    bytes = body;
+  } else if (body instanceof ArrayBuffer) {
+    bytes = new Uint8Array(body);
+  } else if (ArrayBuffer.isView(body)) {
+    bytes = new Uint8Array(body.buffer, body.byteOffset, body.byteLength);
+  } else {
+    return { rawText: "", events: [] };
+  }
+
+  let decodedText: string;
+  const parsedUrl = new URL(url);
+  const compression = parsedUrl.searchParams.get("compression");
+  if (compression === "gzip-js" || (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b)) {
+    decodedText = gunzipSync(bytes).toString("utf8");
+  } else {
+    const raw = new TextDecoder().decode(bytes);
+    if (compression === "base64") {
+      const params = new URLSearchParams(raw);
+      const data = params.get("data") ?? raw;
+      decodedText = Buffer.from(data, "base64").toString("utf8");
+    } else if (raw.startsWith("data=")) {
+      const data = new URLSearchParams(raw).get("data") ?? raw;
+      decodedText = data.trim().startsWith("{") || data.trim().startsWith("[") ? data : Buffer.from(data, "base64").toString("utf8");
+    } else {
+      decodedText = raw;
+    }
+  }
+
+  const parsed = JSON.parse(decodedText) as CaptureResult | CaptureResult[] | { batch?: CaptureResult[] };
+  const events = Array.isArray(parsed)
+    ? parsed
+    : "batch" in parsed && Array.isArray(parsed.batch)
+      ? parsed.batch
+      : [parsed as CaptureResult];
+  return { rawText: decodedText, events };
+}
+
 // posthog-js caches globalThis.fetch when first imported, so install a local
-// stub before loading posthog-js so tests never make real network requests.
+// stub before loading posthog-js so tests capture the actual outgoing HTTP
+// requests without making real network calls.
 const originalFetch = globalThis.fetch;
-globalThis.fetch = (async () =>
-  new Response(JSON.stringify({ autocapture_opt_out: false }), {
+globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+  const parsedUrl = new URL(url);
+  if (parsedUrl.pathname.startsWith("/e")) {
+    let body: unknown = init?.body;
+    if (body instanceof Blob) body = new Uint8Array(await body.arrayBuffer());
+    const decoded = decodePostHogBody(url, body);
+    wireRequests.push({ url, ...decoded });
+    return new Response(JSON.stringify({ status: 1 }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }
+  return new Response(JSON.stringify({ autocapture_opt_out: false }), {
     status: 200,
     headers: { "content-type": "application/json" },
-  })) as unknown as typeof fetch;
+  });
+}) as unknown as typeof fetch;
 
-const { default: posthog } = await import("posthog-js");
+const { default: posthog, PostHog } = await import("posthog-js");
 const { DEFAULT_POSTHOG_HOST, productAnalyticsOptions, scrubPostHogEvent, startProductAnalytics } = await import("../src/posthog.ts");
 
 // Product analytics on the website: off without VITE_POSTHOG_KEY, no cookies
 // or browser storage, no session recording or input values, and before_send
-// scrubs Critiqs keys/IDs, outside addresses, emails, and tokens before any
-// event leaves the browser.
+// scrubs Critiqs keys/IDs, outside addresses, emails, tokens, campaign/click
+// params, search referrers, and session-entry metadata before any event leaves
+// the browser.
 
 const FAKE_KEY = "phc_test_key_00000000000000000000000000";
 const REVIEW_KEY = "abcdefghijklmnopqrstuvwxyz";
@@ -24,6 +94,7 @@ const THREAD_KEY = "thr3adK3y_secret123456";
 const PREVIEW_ORIGIN = "https://critiqs-pr-160.vercel.app";
 const FAKE_JWT = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyXzEyMyJ9.dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 const FAKE_HEX_TOKEN = "9f8e7d6c5b4a32109f8e7d6c5b4a3210";
+const WEB_DIR = fileURLToPath(new URL("..", import.meta.url));
 
 function setLocationUrl(url: string) {
   (window as unknown as { happyDOM?: { setURL(next: string): void } }).happyDOM?.setURL(url);
@@ -48,7 +119,29 @@ function makeEvent(properties: Record<string, unknown>, overrides: Partial<Captu
   };
 }
 
+function allEventKeys(events: CaptureResult[]): string[] {
+  const keys: string[] = [];
+  const collect = (value: unknown) => {
+    if (typeof value !== "object" || value === null) return;
+    if (Array.isArray(value)) {
+      for (const item of value) collect(item);
+      return;
+    }
+    for (const [k, v] of Object.entries(value)) {
+      keys.push(k);
+      collect(v);
+    }
+  };
+  for (const event of events) {
+    collect(event.properties);
+    collect(event.$set);
+    collect(event.$set_once);
+  }
+  return keys;
+}
+
 afterEach(() => {
+  wireRequests.length = 0;
   document.body.innerHTML = "";
   localStorage.clear();
   sessionStorage.clear();
@@ -61,15 +154,15 @@ afterAll(() => {
 });
 
 describe("product analytics initialization", () => {
-  test("without VITE_POSTHOG_KEY nothing starts", () => {
+  test("without VITE_POSTHOG_KEY nothing starts", async () => {
     expect(productAnalyticsOptions({})).toBeNull();
     expect(productAnalyticsOptions({ VITE_POSTHOG_KEY: "   " })).toBeNull();
-    expect(startProductAnalytics({})).toBe(false);
-    expect(startProductAnalytics({ VITE_POSTHOG_KEY: "  " })).toBe(false);
+    expect(await startProductAnalytics({})).toBe(false);
+    expect(await startProductAnalytics({ VITE_POSTHOG_KEY: "  " })).toBe(false);
     expect(posthog.__loaded).toBeFalsy();
   });
 
-  test("defaults api_host to US Cloud and allows overriding VITE_POSTHOG_HOST", () => {
+  test("defaults api_host to US Cloud, allows overriding VITE_POSTHOG_HOST, and only autocaptures clicks", () => {
     const defaultInit = productAnalyticsOptions({ VITE_POSTHOG_KEY: FAKE_KEY })!;
     expect(defaultInit.key).toBe(FAKE_KEY);
     expect(defaultInit.config.api_host).toBe(DEFAULT_POSTHOG_HOST);
@@ -77,6 +170,15 @@ describe("product analytics initialization", () => {
     expect(defaultInit.config.disable_session_recording).toBe(true);
     expect(defaultInit.config.mask_all_text).toBe(true);
     expect(defaultInit.config.person_profiles).toBe("identified_only");
+    expect(defaultInit.config.autocapture).toMatchObject({
+      dom_event_allowlist: ["click"],
+    });
+    expect(defaultInit.config.property_denylist).toContain("$ip");
+    expect(defaultInit.config.property_denylist).toContain("$input_value");
+    expect(defaultInit.config.property_denylist).toContain("$search_engine");
+    expect(defaultInit.config.property_denylist).toContain("ph_keyword");
+    expect(defaultInit.config.property_denylist).toContain("$session_entry_utm_source");
+    expect(defaultInit.config.property_denylist).toContain("$session_entry_gclid");
 
     const customInit = productAnalyticsOptions({
       VITE_POSTHOG_KEY: FAKE_KEY,
@@ -85,34 +187,35 @@ describe("product analytics initialization", () => {
     expect(customInit.config.api_host).toBe("https://analytics.example.com");
   });
 
-  test("real posthog-js captures scrubbed pageviews and button clicks without cookies, storage, element text, or input values", async () => {
-    setLocationUrl(`https://critiqs.app/r/${REVIEW_KEY}?code=sign-in-123&email=sam@example.com#/checkout`);
+  test("QA repro 1 (wire payload): query, campaign params, click IDs, form submit, element text, and input values never leave the browser", async () => {
+    setLocationUrl(
+      "https://critiqs.app/r/fake-key?token=abc&email=a@b.com&utm_source=email_leak&utm_medium=newsletter&gclid=gclid_leak&gad_source=1&fbclid=fb_leak&msclkid=ms_leak#frag",
+    );
     Object.defineProperty(document, "referrer", {
       value: "https://staging.customer.com/dashboard?token=secret-123",
       configurable: true,
     });
 
     const init = productAnalyticsOptions({ VITE_POSTHOG_KEY: FAKE_KEY })!;
-    const sent: CaptureResult[] = [];
-    const baseBeforeSend = init.config.before_send as (event: CaptureResult) => CaptureResult | null;
-
-    posthog.init(init.key, {
-      ...init.config,
-      opt_out_useragent_filter: true,
-      before_send: (event) => {
-        const scrubbed = baseBeforeSend(event);
-        if (scrubbed !== null) sent.push(structuredClone(scrubbed));
-        return null;
+    const instance = new PostHog();
+    instance.init(
+      init.key,
+      {
+        ...init.config,
+        opt_out_useragent_filter: true,
+        request_batching: false,
+        api_transport: "fetch",
       },
-    });
+      "qa_repro_1",
+    );
 
-    await new Promise((resolve) => setTimeout(resolve, 40));
+    await new Promise((resolve) => setTimeout(resolve, 60));
 
     const host = document.createElement("div");
     document.body.appendChild(host);
     const shadow = host.attachShadow({ mode: "open" });
 
-    // Clicking a button whose text holds a customer hostname or display name
+    // Clicking buttons whose text holds a customer hostname or display name
     // counts the click without sending any element text.
     const siteButton = document.createElement("button");
     siteButton.textContent = "Open staging.acme-internal.com in a new tab";
@@ -125,47 +228,62 @@ describe("product analytics initialization", () => {
     shadow.appendChild(accountButton);
     accountButton.click();
 
+    // Form submit events must not be autocaptured ("submit" dropped from allowlist).
+    const form = document.createElement("form");
     const input = document.createElement("input");
     input.type = "text";
     input.value = "MySecretTypedInput99";
-    shadow.appendChild(input);
+    form.appendChild(input);
+    shadow.appendChild(form);
     input.click();
     input.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true, composed: true }));
 
-    await new Promise((resolve) => setTimeout(resolve, 40));
+    await new Promise((resolve) => setTimeout(resolve, 80));
 
+    const sent = wireRequests.flatMap((req) => req.events);
+    expect(sent.length).toBeGreaterThanOrEqual(2);
     expect(sent.map((e) => e.event)).toContain("$pageview");
     expect(sent.map((e) => e.event)).toContain("$autocapture");
 
-    const autocapture = sent.find((e) => e.event === "$autocapture")!;
-    expect(autocapture.properties.$el_text).toBeUndefined();
+    // No submit autocapture event leaves the browser.
+    const autocaptures = sent.filter((e) => e.event === "$autocapture");
+    expect(autocaptures.some((e) => e.properties.$event_type === "submit")).toBe(false);
+    expect(autocaptures.every((e) => e.properties.$el_text === undefined)).toBe(true);
 
     const pageview = sent.find((e) => e.event === "$pageview")!;
     expect(pageview.properties.$current_url).toBe("https://critiqs.app/r/:key");
     expect(pageview.properties.$pathname).toBe("/r/:key");
-    expect(pageview.properties.$session_entry_url).toBe("https://critiqs.app/r/:key");
-    expect(pageview.properties.$session_entry_pathname).toBe("/r/:key");
     expect(pageview.properties.$referrer).toBe("[address]");
     expect(pageview.properties.$referring_domain).toBe("[address]");
-    expect(pageview.properties.$session_entry_referrer).toBe("[address]");
-    expect(pageview.properties.$session_entry_referring_domain).toBe("[address]");
     expect(pageview.properties.$is_identified).toBe(false);
     expect(pageview.properties.$process_person_profile).toBe(false);
     expect(pageview.properties.$recording_status).toBe("disabled");
     expect(pageview.properties.$ip).toBeUndefined();
     expect(pageview.properties.token).toBe(FAKE_KEY);
 
+    // Every $session_entry_*, utm_*, and click-ID property is absent from every wire event.
+    const keys = allEventKeys(sent);
+    expect(keys.filter((k) => k.toLowerCase().startsWith("$session_entry_"))).toEqual([]);
+    expect(keys.filter((k) => /^\$?utm_/i.test(k))).toEqual([]);
+    expect(keys.filter((k) => /^\$?(?:gclid|gad_source|gclsrc|dclid|gbraid|wbraid|fbclid|msclkid|twclid|li_fat_id|mc_cid|igshid|ttclid)$/i.test(k))).toEqual([]);
+
     // No cookies or web storage written.
     expect(document.cookie).toBe("");
     expect(localStorage.length).toBe(0);
     expect(sessionStorage.length).toBe(0);
 
-    const payload = JSON.stringify(sent);
+    const wireText = wireRequests.map((r) => `${r.url}\n${r.rawText}`).join("\n");
     for (const secret of [
-      REVIEW_KEY,
-      "sign-in-123",
-      "sam@example.com",
-      "/checkout",
+      "fake-key",
+      "token=abc",
+      "a@b.com",
+      "email_leak",
+      "newsletter",
+      "gclid_leak",
+      "fb_leak",
+      "ms_leak",
+      "#frag",
       "staging.customer.com",
       "/dashboard",
       "secret-123",
@@ -173,12 +291,269 @@ describe("product analytics initialization", () => {
       "Jane Q Doe",
       "MySecretTypedInput99",
     ]) {
-      expect(payload).not.toContain(secret);
+      expect(wireText).not.toContain(secret);
+    }
+  });
+
+  test("QA repro 2 (wire payload): search engine referrer and query keyword never leave the browser under unsafe-url or default referrer policy", async () => {
+    const cases: Array<{ name: string; referrer: string; leaks: string[] }> = [
+      {
+        name: "qa_repro_2_unsafe_url",
+        referrer: "http://www.google.com/search?q=secret+acme+project",
+        leaks: ["google", "secret", "acme", "project", "ph_keyword", "$search_engine", "$session_entry_"],
+      },
+      {
+        name: "qa_repro_2_default_policy",
+        referrer: "https://www.google.com/",
+        leaks: ["google", "$search_engine", "$session_entry_"],
+      },
+      {
+        name: "qa_repro_2_yahoo",
+        referrer: "https://search.yahoo.com/search?p=private+roadmap+notes",
+        leaks: ["yahoo", "private", "roadmap", "notes", "ph_keyword", "$search_engine", "$session_entry_"],
+      },
+    ];
+
+    for (const { name, referrer, leaks } of cases) {
+      wireRequests.length = 0;
+      setLocationUrl("https://critiqs.app/start");
+      Object.defineProperty(document, "referrer", {
+        value: referrer,
+        configurable: true,
+      });
+
+      const init = productAnalyticsOptions({ VITE_POSTHOG_KEY: FAKE_KEY })!;
+      const instance = new PostHog();
+      instance.init(
+        init.key,
+        {
+          ...init.config,
+          opt_out_useragent_filter: true,
+          request_batching: false,
+          api_transport: "fetch",
+        },
+        name,
+      );
+
+      await new Promise((resolve) => setTimeout(resolve, 60));
+
+      const sent = wireRequests.flatMap((req) => req.events);
+      const pageview = sent.find((e) => e.event === "$pageview");
+      expect(pageview).toBeDefined();
+      expect(pageview!.properties.$referrer).toBe("[address]");
+      expect(pageview!.properties.$referring_domain).toBe("[address]");
+      expect(pageview!.properties.$search_engine).toBeUndefined();
+      expect(pageview!.properties.ph_keyword).toBeUndefined();
+
+      const keys = allEventKeys(sent);
+      expect(keys.filter((k) => k.toLowerCase().startsWith("$session_entry_"))).toEqual([]);
+      expect(keys).not.toContain("$search_engine");
+      expect(keys).not.toContain("ph_keyword");
+      expect(keys).not.toContain("$initial_search_engine");
+      expect(keys).not.toContain("$initial_ph_keyword");
+
+      const wireText = wireRequests.map((r) => r.rawText).join("\n").toLowerCase();
+      for (const leak of leaks) {
+        expect(wireText).not.toContain(leak.toLowerCase());
+      }
     }
   });
 });
 
+describe("production bundle code-splitting", () => {
+  test(
+    "omits posthog-js completely without VITE_POSTHOG_KEY and lazy-loads it outside the main entry chunk with a key",
+    async () => {
+      const workDir = mkdtempSync(join(tmpdir(), "critiqs-posthog-bundle-"));
+      const noKeyDir = join(workDir, "no-key");
+      const withKeyDir = join(workDir, "with-key");
+
+      const buildBundle = (outDir: string, posthogKey?: string) => {
+        const env: Record<string, string | undefined> = { ...process.env };
+        delete env.VITE_POSTHOG_KEY;
+        delete env.VITE_POSTHOG_HOST;
+        delete env.SENTRY_AUTH_TOKEN;
+        if (posthogKey !== undefined) env.VITE_POSTHOG_KEY = posthogKey;
+        const result = Bun.spawnSync(["bunx", "vite", "build", "--outDir", outDir, "--emptyOutDir"], {
+          cwd: WEB_DIR,
+          env,
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        if (result.exitCode !== 0) {
+          throw new Error(`vite build failed:\n${result.stdout.toString()}\n${result.stderr.toString()}`);
+        }
+      };
+
+      try {
+        buildBundle(noKeyDir);
+        const noKeyAssetsDir = join(noKeyDir, "assets");
+        const noKeyJsFiles = readdirSync(noKeyAssetsDir).filter((file) => file.endsWith(".js"));
+        expect(noKeyJsFiles.length).toBeGreaterThan(0);
+        for (const file of noKeyJsFiles) {
+          const content = readFileSync(join(noKeyAssetsDir, file), "utf8");
+          expect(content).not.toContain("us.i.posthog.com");
+          expect(content).not.toContain("ph_keyword");
+          expect(content).not.toContain("$session_entry_url");
+        }
+
+        buildBundle(withKeyDir, FAKE_KEY);
+        const withKeyAssetsDir = join(withKeyDir, "assets");
+        const withKeyJsFiles = readdirSync(withKeyAssetsDir).filter((file) => file.endsWith(".js"));
+        const entryFile = withKeyJsFiles.find((file) => file.startsWith("index-"));
+        expect(entryFile).toBeDefined();
+        const entryContent = readFileSync(join(withKeyAssetsDir, entryFile!), "utf8");
+        expect(entryContent).not.toContain("ph_keyword");
+        expect(entryContent).not.toContain("$session_entry_url");
+
+        const lazyChunks = withKeyJsFiles.filter((file) => file !== entryFile);
+        const hasLazyPostHogSdk = lazyChunks.some((file) => {
+          const content = readFileSync(join(withKeyAssetsDir, file), "utf8");
+          return content.includes("$session_entry_url") && content.includes("ph_keyword");
+        });
+        expect(hasLazyPostHogSdk).toBe(true);
+      } finally {
+        rmSync(workDir, { recursive: true, force: true });
+      }
+    },
+    30_000,
+  );
+});
+
 describe("before_send redaction", () => {
+  test("drops every $session_entry_* property, campaign/click IDs, search engine/keyword props, and non-URL $initial_* properties", () => {
+    const result = scrubPostHogEvent(
+      makeEvent(
+        {
+          $current_url: "https://critiqs.app/start",
+          $pathname: "/start",
+          $session_entry_url: "https://critiqs.app/r/fake-key?utm_source=email_leak",
+          $session_entry_pathname: "/r/fake-key",
+          $session_entry_referrer: "http://www.google.com/search?q=secret",
+          $session_entry_referring_domain: "www.google.com",
+          $session_entry_host: "critiqs.app",
+          $session_entry_utm_source: "email_leak",
+          $session_entry_gclid: "gclid_leak",
+          $session_entry_search_engine: "google",
+          $session_entry_ph_keyword: "secret acme project",
+          $session_entry_future_prop: "future_leak",
+          utm_source: "email_leak",
+          utm_medium: "cpc",
+          utm_campaign: "spring",
+          utm_content: "cta",
+          utm_term: "secret_term",
+          $utm_source: "dollar_utm_leak",
+          gclid: "g1",
+          gad_source: "1",
+          gclsrc: "aw.ds",
+          dclid: "d1",
+          gbraid: "gb1",
+          wbraid: "wb1",
+          fbclid: "fb1",
+          msclkid: "ms1",
+          twclid: "tw1",
+          li_fat_id: "li1",
+          mc_cid: "mc1",
+          igshid: "ig1",
+          ttclid: "tt1",
+          rdt_cid: "rd1",
+          epik: "ep1",
+          $gclid: "dollar_gclid",
+          $search_engine: "google",
+          search_engine: "google",
+          ph_keyword: "secret acme project",
+          $ph_keyword: "secret acme project",
+          $initial_utm_source: "init_utm",
+          $initial_gclid: "init_gclid",
+          $initial_gad_source: "1",
+          $initial_fbclid: "init_fb",
+          $initial_search_engine: "google",
+          $initial_ph_keyword: "secret acme project",
+          $initial_arbitrary_tracker: "tracker_leak",
+          $initial_referrer: "http://www.google.com/search?q=secret+acme+project",
+          $initial_referring_domain: "www.google.com",
+          $initial_current_url: `https://critiqs.app/r/${REVIEW_KEY}?utm_source=email_leak`,
+          $initial_pathname: `/r/${REVIEW_KEY}`,
+          $initial_host: "critiqs.app",
+        },
+        {
+          $set: {
+            utm_source: "set_utm",
+            gclid: "set_gclid",
+            $search_engine: "google",
+            ph_keyword: "set_keyword",
+            safe_flag: true,
+          },
+          $set_once: {
+            $initial_utm_source: "once_utm",
+            $initial_gclid: "once_gclid",
+            $initial_search_engine: "google",
+            $initial_ph_keyword: "once_keyword",
+            $initial_referrer: "http://www.google.com/search?q=secret",
+            $initial_current_url: `https://critiqs.app/setup/send_1?gclid=leak`,
+          },
+        },
+      ),
+      { projectKey: FAKE_KEY },
+    );
+
+    expect(result).not.toBeNull();
+    const props = result!.properties;
+    for (const key of Object.keys(props)) {
+      expect(key.toLowerCase().startsWith("$session_entry_")).toBe(false);
+      expect(/^\$?utm_/i.test(key)).toBe(false);
+    }
+    expect(props.$search_engine).toBeUndefined();
+    expect(props.search_engine).toBeUndefined();
+    expect(props.ph_keyword).toBeUndefined();
+    expect(props.$ph_keyword).toBeUndefined();
+    for (const dropped of [
+      "gclid",
+      "gad_source",
+      "gclsrc",
+      "dclid",
+      "gbraid",
+      "wbraid",
+      "fbclid",
+      "msclkid",
+      "twclid",
+      "li_fat_id",
+      "mc_cid",
+      "igshid",
+      "ttclid",
+      "rdt_cid",
+      "epik",
+      "$gclid",
+      "$initial_utm_source",
+      "$initial_gclid",
+      "$initial_gad_source",
+      "$initial_fbclid",
+      "$initial_search_engine",
+      "$initial_ph_keyword",
+      "$initial_arbitrary_tracker",
+    ]) {
+      expect(props[dropped]).toBeUndefined();
+    }
+
+    // Allowed $initial_* URL/path/domain properties remain and are scrubbed.
+    expect(props.$initial_referrer).toBe("[address]");
+    expect(props.$initial_referring_domain).toBe("[address]");
+    expect(props.$initial_current_url).toBe("https://critiqs.app/r/:key");
+    expect(props.$initial_pathname).toBe("/r/:key");
+    expect(props.$initial_host).toBe("critiqs.app");
+
+    expect(result!.$set).toEqual({ safe_flag: true });
+    expect(result!.$set_once).toEqual({
+      $initial_referrer: "[address]",
+      $initial_current_url: "https://critiqs.app/setup/:id",
+    });
+
+    const serialized = JSON.stringify(result);
+    for (const leak of ["email_leak", "gclid_leak", "future_leak", "secret acme project", "google", "tracker_leak", "once_utm", "once_keyword", REVIEW_KEY]) {
+      expect(serialized).not.toContain(leak);
+    }
+  });
+
   test("scrubs Critiqs paths (/r/, /t/, /t#, /setup/, /projects/, /mockups/, /sites/, /review-links/) and drops query and fragment", () => {
     const cases: Array<[string, string, string, string]> = [
       [`https://critiqs.app/r/${REVIEW_KEY}?code=1#/checkout`, "https://critiqs.app/r/:key", `/r/${REVIEW_KEY}`, "/r/:key"],
@@ -265,13 +640,13 @@ describe("before_send redaction", () => {
       { projectKey: FAKE_KEY },
     );
     expect(localResult!.properties.$host).toBe("127.0.0.1:5173");
-    expect(localResult!.properties.$session_entry_host).toBe("127.0.0.1:5173");
+    expect(localResult!.properties.$session_entry_host).toBeUndefined();
     expect(localResult!.properties.$referring_domain).toBe("[address]");
     expect(result!.properties.$initial_referrer).toBe("[address]");
     expect(result!.properties.$referring_domain).toBe("[address]");
     expect(result!.properties.$initial_referring_domain).toBe("[address]");
-    expect(result!.properties.$session_entry_referrer).toBe("[address]");
-    expect(result!.properties.$session_entry_referring_domain).toBe("[address]");
+    expect(result!.properties.$session_entry_referrer).toBeUndefined();
+    expect(result!.properties.$session_entry_referring_domain).toBeUndefined();
     expect(result!.properties.custom_link).toBe("[address]");
     expect(result!.properties.protocol_relative).toBe("see [address]");
     expect(result!.properties.bare_outside_url).toBe("[address]");
