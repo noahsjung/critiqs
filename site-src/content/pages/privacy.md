@@ -3,7 +3,7 @@ title: Privacy policy
 description: What Critiqs Cloud, the critiqs.app website, and the Critiqs browser extension collect, why, who else receives it, how long it's kept, and your choices.
 ---
 
-**Effective date:** November 27, 2026
+**Effective date:** December 6, 2026
 
 ## Who we are
 
