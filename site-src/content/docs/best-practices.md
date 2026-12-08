@@ -50,6 +50,8 @@ Pass the `version` prop so every comment records the build or commit it came fro
 
 Good `version` labels include a branch name plus short commit SHA (such as `pr-482-a1b2c3d`) or a staging build tag (`staging-2026.11.24`). Avoid generic labels like `dev` that hide whether feedback predates a fix.
 
+On desktop viewports (`>= 1024px` with at least `640px` left for your app), opening the Critiqs sidebar pushes the page aside smoothly by default (`sidebarLayout="push"`) and falls back to an overlay on narrower screens. While pushing, Critiqs exposes `--critiqs-sidebar-width` (`<width>px`, or `0px` otherwise) and `data-critiqs-sidebar-open` on `<html>` so full-width `position: fixed` headers or drawers can offset themselves (`right: var(--critiqs-sidebar-width, 0px)`). If your app uses a heavy fixed-position shell that should not shift, pass `sidebarLayout="overlay"`.
+
 ## 4. Use `#tags` for triage
 
 Critiqs starts every project with four preset tags (**Bug**, **UX copy change**, **Design change request**, and **User feedback**), which the project's owner can change in **Tags and AI**, and turns any inline `#hashtag` (such as `#wording`, `#a11y`, or `#blocker`) into a filterable tag.
