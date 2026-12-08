@@ -157,7 +157,7 @@ export function Toolbar(props: ToolbarProps) {
 
   if (collapsed) {
     return (
-      <div ref={ref} className={`toolbar collapsed${atTop ? " at-top" : ""}`} style={style} role="toolbar" aria-label="Critiqs">
+      <div ref={ref} className="toolbar collapsed" style={style} role="toolbar" aria-label="Critiqs">
         <button type="button" className="icon-btn" title="Show Critiqs toolbar" aria-label="Show Critiqs toolbar" onMouseDown={keepFocus} onClick={() => setCollapsed(false)}>
           <LogoIcon />
           {props.unreadCount > 0 && <span className="badge">{props.unreadCount}</span>}
@@ -172,7 +172,7 @@ export function Toolbar(props: ToolbarProps) {
   const unread = props.unreadCount === 1 ? "1 unread comment" : `${props.unreadCount} unread comments`;
   return (
     <>
-      <div ref={ref} className={`toolbar${atTop ? " at-top" : ""}`} style={style} role="toolbar" aria-label="Critiqs">
+      <div ref={ref} className="toolbar" style={style} role="toolbar" aria-label="Critiqs">
         <span className="handle" title="Drag to move" {...dragHandlers}>
           <GripIcon />
         </span>
@@ -197,6 +197,7 @@ export function Toolbar(props: ToolbarProps) {
               type="button"
               className="icon-btn comment-btn"
               aria-pressed={props.mode === "comment"}
+              title="Comment mode: select an element to comment on (C)"
               aria-label="Comment mode"
               aria-keyshortcuts="C"
               onMouseDown={keepFocus}
@@ -204,9 +205,6 @@ export function Toolbar(props: ToolbarProps) {
             >
               <CommentIcon />
               <kbd className="toolbar-kbd" aria-hidden="true">C</kbd>
-              <span className="toolbar-tip" aria-hidden="true">
-                Comment mode <kbd className="toolbar-kbd">C</kbd>
-              </span>
             </button>
             {props.mockupAvailable && (
               <button

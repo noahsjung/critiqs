@@ -23,7 +23,7 @@ import {
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { reportConnected } from "./connected.ts";
 import type { Deployment, PanelSurface } from "./deployment.ts";
-import { CritiqsRootContext, madeUp } from "./root.ts";
+import { CritiqsRootContext, eventPath, madeUp } from "./root.ts";
 import type { CritiqsProps } from "./host.ts";
 import { errorMessage, useTransport } from "./transport.ts";
 import { isHideShortcut, isTyping, useStoredState } from "./hooks.ts";
@@ -107,6 +107,7 @@ type PickCaptureOutcome =
 interface PickCapture {
   id: number;
   discarded: boolean;
+  settled: boolean;
   /** True once a failed pick-time measurement was reported to submitComment, so a retry measures fresh. */
   retried: boolean;
   promise: Promise<PickCaptureOutcome | null>;
@@ -1011,7 +1012,7 @@ function PanelApp({
       const pickId = ++pickCounter.current;
       const access = accessEpoch.current;
       const doc = page.getState().document;
-      const entry: PickCapture = { id: pickId, discarded: false, retried: false, promise: Promise.resolve(null) };
+      const entry: PickCapture = { id: pickId, discarded: false, settled: false, retried: false, promise: Promise.resolve(null) };
       const stillValid = () =>
         !entry.discarded &&
         pickCaptureRef.current === entry &&
@@ -1021,6 +1022,7 @@ function PanelApp({
       pickCaptureRef.current = entry;
       setPickCaptureSettled(false);
       entry.promise = captureDraft(target.occurrence, stillValid).finally(() => {
+        entry.settled = true;
         if (!entry.discarded && pickCaptureRef.current === entry) setPickCaptureSettled(true);
       });
       setPicked({ id: pickId, occurrence: target.occurrence, target: target.target });
@@ -1077,11 +1079,15 @@ function PanelApp({
       const pending = pickCaptureRef.current;
       let outcome: PickCaptureOutcome | null = null;
       if (pending !== null && !pending.discarded && pending.id === picked.id && !pending.retried) {
+        const wasSettled = pending.settled;
         outcome = await pending.promise;
         if (!stillCurrent() || pending.discarded) return;
         if (outcome?.status === "measure-failed") {
           pending.retried = true;
-          throw outcome.error;
+          // If the pick-time measurement already failed earlier, retry immediately on this submit;
+          // if it was still in flight and just timed out, report it without waiting a second deadline.
+          if (wasSettled) outcome = null;
+          else throw outcome.error;
         }
       }
       if (outcome === null) {
@@ -1189,9 +1195,13 @@ function PanelApp({
         dismissScopeHelp.current();
         return;
       }
-      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || isTyping(event, shadow)) return;
       const current = keys.current;
       const picking = current.mode === "comment" || current.reattaching !== null;
+      // While picking in the same document, Picker already blocks keys from reaching the host page.
+      // Host text fields may keep focus to hold combobox popovers open, so only Critiqs's own inputs
+      // count as typing here; Escape, V, and C still work.
+      const typingInHostWhilePicking = picking && page.overPage && !eventPath(event, shadow).includes(host);
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || (isTyping(event, shadow) && !typingInHostWhilePicking)) return;
       const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
       // An open Critiqs menu, dialog, or confirmation handles its own Escape
       // first, as does one of a review page's own around the panel, such as

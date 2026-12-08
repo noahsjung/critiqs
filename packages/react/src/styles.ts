@@ -84,24 +84,15 @@ a.link-btn:hover { text-decoration: underline; }
 .toolbar .icon-btn:hover { background: #34363b; color: #fff; }
 .toolbar .icon-btn[aria-pressed="true"] { background: #fff; color: #1f2023; }
 .toolbar .icon-btn.comment-btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; width: auto; min-width: 32px; padding: 0 7px 0 8px; }
-.toolbar .toolbar-kbd { display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 4px;
-  font: 600 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace; color: #c7c9cf; background: rgb(255 255 255 / 0.08);
+.toolbar .toolbar-kbd { display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding: 0 var(--space-1); border-radius: 4px;
+  font: 600 var(--text-xs)/1 ui-monospace, SFMono-Regular, Menlo, monospace; color: #c7c9cf; background: rgb(255 255 255 / 0.08);
   border: 1px solid rgb(255 255 255 / 0.16); }
 .toolbar .icon-btn.comment-btn:hover > .toolbar-kbd { color: #fff; background: rgb(255 255 255 / 0.14); border-color: rgb(255 255 255 / 0.24); }
 .toolbar .icon-btn.comment-btn[aria-pressed="true"] > .toolbar-kbd { color: #52525b; background: rgb(0 0 0 / 0.06); border-color: rgb(0 0 0 / 0.14); }
-.toolbar .toolbar-tip { position: absolute; left: 50%; bottom: calc(100% + 8px); transform: translate(-50%, 2px);
-  display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: var(--radius-m);
-  background: #1f2023; color: #f3f4f6; border: 1px solid rgb(255 255 255 / 0.12); box-shadow: var(--shadow);
-  font-size: var(--text-s); font-weight: 500; line-height: 18px; white-space: nowrap; pointer-events: none;
-  opacity: 0; transition: opacity 120ms ease-out, transform 120ms ease-out; }
-.toolbar .toolbar-tip .toolbar-kbd { color: #e5e7eb; background: rgb(255 255 255 / 0.1); border-color: rgb(255 255 255 / 0.2); }
-.toolbar.at-top .toolbar-tip { bottom: auto; top: calc(100% + 8px); transform: translate(-50%, -2px); }
-.toolbar .icon-btn.comment-btn:hover .toolbar-tip, .toolbar .icon-btn.comment-btn:focus-visible .toolbar-tip { opacity: 1; transform: translate(-50%, 0); }
 @media (hover: none) and (pointer: coarse) {
   .toolbar .icon-btn.comment-btn { width: 32px; padding: 0; }
-  .toolbar .icon-btn.comment-btn > .toolbar-kbd, .toolbar .toolbar-tip { display: none; }
+  .toolbar .icon-btn.comment-btn > .toolbar-kbd { display: none; }
 }
-@media (prefers-reduced-motion: reduce) { .toolbar .toolbar-tip { transition: none; } }
 .toolbar .divider { width: 1px; align-self: stretch; margin: 4px 3px; background: #3a3c42; }
 .toolbar .handle { width: 14px; height: 32px; display: grid; place-items: center; cursor: grab; color: #6b6e76; }
 .toolbar .handle:active { cursor: grabbing; }

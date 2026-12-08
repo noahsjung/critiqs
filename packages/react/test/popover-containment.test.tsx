@@ -222,11 +222,11 @@ test("toolbar non-text controls prevent default on mousedown, dragging still mov
   expect(modes).toEqual(["comment", "browse"]);
   expect(sidebarToggles).toBe(1);
 
-  // Comment button surfaces the C shortcut hint on the button and tooltip without breaking accessible naming.
+  // Comment button surfaces the C shortcut hint on the button and native title tooltip without breaking accessible naming.
   expect(comment.getAttribute("aria-label")).toBe("Comment mode");
   expect(comment.getAttribute("aria-keyshortcuts")).toBe("C");
+  expect(comment.getAttribute("title")).toBe("Comment mode: select an element to comment on (C)");
   expect(comment.querySelector(":scope > kbd.toolbar-kbd")?.textContent).toBe("C");
-  expect(comment.querySelector(".toolbar-tip")?.textContent?.replace(/\s+/g, " ").trim()).toBe("Comment mode C");
 
   // Dragging the handle still moves the toolbar cleanly and leaks nothing to host document.
   const startLeft = Number.parseFloat(bar.style.left);
@@ -331,4 +331,128 @@ test("entering Comment mode via toolbar click or C does not blur the focused hos
   const form = attached.shadow.querySelector<HTMLFormElement>('form[aria-label="New comment"]')!;
   expect(form).not.toBeNull();
   await typeInto(commentField(form)!, "Popover spacing looks tight");
+});
+
+test("with a host text input focused in Comment mode, V, C, and Escape still work while Browse mode still lets the input type", async () => {
+  page = document.createElement("main");
+  const search = document.createElement("input");
+  search.setAttribute("aria-label", "Filter options");
+  const option = document.createElement("button");
+  option.setAttribute("data-critiqs-id", "combo-option");
+  option.textContent = "Needs review";
+  option.getBoundingClientRect = () => new DOMRect(40, 80, 140, 32);
+  option.getClientRects = () => [new DOMRect(40, 80, 140, 32)] as unknown as DOMRectList;
+  (option as unknown as { checkVisibility: () => boolean }).checkVisibility = () => true;
+  page.append(search, option);
+  document.body.append(page);
+  document.elementFromPoint = () => option;
+
+  (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL("https://prototype.example/pilot");
+  const payload = btoa(JSON.stringify({ sub: "dana", name: "Dana", email: "dana@example.com" }));
+  localStorage.setItem(`critiqs:session:${SIGN_IN}`, JSON.stringify({ accessToken: `header.${payload}.signature`, refreshToken: "fixture", expiresAt: Date.now() + 900_000 }));
+  const attached = attachHost(document.body, { mode: "open" });
+  host = attached.host;
+  root = createRoot(attached.container);
+  const deployment = { backendUrl: "https://backend.convex.cloud", siteUrl: "https://backend.convex.site", signInUrl: SIGN_IN, transport: "convex", signIn: null } as const;
+  const session = new Session(SIGN_IN, localStorage, async () => new Response(null, { status: 204 }));
+  await act(async () =>
+    root!.render(
+      <TransportContext.Provider value={fakeTransport(backend)}>
+        <App props={{ projectId: "project", getContext: () => ({ screen: "pilot" }) }} deployment={deployment} session={session} host={attached.host} shadow={attached.shadow} />
+      </TransportContext.Provider>,
+    ),
+  );
+  await frames();
+
+  await act(async () => search.focus());
+  expect(document.activeElement).toBe(search);
+
+  const commentBtn = attached.shadow.querySelector<HTMLButtonElement>('button[aria-label="Comment mode"]')!;
+  const browseBtn = attached.shadow.querySelector<HTMLButtonElement>('button[aria-label="Browse mode"]')!;
+
+  // In Browse mode, C belongs to the focused host input.
+  const browseC = new KeyboardEvent("keydown", { key: "c", bubbles: true, composed: true, cancelable: true });
+  await act(async () => void search.dispatchEvent(browseC));
+  await frames();
+  expect(browseC.defaultPrevented).toBe(false);
+  expect(commentBtn.getAttribute("aria-pressed")).toBe("false");
+
+  // Click Comment mode via toolbar (focus stays in host search input).
+  await act(async () => commentBtn.click());
+  await frames();
+  expect(commentBtn.getAttribute("aria-pressed")).toBe("true");
+  expect(document.activeElement).toBe(search);
+
+  // V leaves Comment mode even while host input retains focus.
+  const pressV = new KeyboardEvent("keydown", { key: "v", bubbles: true, composed: true, cancelable: true });
+  await act(async () => void search.dispatchEvent(pressV));
+  await frames();
+  expect(pressV.defaultPrevented).toBe(true);
+  expect(browseBtn.getAttribute("aria-pressed")).toBe("true");
+
+  // Re-enter Comment mode via toolbar, then C toggles Comment mode off even with host input focused.
+  await act(async () => commentBtn.click());
+  await frames();
+  expect(commentBtn.getAttribute("aria-pressed")).toBe("true");
+  const pressC = new KeyboardEvent("keydown", { key: "c", bubbles: true, composed: true, cancelable: true });
+  await act(async () => void search.dispatchEvent(pressC));
+  await frames();
+  expect(pressC.defaultPrevented).toBe(true);
+  expect(browseBtn.getAttribute("aria-pressed")).toBe("true");
+
+  // Open sidebar, enter Comment mode, then Escape closes sidebar even with host input focused.
+  await act(async () => attached.shadow.querySelector<HTMLButtonElement>('button[aria-label="Project"]')!.click());
+  await act(async () => commentBtn.click());
+  await frames();
+  expect(attached.shadow.querySelector("aside.sidebar")).not.toBeNull();
+  const pressEsc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, composed: true, cancelable: true });
+  await act(async () => void search.dispatchEvent(pressEsc));
+  await frames();
+  expect(attached.shadow.querySelector("aside.sidebar")).toBeNull();
+});
+
+test("composer field still takes focus after picking when focus was already on a Critiqs control before the pick", async () => {
+  page = document.createElement("main");
+  const button = document.createElement("button");
+  button.setAttribute("data-critiqs-id", "review");
+  button.textContent = "Review";
+  button.getBoundingClientRect = () => new DOMRect(40, 80, 120, 30);
+  button.getClientRects = () => [new DOMRect(40, 80, 120, 30)] as unknown as DOMRectList;
+  (button as unknown as { checkVisibility: () => boolean }).checkVisibility = () => true;
+  page.append(button);
+  document.body.append(page);
+  document.elementFromPoint = () => button;
+
+  (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL("https://prototype.example/pilot");
+  const payload = btoa(JSON.stringify({ sub: "dana", name: "Dana", email: "dana@example.com" }));
+  localStorage.setItem(`critiqs:session:${SIGN_IN}`, JSON.stringify({ accessToken: `header.${payload}.signature`, refreshToken: "fixture", expiresAt: Date.now() + 900_000 }));
+  const attached = attachHost(document.body, { mode: "open" });
+  host = attached.host;
+  root = createRoot(attached.container);
+  const deployment = { backendUrl: "https://backend.convex.cloud", siteUrl: "https://backend.convex.site", signInUrl: SIGN_IN, transport: "convex", signIn: null } as const;
+  const session = new Session(SIGN_IN, localStorage, async () => new Response(null, { status: 204 }));
+  await act(async () =>
+    root!.render(
+      <TransportContext.Provider value={fakeTransport(backend)}>
+        <App props={{ projectId: "project", getContext: () => ({ screen: "pilot" }) }} deployment={deployment} session={session} host={attached.host} shadow={attached.shadow} />
+      </TransportContext.Provider>,
+    ),
+  );
+  await frames();
+
+  // Keyboard user focuses the Comment mode button inside Critiqs and activates it.
+  const commentBtn = attached.shadow.querySelector<HTMLButtonElement>('button[aria-label="Comment mode"]')!;
+  await act(async () => {
+    commentBtn.focus();
+    commentBtn.click();
+  });
+  await frames();
+  expect(attached.shadow.activeElement).toBe(commentBtn);
+
+  // Picking an element must move focus into the new comment field once pick-time capture settles.
+  await act(async () => void button.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: 60, clientY: 90 })));
+  await frames();
+  const form = attached.shadow.querySelector<HTMLFormElement>('form[aria-label="New comment"]')!;
+  expect(form).not.toBeNull();
+  expect(attached.shadow.activeElement).toBe(commentField(form));
 });
