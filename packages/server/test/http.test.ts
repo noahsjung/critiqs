@@ -94,6 +94,7 @@ test("reports itself as a server in the host app, current with the component", a
     threadMadeWith: true,
     threadMentions: true,
     sites: true,
+    projectDeletion: true,
   });
   expect((await handler.fetch(new Request(`${SITE}/elsewhere`))).status).toBe(404);
 });
@@ -1286,4 +1287,44 @@ test("servers sharing one database see each other's changes when they poll, and 
   first.close();
   const { handler: restarted } = await server({ identify, database });
   expect(await version(restarted)).toBe(after);
+});
+
+test("HTTP server soft-deletes and restores projects, hides them from health, and emails admins once", async () => {
+  const delivered: MailMessage[] = [];
+  const mailer: Mailer = { send: async (message) => void delivered.push(message) };
+  const { handler } = await server({ identify: asPerson, webUrl: "https://critiqs.example", publicUrl: "https://app.example.com", mailer });
+  const dana = personBrowser(handler, "dana");
+  const lee = personBrowser(handler, "lee");
+  const projectId = (await dana.api("createProject", { name: "Pilot App", reviewUrl: "https://pilot.example" })).body.value as string;
+  const orgId = (await dana.api("myOrganizations")).body.value[0].id as string;
+  await dana.api("inviteMember", { organizationId: orgId, email: "lee@acme.test", role: "member" });
+  await lee.api("sync");
+  delivered.length = 0;
+
+  expect((await (await handler.fetch(new Request(`${SITE}/critiqs/critiqs/health?projectId=${projectId}`))).json()).project).toBe("found");
+  // Regular member cannot delete.
+  expect((await lee.api("deleteProject", { projectId })).status).toBe(403);
+
+  // Owner deletes: health reports missing, project appears in deletedProjects, admin gets one email.
+  const first = await dana.api("deleteProject", { projectId });
+  expect(first.status).toBe(200);
+  expect(first.body.value.purgeAfter - first.body.value.deletedAt).toBe(30 * 24 * 60 * 60 * 1000);
+  expect((await (await handler.fetch(new Request(`${SITE}/critiqs/critiqs/health?projectId=${projectId}`))).json()).project).toBe("missing");
+  expect((await dana.api("deletedProjects")).body.value.projects.map((p: { _id: string }) => p._id)).toEqual([projectId]);
+  expect((await lee.api("deletedProjects")).body.value.projects).toEqual([]);
+  expect(delivered.map((m) => m.to)).toEqual(["dana@acme.test"]);
+  expect(delivered[0]!.text).toContain("Pilot App");
+  expect(delivered[0]!.text).toContain("30 days");
+
+  // Idempotent second delete sends no duplicate email.
+  const second = await dana.api("deleteProject", { projectId });
+  expect(second.status).toBe(200);
+  expect(second.body.value).toEqual(first.body.value);
+  expect(delivered).toHaveLength(1);
+
+  // Restore brings the project back to health and active reads.
+  expect((await lee.api("restoreProject", { projectId })).status).toBe(403);
+  expect((await dana.api("restoreProject", { projectId })).status).toBe(200);
+  expect((await (await handler.fetch(new Request(`${SITE}/critiqs/critiqs/health?projectId=${projectId}`))).json()).project).toBe("found");
+  expect((await dana.api("deletedProjects")).body.value.projects).toEqual([]);
 });
