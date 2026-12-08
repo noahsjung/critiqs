@@ -1901,6 +1901,14 @@ function SidebarFrame({
     };
   }, [closing, animated]);
 
+  // Set `inert` imperatively so React 18 and 19 both block keyboard focus while closing without warnings.
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (element === null) return;
+    if (closing) element.setAttribute("inert", "");
+    else element.removeAttribute("inert");
+  }, [closing]);
+
   const className = sheet ? "sidebar sheet" : animated ? (closing ? "sidebar animated offscreen" : "sidebar animated") : "sidebar";
   return (
     <aside
@@ -1908,7 +1916,6 @@ function SidebarFrame({
       className={className}
       aria-label={label}
       aria-hidden={closing || undefined}
-      inert={closing ? true : undefined}
       style={sheet ? undefined : { width }}
     >
       {!sheet && <SidebarResizer />}

@@ -119,6 +119,7 @@ export function useViewportPush({ managed, active, width, dragging, immediate }:
   const managedSnapshot = useRef<ManagedSnapshot | null>(null);
   const pushSnapshot = useRef<PushSnapshot | null>(null);
   const cancelCloseWatch = useRef<(() => void) | null>(null);
+  const wasImmediate = useRef(true);
 
   const stopCloseWatch = () => {
     cancelCloseWatch.current?.();
@@ -149,6 +150,7 @@ export function useViewportPush({ managed, active, width, dragging, immediate }:
     if (root === null) return;
 
     if (!managed) {
+      wasImmediate.current = true;
       currentPushWidth = 0;
       restorePushStyles(root);
       restoreManagedAttrs(root);
@@ -180,15 +182,27 @@ export function useViewportPush({ managed, active, width, dragging, immediate }:
       }
 
       const saved = pushSnapshot.current;
+      const snapWithoutMotion = wasImmediate.current;
+      wasImmediate.current = immediate;
       root.style.setProperty("box-sizing", "border-box", saved.boxSizing.priority);
-      applyPushTransition(root, saved, { animate: !dragging && !reducedMotion, dragging });
       const pushedPadding = saved.inlinePaddingExpr !== null ? `calc(${saved.inlinePaddingExpr} + ${rounded}px)` : `${saved.basePaddingRightPx + rounded}px`;
-      root.style.setProperty("padding-right", pushedPadding, saved.paddingRight.priority);
+      if (snapWithoutMotion && !dragging && !reducedMotion) {
+        // Initial mount or returning from hidden/Mockup while the sidebar is already visible:
+        // apply padding without sliding so the page matches the instant sidebar, then arm the transition.
+        applyPushTransition(root, saved, { animate: false, dragging: true });
+        root.style.setProperty("padding-right", pushedPadding, saved.paddingRight.priority);
+        root.getBoundingClientRect();
+        applyPushTransition(root, saved, { animate: true, dragging: false });
+      } else {
+        applyPushTransition(root, saved, { animate: !dragging && !reducedMotion, dragging });
+        root.style.setProperty("padding-right", pushedPadding, saved.paddingRight.priority);
+      }
       root.style.setProperty(SIDEBAR_WIDTH_VAR, `${rounded}px`);
       root.setAttribute(SIDEBAR_OPEN_ATTR, "");
       return;
     }
 
+    wasImmediate.current = immediate;
     currentPushWidth = 0;
     root.style.setProperty(SIDEBAR_WIDTH_VAR, "0px");
     root.removeAttribute(SIDEBAR_OPEN_ATTR);

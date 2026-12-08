@@ -382,12 +382,13 @@ test("keeps transition and sidebar mounted until running close animations settle
   const closingAside = shadow.querySelector("aside.sidebar.animated.offscreen");
   expect(closingAside).not.toBeNull();
   expect(closingAside?.getAttribute("aria-hidden")).toBe("true");
+  expect(closingAside?.hasAttribute("inert")).toBe(true);
 
-  // Reopen mid-close before animations finish: stays open and keeps original snapshot!
+  // Reopen mid-close before animations finish: stays open, clears inert, and keeps original snapshot!
   await act(async () => shadow.querySelector<HTMLButtonElement>('button[aria-label="Project"]')!.click());
   expect(html.style.paddingRight).toBe(`${SIDEBAR_WIDTH}px`);
   expect(shadow.querySelector("aside.sidebar.animated.offscreen")).toBeNull();
-  expect(shadow.querySelector("aside.sidebar.animated")).not.toBeNull();
+  expect(shadow.querySelector("aside.sidebar.animated")?.hasAttribute("inert")).toBe(false);
 
   // Close again and let both animations finish.
   await act(async () => shadow.querySelector<HTMLButtonElement>('button[aria-label="Close sidebar"]')!.click());
