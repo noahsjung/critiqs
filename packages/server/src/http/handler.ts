@@ -42,7 +42,7 @@ import {
   setMemberRole,
   setOverageCap,
 } from "../organizations.ts";
-import { deleteProject, listDeletedProjects, projectDeletionEmails, restoreProject } from "../project-deletion.ts";
+import { deleteProject, listDeletedProjects, projectDeletionEmails, purgeExpiredProjects, restoreProject } from "../project-deletion.ts";
 import {
   applyPreferenceLink,
   beginDelivery,
@@ -242,6 +242,8 @@ export interface CritiqsHandler {
   deliverMentionEmails(): Promise<void>;
   /** Groups tags waiting for automatic grouping now; also runs every minute. */
   groupTags(): Promise<void>;
+  /** Permanently erases expired soft-deleted projects now; also runs every minute. */
+  purgeExpiredProjects(): Promise<void>;
   store: ServerStore;
   /** Stops the mention email and grouping timer, and closes the database connections the handler opened from a Postgres URL. */
   close(): void;
@@ -1021,6 +1023,7 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
   }
   let delivering: Promise<void> | null = null;
   let grouping: Promise<void> | null = null;
+  let purging: Promise<void> | null = null;
   const groupTags = () =>
     groupDueTags({
       claim: (claimToken) => store.transaction((s) => claimGrouping(s, deployment, Date.now(), claimToken)),
@@ -1035,11 +1038,20 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
       .catch((error) => console.error("Critiqs couldn't group tags:", error instanceof Error ? error.message : "unknown error"))
       .finally(() => (grouping = null));
   };
+  const startPurge = () => {
+    purging ??= purgeExpiredProjects(store)
+      .then(async ({ purgedProjects }) => {
+        if (purgedProjects > 0) await store.bumpVersion();
+      })
+      .catch((error) => console.error("Critiqs couldn't purge expired projects:", error instanceof Error ? error.message : "unknown error"))
+      .finally(() => (purging = null));
+  };
   const tick = () => {
     delivering ??= deliverMentionEmails()
       .catch((error) => console.error("Critiqs couldn't send mention emails:", error))
       .finally(() => (delivering = null));
     startGrouping();
+    startPurge();
   };
   const timer = setInterval(tick, WORKER_MS);
   (timer as { unref?: () => void }).unref?.();
@@ -1232,6 +1244,10 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     groupTags: async () => {
       startGrouping();
       await grouping;
+    },
+    purgeExpiredProjects: async () => {
+      startPurge();
+      await purging;
     },
     store,
     close: () => {

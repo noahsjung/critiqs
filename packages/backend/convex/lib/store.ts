@@ -768,6 +768,7 @@ export function convexStore(ctx: QueryCtx | MutationCtx): Store {
       find: async (key) => await db.query("usage").withIndex("by_key", (q) => q.eq("key", key)).unique(),
       insert: async (usage) => await writer().insert("usage", usage),
       patch: async (id, changes) => await writer().patch(id as Id<"usage">, changes),
+      delete: async (id) => await writer().delete(id as Id<"usage">),
       isMember: async (key, member) =>
         (await db
           .query("usageMembers")

@@ -7,10 +7,11 @@ import {
   type ProjectInfo,
 } from "@critiqs/core";
 import { fail } from "./errors.ts";
-import { releaseTotalUsage, useTotalQuota } from "./limits.ts";
+import { releaseTotalUsage, usageKey, useTotalQuota } from "./limits.ts";
 import { currentReviewer, projectInfo, requireUser } from "./operations.ts";
 import { projectAccess, projectOrganization, projectQuota, projectRole, shorten } from "./organizations.ts";
 import { MAX_MEMBERSHIPS_LISTED } from "./project-addresses.ts";
+import type { ServerStore } from "./server-store.ts";
 import { escapeHtml, type MailMessage, normalizeEmail } from "./signin.ts";
 import type { Identity, ProjectRecord, Store } from "./store.ts";
 
@@ -177,6 +178,60 @@ function isRestorable(project: ProjectRecord, now: number): boolean {
   if (project.deletedAt === undefined) return false;
   const purgeAfter = project.purgeAfter ?? project.deletedAt + PROJECT_RESTORE_WINDOW_MS;
   return now < purgeAfter;
+}
+
+/** Whether a project is soft-deleted and past its `purgeAfter` deadline (eligible for permanent erasure). */
+export function isProjectPurgeEligible(project: Pick<ProjectRecord, "deletedAt" | "purgeAfter">, now: number): boolean {
+  return project.deletedAt !== undefined && project.purgeAfter !== undefined && project.purgeAfter <= now;
+}
+
+/**
+ * Releases the organization's `captureBytes:<accountId>:total` storage quota
+ * for a permanently purged project and deletes its per-project total row
+ * (`captureBytes:<projectId>:total`). Historical monthly/daily counters are
+ * left untouched. Safe to run in the same transaction that deletes the project
+ * row, making quota release atomic and idempotent.
+ */
+export async function releaseProjectCaptureBytes(store: Store, project: ProjectRecord): Promise<void> {
+  const projectKey = usageKey("captureBytes", "total", project._id, "");
+  const projectCounter = await store.usage.find(projectKey);
+  if (projectCounter === null) return;
+  if (projectCounter.count > 0) {
+    const { account } = await projectOrganization(store, project);
+    await releaseTotalUsage(store, { metric: "captureBytes", accountId: account.id, amount: projectCounter.count });
+  }
+  await store.usage.delete(projectCounter._id);
+}
+
+/**
+ * Permanently erases all expired soft-deleted projects (`deletedAt != null &&
+ * purgeAfter <= now`) on a self-hosted SQL store, running one bounded
+ * transaction per batch until no expired project data remains.
+ */
+export async function purgeExpiredProjects(
+  store: ServerStore,
+  options: { now?: number; batchSize?: number } = {},
+): Promise<{ purgedProjects: number; batches: number }> {
+  const now = options.now ?? Date.now();
+  let purgedProjects = 0;
+  let batches = 0;
+  let projectId: string | undefined;
+  let prefAfterSeq: number | undefined;
+  for (;;) {
+    const step = await store.withServer((records) =>
+      records.purgeExpiredProjectsStep(now, {
+        ...(options.batchSize === undefined ? {} : { batchSize: options.batchSize }),
+        ...(projectId === undefined ? {} : { projectId }),
+        ...(prefAfterSeq === undefined ? {} : { prefAfterSeq }),
+      }),
+    );
+    batches++;
+    purgedProjects += step.purgedProjects;
+    if (!step.more) break;
+    projectId = step.projectId;
+    prefAfterSeq = step.prefAfterSeq;
+  }
+  return { purgedProjects, batches };
 }
 
 /**
