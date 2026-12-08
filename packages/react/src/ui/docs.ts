@@ -85,8 +85,9 @@ export const DOCS: DocTopic[] = [
     title: "The comments list",
     summary: "In Comment mode, the side panel lists the project's threads.",
     steps: [
-      "Threads are grouped: In this view, Other views on this screen, and Other screens. A dot marks unread threads.",
-      "Click a thread to open it beside its element.",
+      "Threads are grouped: In this view, Other views on this screen, Other screens, and Other sites. A dot marks unread threads.",
+      "Comments left on another site (such as QA or staging) wait under Other sites by default. When other-site threads exist, turn on Show pins from other sites to pin them on matching elements here, marked with their site name; your choice is remembered for this project.",
+      "Click a thread to open it beside its element. Threads from another site also offer Open original to jump to that site.",
       "Filter shows open or resolved threads, unread only, this screen or all screens, and threads with chosen tags or tag groups. Reset clears the filters.",
       "Click a tag on a thread to show only threads with that tag.",
     ],

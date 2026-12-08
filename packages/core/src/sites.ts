@@ -1,4 +1,5 @@
-import { canonicalOrigin } from "./host.ts";
+import { canonicalOrigin, hostOf, isHostWithin } from "./host.ts";
+import { buildLink } from "./links.ts";
 import { isPrivateHost } from "./local-host.ts";
 
 /**
@@ -104,4 +105,24 @@ export function siteLabel(key: SiteKey, names?: ReadonlyMap<string, string>): st
   if (key === "local") return "Local";
   if (key === "builds") return "Shared builds";
   return names?.get(key) ?? new URL(key).host;
+}
+
+/**
+ * A deep link to reopen `threadId` on the original site where it was left,
+ * when `pageUrl` is a real web address (http or https, not local/private or a
+ * shared `.build.invalid` build). Null when the original address can't be opened.
+ */
+export function originalSiteLink(pageUrl: string, threadId: string): string | null {
+  const site = siteKeyOf(pageUrl);
+  if (site === null || site === "local" || site === "builds") return null;
+  let url: URL;
+  try {
+    url = new URL(pageUrl);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+  const host = hostOf(url);
+  if (host === null || isHostWithin(host, "build.invalid")) return null;
+  return buildLink(url.origin, pageUrl, { threadId, messageId: null });
 }

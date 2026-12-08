@@ -15,6 +15,7 @@ import {
   recordKeyOf,
   removeLink,
   type RevealResult,
+  sameScreen,
   type TargetLocation,
   type ViewState,
   waitForTarget,
@@ -146,7 +147,7 @@ export function createPageLayer({
   /** Locates every watched thread and remembers the page as the panel will see it. */
   const measure = (): PageState => {
     const now = context();
-    located = new Map(display.watch.map(({ threadId, location }) => [threadId, location.screen === now.screen ? locateShown(location) : null]));
+    located = new Map(display.watch.map(({ threadId, location }) => [threadId, sameScreen(location.screen, now.screen) ? locateShown(location) : null]));
     prune();
     const shown: Record<string, Located | null> = {};
     for (const [threadId, result] of located) shown[threadId] = result === null ? null : toLocated(result);
@@ -220,7 +221,7 @@ export function createPageLayer({
       for (;;) {
         const now = context();
         const shownRecord = recordKey === null || pageRecordKey(document.body) === recordKey;
-        if (now.screen === screen && sameViewState(viewState, now.viewState, { restored: true }) && shownRecord) return { shown: true };
+        if (sameScreen(now.screen, screen) && sameViewState(viewState, now.viewState, { restored: true }) && shownRecord) return { shown: true };
         if (signal.aborted || Date.now() > deadline) return { shown: false };
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
@@ -283,7 +284,7 @@ export function createPageLayer({
   async function reveal(_threadId: string, location: TargetLocation, chosen: Occurrence | null, signal: AbortSignal): Promise<RevealResult> {
     const inSavedView = ({ restored = false }: { restored?: boolean } = {}) => {
       const now = context();
-      return now.screen === location.screen && sameViewState(location.viewState, now.viewState, { restored });
+      return sameScreen(now.screen, location.screen) && sameViewState(location.viewState, now.viewState, { restored });
     };
     const inRestoredView = () => inSavedView({ restored: true });
     const fail = (reason: string, keepOccurrence: boolean): RevealResult => ({ status: "failed", reason, keepOccurrence });

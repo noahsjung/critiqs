@@ -5,7 +5,9 @@ import {
   buildLink,
   DEFAULT_FILTERS,
   isOtherSite,
+  sameScreen,
   siteKeyIn,
+  siteLabel,
   type Occurrence,
   type PageDisplay,
   type PageEvents,
@@ -25,7 +27,7 @@ import type { Deployment, PanelSurface } from "./deployment.ts";
 import { CritiqsRootContext, madeUp } from "./root.ts";
 import type { CritiqsProps } from "./host.ts";
 import { errorMessage, useTransport } from "./transport.ts";
-import { isHideShortcut, isTyping, useStoredState } from "./hooks.ts";
+import { isHideShortcut, isTyping, useStoredFlag, useStoredState } from "./hooks.ts";
 import { type LiveThread, locationOf, type ThreadSummary } from "./model.ts";
 import { inDocumentPage } from "./page-layer/in-document.ts";
 import type { PageLink } from "./page-layer/link.ts";
@@ -328,6 +330,10 @@ function PanelApp({
   sidebarState.current = { open: sidebarOpen, setOpen: setSidebarOpen };
   const [panel, setPanel] = useState<Panel>("comments");
   const [filters, setFilters] = useState<SidebarFilters>(DEFAULT_FILTERS);
+  const [showOtherSitePins, setShowOtherSitePins] = useStoredFlag(
+    projectId === null ? null : `critiqs:other-site-pins:${projectId}`,
+    false,
+  );
   /** A thread just saved with **Also create a ticket**, whose thread window opens Create ticket. */
   const [ticketFor, setTicketFor] = useState<string | null>(null);
   const [selected, setSelected] = useState<Selected | null>(null);
@@ -430,12 +436,22 @@ function PanelApp({
 
   // Mockup threads belong to Mockup mode's panel only; backends leave them out of the list too.
   const pageSummaries = useMemo(() => summaries.filter((summary) => summary.mockup === undefined), [summaries]);
+  const hasOtherSiteThreads = useMemo(() => {
+    let any = false;
+    for (const summary of pageSummaries) {
+      if (!isOtherSite(siteOf(summary.anchor.evidence.url), currentSite)) continue;
+      any = true;
+      if (filters.status === "all" || summary.status === filters.status) return true;
+    }
+    // Keep the toggle reachable while on so a reviewer can turn it off even if only resolved threads remain.
+    return any && showOtherSitePins;
+  }, [pageSummaries, siteOf, currentSite, filters.status, showOtherSitePins]);
   // Where every thread's target is now, as the page layer last located it.
   const threads: LiveThread[] = useMemo(
     () =>
       pageSummaries.map((summary) => {
         const location = locationOf(summary);
-        const located = location.screen === context.screen ? (pageState.located[summary._id] ?? null) : null;
+        const located = sameScreen(location.screen, context.screen) ? (pageState.located[summary._id] ?? null) : null;
         const sameView = sameViewState(location.viewState, context.viewState);
         return { summary, location, located, sameView };
       }),
@@ -686,7 +702,7 @@ function PanelApp({
     // The view needs restoring unless the target is already shown in its saved view.
     const now = page.getState();
     const located = now.located[thread._id];
-    const shown = located?.status === "found" && now.context.screen === location.screen && sameViewState(location.viewState, now.context.viewState);
+    const shown = located?.status === "found" && sameScreen(now.context.screen, location.screen) && sameViewState(location.viewState, now.context.viewState);
     if (!shown && now.restores) setReveal({ status: "restoring" });
     // Keep the occurrence the reviewer chose, such as a clicked pin, while it still matches.
     const chosen = selectedRef.current?.threadId === thread._id ? selectedRef.current.anchor : null;
@@ -1232,11 +1248,23 @@ function PanelApp({
         // The open thread keeps its pin, such as a resolved thread opened from a link or search.
         const open = summary._id === selected?.threadId;
         if (filters.status !== "all" && summary.status !== filters.status && !open) return [];
-        // A comment left on another site was about that site's page, even where this page has the same element.
-        if (isOtherSite(siteOf(summary.anchor.evidence.url), currentSite) && !open) return [];
-        return [{ threadId: summary._id, authorName: summary.preview?.authorName ?? "Unknown", unread: summary.unread, resolved: summary.status === "resolved", tickets: pinTickets(summary.tickets) }];
+        const threadSite = siteOf(summary.anchor.evidence.url);
+        const otherSite = isOtherSite(threadSite, currentSite);
+        // A comment left on another site stays off this page unless cross-site pins are turned on or the thread is open.
+        if (otherSite && !showOtherSitePins && !open) return [];
+        const site = otherSite && threadSite !== null ? siteLabel(threadSite, siteNames) : undefined;
+        return [
+          {
+            threadId: summary._id,
+            authorName: summary.preview?.authorName ?? "Unknown",
+            unread: summary.unread,
+            resolved: summary.status === "resolved",
+            tickets: pinTickets(summary.tickets),
+            ...(site === undefined ? {} : { site }),
+          },
+        ];
       }),
-    [pageSummaries, filters.status, selected?.threadId, siteOf, currentSite],
+    [pageSummaries, filters.status, selected?.threadId, siteOf, currentSite, showOtherSitePins, siteNames],
   );
   const watch = useMemo(() => pageSummaries.map((summary) => ({ threadId: summary._id, location: locationOf(summary) })), [pageSummaries]);
 
@@ -1527,6 +1555,9 @@ function PanelApp({
             currentSite={currentSite}
             siteOf={siteOf}
             siteNames={siteNames}
+            hasOtherSiteThreads={hasOtherSiteThreads}
+            showOtherSitePins={showOtherSitePins}
+            onShowOtherSitePins={setShowOtherSitePins}
             filters={filters}
             defaultFilters={DEFAULT_FILTERS}
             onFilters={setFilters}
@@ -1598,6 +1629,9 @@ function PanelApp({
               selectionId={selected.id}
               projectId={projectId}
               live={byId.get(selected.threadId)}
+              currentSite={currentSite}
+              siteOf={siteOf}
+              siteNames={siteNames}
               version={props.version ?? null}
               reveal={reveal}
               linkFor={(pageUrl, messageId) => linkFor(pageUrl, selected.threadId, messageId)}

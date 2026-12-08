@@ -166,7 +166,10 @@ The proposed groups are:
 - **Other screens:** threads on another screen. Included by default; selecting
   the current screen narrows the list to this screen.
 - **Other sites:** threads left on another [site](glossary.md), such as
-  production while reviewing QA, collapsed behind one button and without pins.
+  production while reviewing QA, collapsed behind one button and without pins by
+  default. When other-site threads exist, reviewers can turn on **Show pins from
+  other sites** in the sidebar (remembered per project) to pin matching threads
+  directly on the current host with a host badge and an **Open original** link.
 
 Groups change with the app's view; they are not thread statuses. Pins appear only
 where a target can be located reliably. Hidden threads remain in the sidebar.

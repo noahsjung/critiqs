@@ -8,7 +8,7 @@ A Critiqs project is the shared feedback space for one application. Its project 
 
 Give your staging, pull request preview, and QA builds the same project ID. Every comment left on any of those builds lands in one list, along with the page address, screen, and prototype build version where it was left.
 
-A developer working locally can also use the same project ID in `.env.local` to see open threads while fixing them, and then verify the fix on staging without losing the discussion history.
+A developer working locally can also use the same project ID in `.env.local` to see open threads while fixing them, and then verify the fix on staging without losing the discussion history. By default, comments from other hosts wait under **Other sites**; turning on **Show pins from other sites** in the Comments sidebar pins matching QA or staging comments directly onto `localhost` elements with their host badge and persists that choice per project.
 
 | Environment | Setting | Result |
 | --- | --- | --- |
