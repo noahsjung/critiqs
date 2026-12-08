@@ -37,9 +37,10 @@ import type {
   ThreadTagRecord,
   UserRecord,
 } from "./store.ts";
-import type { ServerRecords, SignInAttempt } from "./server-store.ts";
+import type { PurgeStepOptions, PurgeStepResult, ServerRecords, SignInAttempt } from "./server-store.ts";
 import { IMAGE_HEADER_BYTES, readImageHeader } from "./image-header.ts";
 import type { Plan } from "./limits.ts";
+import { isProjectPurgeEligible, releaseProjectCaptureBytes } from "./project-deletion.ts";
 
 // Critiqs's store over SQL that SQLite and Postgres both run: `?` parameters,
 // JSON kept as text, booleans as 0 and 1, and times as milliseconds. Each SQL
@@ -1176,6 +1177,7 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
         return id;
       },
       patch: async (id, changes) => patch("usage", id, { count: changes.count }),
+      delete: async (id) => sql.run("DELETE FROM usage WHERE id = ?", [id]),
       isMember: async (key, member) => (await sql.get("SELECT 1 FROM usage_members WHERE key = ? AND member = ?", [key, member])) !== undefined,
       addMember: async (key, member) => sql.run("INSERT INTO usage_members (key, member) VALUES (?, ?) ON CONFLICT DO NOTHING", [key, member]),
     },
@@ -1676,8 +1678,20 @@ interface ReadStateRow {
   manual_unread: number;
 }
 
-/** The HTTP server's own records over `sql`: settings, sign-in attempts, code counters, and sessions. */
-export function sqlServerRecords(sql: Sql): ServerRecords {
+const DEFAULT_PURGE_BATCH = 100;
+
+function deliveryPayloadFileId(raw: string | null): string | null {
+  if (raw === null) return null;
+  try {
+    const parsed = JSON.parse(raw) as { fileId?: unknown } | null;
+    return typeof parsed?.fileId === "string" ? parsed.fileId : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The HTTP server's own records over `sql`: settings, sign-in attempts, code counters, sessions, and project purge. */
+export function sqlServerRecords(sql: Sql, store: Store): ServerRecords {
   const attempt = (row: AttemptRow): SignInAttempt => ({
     keyHash: row.key_hash,
     bindingHash: row.binding_hash,
@@ -1763,6 +1777,149 @@ export function sqlServerRecords(sql: Sql): ServerRecords {
         "SELECT status, finished_at FROM deliveries WHERE finished_at IS NOT NULL ORDER BY finished_at DESC LIMIT 1",
       );
       return row === undefined ? null : { status: row.status, finishedAt: row.finished_at };
+    },
+    purgeExpiredProjectsStep: async (now, options?: PurgeStepOptions): Promise<PurgeStepResult> => {
+      const limit = Math.min(500, Math.max(1, Math.floor(options?.batchSize ?? DEFAULT_PURGE_BATCH)));
+      let projectRow: { id: string } | undefined;
+      if (options?.projectId !== undefined) {
+        projectRow = await sql.get<{ id: string }>(
+          "SELECT id FROM projects WHERE id = ? AND deleted_at IS NOT NULL AND purge_after IS NOT NULL AND purge_after <= ?",
+          [options.projectId, now],
+        );
+      }
+      projectRow ??= await sql.get<{ id: string }>(
+        "SELECT id FROM projects WHERE deleted_at IS NOT NULL AND purge_after IS NOT NULL AND purge_after <= ? ORDER BY purge_after, seq LIMIT 1",
+        [now],
+      );
+      if (projectRow === undefined) return { more: false, purgedProjects: 0 };
+
+      const projectRecord = await store.projects.get(projectRow.id);
+      if (projectRecord === null || !isProjectPurgeEligible(projectRecord, now)) {
+        return { more: false, purgedProjects: 0 };
+      }
+
+      const projectId = projectRecord._id;
+      let remaining = limit;
+
+      const deleteByIds = async (table: string, ids: string[]): Promise<void> => {
+        if (ids.length === 0) return;
+        await sql.run(`DELETE FROM ${table} WHERE id IN (${ids.map(() => "?").join(", ")})`, ids);
+        remaining -= ids.length;
+      };
+
+      const deleteChildBatch = async (table: string, column: string, value: string): Promise<number> => {
+        const rows = await sql.all<{ id: string }>(`SELECT id FROM ${table} WHERE ${column} = ? ORDER BY seq LIMIT ?`, [value, remaining]);
+        if (rows.length > 0) await deleteByIds(table, rows.map((row) => row.id));
+        return rows.length;
+      };
+
+      // 1. Threads and thread-scoped children (children deleted first so partial batches remain resumable).
+      // Query visible and deleted threads separately so both partial indexes are used without shadowing active reads.
+      for (const statusPredicate of ["status != 'deleted'", "status = 'deleted'"] as const) {
+        while (remaining > 0) {
+          const threads = await sql.all<{ id: string; capture_file: string | null }>(
+            `SELECT id, capture_file FROM threads WHERE project_id = ? AND ${statusPredicate} ORDER BY seq LIMIT ?`,
+            [projectId, remaining],
+          );
+          if (threads.length === 0) break;
+          for (const thread of threads) {
+            for (const table of ["messages", "reactions", "read_states", "thread_followers", "thread_tags"] as const) {
+              await deleteChildBatch(table, "thread_id", thread.id);
+              if (remaining <= 0) return { more: true, purgedProjects: 0 };
+            }
+            if (thread.capture_file !== null) {
+              await sql.run("DELETE FROM files WHERE id = ?", [thread.capture_file]);
+            }
+            await sql.run("DELETE FROM threads WHERE id = ?", [thread.id]);
+            remaining--;
+            if (remaining <= 0) return { more: true, purgedProjects: 0 };
+          }
+        }
+      }
+
+      // 2. Deliveries, their notifications, and any prepared email payload files.
+      while (remaining > 0) {
+        const deliveries = await sql.all<{ id: string; payload: string | null }>(
+          "SELECT id, payload FROM deliveries WHERE project_id = ? ORDER BY seq LIMIT ?",
+          [projectId, remaining],
+        );
+        if (deliveries.length === 0) break;
+        for (const delivery of deliveries) {
+          await deleteChildBatch("notifications", "delivery_id", delivery.id);
+          if (remaining <= 0) return { more: true, purgedProjects: 0 };
+          const payloadFileId = deliveryPayloadFileId(delivery.payload);
+          if (payloadFileId !== null) await sql.run("DELETE FROM files WHERE id = ?", [payloadFileId]);
+          await sql.run("DELETE FROM deliveries WHERE id = ?", [delivery.id]);
+          remaining--;
+          if (remaining <= 0) return { more: true, purgedProjects: 0 };
+        }
+      }
+
+      // 3. Direct project-scoped tables.
+      for (const table of [
+        "thread_tags",
+        "reply_email_jobs",
+        "tags",
+        "tag_groups",
+        "participants",
+        "developer_sends",
+        "plan_alerts",
+        "ai_settings",
+        "project_addresses",
+        "opened_projects",
+      ] as const) {
+        while (remaining > 0) {
+          const deleted = await deleteChildBatch(table, "project_id", projectId);
+          if (deleted === 0) break;
+        }
+        if (remaining <= 0) return { more: true, purgedProjects: 0 };
+      }
+
+      // project_creations uses a composite primary key (user_id, key) with no id/seq column.
+      while (remaining > 0) {
+        const creations = await sql.all<{ user_id: string; key: string }>(
+          "SELECT user_id, key FROM project_creations WHERE project_id = ? LIMIT ?",
+          [projectId, remaining],
+        );
+        if (creations.length === 0) break;
+        for (const creation of creations) {
+          await sql.run("DELETE FROM project_creations WHERE user_id = ? AND key = ?", [creation.user_id, creation.key]);
+          remaining--;
+        }
+      }
+      if (remaining <= 0) return { more: true, purgedProjects: 0 };
+
+      // 4. Scrub the purged projectId from preferences.muted_projects in bounded seq pages.
+      const afterSeq = options?.projectId === projectId ? (options.prefAfterSeq ?? 0) : 0;
+      const prefs = await sql.all<{ seq: number; id: string; muted_projects: string }>(
+        "SELECT seq, id, muted_projects FROM preferences WHERE seq > ? ORDER BY seq LIMIT ?",
+        [afterSeq, remaining],
+      );
+      for (const pref of prefs) {
+        const muted = JSON.parse(pref.muted_projects) as string[];
+        if (muted.includes(projectId)) {
+          await sql.run("UPDATE preferences SET muted_projects = ? WHERE id = ?", [
+            JSON.stringify(muted.filter((id) => id !== projectId)),
+            pref.id,
+          ]);
+        }
+      }
+      if (prefs.length === remaining) {
+        return { more: true, purgedProjects: 0, projectId, prefAfterSeq: prefs.at(-1)!.seq };
+      }
+
+      // 5. Final atomic commit: delete thumbnail BLOB, release captureBytes total quota, and delete the project row LAST.
+      if (projectRecord.thumbnail !== undefined) {
+        await sql.run("DELETE FROM files WHERE id = ?", [projectRecord.thumbnail.fileId]);
+      }
+      await releaseProjectCaptureBytes(store, projectRecord);
+      await sql.run("DELETE FROM projects WHERE id = ?", [projectId]);
+
+      const nextDue = await sql.get<{ id: string }>(
+        "SELECT id FROM projects WHERE deleted_at IS NOT NULL AND purge_after IS NOT NULL AND purge_after <= ? LIMIT 1",
+        [now],
+      );
+      return { more: nextDue !== undefined, purgedProjects: 1 };
     },
   };
 }

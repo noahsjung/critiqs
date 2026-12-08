@@ -17,6 +17,7 @@ import { defineProjectDeletionContract } from "./contract-project-deletion.ts";
 import { defineSitesContract } from "./contract-sites.ts";
 import { defineThumbnailsContract } from "./contract-thumbnails.ts";
 import { defineWorkspaceContract } from "./contract-workspace.ts";
+import { defineSqlProjectPurgeTests } from "./sql-project-purge.ts";
 
 function sqliteBackend(plans?: Record<string, Plan>): ContractBackend {
   const live = { ...plans };
@@ -44,6 +45,14 @@ defineDeveloperEmailContract("SQLite", () => sqliteBackend());
 defineAddressContract("SQLite", () => sqliteBackend());
 defineWorkspaceContract("SQLite", () => sqliteBackend());
 defineProjectDeletionContract("SQLite", () => sqliteBackend());
+defineSqlProjectPurgeTests("SQLite", (plans) => {
+  const driver = bunDriver(new Database(":memory:"));
+  const store = new SqliteStore(driver, plans === undefined ? {} : { plans });
+  return {
+    store,
+    count: async (sql, params = []) => driver.get<{ count: number }>(sql, params)?.count ?? 0,
+  };
+});
 defineSitesContract("SQLite", () => sqliteBackend());
 defineThumbnailsContract("SQLite", () => sqliteBackend());
 

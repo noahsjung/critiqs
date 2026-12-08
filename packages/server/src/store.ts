@@ -1110,6 +1110,7 @@ export interface Store {
     find(key: string): Promise<UsageRecord | null>;
     insert(usage: New<UsageRecord>): Promise<string>;
     patch(id: string, changes: Pick<UsageRecord, "count">): Promise<void>;
+    delete(id: string): Promise<void>;
     /** Whether `member`, such as a reviewer, already counted toward this counter. */
     isMember(key: string, member: string): Promise<boolean>;
     addMember(key: string, member: string): Promise<void>;
