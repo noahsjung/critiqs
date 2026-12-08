@@ -1476,17 +1476,57 @@ test("auto-bootstrap works with host-app identify sign-in and is idempotent acro
   });
   expect((await danaAfter.api("threads", { projectId: BOOTSTRAP_ID })).body.value).toHaveLength(1);
 
-  // Soft-deleting the project prevents future restarts from resurrecting it.
+  // Soft-deleting and hard-purging the project prevents future restarts from resurrecting it.
   expect((await danaAfter.api("deleteProject", { projectId: BOOTSTRAP_ID })).status).toBe(200);
+  await restarted.store.transaction((s) =>
+    s.projects.patch(BOOTSTRAP_ID, { deletion: { deletedAt: Date.now() - 31 * 24 * 60 * 60_000, deletedBy: "u_actor", purgeAfter: Date.now() - 1000 } }),
+  );
+  await restarted.purgeExpiredProjects();
+  expect(database.query<{ n: number }, []>("SELECT count(*) AS n FROM projects").get()!.n).toBe(0);
   restarted.close();
-  const afterDelete = await createCritiqsHandler({
+  const afterPurge = await createCritiqsHandler({
     database: bunDriver(database),
     identify: asPerson,
     project: { id: BOOTSTRAP_ID, name: "Should Not Resurrect" },
   });
-  handlers.push(afterDelete);
-  expect((await personBrowser(afterDelete, "dana").api("project", { projectId: BOOTSTRAP_ID })).status).toBe(404);
-  expect(database.query<{ n: number }, []>("SELECT count(*) AS n FROM projects").get()!.n).toBe(1);
+  handlers.push(afterPurge);
+  expect((await personBrowser(afterPurge, "lee").api("project", { projectId: BOOTSTRAP_ID })).status).toBe(404);
+  expect(database.query<{ n: number }, []>("SELECT count(*) AS n FROM projects").get()!.n).toBe(0);
+});
+
+test("auto-bootstrap never resurrects a pre-existing project after it is deleted and hard-purged", async () => {
+  const database = new Database(":memory:");
+  // 1. Dana creates a project manually before `project:` bootstrap was ever configured.
+  const manual = await createCritiqsHandler({ database: bunDriver(database), identify: asPerson });
+  handlers.push(manual);
+  const danaManual = personBrowser(manual, "dana");
+  const manualId = (await danaManual.api("createProject", { name: "Pre-existing App" })).body.value as string;
+  manual.close();
+
+  // 2. Operator adopts `project: { id: manualId }`, then Dana deletes and purges the project.
+  const adopted = await createCritiqsHandler({
+    database: bunDriver(database),
+    identify: asPerson,
+    project: { id: manualId, name: "Pre-existing App" },
+  });
+  handlers.push(adopted);
+  expect((await personBrowser(adopted, "dana").api("deleteProject", { projectId: manualId })).status).toBe(200);
+  await adopted.store.transaction((s) =>
+    s.projects.patch(manualId, { deletion: { deletedAt: Date.now() - 31 * 24 * 60 * 60_000, deletedBy: "u_actor", purgeAfter: Date.now() - 1000 } }),
+  );
+  await adopted.purgeExpiredProjects();
+  expect(database.query<{ n: number }, []>("SELECT count(*) AS n FROM projects").get()!.n).toBe(0);
+  adopted.close();
+
+  // 3. Restarting with `project: { id: manualId }` must NOT recreate it or let a stranger claim it.
+  const afterPurge = await createCritiqsHandler({
+    database: bunDriver(database),
+    identify: asPerson,
+    project: { id: manualId, name: "Pre-existing App" },
+  });
+  handlers.push(afterPurge);
+  expect((await personBrowser(afterPurge, "lee").api("project", { projectId: manualId })).status).toBe(404);
+  expect(database.query<{ n: number }, []>("SELECT count(*) AS n FROM projects").get()!.n).toBe(0);
 });
 
 test("auto-bootstrap handles concurrent first-user claim and repeated restarts safely on SQLite", async () => {

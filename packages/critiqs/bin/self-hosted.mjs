@@ -4,12 +4,14 @@
  * Node and Bun without a build.
  */
 import { randomBytes } from "node:crypto";
-import { accessSync, constants, existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { chooseWiring, envTargetOf, isFile, isFolder, readLocalValue, readUsage, shown, UNRECOGNIZED, workspaceApps, workspaceRefusal, writeConnection } from "./app.mjs";
+import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
+import { chooseWiring, isFile, isFolder, readLocalValue, readUsage, shown, UNRECOGNIZED, workspaceApps, workspaceRefusal, writeConnection } from "./app.mjs";
 import { checkWritable, describeApp } from "./env.mjs";
+import { IGNORED_DIRECTORIES } from "./frameworks/jsx.mjs";
+import { dependsOn } from "./frameworks/shared.mjs";
 import { isValidProjectId } from "./init.mjs";
-import { checkProjectName, CLOUD_BACKEND_URL, isLocalAddress, resolveBackend, SetupError, shortenProjectName } from "./setup.mjs";
+import { checkProjectName, CLOUD_BACKEND_URL, isLocalAddress, projectInCode, resolveBackend, SetupError, shortenProjectName } from "./setup.mjs";
 
 /** Self-hosted project ID format: `p_` followed by 32 lowercase hex digits. */
 export const SELF_HOSTED_PROJECT_ID_PATTERN = /^p_[0-9a-f]{32}$/;
@@ -70,6 +72,36 @@ function hasDir(root, rel) {
   return isFolder(join(root, rel));
 }
 
+const HANDLER_FILE = /\.[cm]?[jt]sx?$/;
+
+/** Finds an existing file in `root` that already calls `createCritiqsHandler`, or null. */
+function findExistingServerHandler(root) {
+  const visit = (dir) => {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1));
+    } catch {
+      return null;
+    }
+    for (const entry of entries) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name.startsWith(".") || IGNORED_DIRECTORIES.has(entry.name)) continue;
+        const found = visit(full);
+        if (found !== null) return found;
+        continue;
+      }
+      if (!entry.isFile() || !HANDLER_FILE.test(entry.name) || /\.d\.[cm]?ts$/.test(entry.name)) continue;
+      try {
+        const text = readFileSync(full, "utf8");
+        if (/\bcreateCritiqsHandler\b/.test(text)) return full;
+      } catch {}
+    }
+    return null;
+  };
+  return visit(resolve(root));
+}
+
 /**
  * Chooses the default mount path for a self-hosted handler in `root`.
  * Next.js Pages Router only serves API routes under `/api/*`, so it uses `/api/critiqs`.
@@ -110,16 +142,18 @@ function checkWritableTarget(file) {
 }
 
 function projectConfigLines({ envVar, projectId, projectName, reviewUrl }) {
-  const idExpr = envVar ? `process.env.${envVar}` : JSON.stringify(projectId);
+  // Always fall back to the generated ID so plain Node / Vite / SvelteKit / Astro servers
+  // bootstrap the project even when `.env.local` is not loaded into `process.env`.
+  const idExpr = envVar ? `process.env.${envVar} || ${JSON.stringify(projectId)}` : JSON.stringify(projectId);
   const fields = [`id: projectId`, `name: ${JSON.stringify(projectName)}`];
   if (reviewUrl) fields.push(`reviewUrl: ${JSON.stringify(reviewUrl)}`);
   return [
     `const projectId = ${idExpr};`,
-    `const project = projectId ? { ${fields.join(", ")} } : undefined;`,
+    `const project = { ${fields.join(", ")} };`,
   ];
 }
 
-function handlerFactoryLines({ database, basePath, envVar, projectId, projectName, reviewUrl, ts, exportName = "getCritiqsHandler" }) {
+function handlerFactoryLines({ database, basePath, envVar, projectId, projectName, reviewUrl, ts, exportName = "getCritiqsHandler", developmentSignIn = true }) {
   const dbLines = databaseSetupLines(database);
   const projLines = projectConfigLines({ envVar, projectId, projectName, reviewUrl });
   const globalDecl = ts
@@ -129,10 +163,13 @@ function handlerFactoryLines({ database, basePath, envVar, projectId, projectNam
         "};",
       ]
     : ["const globalForCritiqs = globalThis;"];
+  const signInLines = developmentSignIn
+    ? ['      developmentSignIn: process.env.NODE_ENV !== "production",']
+    : ["      // Configure RESEND_API_KEY + CRITIQS_EMAIL_FROM above, or pass identify: (request) => ({ id, name, email }) to use your app's own sign-in."];
   return [
     ...globalDecl,
     "",
-    `${exportName ? `export ` : ""}function ${exportName || "getHandler"}() {`,
+    `${exportName ? "export " : ""}function ${exportName || "getHandler"}() {`,
     "  if (!globalForCritiqs.__critiqsHandler) {",
     ...dbLines.map((line) => `    ${line}`),
     ...projLines.map((line) => `    ${line}`),
@@ -144,8 +181,8 @@ function handlerFactoryLines({ database, basePath, envVar, projectId, projectNam
     "      database,",
     `      basePath: ${JSON.stringify(basePath)},`,
     "      ...(email ? { email } : {}),",
-    '      developmentSignIn: process.env.NODE_ENV !== "production",',
-    "      ...(project ? { project } : {}),",
+    ...signInLines,
+    "      project,",
     "    }).catch((error) => {",
     "      globalForCritiqs.__critiqsHandler = undefined;",
     "      throw error;",
@@ -156,29 +193,19 @@ function handlerFactoryLines({ database, basePath, envVar, projectId, projectNam
   ];
 }
 
-function remoteAddressHelper(ts) {
-  const param = ts ? "request: Request" : "request";
-  return [
-    `function remoteAddressOf(${param}) {`,
-    '  if (process.env.NODE_ENV === "production") return undefined;',
-    "  const host = new URL(request.url).hostname;",
-    '  return host === "localhost" || host === "127.0.0.1" || host === "::1" ? "127.0.0.1" : undefined;',
-    "}",
-  ];
-}
-
 /**
  * Plans the `/critiqs` server route or handler scaffold for `root`.
- * Never overwrites an existing file.
+ * Never overwrites an existing file and never trusts the `Host` header for `remoteAddress`.
  */
 export function planServerScaffold({ root, adapter, database, basePath, projectId, projectName, envVar, reviewUrl = null, usageFile = null }) {
   const ts = usesTypeScript(root, usageFile);
   const ext = ts ? "ts" : "js";
   const serverImport = serverImportFor(adapter);
+  const needsDirectCritiqsInstall = serverImport === "critiqs/server" && !dependsOn(root, "critiqs");
   const normalizedBase = normalizeBasePath(basePath);
   const segments = normalizedBase.slice(1).split("/");
 
-  // Next.js App Router
+  // Next.js App Router (Web Request has no socket address; never derive remoteAddress from Host header)
   if (adapter.id === "next" && (hasDir(root, "app") || hasDir(root, "src/app"))) {
     const appDir = hasDir(root, "src/app") ? "src/app" : "app";
     const file = join(root, appDir, ...segments, "[[...critiqs]]", `route.${ext}`);
@@ -189,25 +216,23 @@ export function planServerScaffold({ root, adapter, database, basePath, projectI
       'export const runtime = "nodejs";',
       'export const dynamic = "force-dynamic";',
       "",
-      ...handlerFactoryLines({ serverImport, database, basePath: normalizedBase, envVar, projectId, projectName, reviewUrl, ts, exportName: "" }),
-      "",
-      ...remoteAddressHelper(ts),
+      ...handlerFactoryLines({ database, basePath: normalizedBase, envVar, projectId, projectName, reviewUrl, ts, exportName: "", developmentSignIn: false }),
       "",
       `export async function GET(${reqParam}) {`,
       "  const handler = await getHandler();",
-      "  return handler.fetch(request, { remoteAddress: remoteAddressOf(request) });",
+      "  return handler.fetch(request);",
       "}",
       "",
       `export async function POST(${reqParam}) {`,
       "  const handler = await getHandler();",
-      "  return handler.fetch(request, { remoteAddress: remoteAddressOf(request) });",
+      "  return handler.fetch(request);",
       "}",
       "",
     ].join("\n");
-    return { file, source, basePath: normalizedBase, wiredInRouter: true, mountHint: null };
+    return { file, source, basePath: normalizedBase, wiredInRouter: true, mountHint: null, needsAuthConfig: true, serverImport, needsDirectCritiqsInstall };
   }
 
-  // Next.js Pages Router
+  // Next.js Pages Router (`toNodeListener` reads `req.socket.remoteAddress`)
   if (adapter.id === "next" && (hasDir(root, "pages") || hasDir(root, "src/pages"))) {
     const pagesDir = hasDir(root, "src/pages") ? "src/pages" : "pages";
     const apiBase = normalizedBase.startsWith("/api/") ? normalizedBase : `/api${normalizedBase}`;
@@ -220,7 +245,7 @@ export function planServerScaffold({ root, adapter, database, basePath, projectI
       "",
       "export const config = { api: { bodyParser: false } };",
       "",
-      ...handlerFactoryLines({ serverImport, database, basePath: apiBase, envVar, projectId, projectName, reviewUrl, ts, exportName: "" }),
+      ...handlerFactoryLines({ database, basePath: apiBase, envVar, projectId, projectName, reviewUrl, ts, exportName: "" }),
       "",
       `export default async function handler(${params}) {`,
       "  const listener = toNodeListener(await getHandler());",
@@ -228,63 +253,59 @@ export function planServerScaffold({ root, adapter, database, basePath, projectI
       "}",
       "",
     ].join("\n");
-    return { file, source, basePath: apiBase, wiredInRouter: true, mountHint: null };
+    return { file, source, basePath: apiBase, wiredInRouter: true, mountHint: null, needsAuthConfig: false, serverImport, needsDirectCritiqsInstall };
   }
 
-  // SvelteKit
+  // SvelteKit (`getClientAddress()` comes from the server adapter socket, not the Host header)
   if (adapter.id === "sveltekit" && hasDir(root, "src/routes")) {
     const file = join(root, "src/routes", ...segments, "[...critiqs]", `+server.${ext}`);
-    const param = ts ? "{ request }: { request: Request }" : "{ request }";
+    const param = ts ? "{ request, getClientAddress }: { request: Request; getClientAddress: () => string }" : "{ request, getClientAddress }";
     const source = [
       `import { createCritiqsHandler } from ${JSON.stringify(serverImport)};`,
       "",
-      ...handlerFactoryLines({ serverImport, database, basePath: normalizedBase, envVar, projectId, projectName, reviewUrl, ts, exportName: "" }),
-      "",
-      ...remoteAddressHelper(ts),
+      ...handlerFactoryLines({ database, basePath: normalizedBase, envVar, projectId, projectName, reviewUrl, ts, exportName: "" }),
       "",
       `export async function GET(${param}) {`,
       "  const handler = await getHandler();",
-      "  return handler.fetch(request, { remoteAddress: remoteAddressOf(request) });",
+      "  return handler.fetch(request, { remoteAddress: getClientAddress() });",
       "}",
       "",
       `export async function POST(${param}) {`,
       "  const handler = await getHandler();",
-      "  return handler.fetch(request, { remoteAddress: remoteAddressOf(request) });",
+      "  return handler.fetch(request, { remoteAddress: getClientAddress() });",
       "}",
       "",
     ].join("\n");
-    return { file, source, basePath: normalizedBase, wiredInRouter: true, mountHint: null };
+    return { file, source, basePath: normalizedBase, wiredInRouter: true, mountHint: null, needsAuthConfig: false, serverImport, needsDirectCritiqsInstall };
   }
 
-  // Astro
+  // Astro (`clientAddress` comes from the server adapter socket, not the Host header)
   if (adapter.id === "astro" && hasDir(root, "src/pages")) {
     const file = join(root, "src/pages", ...segments, `[...critiqs].${ext}`);
-    const param = ts ? "{ request }: { request: Request }" : "{ request }";
+    const param = ts ? "{ request, clientAddress }: { request: Request; clientAddress: string }" : "{ request, clientAddress }";
     const source = [
       `import { createCritiqsHandler } from ${JSON.stringify(serverImport)};`,
       "",
       "export const prerender = false;",
       "",
-      ...handlerFactoryLines({ serverImport, database, basePath: normalizedBase, envVar, projectId, projectName, reviewUrl, ts, exportName: "" }),
-      "",
-      ...remoteAddressHelper(ts),
+      ...handlerFactoryLines({ database, basePath: normalizedBase, envVar, projectId, projectName, reviewUrl, ts, exportName: "" }),
       "",
       `export async function ALL(${param}) {`,
       "  const handler = await getHandler();",
-      "  return handler.fetch(request, { remoteAddress: remoteAddressOf(request) });",
+      "  return handler.fetch(request, { remoteAddress: clientAddress });",
       "}",
       "",
     ].join("\n");
-    return { file, source, basePath: normalizedBase, wiredInRouter: true, mountHint: null };
+    return { file, source, basePath: normalizedBase, wiredInRouter: true, mountHint: null, needsAuthConfig: false, serverImport, needsDirectCritiqsInstall };
   }
 
-  // Nuxt
+  // Nuxt (`toNodeListener` reads `event.node.req.socket.remoteAddress`)
   if (adapter.id === "nuxt") {
     const file = join(root, "server/routes", ...segments, `[...critiqs].${ext}`);
     const source = [
       `import { createCritiqsHandler, toNodeListener } from ${JSON.stringify(serverImport)};`,
       "",
-      ...handlerFactoryLines({ serverImport, database, basePath: normalizedBase, envVar, projectId, projectName, reviewUrl, ts, exportName: "" }),
+      ...handlerFactoryLines({ database, basePath: normalizedBase, envVar, projectId, projectName, reviewUrl, ts, exportName: "" }),
       "",
       "export default defineEventHandler(async (event) => {",
       "  const listener = toNodeListener(await getHandler());",
@@ -292,7 +313,7 @@ export function planServerScaffold({ root, adapter, database, basePath, projectI
       "});",
       "",
     ].join("\n");
-    return { file, source, basePath: normalizedBase, wiredInRouter: true, mountHint: null };
+    return { file, source, basePath: normalizedBase, wiredInRouter: true, mountHint: null, needsAuthConfig: false, serverImport, needsDirectCritiqsInstall };
   }
 
   // General Node / Bun / Express / Vite server handler module
@@ -304,7 +325,7 @@ export function planServerScaffold({ root, adapter, database, basePath, projectI
   const source = [
     typeImport + `import { createCritiqsHandler, toNodeListener } from ${JSON.stringify(serverImport)};`,
     "",
-    ...handlerFactoryLines({ serverImport, database, basePath: normalizedBase, envVar, projectId, projectName, reviewUrl, ts, exportName: "getCritiqsHandler" }),
+    ...handlerFactoryLines({ database, basePath: normalizedBase, envVar, projectId, projectName, reviewUrl, ts, exportName: "getCritiqsHandler" }),
     "",
     `export async function critiqsFetch(${webParams}) {`,
     "  const handler = await getCritiqsHandler();",
@@ -323,19 +344,25 @@ export function planServerScaffold({ root, adapter, database, basePath, projectI
     basePath: normalizedBase,
     wiredInRouter: false,
     mountHint: `Mount ${normalizedBase} in your server with critiqsNodeListener (Express/Node: app.use(${JSON.stringify(normalizedBase)}, critiqsNodeListener)) or critiqsFetch (Bun.serve) from ./critiqs.server.${fileExt}.`,
+    needsAuthConfig: false,
+    serverImport,
+    needsDirectCritiqsInstall,
   };
 }
 
-function writeServerScaffold(plan, { cwd, dryRun = false }) {
-  if (existsSync(plan.file)) {
+function writeServerScaffold(plan, { root, cwd, dryRun = false }) {
+  const existing = existsSync(plan.file) ? plan.file : findExistingServerHandler(root);
+  if (existing !== null) {
     return {
       ok: true,
       action: "existing",
-      file: plan.file,
+      file: existing,
       basePath: plan.basePath,
       wiredInRouter: plan.wiredInRouter,
-      mountHint: plan.mountHint,
-      message: `Kept existing self-hosted handler at ${shown(cwd, plan.file)}.`,
+      mountHint: existing === plan.file ? plan.mountHint : null,
+      needsAuthConfig: false,
+      needsDirectCritiqsInstall: false,
+      message: `Kept existing self-hosted handler at ${shown(cwd, existing)}.`,
     };
   }
   if (!dryRun) {
@@ -349,6 +376,8 @@ function writeServerScaffold(plan, { cwd, dryRun = false }) {
     basePath: plan.basePath,
     wiredInRouter: plan.wiredInRouter,
     mountHint: plan.mountHint,
+    needsAuthConfig: plan.needsAuthConfig,
+    needsDirectCritiqsInstall: plan.needsDirectCritiqsInstall,
     message: `${dryRun ? "Would scaffold" : "Scaffolded"} self-hosted handler at ${shown(cwd, plan.file)}.`,
   };
 }
@@ -369,8 +398,9 @@ function connectedSelfHosted(root, wiring, shell) {
 /**
  * Completes self-hosted setup (SQLite, Postgres, or an already-running self-hosted
  * HTTP server) in one clean pass: wires `<Critiqs />` and `projectId`, scaffolds
- * `/critiqs` with auto-bootstrap (unless connecting to an already-running external
- * URL), and returns readiness stages with clear Cloud vs. Self-hosted copy.
+ * `/critiqs` with auto-bootstrap (unless a handler already exists or connecting to
+ * an already-running external URL), and returns readiness stages with clear Cloud
+ * vs. Self-hosted copy.
  */
 export async function setupSelfHosted({
   root,
@@ -444,7 +474,6 @@ export async function setupSelfHosted({
     throw new SetupError(`${entry} is not a file in ${shown(cwd, root)}. Name the file where the app renders, relative to that folder.`);
   }
 
-  // If connecting to an already-running self-hosted server URL, verify it speaks HTTP transport and check project health.
   let serverStatus = null;
   let resolvedBackendUrl = null;
   if (isExternalHttp) {
@@ -459,7 +488,6 @@ export async function setupSelfHosted({
   const fullName = (name ?? describeApp(root).projectName).trim() || "Prototype";
   const projectName = shortenProjectName(fullName);
 
-  // Plan server scaffold first so Next.js Pages Router can choose `/api/critiqs` before wiring the frontend.
   let scaffoldPlan = null;
   let targetBackend = resolvedBackendUrl;
   if (!isExternalHttp) {
@@ -483,7 +511,6 @@ export async function setupSelfHosted({
     targetBackend = scaffoldPlan.basePath;
   }
 
-  // Precheck frontend writes before modifying anything on disk.
   const precheck = writeConnection({ root, cwd, wiring, projectId, backend: targetBackend, dryRun: true, entry, mount, shell: env });
   if (!precheck.ok) {
     throw new SetupError(precheck.reason === "manual" && !wiring.detected ? `${precheck.message}\n${UNRECOGNIZED}` : precheck.message);
@@ -495,7 +522,7 @@ export async function setupSelfHosted({
       throw new SetupError(`Can't write ${shown(cwd, write.file)}. Check the file's permissions, then run setup again; nothing was changed.`);
     }
   }
-  if (scaffoldPlan !== null && !existsSync(scaffoldPlan.file)) {
+  if (scaffoldPlan !== null && !existsSync(scaffoldPlan.file) && findExistingServerHandler(root) === null) {
     try {
       checkWritableTarget(scaffoldPlan.file);
     } catch {
@@ -516,7 +543,7 @@ export async function setupSelfHosted({
   }
 
   const written = writeConnection({ root, cwd, wiring, projectId, backend: targetBackend, dryRun, entry, mount, shell: env });
-  const scaffold = scaffoldPlan === null ? null : writeServerScaffold(scaffoldPlan, { cwd, dryRun });
+  const scaffold = scaffoldPlan === null ? null : writeServerScaffold(scaffoldPlan, { root, cwd, dryRun });
 
   return {
     selfHosted: true,
@@ -554,7 +581,7 @@ export function selfHostedReadiness({ written, scaffold, database, projectId, pr
       add(
         "pass",
         "Server",
-        `${scaffold.message} Make sure createCritiqsHandler receives project: { id: ${written.env ? `process.env.${written.env.name}` : JSON.stringify(projectId)}, name: ${JSON.stringify(projectName)} } so "${projectName}" auto-bootstraps on first start.`,
+        `${scaffold.message} Make sure createCritiqsHandler receives project: { id: ${written.env ? `process.env.${written.env.name} || ${JSON.stringify(projectId)}` : JSON.stringify(projectId)}, name: ${JSON.stringify(projectName)} } so "${projectName}" auto-bootstraps on first start.`,
       );
     }
   } else if (serverStatus === "found" || serverStatus === "restricted") {
@@ -571,7 +598,13 @@ export function selfHostedReadiness({ written, scaffold, database, projectId, pr
 
   const finishSteps = [];
   if (written.ok && written.next?.length > 0) finishSteps.push(...written.next.map((step) => `${step.replace(/\.$/, "")}.`));
+  if (scaffold !== null && scaffold.needsDirectCritiqsInstall) {
+    finishSteps.push("If you use pnpm or Yarn PnP, also add critiqs to your dependencies so the server route can import critiqs/server.");
+  }
   if (scaffold !== null && !scaffold.wiredInRouter && scaffold.mountHint) finishSteps.push(scaffold.mountHint);
+  if (scaffold !== null && scaffold.needsAuthConfig) {
+    finishSteps.push("Set RESEND_API_KEY and CRITIQS_EMAIL_FROM for email-code sign-in, or pass identify to createCritiqsHandler to use your app's own sign-in.");
+  }
   if (database === "postgres") {
     finishSteps.push("Set CRITIQS_DATABASE_URL (or DATABASE_URL) to your Postgres connection URL. Under Node.js, also install the pg package (Bun uses its built-in Postgres client).");
   } else if (database === "sqlite") {
@@ -587,7 +620,13 @@ export function selfHostedReadiness({ written, scaffold, database, projectId, pr
 
   for (const warning of written.env?.warnings ?? []) add("warn", "This computer", warning);
   for (const note of written.env?.notes ?? []) add("pass", "This computer", note);
-  if (written.env) add("next", "Deployments", written.env.advice);
+  if (written.env) {
+    add(
+      "next",
+      "Deployments",
+      `${written.env.advice} If a deployment uses a different project ID, set ${written.env.name} in both the app's build settings and the server's runtime environment.`,
+    );
+  }
 
   if (reviewAddress && isLocalAddress(reviewAddress)) {
     add(
@@ -596,13 +635,103 @@ export function selfHostedReadiness({ written, scaffold, database, projectId, pr
       `The review address ${reviewAddress} only opens on this computer or a private network. When deployed, update it in the Critiqs sidebar's Project setup.`,
     );
   } else if (backendUrl.startsWith("/")) {
-    add(
-      "next",
-      "Check later",
-      `Once the app is running, verify anytime with: npx critiqs doctor --backend http://localhost:<port>${backendUrl}`,
-    );
+    add("next", "Check later", `Once the app is running, verify anytime with: npx critiqs doctor --backend http://localhost:<port>${backendUrl}`);
   } else {
     add("next", "Check later", `Verify anytime with: npx critiqs doctor --backend ${backendUrl}`);
   }
   return stages;
+}
+
+/**
+ * CLI hook for `runSetup`: prompts for Cloud vs. Self-hosted when interactive
+ * with no explicit hosting flag or existing setup, and executes single-pass
+ * self-hosted setup whenever self-hosted is selected or detected.
+ * Returns `{ handled: true, code }` when self-hosted setup completed, or
+ * `{ handled: false, target }` to continue with the Cloud / Convex flow.
+ */
+export async function maybeRunSelfHostedSetup(options, { root, cwd, io, print, say, env = process.env, fetchFn = fetch, printChecks }) {
+  let chosenTarget = options.target;
+  const existingProject = projectInCode(root, { env });
+  let configuredBackend = null;
+  try {
+    const usage = readUsage(root).usage ?? null;
+    if (usage?.backend?.kind === "literal") configuredBackend = usage.backend.value.replace(/\/$/, "");
+  } catch {}
+  if (io !== null && chosenTarget === null && existingProject === null && configuredBackend === null) {
+    chosenTarget = await chooseHosting(io);
+  }
+  let selfHostedDatabase = parseSelfHostedTarget(chosenTarget);
+  let selfHostedBackendUrl = null;
+  if (selfHostedDatabase === null && chosenTarget === null && configuredBackend !== null && configuredBackend.startsWith("/")) {
+    selfHostedDatabase = "sqlite";
+    selfHostedBackendUrl = configuredBackend;
+  } else if (selfHostedDatabase === null && chosenTarget !== null && chosenTarget !== "cloud" && chosenTarget !== "own-convex") {
+    const resolved = await resolveBackend(chosenTarget, { fetchFn });
+    if (resolved.transport === "http") selfHostedBackendUrl = resolved.backendUrl;
+  }
+  if (selfHostedDatabase === null && selfHostedBackendUrl === null) {
+    if (options.project !== null) {
+      throw new SetupError("--project is for connecting an existing project ID or configuring a self-hosted project (--self-hosted, --sqlite, or --postgres).");
+    }
+    return { handled: false, target: chosenTarget };
+  }
+  const result = await setupSelfHosted({
+    root,
+    cwd,
+    database: selfHostedDatabase ?? "sqlite",
+    backendUrl: selfHostedBackendUrl,
+    projectId: options.project,
+    name: options.name ?? undefined,
+    reviewUrl: options.reviewUrl ?? undefined,
+    env,
+    entry: options.entry,
+    mount: options.mount,
+    newProject: options.newProject,
+    envFile: options.envFile,
+    dryRun: options.dryRun,
+    fetchFn,
+  });
+  if (result.connected) {
+    const { env: connectedEnv } = result.connected;
+    const from = connectedEnv ? ` (${connectedEnv.name} in ${connectedEnv.file === null ? "this shell's environment" : relative(cwd, connectedEnv.file) || connectedEnv.file})` : "";
+    const doctorCmd = result.backendUrl.startsWith("/")
+      ? `npx critiqs doctor --backend http://localhost:<port>${result.backendUrl}`
+      : `npx critiqs doctor --backend ${result.backendUrl}`;
+    if (options.json) {
+      print(JSON.stringify({ ok: true, selfHosted: true, connected: result.connected, backendUrl: result.backendUrl, note: SELF_HOSTED_PROJECTS_NOTE, doctorCommand: doctorCmd }, null, 2));
+    } else {
+      say(`The code already uses self-hosted project ${result.connected.projectId}${from} at ${result.backendUrl}, so nothing was changed.`);
+      say(SELF_HOSTED_PROJECTS_NOTE);
+      say(`Start your app and run ${doctorCmd} to verify, or pass --new-project to switch projects.`);
+    }
+    return { handled: true, code: 0 };
+  }
+  const stages = selfHostedReadiness(result);
+  if (options.json) {
+    const writtenEnv = result.written.env ? { name: result.written.env.name, file: result.written.env.file } : null;
+    print(
+      JSON.stringify(
+        {
+          ok: result.written.ok,
+          selfHosted: true,
+          database: result.database,
+          projectId: result.projectId,
+          projectName: result.projectName,
+          backendUrl: result.backendUrl,
+          reused: result.reused,
+          env: writtenEnv,
+          scaffold: result.scaffold ? { action: result.scaffold.action, file: relative(cwd, result.scaffold.file) || result.scaffold.file, basePath: result.scaffold.basePath } : null,
+          serverStatus: result.serverStatus,
+          stages,
+        },
+        null,
+        2,
+      ),
+    );
+  } else {
+    print("");
+    printChecks(stages, print);
+    if (result.written.preview) print(result.written.preview.split("\n").map((line) => `    ${line}`).join("\n"));
+  }
+  return { handled: true, code: result.written.ok ? 0 : 1 };
 }

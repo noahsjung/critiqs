@@ -1,4 +1,5 @@
 import type { Written } from "./app.mjs";
+import type { CommandOptions } from "./cli.d.mts";
 import type { FrameworkAdapter } from "./frameworks/types.d.mts";
 import type { Fetch, Stage } from "./setup.d.mts";
 
@@ -18,6 +19,9 @@ export interface ServerScaffoldPlan {
   basePath: string;
   wiredInRouter: boolean;
   mountHint: string | null;
+  needsAuthConfig: boolean;
+  serverImport: string;
+  needsDirectCritiqsInstall: boolean;
 }
 
 export interface ServerScaffoldResult {
@@ -27,6 +31,8 @@ export interface ServerScaffoldResult {
   basePath: string;
   wiredInRouter: boolean;
   mountHint: string | null;
+  needsAuthConfig: boolean;
+  needsDirectCritiqsInstall: boolean;
   message: string;
 }
 
@@ -90,3 +96,17 @@ export declare function selfHostedReadiness(result: {
   reviewAddress?: string | null;
   serverStatus?: "found" | "missing" | "restricted" | null;
 }): Stage[];
+
+export declare function maybeRunSelfHostedSetup(
+  options: CommandOptions,
+  context: {
+    root: string;
+    cwd: string;
+    io: { ask(question: string, options?: { hidden?: boolean }): Promise<string> } | null;
+    print: (message: string) => void;
+    say: (message: string) => void;
+    env?: Record<string, string | undefined>;
+    fetchFn?: Fetch;
+    printChecks: (checks: { status: string; name: string; detail: string }[], print: (message: string) => void) => void;
+  },
+): Promise<{ handled: true; code: number } | { handled: false; target: string | null }>;

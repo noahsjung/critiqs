@@ -1725,6 +1725,10 @@ export function sqlServerRecords(sql: Sql, store: Store): ServerRecords {
           [spec.id],
         );
         if (marker !== undefined || existing !== undefined) {
+          // Record the bootstrap marker for pre-existing projects too so a later soft-delete + hard-purge never resurrects them.
+          if (marker === undefined) {
+            await sql.run("INSERT INTO settings (key, value) VALUES (?, '1') ON CONFLICT (key) DO NOTHING", [markerKey]);
+          }
           const unclaimed = await sql.get<{ value: string }>("SELECT value FROM settings WHERE key = ?", [unclaimedKey]);
           if (unclaimed !== undefined && existing !== undefined && existing.deleted_at === null && existing.created_by === spec.createdBy) {
             return "unclaimed";

@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createCritiqsHandler, type CritiqsHandler } from "@critiqs/server/http";
@@ -94,13 +94,17 @@ test("single-pass SQLite init scaffolds Next.js App Router /critiqs, wires env +
   const routeSource = readFileSync(routeFile, "utf8");
   expect(routeSource).toContain('import { createCritiqsHandler } from "critiqs-react/server"');
   expect(routeSource).toContain('process.env.CRITIQS_DATABASE_URL || "critiqs.sqlite"');
-  expect(routeSource).toContain("process.env.NEXT_PUBLIC_CRITIQS_PROJECT_ID");
+  expect(routeSource).toContain(`process.env.NEXT_PUBLIC_CRITIQS_PROJECT_ID || ${JSON.stringify(projectId)}`);
   expect(routeSource).toContain('name: "my-next-app"');
+  // Next.js App Router must never trust the Host header for developmentSignIn / remoteAddress.
+  expect(routeSource).not.toContain("developmentSignIn");
+  expect(routeSource).not.toContain("remoteAddress");
   new Bun.Transpiler({ loader: "ts" }).transformSync(routeSource);
 
   const text = out.join("\n");
   expect(text).toContain(SELF_HOSTED_PROJECTS_NOTE);
   expect(text).toContain("no second critiqs init needed");
+  expect(text).toContain("RESEND_API_KEY");
 
   // Re-running init is idempotent and never overwrites a customized route file.
   writeFileSync(routeFile, `${routeSource}\n// custom edit\n`);
@@ -348,4 +352,111 @@ test("custom --project validation and existing manual / doctor / sign-in guardra
   // doctor and sign-in reject --self-hosted with usage code 2.
   expect(await runCli(["doctor", "--self-hosted"], { cwd: root, print: () => {} })).toBe(2);
   expect(await runCli(["sign-in", "--self-hosted"], { cwd: root, print: () => {} })).toBe(2);
+});
+
+test("scaffolds SvelteKit, Astro, and Nuxt routes using real socket addresses and warns for pnpm/Yarn critiqs/server", async () => {
+  // SvelteKit
+  const skRoot = mkdtempSync(join(tmpdir(), "critiqs-self-hosted-sk-"));
+  folders.push(skRoot);
+  mkdirSync(join(skRoot, "src/routes"), { recursive: true });
+  mkdirSync(join(skRoot, "node_modules"), { recursive: true });
+  symlinkSync(join(import.meta.dir, "../../svelte/node_modules/svelte"), join(skRoot, "node_modules/svelte"));
+  writeFileSync(join(skRoot, "package.json"), JSON.stringify({ name: "sk-app", dependencies: { "@sveltejs/kit": "^2.0.0", "critiqs-svelte": "0.6.0" } }));
+  writeFileSync(join(skRoot, "tsconfig.json"), "{}");
+  writeFileSync(join(skRoot, "src/routes/+layout.svelte"), "<script>let { children } = $props();</script>\n{@render children()}\n");
+  const skOut: string[] = [];
+  expect(await runCli(["init", "--self-hosted"], { cwd: skRoot, print: (l) => skOut.push(l) })).toBe(0);
+  const skRoute = join(skRoot, "src/routes/critiqs/[...critiqs]/+server.ts");
+  expect(existsSync(skRoute)).toBe(true);
+  const skSource = readFileSync(skRoute, "utf8");
+  expect(skSource).toContain("getClientAddress()");
+  expect(skSource).not.toContain("new URL(request.url).hostname");
+  new Bun.Transpiler({ loader: "ts" }).transformSync(skSource);
+  expect(skOut.join("\n")).toContain("pnpm or Yarn PnP");
+
+  // Astro
+  const astroRoot = mkdtempSync(join(tmpdir(), "critiqs-self-hosted-astro-"));
+  folders.push(astroRoot);
+  mkdirSync(join(astroRoot, "src/pages"), { recursive: true });
+  writeFileSync(join(astroRoot, "package.json"), JSON.stringify({ name: "astro-app", dependencies: { astro: "^5.0.0", "critiqs-astro": "0.6.0" } }));
+  writeFileSync(join(astroRoot, "tsconfig.json"), "{}");
+  writeFileSync(join(astroRoot, "astro.config.mjs"), "import { defineConfig } from 'astro/config';\nexport default defineConfig({});\n");
+  const astroOut: string[] = [];
+  expect(await runCli(["init", "--self-hosted"], { cwd: astroRoot, print: (l) => astroOut.push(l) })).toBe(0);
+  const astroRoute = join(astroRoot, "src/pages/critiqs/[...critiqs].ts");
+  expect(existsSync(astroRoute)).toBe(true);
+  const astroSource = readFileSync(astroRoute, "utf8");
+  expect(astroSource).toContain("clientAddress");
+  expect(astroSource).not.toContain("new URL(request.url).hostname");
+  new Bun.Transpiler({ loader: "ts" }).transformSync(astroSource);
+  expect(astroOut.join("\n")).toContain("pnpm or Yarn PnP");
+
+  // Nuxt
+  const nuxtRoot = mkdtempSync(join(tmpdir(), "critiqs-self-hosted-nuxt-"));
+  folders.push(nuxtRoot);
+  writeFileSync(join(nuxtRoot, "package.json"), JSON.stringify({ name: "nuxt-app", dependencies: { nuxt: "^3.0.0", "critiqs-nuxt": "0.6.0" } }));
+  writeFileSync(join(nuxtRoot, "tsconfig.json"), "{}");
+  writeFileSync(join(nuxtRoot, "nuxt.config.ts"), "export default defineNuxtConfig({});\n");
+  expect(await runCli(["init", "--self-hosted"], { cwd: nuxtRoot, print: () => {} })).toBe(0);
+  const nuxtRoute = join(nuxtRoot, "server/routes/critiqs/[...critiqs].ts");
+  expect(existsSync(nuxtRoute)).toBe(true);
+  const nuxtSource = readFileSync(nuxtRoute, "utf8");
+  expect(nuxtSource).toContain("toNodeListener");
+  expect(nuxtSource).toContain("event.node.req");
+  new Bun.Transpiler({ loader: "ts" }).transformSync(nuxtSource);
+});
+
+test("generated critiqs.server.ts bootstraps and serves comments even when .env.local is not in process.env", async () => {
+  const root = viteReactApp();
+  const jsonOut: string[] = [];
+  expect(await runCli(["init", "--self-hosted", "--name", "Generated Handler App", "--json"], { cwd: root, print: (l) => jsonOut.push(l) })).toBe(0);
+  const { projectId } = JSON.parse(jsonOut.join("\n")) as { projectId: string };
+
+  // Point the generated scaffold at a temp SQLite file and the workspace server module, with VITE_CRITIQS_PROJECT_ID unset in process.env.
+  const generatedPath = join(root, "critiqs.server.ts");
+  const serverModule = new URL("../../server/src/http/index.ts", import.meta.url).href;
+  const runnablePath = join(root, "critiqs.server.runnable.ts");
+  const original = readFileSync(generatedPath, "utf8");
+  expect(original).toContain(`process.env.VITE_CRITIQS_PROJECT_ID || ${JSON.stringify(projectId)}`);
+  writeFileSync(runnablePath, original.replace('"critiqs-react/server"', JSON.stringify(serverModule)));
+
+  const prevDb = process.env.CRITIQS_DATABASE_URL;
+  const prevId = process.env.VITE_CRITIQS_PROJECT_ID;
+  const prevGlobal = (globalThis as { __critiqsHandler?: unknown }).__critiqsHandler;
+  process.env.CRITIQS_DATABASE_URL = join(root, "runtime.sqlite");
+  delete process.env.VITE_CRITIQS_PROJECT_ID;
+  delete (globalThis as { __critiqsHandler?: unknown }).__critiqsHandler;
+  try {
+    const mod = (await import(`${runnablePath}?t=${Date.now()}`)) as {
+      getCritiqsHandler: () => Promise<CritiqsHandler>;
+      critiqsFetch: (req: Request, conn?: { remoteAddress?: string }) => Promise<Response>;
+    };
+    const handler = await mod.getCritiqsHandler();
+    handlers.push(handler);
+
+    // Health must NOT report missing for the generated projectId even though process.env.VITE_CRITIQS_PROJECT_ID was unset.
+    const healthRes = await mod.critiqsFetch(new Request(`http://localhost:3000/critiqs/critiqs/health?projectId=${projectId}`), { remoteAddress: "127.0.0.1" });
+    expect(healthRes.status).toBe(200);
+    const health = (await healthRes.json()) as { project?: string; signIn: string };
+    expect(health.project).toBeUndefined();
+    expect(health.signIn).toBe("development");
+  } finally {
+    if (prevDb === undefined) delete process.env.CRITIQS_DATABASE_URL;
+    else process.env.CRITIQS_DATABASE_URL = prevDb;
+    if (prevId === undefined) delete process.env.VITE_CRITIQS_PROJECT_ID;
+    else process.env.VITE_CRITIQS_PROJECT_ID = prevId;
+    if (prevGlobal === undefined) delete (globalThis as { __critiqsHandler?: unknown }).__critiqsHandler;
+    else (globalThis as { __critiqsHandler?: unknown }).__critiqsHandler = prevGlobal;
+  }
+});
+
+test("init preserves an existing custom createCritiqsHandler file instead of scaffolding a duplicate route", async () => {
+  const { root } = nextAppRouter();
+  mkdirSync(join(root, "app/critiqs/[...path]"), { recursive: true });
+  const existingRoute = join(root, "app/critiqs/[...path]/route.ts");
+  writeFileSync(existingRoute, 'import { createCritiqsHandler } from "critiqs-react/server";\nexport const h = createCritiqsHandler;\n');
+  const out: string[] = [];
+  expect(await runCli(["init", "--self-hosted"], { cwd: root, print: (l) => out.push(l) })).toBe(0);
+  expect(existsSync(join(root, "app/critiqs/[[...critiqs]]/route.ts"))).toBe(false);
+  expect(out.join("\n")).toContain("Kept existing self-hosted handler at app/critiqs/[...path]/route.ts");
 });

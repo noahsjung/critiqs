@@ -59,19 +59,20 @@ The scaffolded handler passes `project: { id, name }` to `createCritiqsHandler`:
 ```ts
 import { createCritiqsHandler } from "critiqs-react/server";
 
-const projectId = process.env.NEXT_PUBLIC_CRITIQS_PROJECT_ID;
+const projectId = process.env.NEXT_PUBLIC_CRITIQS_PROJECT_ID || "p_0123456789abcdef0123456789abcdef";
 
 const critiqs = await createCritiqsHandler({
   database: process.env.CRITIQS_DATABASE_URL || "critiqs.sqlite",
   basePath: "/critiqs",
-  developmentSignIn: process.env.NODE_ENV !== "production",
-  ...(projectId ? { project: { id: projectId, name: "my-app" } } : {}),
+  // Configure email (RESEND_API_KEY + CRITIQS_EMAIL_FROM) or pass identify for your app's own sign-in.
+  project: { id: projectId, name: "my-app" },
 });
 ```
 
 - **Idempotent on every start:** On first start, Critiqs creates the project in your database if it does not already exist. Restarts, concurrent server startups across multiple Postgres instances, and re-runs never create duplicate projects, never overwrite an existing project's name or settings, and never recreate a project you deleted.
-- **Safe default access, instant first-user commenting:** Just like Critiqs Cloud, auto-bootstrapped projects default to **Your organization only** (`reviewAccess: "organization"`). The **first verified reviewer who signs in** automatically claims ownership of the project and becomes admin of its organization, so they can comment right away and invite teammates — or switch to **Anyone signed in with the link** — from **Who has access** in your app's Critiqs sidebar.
+- **Safe default access, instant first-user commenting:** Just like Critiqs Cloud, auto-bootstrapped projects default to **Your organization only** (`reviewAccess: "organization"`). The **first verified reviewer who signs in** automatically claims ownership of the project and becomes admin of its organization, so they can comment right away and invite teammates — or switch to **Anyone signed in with the link** — from **Who has access** in your app's Critiqs sidebar. On a public deployment, sign in yourself right after starting the app before sharing the link so you claim ownership first.
 - **Optional starting settings:** You can also pass `reviewUrl` or `reviewAccess: "anyone"` inside `project` on first creation; once created, manage settings in your app's Critiqs sidebar.
+- **Environment overrides:** The generated server handler reads your framework's project ID environment variable at runtime and falls back to the generated ID so plain Node and dev servers work immediately. If a deployment uses a different project ID, set the variable in both your app's build settings and your server's runtime environment.
 
 ### Connect an already-running self-hosted server
 
@@ -89,7 +90,7 @@ npx critiqs doctor --backend http://localhost:3000/critiqs
 
 ### Sign-in, email, and AI on SQLite / Postgres
 
-- **Local development sign-in:** `developmentSignIn: true` shows 6-digit sign-in codes directly in the sign-in popup for loopback connections (`localhost` / `127.0.0.1`), with no email service needed.
+- **Local development sign-in:** `developmentSignIn: true` shows 6-digit sign-in codes directly in the sign-in popup for loopback connections (`127.0.0.1` / `::1`) verified from the server socket (never from the `Host` header), with no email service needed. Frameworks whose route handlers do not expose the client socket address (such as Next.js App Router) use `email` or `identify` instead.
 - **Email-code sign-in and mention emails:** Pass `email: { resendApiKey, from }` (reading `RESEND_API_KEY` and `CRITIQS_EMAIL_FROM` from your server environment).
 - **Your app's own sign-in:** Pass `identify: (request) => ({ id, name, email })` (or `null` when signed out) to use your app's existing session with no email service required.
 - **Optional AI:** Pass `ai: { provider, model, apiKey, encryptionKey }` to `createCritiqsHandler` from your server environment to enable automatic tag grouping and natural-language search.

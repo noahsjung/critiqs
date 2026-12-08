@@ -9,11 +9,11 @@ import { createInterface } from "node:readline";
 import { resolve } from "node:path";
 import { relative } from "node:path";
 import { beginSignIn, signInStatus, signOutComputer } from "./agent.mjs";
-import { readUsage, workspaceApps } from "./app.mjs";
+import { workspaceApps } from "./app.mjs";
 import { runInit } from "./init.mjs";
-import { chooseHosting, CLOUD_PROJECTS_NOTE, parseSelfHostedTarget, SELF_HOSTED_PROJECTS_NOTE, selfHostedReadiness, setupSelfHosted } from "./self-hosted.mjs";
+import { CLOUD_PROJECTS_NOTE, maybeRunSelfHostedSetup, parseSelfHostedTarget, SELF_HOSTED_PROJECTS_NOTE } from "./self-hosted.mjs";
 import { runShare } from "./share.mjs";
-import { beginSetup, checkProjectName, CLOUD_BACKEND_URL, DOCTOR_NOTE, doctor, doctorReport, formatOrganizationChoice, isConvexCloudPair, openBrowser, projectInCode, readiness, resolveBackend, SetupError } from "./setup.mjs";
+import { beginSetup, checkProjectName, CLOUD_BACKEND_URL, DOCTOR_NOTE, doctor, doctorReport, formatOrganizationChoice, isConvexCloudPair, openBrowser, readiness, SetupError } from "./setup.mjs";
 
 export const USAGE = `Usage:
   critiqs init                 Add Critiqs to the prototype and connect it to a new Critiqs Cloud project
@@ -250,92 +250,9 @@ async function runSetup(options, { cwd, print, env = process.env, fetchFn = fetc
       if (chosen === null) throw new SetupError("No app was chosen, so nothing was changed. Run init again in the app's folder, or pass --dir <app folder>.");
       root = chosen;
     }
-    let chosenTarget = options.target;
-    const existingProject = projectInCode(root, { env });
-    let configuredBackend = null;
-    try {
-      const usage = readUsage(root).usage ?? null;
-      if (usage?.backend?.kind === "literal") configuredBackend = usage.backend.value.replace(/\/$/, "");
-    } catch {}
-    if (io !== null && chosenTarget === null && existingProject === null && configuredBackend === null) {
-      chosenTarget = await chooseHosting(io);
-    }
-    let selfHostedDatabase = parseSelfHostedTarget(chosenTarget);
-    let selfHostedBackendUrl = null;
-    if (selfHostedDatabase === null && chosenTarget === null && configuredBackend !== null && configuredBackend.startsWith("/")) {
-      selfHostedDatabase = "sqlite";
-      selfHostedBackendUrl = configuredBackend;
-    } else if (selfHostedDatabase === null && chosenTarget !== null && chosenTarget !== "cloud" && chosenTarget !== "own-convex") {
-      // Check if an explicit --backend URL points to an already-running self-hosted HTTP server.
-      const resolved = await resolveBackend(chosenTarget, { fetchFn });
-      if (resolved.transport === "http") {
-        selfHostedBackendUrl = resolved.backendUrl;
-      }
-    }
-    if (selfHostedDatabase !== null || selfHostedBackendUrl !== null) {
-      const result = await setupSelfHosted({
-        root,
-        cwd,
-        database: selfHostedDatabase ?? "sqlite",
-        backendUrl: selfHostedBackendUrl,
-        projectId: options.project,
-        name: options.name ?? undefined,
-        reviewUrl: options.reviewUrl ?? undefined,
-        env,
-        entry: options.entry,
-        mount: options.mount,
-        newProject: options.newProject,
-        envFile: options.envFile,
-        dryRun: options.dryRun,
-        fetchFn,
-      });
-      if (result.connected) {
-        const { env: connectedEnv } = result.connected;
-        const from = connectedEnv ? ` (${connectedEnv.name} in ${connectedEnv.file === null ? "this shell's environment" : relative(cwd, connectedEnv.file) || connectedEnv.file})` : "";
-        const doctorCmd = result.backendUrl.startsWith("/")
-          ? `npx critiqs doctor --backend http://localhost:<port>${result.backendUrl}`
-          : `npx critiqs doctor --backend ${result.backendUrl}`;
-        if (options.json) {
-          print(JSON.stringify({ ok: true, selfHosted: true, connected: result.connected, backendUrl: result.backendUrl, note: SELF_HOSTED_PROJECTS_NOTE, doctorCommand: doctorCmd }, null, 2));
-        } else {
-          say(`The code already uses self-hosted project ${result.connected.projectId}${from} at ${result.backendUrl}, so nothing was changed.`);
-          say(SELF_HOSTED_PROJECTS_NOTE);
-          say(`Start your app and run ${doctorCmd} to verify, or pass --new-project to switch projects.`);
-        }
-        return 0;
-      }
-      const stages = selfHostedReadiness(result);
-      if (options.json) {
-        const writtenEnv = result.written.env ? { name: result.written.env.name, file: result.written.env.file } : null;
-        print(
-          JSON.stringify(
-            {
-              ok: result.written.ok,
-              selfHosted: true,
-              database: result.database,
-              projectId: result.projectId,
-              projectName: result.projectName,
-              backendUrl: result.backendUrl,
-              reused: result.reused,
-              env: writtenEnv,
-              scaffold: result.scaffold ? { action: result.scaffold.action, file: relative(cwd, result.scaffold.file) || result.scaffold.file, basePath: result.scaffold.basePath } : null,
-              serverStatus: result.serverStatus,
-              stages,
-            },
-            null,
-            2,
-          ),
-        );
-      } else {
-        print("");
-        printChecks(stages, print);
-        if (result.written.preview) print(result.written.preview.split("\n").map((line) => `    ${line}`).join("\n"));
-      }
-      return result.written.ok ? 0 : 1;
-    }
-    if (options.project !== null) {
-      throw new SetupError("--project is for connecting an existing project ID or configuring a self-hosted project (--self-hosted, --sqlite, or --postgres).");
-    }
+    const selfHosted = await maybeRunSelfHostedSetup(options, { root, cwd, io, print, say, env, fetchFn, printChecks });
+    if (selfHosted.handled) return selfHosted.code;
+    const chosenTarget = selfHosted.target;
     const target = chosenTarget ?? "cloud";
     const keys = {};
     if (target === "own-convex") {
@@ -379,7 +296,7 @@ async function runSetup(options, { cwd, print, env = process.env, fetchFn = fetc
       const from = connectedEnv ? ` (${connectedEnv.name} in ${connectedEnv.file === null ? "this shell's environment" : relative(cwd, connectedEnv.file) || connectedEnv.file})` : "";
       say(`The code already uses project ${setup.connected.projectId}${from} on ${where}, so nothing was created. Checking it…`);
       if (setup.backendUrl === CLOUD_BACKEND_URL) say(CLOUD_PROJECTS_NOTE);
-      const report = doctorReport(await doctor({ root, cwd, envFile: options.envFile, fetchFn, env }));
+      const report = doctorReport(await doctor({ root, cwd, fetchFn, env, envFile: options.envFile }));
       if (options.json) print(JSON.stringify({ ok: report.ok, connected: setup.connected, ...report }, null, 2));
       else printChecks(report.checks, print);
       say("Pass --new-project to replace it with a new project, or --review-url to set where mention emails link.");
