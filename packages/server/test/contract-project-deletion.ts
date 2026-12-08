@@ -48,7 +48,7 @@ export function defineProjectDeletionContract(name: string, fresh: () => Contrac
       (error: { code?: string; message?: string }) => ({ code: error.code, message: error.message }),
     );
 
-  const create = (backend: ContractBackend, who: Identity, projectName: string, options: { organizationId?: string; reviewUrl?: string; idempotencyKey?: string } = {}) =>
+  const create = (backend: ContractBackend, who: Identity, projectName: string, options: { organizationId?: string; reviewUrl?: string; idempotencyKey?: string; reviewAccess?: "anyone" | "organization" } = {}) =>
     backend.run((store) => ops.createProject(store, who, { name: projectName, ...options }));
 
   async function join(backend: ContractBackend, who: Identity, organizationId: string, role: "admin" | "member") {
@@ -253,7 +253,7 @@ export function defineProjectDeletionContract(name: string, fresh: () => Contrac
     const backend = fresh();
     const start = Date.UTC(2026, 11, 1, 12);
     setSystemTime(new Date(start));
-    const projectId = await create(backend, dana, "Chatty app");
+    const projectId = await create(backend, dana, "Chatty app", { reviewAccess: "anyone" });
     // Lee comments first so Lee is a participant Dana can mention, and Dana is a follower Lee can trigger a reply email for.
     const threadId = await backend.run((store) =>
       ops.createThread(store, lee, { projectId, anchor, body: "Lee starts", tags: [], capture: failed }),

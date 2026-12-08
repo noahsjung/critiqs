@@ -101,7 +101,7 @@ export function defineTicketLinkContract(name: string, fresh: () => ContractBack
 
   /** A project (Dana's) with a review address, and a thread Lee started; `capture` gives it an image. */
   async function setup(backend: ContractBackend, options: { review?: boolean; capture?: boolean } = {}) {
-    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype", ...(options.review === false ? {} : { reviewUrl: REVIEW }) }));
+    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype", reviewAccess: "anyone", ...(options.review === false ? {} : { reviewUrl: REVIEW }) }));
     const fileId = options.capture ? await backend.storeFile(new Blob([new Uint8Array([137, 80, 78, 71, 1, 2])], { type: "image/png" })) : null;
     const threadId = await backend.run((store) =>
       ops.createThread(store, lee, { projectId, anchor, body: "Department is wrong\nShould be Support", tags: ["Bug"], capture: fileId === null ? failed : { status: "captured", fileId } }),
@@ -992,7 +992,7 @@ export function defineTicketLinkContract(name: string, fresh: () => ContractBack
 
   /** A project without a review address, and a thread Lee left on `page`, an address the thread's author sends. */
   async function threadOn(backend: ContractBackend, page: string) {
-    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype" }));
+    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype", reviewAccess: "anyone" }));
     const threadId = await backend.run((store) =>
       ops.createThread(store, lee, { projectId, anchor: { ...anchor, evidence: { ...anchor.evidence, url: page } }, body: "Department is wrong", tags: [], capture: failed }),
     );
@@ -1127,7 +1127,7 @@ export function defineTicketLinkContract(name: string, fresh: () => ContractBack
 
   test(`${name}: one ticket can be linked to at most 50 threads, so its status updates stay within one transaction`, async () => {
     const backend = fresh();
-    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype", reviewUrl: REVIEW }));
+    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype", reviewUrl: REVIEW, reviewAccess: "anyone" }));
     await connect(backend, dana);
     const linear = linearStandIn("https://linear.test", [{ id: "issue-9", identifier: "ENG-9", title: "Existing", teamId: "team-eng", state: { name: "Todo", type: "unstarted" } }]);
     for (let index = 0; index <= 50; index++) {

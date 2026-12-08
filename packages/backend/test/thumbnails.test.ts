@@ -24,7 +24,7 @@ async function fixture() {
   const dana = t.withIdentity(reviewer("Dana"));
   const lee = t.withIdentity(reviewer("Lee"));
   const riley = t.withIdentity(reviewer("Riley"));
-  const projectId = await dana.mutation(api.projects.create, { name: "Acme" });
+  const projectId = await dana.mutation(api.projects.create, { name: "Acme", reviewAccess: "anyone" });
   const organizationId = (await dana.query(api.projects.get, { projectId })).organization!.id as Id<"organizations">;
   await lee.mutation(api.users.sync, {});
   await t.run(async (ctx) => {

@@ -80,7 +80,7 @@ export function defineTicketDraftContract(name: string, fresh: () => ContractBac
 
   /** Dana's project with a review address, and Lee's thread tagged Bug, with #wording in its text. */
   async function setup(backend: ContractBackend) {
-    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype", reviewUrl: REVIEW }));
+    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype", reviewUrl: REVIEW, reviewAccess: "anyone" }));
     const threadId = await backend.run((store) => ops.createThread(store, lee, { projectId, anchor, body: "Department is wrong #wording\nShould be Support", tags: ["Bug"], capture: failed }));
     await backend.run((store) => ops.reply(store, dana, { threadId, body: "Agreed, it's the Support team", revision: "abc123" }));
     return { projectId, threadId, link: `${REVIEW}?critiqs=${threadId}` };
@@ -550,7 +550,7 @@ export function defineTicketDraftContract(name: string, fresh: () => ContractBac
   test(`${name}: the model reads the thread's messages, tags, screen, target, and scope, never its page address, view state, or link`, async () => {
     const backend = fresh();
     // No review address: tickets don't link to the thread, and never to the page it was left on.
-    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype" }));
+    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype", reviewAccess: "anyone" }));
     const page = "https://proto.example/users/alex?token=SECRET-QUERY&tab=profile#access_token=SECRET-FRAGMENT";
     const threadId = await backend.run((store) =>
       ops.createThread(store, lee, {

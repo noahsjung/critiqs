@@ -58,7 +58,7 @@ test("Convex: /critiqs/config advertises projectDeletion and /critiqs/health rep
   expect(config.projectDeletion).toBe(true);
 
   const dana = t.withIdentity(reviewer("Dana"));
-  const anyoneId = await dana.mutation(api.projects.create, { name: "Public proto", reviewUrl: "https://proto.acme.com" });
+  const anyoneId = await dana.mutation(api.projects.create, { name: "Public proto", reviewUrl: "https://proto.acme.com", reviewAccess: "anyone" });
   const orgOnlyId = await dana.mutation(api.projects.create, { name: "Org proto", reviewUrl: "https://org.acme.com" });
   await dana.mutation(api.projects.setReviewAccess, { projectId: orgOnlyId, reviewAccess: "organization" });
 

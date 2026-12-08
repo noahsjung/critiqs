@@ -120,7 +120,7 @@ test("the component's report that it loaded at the project's address marks the p
 test("serves address lists, recording opened projects, and the project lookup, without telling other tabs anything changed", async () => {
   const { handler, sent } = await server();
   const dana = await signIn(handler, sent, "dana@example.com", "Dana");
-  const projectId = (await dana.api("createProject", { name: "Pilot" })).body.value;
+  const projectId = (await dana.api("createProject", { name: "Pilot", reviewAccess: "anyone" })).body.value;
   expect((await dana.api("setProjectAddresses", { projectId, addresses: ["https://Proto.Example/"] })).body).toEqual({ value: ["https://proto.example"] });
   expect((await dana.api("projectAddresses", { projectId })).body).toEqual({ value: ["https://proto.example"] });
   expect((await dana.api("setProjectAddresses", { projectId, addresses: "https://proto.example" })).body.error?.code).toBe("invalid");
@@ -159,7 +159,7 @@ test("serves adding and removing one address, the projects a person manages, and
 test("serves a project's sites and its owners' names for them, none linked, since this server has no review links", async () => {
   const { handler, sent } = await server();
   const dana = await signIn(handler, sent, "dana@example.com", "Dana");
-  const projectId = (await dana.api("createProject", { name: "Pilot", reviewUrl: "https://app.acme.com/home" })).body.value;
+  const projectId = (await dana.api("createProject", { name: "Pilot", reviewUrl: "https://app.acme.com/home", reviewAccess: "anyone" })).body.value;
   await dana.api("setProjectAddresses", { projectId, addresses: ["https://qa.acme.com", "http://localhost:5173"] });
   expect((await dana.api("updateProjectAddress", { projectId, address: "https://qa.acme.com", name: "QA", hidden: false })).body).toEqual({
     value: { address: "https://qa.acme.com", name: "QA", hidden: false, site: true, forms: ["https://qa.acme.com", "https://www.qa.acme.com"] },
@@ -382,7 +382,7 @@ test("stores uploaded images and serves them after the same checks as the thread
 test("a thread page, its image, and replies from it reach the people in the thread, and give anyone else the answer for a page that doesn't exist", async () => {
   const { handler, sent } = await server();
   const dana = await signIn(handler, sent, "dana@example.com", "Dana");
-  const projectId = (await dana.api("createProject", { name: "Pilot", reviewUrl: "https://proto.example/app" })).body.value;
+  const projectId = (await dana.api("createProject", { name: "Pilot", reviewUrl: "https://proto.example/app", reviewAccess: "anyone" })).body.value;
   const png = new Uint8Array([137, 80, 78, 71, 1, 2, 3]);
   const uploaded = await dana.request(`/critiqs/upload?projectId=${projectId}`, {
     method: "POST",
@@ -424,9 +424,10 @@ test("a thread page, its image, and replies from it reach the people in the thre
   expect((await dana.api("thread", { threadId })).body.value.messages.map((message: { body: string }) => message.body)).toEqual(["Look", "Agreed", "From the page"]);
 });
 
-test("a project limited to its organization serves its feedback, captures, and uploads only to members; only its owners change that", async () => {
+test("new projects default to organization-only, serving feedback, captures, and uploads only to members; explicit anyone and owner toggles work", async () => {
   const { handler, sent } = await server();
   const dana = await signIn(handler, sent, "dana@example.com", "Dana");
+  expect((await dana.api("createProject", { name: "Bad", reviewAccess: "everyone" })).status).toBe(400);
   const projectId = (await dana.api("createProject", { name: "Pilot" })).body.value;
   const png = new Uint8Array([137, 80, 78, 71, 1, 2, 3]);
   const upload = (who: ReturnType<typeof browser>) =>
@@ -434,13 +435,8 @@ test("a project limited to its organization serves its feedback, captures, and u
   const { fileId } = await (await upload(dana)).json();
   const threadId = (await dana.api("createThread", { projectId, anchor, body: "Look", tags: [], capture: { status: "captured", fileId } })).body.value;
   const lee = await signIn(handler, sent, "lee@example.com", "Lee");
-  expect((await lee.api("project", { projectId })).body.value.reviewAccess).toBe("anyone");
-  expect((await lee.api("setReviewAccess", { projectId, reviewAccess: "organization" })).body.error).toEqual({
-    code: "forbidden",
-    message: "Only the project's owners can change who can review it.",
-  });
+  expect((await dana.api("project", { projectId })).body.value.reviewAccess).toBe("organization");
   expect((await dana.api("setReviewAccess", { projectId, reviewAccess: "everyone" })).status).toBe(400);
-  expect((await dana.api("setReviewAccess", { projectId, reviewAccess: "organization" })).status).toBe(200);
 
   const refused = { code: "forbidden", message: "This project is limited to members of its organization. Ask one of its admins to invite you." };
   for (const [name, args] of [
@@ -458,6 +454,19 @@ test("a project limited to its organization serves its feedback, captures, and u
   expect((await lee.request(`/critiqs/capture?threadId=${threadId}`)).status).toBe(403);
   expect((await upload(lee)).status).toBe(403);
 
+  // Owners can opt in to "anyone", and non-owners still can't change reviewAccess.
+  expect((await dana.api("setReviewAccess", { projectId, reviewAccess: "anyone" })).status).toBe(200);
+  expect((await lee.api("project", { projectId })).body.value.reviewAccess).toBe("anyone");
+  expect((await lee.api("setReviewAccess", { projectId, reviewAccess: "organization" })).body.error).toEqual({
+    code: "forbidden",
+    message: "Only the project's owners can change who can review it.",
+  });
+  expect((await dana.api("setReviewAccess", { projectId, reviewAccess: "organization" })).status).toBe(200);
+
+  // Explicit opt-in to "anyone" at creation also works.
+  const openId = (await dana.api("createProject", { name: "Open", reviewAccess: "anyone" })).body.value;
+  expect((await lee.api("project", { projectId: openId })).body.value.reviewAccess).toBe("anyone");
+
   // Riley, invited to Dana's organization, joins when she signs in, and gets in.
   const [organization] = (await dana.api("myOrganizations")).body.value;
   await dana.api("inviteMember", { organizationId: organization.id, email: "riley@example.com", role: "member" });
@@ -473,7 +482,7 @@ test("an upload that started before its project was limited to the organization 
   const { handler, sent } = await server({ database });
   const dana = await signIn(handler, sent, "dana@example.com", "Dana");
   const lee = await signIn(handler, sent, "lee@example.com", "Lee");
-  const projectId = (await dana.api("createProject", { name: "Pilot" })).body.value;
+  const projectId = (await dana.api("createProject", { name: "Pilot", reviewAccess: "anyone" })).body.value;
   const files = () => (database.query("SELECT COUNT(*) AS count FROM files").get() as { count: number }).count;
   // Lee's image arrives slowly; Dana limits the project to her organization while it does.
   let limited = false;
@@ -525,7 +534,7 @@ test("emails people mentioned, with working mute links", async () => {
   const { handler, sent } = await server();
   const dana = await signIn(handler, sent, "dana@example.com", "Dana");
   const lee = await signIn(handler, sent, "lee@example.com", "Lee");
-  const projectId = (await dana.api("createProject", { name: "Pilot", reviewUrl: `${SITE}/app` })).body.value;
+  const projectId = (await dana.api("createProject", { name: "Pilot", reviewUrl: `${SITE}/app`, reviewAccess: "anyone" })).body.value;
   const threadId = (await lee.api("createThread", { projectId, anchor, body: "Hi", tags: [], capture: { status: "failed", failureReason: "x" } })).body.value;
   const leeId = (await (await lee.request("/critiqs/me")).json()).reviewer.id;
   await dana.api("reply", { threadId, body: "@Lee look", revision: null, mentions: [{ userId: leeId, label: "Lee" }] });
@@ -553,7 +562,7 @@ test("a self-hosted server keeps emails and Share on the prototype's links, even
   expect(config.website).toBeUndefined();
   const dana = await signIn(handler, sent, "dana@example.com", "Dana");
   const lee = await signIn(handler, sent, "lee@example.com", "Lee");
-  const projectId = (await dana.api("createProject", { name: "Pilot", reviewUrl: `${SITE}/app` })).body.value;
+  const projectId = (await dana.api("createProject", { name: "Pilot", reviewUrl: `${SITE}/app`, reviewAccess: "anyone" })).body.value;
   const threadId = (await lee.api("createThread", { projectId, anchor, body: "Hi", tags: [], capture: { status: "failed", failureReason: "x" } })).body.value;
   const leeId = (await (await lee.request("/critiqs/me")).json()).reviewer.id;
   await dana.api("reply", { threadId, body: "@Lee look", revision: null, mentions: [{ userId: leeId, label: "Lee" }] });
@@ -573,7 +582,7 @@ async function capturedMention(beforeSending: (database: Database) => void = () 
   const { handler, sent } = await server({ database });
   const dana = await signIn(handler, sent, "dana@example.com", "Dana");
   const lee = await signIn(handler, sent, "lee@example.com", "Lee");
-  const projectId = (await dana.api("createProject", { name: "Pilot", reviewUrl: `${SITE}/app` })).body.value;
+  const projectId = (await dana.api("createProject", { name: "Pilot", reviewUrl: `${SITE}/app`, reviewAccess: "anyone" })).body.value;
   await lee.api("createThread", { projectId, anchor, body: "Hi", tags: [], capture: { status: "failed", failureReason: "x" } });
   const leeId = (await (await lee.request("/critiqs/me")).json()).reviewer.id;
   const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3]);
@@ -630,7 +639,7 @@ test("a mention email whose capture can't be read says so instead of showing a b
 test("reports health for critiqs doctor, as Convex backends do", async () => {
   const { handler, sent } = await server();
   const dana = await signIn(handler, sent, "dana@example.com", "Dana");
-  const projectId = (await dana.api("createProject", { name: "Pilot" })).body.value;
+  const projectId = (await dana.api("createProject", { name: "Pilot", reviewAccess: "anyone" })).body.value;
   const health = await (await handler.fetch(new Request(`${SITE}/critiqs/critiqs/health?projectId=${projectId}`))).json();
   expect(health).toEqual({
     protocol: 5,
@@ -644,7 +653,7 @@ test("reports health for critiqs doctor, as Convex backends do", async () => {
     reviewAddressLocal: false,
   });
   expect((await (await handler.fetch(new Request(`${SITE}/critiqs/critiqs/health?projectId=p_0`))).json()).project).toBe("missing");
-  const tailnet = (await dana.api("createProject", { name: "Tailnet", reviewUrl: "https://devbox.tail1234.ts.net/app/" })).body.value;
+  const tailnet = (await dana.api("createProject", { name: "Tailnet", reviewUrl: "https://devbox.tail1234.ts.net/app/", reviewAccess: "anyone" })).body.value;
   const read = await (await handler.fetch(new Request(`${SITE}/critiqs/critiqs/health?projectId=${tailnet}`))).text();
   expect(JSON.parse(read)).toMatchObject({ reviewAddress: true, reviewAddressLocal: true });
   expect(read).not.toContain("ts.net");
@@ -655,7 +664,6 @@ test("health describes a project limited to its organization only to its members
   const dana = await signIn(handler, sent, "dana@example.com", "Dana");
   const lee = await signIn(handler, sent, "lee@example.com", "Lee");
   const projectId = (await dana.api("createProject", { name: "Pilot", reviewUrl: "https://proto.example/admin" })).body.value;
-  await dana.api("setReviewAccess", { projectId, reviewAccess: "organization" });
   const project = (health: Record<string, unknown>) => ({ project: health.project, reviewAddress: health.reviewAddress, reviewAddressLocal: health.reviewAddressLocal });
   const nothing = { project: undefined, reviewAddress: undefined, reviewAddressLocal: undefined };
   const path = `/critiqs/critiqs/health?projectId=${projectId}`;
@@ -871,7 +879,7 @@ test("a server with AI searches with interpretation and cited insights, and grou
     const config = await (await handler.fetch(new Request(`${SITE}/critiqs/critiqs/config`))).json();
     expect(config.ai).toEqual({ managed: false, defaultProvider: "compatible", keysStorable: true });
     const dana = browser(handler);
-    const projectId = (await dana.api("createProject", { name: "Pilot" })).body.value;
+    const projectId = (await dana.api("createProject", { name: "Pilot", reviewAccess: "anyone" })).body.value;
     const threadId = (await dana.api("createThread", { projectId, anchor, body: "The department label is unclear #layout", tags: [], capture: { status: "failed", failureReason: "x" } })).body.value;
 
     const found = await dana.api("search", { projectId, question: "What do people say about labels?", scope: { status: "open", screen: null } });
@@ -940,7 +948,7 @@ test("a server lets each person save, test, and remove their own AI, which proje
     const config = await (await handler.fetch(new Request(`${SITE}/critiqs/critiqs/config`))).json();
     expect(config.personalAi).toBe(true);
     const b = browser(handler);
-    const projectId = (await b.api("createProject", { name: "Pilot" })).body.value;
+    const projectId = (await b.api("createProject", { name: "Pilot", reviewAccess: "anyone" })).body.value;
     await b.api("createThread", { projectId, anchor, body: "The department label is unclear", tags: [], capture: { status: "failed", failureReason: "x" } });
     // Each person pays; the project has no connection of its own.
     expect((await b.api("saveAiSettings", { projectId, enabled: true, mode: "own", rule: "personal" })).body.value).toMatchObject({ rule: "personal" });
@@ -986,7 +994,7 @@ test("a server lists providers' models for a project's owner and for each person
   const who = { current: { id: "1", name: "Dana", email: "dana@acme.test" } as HostUser | null };
   const { handler } = await server({ identify: () => who.current, ai: { encryptionKey: "k".repeat(40) }, aiFetch });
   const b = browser(handler);
-  const projectId = (await b.api("createProject", { name: "Pilot" })).body.value;
+  const projectId = (await b.api("createProject", { name: "Pilot", reviewAccess: "anyone" })).body.value;
   const saved = await b.api("saveAiSettings", { projectId, enabled: true, mode: "own", provider: "openai", model: "gpt-test", models: ["gpt-test", "gpt-big"], apiKey: "sk-project-1111" });
   expect(saved.body.value.deployment.providers).toContain("openrouter");
 
@@ -1295,7 +1303,7 @@ test("HTTP server soft-deletes and restores projects, hides them from health, an
   const { handler } = await server({ identify: asPerson, webUrl: "https://critiqs.example", publicUrl: "https://app.example.com", mailer });
   const dana = personBrowser(handler, "dana");
   const lee = personBrowser(handler, "lee");
-  const projectId = (await dana.api("createProject", { name: "Pilot App", reviewUrl: "https://pilot.example" })).body.value as string;
+  const projectId = (await dana.api("createProject", { name: "Pilot App", reviewUrl: "https://pilot.example", reviewAccess: "anyone" })).body.value as string;
   const orgId = (await dana.api("myOrganizations")).body.value[0].id as string;
   await dana.api("inviteMember", { organizationId: orgId, email: "lee@acme.test", role: "member" });
   await lee.api("sync");

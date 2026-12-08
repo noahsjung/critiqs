@@ -154,7 +154,7 @@ test("Convex purge: erases expired project completely across all tables and _sto
     ],
   });
 
-  const doomedId = await dana.mutation(api.projects.create, { name: "Doomed App", reviewUrl: "https://doomed.example", idempotencyKey: "doomed-key" });
+  const doomedId = await dana.mutation(api.projects.create, { name: "Doomed App", reviewUrl: "https://doomed.example", idempotencyKey: "doomed-key", reviewAccess: "anyone" });
   const [org] = await dana.query(api.organizations.mine, {});
   const orgId = org!.id as Id<"organizations">;
   const activeId = await dana.mutation(api.projects.create, {
@@ -162,6 +162,7 @@ test("Convex purge: erases expired project completely across all tables and _sto
     reviewUrl: "https://active.example",
     organizationId: orgId,
     idempotencyKey: "active-key",
+    reviewAccess: "anyone",
   });
   await lee.mutation(api.users.sync, {});
   const users = await t.run((ctx) => ctx.db.query("users").collect());

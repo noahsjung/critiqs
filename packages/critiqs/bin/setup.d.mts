@@ -51,6 +51,7 @@ export declare function createProject(args: {
   accessToken: string;
   name: string;
   reviewUrl?: string | null;
+  reviewAccess?: "anyone" | "organization";
   fetchFn?: Fetch;
 }): Promise<string>;
 export declare function signOut(signInUrl: string, refreshToken: string, options?: { origin?: string; fetchFn?: Fetch }): Promise<void>;

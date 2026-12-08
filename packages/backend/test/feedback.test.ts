@@ -10,7 +10,7 @@ async function projectWithThread() {
   const t = setup();
   const dana = t.withIdentity(reviewer("Dana"));
   const lee = t.withIdentity(reviewer("Lee"));
-  const projectId = await dana.mutation(api.projects.create, { name: "Admin prototype" });
+  const projectId = await dana.mutation(api.projects.create, { name: "Admin prototype", reviewAccess: "anyone" });
   const threadId = await dana.mutation(api.threads.create, {
     projectId,
     anchor,
@@ -149,7 +149,7 @@ test("tags may be presets or free tags, in a tag's format", async () => {
 test("record-specific feedback must name its record", async () => {
   const t = setup();
   const dana = t.withIdentity(reviewer("Dana"));
-  const projectId = await dana.mutation(api.projects.create, { name: "Admin prototype" });
+  const projectId = await dana.mutation(api.projects.create, { name: "Admin prototype", reviewAccess: "anyone" });
   const noRecord = { ...anchor, target: { ...anchor.target, recordKey: null } };
   await expect(
     dana.mutation(api.threads.create, { projectId, anchor: noRecord, body: "x", tags: [], capture: failedCapture }),
