@@ -455,7 +455,7 @@ a.menu-item { box-sizing: border-box; color: var(--text); text-decoration: none;
 .deleted-countdown.urgent { color: var(--danger); }
 .workspace-row-error { flex-basis: 100%; margin: 0; }
 .workspace-toast { position: fixed; left: 50%; bottom: 24px; z-index: 900; transform: translateX(-50%); display: inline-flex; align-items: center; gap: var(--space-3);
-  max-width: min(560px, calc(100vw - 32px)); padding: 10px 12px 10px 16px; border: 1px solid var(--line-strong); border-radius: 12px;
+  box-sizing: border-box; width: max-content; max-width: min(560px, calc(100vw - 32px)); padding: 10px 12px 10px 16px; border: 1px solid var(--line-strong); border-radius: 12px;
   background: var(--text); color: #fff; font: 500 14px/20px var(--font); box-shadow: 0 12px 32px rgb(0 0 0 / 0.18); }
 .workspace-toast-text { min-width: 0; overflow-wrap: anywhere; }
 .workspace-toast-undo { flex: none; padding: 4px 10px; border: 1px solid rgb(255 255 255 / 0.25); border-radius: 6px; background: transparent; color: #fff;
