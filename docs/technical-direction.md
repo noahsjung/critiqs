@@ -261,13 +261,15 @@ Next.js (App Router and Pages Router) builds are checked by
 Connecting a team-owned Convex deployment requires Critiqs's server functions, not
 just a service URL.
 
-**Agreed:** anyone can register. By default, any signed-in reviewer using the
-prototype can see and take part in its feedback. Reviewers need no invitation
-and join no member list. The prototype carries the project ID, which is not a
-secret: someone who signs in and obtains the ID can read its feedback without
-opening the prototype. The company guards access to the prototype. Project
-settings and usage are limited to project owners. Projects belong to
-organizations, and billing is limited to an organization's admins
+**Agreed:** anyone can register. New projects default to **Your organization
+only**, so only members of the project's organization can see and take part in
+its feedback (invited people join when they sign in). Project owners can switch
+a project to **Anyone signed in with the link** (which existing projects without
+a stored `reviewAccess` keep), where the project ID is not a secret and anyone
+who signs in with it can read feedback without opening the prototype, so the
+company guards access to the prototype. Project settings and usage are limited
+to project owners. Projects belong to organizations, and billing is limited to
+an organization's admins
 ([Sign-in and organizations](#sign-in-and-organizations)). Restricting a
 project to a verified company email domain, and enterprise sign-in such as
 Okta, come later.

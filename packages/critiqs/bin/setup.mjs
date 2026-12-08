@@ -522,10 +522,9 @@ export async function callConvex(backendUrl, kind, path, args, accessToken, { fe
 }
 
 /** Creates a project as the signed-in person; returns its ID. */
-export async function createProject({ backendUrl, accessToken, name, reviewUrl = null, reviewAccess, fetchFn = fetch }) {
+export async function createProject({ backendUrl, accessToken, name, reviewUrl = null, fetchFn = fetch }) {
   await callConvex(backendUrl, "mutation", "users:sync", {}, accessToken, { fetchFn });
-  const args = { name, reviewUrl, ...(reviewAccess === undefined ? {} : { reviewAccess }) };
-  return await callConvex(backendUrl, "mutation", "projects:create", args, accessToken, { fetchFn });
+  return await callConvex(backendUrl, "mutation", "projects:create", { name, reviewUrl }, accessToken, { fetchFn });
 }
 
 /** Complete discovery, or an error: partial results cannot establish that a project is absent. */

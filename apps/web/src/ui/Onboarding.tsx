@@ -407,7 +407,6 @@ function WhoScreen({
           />
         </div>
       )}
-      <p className="note">{copy.who.reviewAccessNote}</p>
       {unsaved !== null && <p className="note">{copy.who.addressNotSaved(unsaved)}</p>}
       {lost && (
         <p className="error" role="alert">

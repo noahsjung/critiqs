@@ -110,10 +110,9 @@ Exact contents and styling remain open.
 
 ## Project access
 
-In the first release, any signed-in reviewer using the prototype can see and take
-part in all of its feedback. The company controls who can reach the prototype,
-so reviewers need no invitation and join no member list. People sign up
-themselves. Sign-in still identifies each author.
+Initially, any signed-in reviewer using the prototype could see and take part in
+all of its feedback without an invitation. People sign up themselves, and
+sign-in identifies each author.
 
 **Built (2026-11-25, default updated 2026-12-07):** a project's owners choose who can review (**Who can review** in Project setup): **Your organization only** or **Anyone signed in with the link**. New projects explicitly persist **Your organization only** by default so the project ID grants nothing to anyone outside the organization; invited people join when they sign in. Existing projects without a stored `reviewAccess` (or set to `"anyone"`) keep working as **Anyone signed in with the link**, and owners can switch any project to **Anyone signed in with the link** when sharing a prototype with external reviewers ([technical direction](technical-direction.md#hosting-and-access)).
 
