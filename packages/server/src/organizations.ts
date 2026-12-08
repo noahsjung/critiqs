@@ -107,9 +107,11 @@ export const ORGANIZATION_ONLY = "This project is limited to members of its orga
 
 /**
  * Whether a person may review a project: read its feedback, add to it, and
- * download its captures and page copies. Anyone signed in may, unless its
- * owners limited it to members of its organization (`reviewAccess`). Every
- * project-scoped operation checks this through `requireProject`.
+ * download its captures and page copies. New projects persist `reviewAccess:
+ * "organization"`, limiting access to members of the project's organization;
+ * legacy projects with `reviewAccess: undefined` and projects explicitly set
+ * to `"anyone"` allow any signed-in reviewer. Every project-scoped operation
+ * checks this through `requireProject`.
  */
 export async function canReview(store: Store, project: ProjectRecord, userId: string | null): Promise<boolean> {
   if (isProjectDeleted(project)) return false;

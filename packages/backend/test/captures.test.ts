@@ -5,7 +5,7 @@ import { anchor, reviewer, setup, upload } from "./harness";
 async function threadWithCapture() {
   const t = setup();
   const dana = t.withIdentity(reviewer("Dana"));
-  const projectId = await dana.mutation(api.projects.create, { name: "Admin prototype" });
+  const projectId = await dana.mutation(api.projects.create, { name: "Admin prototype", reviewAccess: "anyone" });
   const storageId = await upload(dana, projectId, "png-bytes");
   const threadId = await dana.mutation(api.threads.create, {
     projectId,

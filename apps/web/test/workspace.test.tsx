@@ -149,6 +149,7 @@ test("while Add is open the page behind it is inert, so focus can't leave the di
   expect(behind.length).toBeGreaterThan(2);
   for (const element of behind) expect(element.closest("[inert]")).not.toBeNull();
   expect(dialog.closest("[inert]")).toBeNull();
+  expect(dialog.textContent).toContain("Only your organization's members can review a new project. Change this in Project setup.");
   await click(button(dialog, "Close"));
   expect(document.querySelector("[inert]")).toBeNull();
   expect(document.activeElement).toBe(add);
@@ -305,8 +306,10 @@ test("several matching projects ask which; picking one opens it", async () => {
   const page = await render(<Workspace />, { backend });
   await paste(page, "https://acme.com/");
   expect(text(page)).toContain("Which project?");
+  expect(text(page)).not.toContain("Only your organization's members can review a new project.");
   expect(button(page, /^New project/)).toBeDefined();
   await click(button(page, /^Checkout/));
+  expect(text(page)).not.toContain("Only your organization's members can review a new project.");
   await settle();
   expect(names(backend)).toEqual(["findProjectsForOrigin"]);
   expect(assigned).toEqual(["https://critiqs.app/setup/Checkout"]);

@@ -163,10 +163,10 @@ export async function syncReviewer(store: Store, identity: Identity | null): Pro
 export type Viewer = { _id: string } | null;
 
 /**
- * A project the viewer may review (`canReview`): with the default
- * `reviewAccess`, any signed-in reviewer who has the project's ID (F12), and
- * the company guards access to the prototype that carries the ID; limited to
- * its organization, only that organization's members. Every operation on a
+ * A project the viewer may review (`canReview`): new projects default to
+ * `reviewAccess: "organization"` (only members of the project's organization);
+ * legacy projects without the field and projects opened to `"anyone"` allow
+ * any signed-in reviewer who has the project's ID (F12). Every operation on a
  * project, or on anything in one, comes through here. Callers check sign-in
  * first.
  */
@@ -242,7 +242,7 @@ const CREATE_KEY = /^[A-Za-z0-9_-]{8,100}$/;
 export async function createProject(
   store: Store,
   identity: Identity | null,
-  args: { name: string; reviewUrl?: string | null; organizationId?: string; onboarding?: ProjectAnswersInput; stack?: string; idempotencyKey?: string },
+  args: { name: string; reviewUrl?: string | null; organizationId?: string; onboarding?: ProjectAnswersInput; stack?: string; idempotencyKey?: string; reviewAccess?: ReviewAccess },
 ): Promise<string> {
   const user = await requireUser(store, identity);
   const key = args.idempotencyKey;
@@ -256,6 +256,8 @@ export async function createProject(
   const name = args.name.trim();
   if (name === "") fail("invalid", "A project needs a name.");
   if (name.length > MAX_PROJECT_NAME_LENGTH) fail("invalid", `A project's name can have at most ${MAX_PROJECT_NAME_LENGTH} characters.`);
+  const reviewAccess = args.reviewAccess ?? "organization";
+  if (!REVIEW_ACCESS.includes(reviewAccess)) fail("invalid", "Choose anyone who signs in, or members of the organization.");
   const reviewUrl = args.reviewUrl == null ? null : validReviewUrl(args.reviewUrl.trim());
   const onboarding = projectOnboarding(args.onboarding, args.stack);
   const organization = args.organizationId === undefined ? await homeOrganization(store, user, now) : await chosenOrganization(store, user, args.organizationId);
@@ -266,6 +268,7 @@ export async function createProject(
     createdBy: user._id,
     createdAt: now,
     organizationId: organization._id,
+    reviewAccess,
     ...(reviewUrl === null ? {} : { reviewUrl }),
     ...(onboarding === null ? {} : { onboarding }),
   });

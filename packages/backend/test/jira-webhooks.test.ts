@@ -68,7 +68,7 @@ async function linked(options: { otherSites?: number } = {}) {
   const t = setup();
   const dana = t.withIdentity(reviewer("Dana"));
   const lee = t.withIdentity(reviewer("Lee"));
-  const projectId = await dana.mutation(api.projects.create, { name: "Admin prototype", reviewUrl: "https://review.example/app" });
+  const projectId = await dana.mutation(api.projects.create, { name: "Admin prototype", reviewUrl: "https://review.example/app", reviewAccess: "anyone" });
   const threadId = await lee.mutation(api.threads.create, { projectId, anchor, body: "Department is wrong", tags: [], capture: failedCapture });
   await signIn(t, lee, "557058:lee");
   const issue = addJiraIssue(jira, { summary: "Existing", status: { name: "To Do", categoryKey: "new" } });
@@ -192,7 +192,7 @@ test("a person's webhook follows only projects where they still have a linked ti
   const t = setup();
   const dana = t.withIdentity(reviewer("Dana"));
   const lee = t.withIdentity(reviewer("Lee"));
-  const projectId = await dana.mutation(api.projects.create, { name: "Admin prototype", reviewUrl: "https://review.example/app" });
+  const projectId = await dana.mutation(api.projects.create, { name: "Admin prototype", reviewUrl: "https://review.example/app", reviewAccess: "anyone" });
   const [organization] = await dana.query(api.organizations.mine, {});
   await dana.mutation(api.organizations.invite, { organizationId: organization!.id, email: "lee@example.com", role: "member" });
   await lee.mutation(api.users.sync, {});
@@ -220,7 +220,7 @@ test("a person's webhook follows only tickets linked with the Jira account it is
   const t = setup();
   const dana = t.withIdentity(reviewer("Dana"));
   const lee = t.withIdentity(reviewer("Lee"));
-  const projectId = await dana.mutation(api.projects.create, { name: "Admin prototype", reviewUrl: "https://review.example/app" });
+  const projectId = await dana.mutation(api.projects.create, { name: "Admin prototype", reviewUrl: "https://review.example/app", reviewAccess: "anyone" });
   const threadId = await lee.mutation(api.threads.create, { projectId, anchor, body: "Department is wrong", tags: [], capture: failedCapture });
   await signIn(t, lee);
   const issue = addJiraIssue(jira, { summary: "Existing" });
@@ -246,7 +246,7 @@ test("an issue moved to another project stays linked under its new key: search f
   const t = setup();
   const dana = t.withIdentity(reviewer("Dana"));
   const lee = t.withIdentity(reviewer("Lee"));
-  const projectId = await dana.mutation(api.projects.create, { name: "Admin prototype", reviewUrl: "https://review.example/app" });
+  const projectId = await dana.mutation(api.projects.create, { name: "Admin prototype", reviewUrl: "https://review.example/app", reviewAccess: "anyone" });
   const threadId = await lee.mutation(api.threads.create, { projectId, anchor, body: "Department is wrong", tags: [], capture: failedCapture });
   await signIn(t, lee);
   const issue = addJiraIssue(jira, { summary: "Existing" });
@@ -273,7 +273,7 @@ test("unlinking the last ticket in a project stops the person's webhook followin
   const t = setup();
   const dana = t.withIdentity(reviewer("Dana"));
   const lee = t.withIdentity(reviewer("Lee"));
-  const projectId = await dana.mutation(api.projects.create, { name: "Admin prototype", reviewUrl: "https://review.example/app" });
+  const projectId = await dana.mutation(api.projects.create, { name: "Admin prototype", reviewUrl: "https://review.example/app", reviewAccess: "anyone" });
   const threadId = await lee.mutation(api.threads.create, { projectId, anchor, body: "Department is wrong", tags: [], capture: failedCapture });
   await signIn(t, lee);
   const issue = addJiraIssue(jira, { summary: "Existing" });
@@ -293,7 +293,7 @@ test("disconnecting Jira removes the person's webhooks at Jira too", async () =>
   const t = setup();
   const dana = t.withIdentity(reviewer("Dana"));
   const lee = t.withIdentity(reviewer("Lee"));
-  const projectId = await dana.mutation(api.projects.create, { name: "Admin prototype", reviewUrl: "https://review.example/app" });
+  const projectId = await dana.mutation(api.projects.create, { name: "Admin prototype", reviewUrl: "https://review.example/app", reviewAccess: "anyone" });
   const threadId = await lee.mutation(api.threads.create, { projectId, anchor, body: "Department is wrong", tags: [], capture: failedCapture });
   await signIn(t, lee);
   const issue = addJiraIssue(jira, { summary: "Existing" });

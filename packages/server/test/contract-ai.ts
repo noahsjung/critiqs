@@ -79,7 +79,7 @@ export function defineAiContract(name: string, fresh: () => ContractBackend) {
   afterEach(() => setSystemTime());
 
   async function setup(backend: ContractBackend, body = "Department label is unclear #wording") {
-    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype" }));
+    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype", reviewAccess: "anyone" }));
     const threadId = await backend.run((store) => ops.createThread(store, dana, { projectId, anchor, body, tags: ["Bug"], capture: failed }));
     return { projectId, threadId };
   }

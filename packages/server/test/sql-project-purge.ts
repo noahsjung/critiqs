@@ -80,11 +80,11 @@ export function defineSqlProjectPurgeTests(name: string, fresh: (plans?: Record<
 
     // Create two projects in the same organization: one to expire & purge, one to stay active.
     const expiredId = await h.store.transaction((s) =>
-      ops.createProject(s, dana, { name: "Doomed App", reviewUrl: "https://doomed.example", idempotencyKey: "key-doomed" }),
+      ops.createProject(s, dana, { name: "Doomed App", reviewUrl: "https://doomed.example", idempotencyKey: "key-doomed", reviewAccess: "anyone" }),
     );
     const orgId = (await h.store.transaction((s) => ops.getProject(s, dana, { projectId: expiredId }))).organization!.id;
     const activeId = await h.store.transaction((s) =>
-      ops.createProject(s, dana, { name: "Survivor App", reviewUrl: "https://survivor.example", organizationId: orgId, idempotencyKey: "key-survivor" }),
+      ops.createProject(s, dana, { name: "Survivor App", reviewUrl: "https://survivor.example", organizationId: orgId, idempotencyKey: "key-survivor", reviewAccess: "anyone" }),
     );
 
     const danaUser = (await h.store.transaction((s) => ops.requireUser(s, dana)))!;

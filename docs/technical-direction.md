@@ -261,26 +261,28 @@ Next.js (App Router and Pages Router) builds are checked by
 Connecting a team-owned Convex deployment requires Critiqs's server functions, not
 just a service URL.
 
-**Agreed:** anyone can register. By default, any signed-in reviewer using the
-prototype can see and take part in its feedback. Reviewers need no invitation
-and join no member list. The prototype carries the project ID, which is not a
-secret: someone who signs in and obtains the ID can read its feedback without
-opening the prototype. The company guards access to the prototype. Project
-settings and usage are limited to project owners. Projects belong to
-organizations, and billing is limited to an organization's admins
+**Agreed:** anyone can register. New projects default to **Your organization
+only**, so only members of the project's organization can see and take part in
+its feedback (invited people join when they sign in). Project owners can switch
+a project to **Anyone signed in with the link** (which existing projects without
+a stored `reviewAccess` keep), where the project ID is not a secret and anyone
+who signs in with it can read feedback without opening the prototype, so the
+company guards access to the prototype. Project settings and usage are limited
+to project owners. Projects belong to organizations, and billing is limited to
+an organization's admins
 ([Sign-in and organizations](#sign-in-and-organizations)). Restricting a
 project to a verified company email domain, and enterprise sign-in such as
 Okta, come later.
 
-**Built (2026-11-25):** who can review. Each project has a review access
+**Built (2026-11-25, default updated 2026-12-07):** who can review. Each project has a review access
 setting (`reviewAccess`, labeled **Who can review** in Project setup, with
 the choices **Your organization only** and **Anyone signed in with the
 link**), which only its owners change (`setReviewAccess`):
 
 | Setting | What the project ID grants someone signed in |
 | --- | --- |
-| `anyone` (the default, and every existing project) | Everything a reviewer does: reading and exporting threads, search, downloading captures and page copies, mockups and Critiqs AI, listing participants, commenting, replying, reacting, resolving, tagging. |
-| `organization` | Nothing, unless they are a member of the project's organization. People with a pending invite join when they sign in, so they get access then. |
+| `organization` (the default for new projects) | Nothing, unless they are a member of the project's organization. People with a pending invite join when they sign in, so they get access then. |
+| `anyone` (opt-in, and legacy projects without a stored `reviewAccess`) | Everything a reviewer does: reading and exporting threads, search, downloading captures and page copies, mockups and Critiqs AI, listing participants, commenting, replying, reacting, resolving, tagging. |
 
 - **One check.** `requireProject` in `@critiqs/server` checks the setting
   (`canReview`) for every operation on a project, on both the Convex backend

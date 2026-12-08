@@ -475,6 +475,7 @@ function PasteForm({ projects, organizations, ready, website, requestKey, field 
           </div>
         </div>
       )}
+      {(state.step === "idle" || state.step === "organization" || state.step === "creating") && <p className="note">{copy.workspace.reviewAccessNote}</p>}
       <div className="ds-actions">
         <button type="submit" className="btn primary" disabled={busy || !ready}>
           {primary.label}

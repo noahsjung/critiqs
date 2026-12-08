@@ -53,12 +53,11 @@ async function fixture(reviewAccess: "anyone" | "organization" = "anyone") {
   const dana = t.withIdentity(reviewer("Dana"));
   const riley = t.withIdentity(reviewer("Riley"));
   const lee = t.withIdentity(reviewer("Lee"));
-  const projectId = await dana.mutation(api.projects.create, { name: "Pilot" });
+  const projectId = await dana.mutation(api.projects.create, { name: "Pilot", reviewAccess });
   const [organization] = await dana.query(api.organizations.mine, {});
   await dana.mutation(api.organizations.invite, { organizationId: organization!.id, email: "riley@example.com", role: "member" });
   await riley.mutation(api.users.sync, {});
   await lee.mutation(api.users.sync, {});
-  if (reviewAccess === "organization") await dana.mutation(api.projects.setReviewAccess, { projectId, reviewAccess });
   /** Creates a link as Dana and lets its reputation check finish. */
   const link = async (address = "https://app.acme.com/users/42?tab=1", more: { assetOrigins?: string[]; requestKey?: string } = {}) => {
     const created = await dana.mutation(api.reviewLinks.createLive, { projectId, address, ...more });

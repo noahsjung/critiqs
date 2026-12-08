@@ -147,6 +147,7 @@ export const ARGUMENTS: Record<string, Check> = {
     "onboarding?": object({ "codeAccess?": string, "feedbackFrom?": array(string, 10), "purpose?": string }),
     "stack?": string,
     "idempotencyKey?": string,
+    "reviewAccess?": literal("anyone", "organization"),
   }),
   saveAboutYou: object({ "role?": string, "teamSize?": string }),
   sendDeveloperSetup: object({ projectId: string, emails: array(string, MAX_DEVELOPER_INVITES_PER_PROJECT), "resend?": boolean }),

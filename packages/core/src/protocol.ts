@@ -119,8 +119,9 @@ export interface ProjectActivity {
 
 /**
  * Who can review a project: read, add to, and download its feedback.
- * `anyone`: anyone who signs in, so the project ID alone grants access (the
- * default). `organization`: only members of the project's organization.
+ * `organization`: only members of the project's organization (the default for
+ * new projects). `anyone`: anyone who signs in, so the project ID alone grants
+ * access (opt-in, and the fallback for legacy projects without a stored value).
  */
 export type ReviewAccess = "anyone" | "organization";
 

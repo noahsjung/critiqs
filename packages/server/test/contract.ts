@@ -88,7 +88,7 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
   afterEach(() => setSystemTime());
 
   async function projectWithThread(backend: ContractBackend) {
-    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype" }));
+    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype", reviewAccess: "anyone" }));
     const threadId = await backend.run((store) =>
       ops.createThread(store, dana, { projectId, anchor, body: "Department is wrong", tags: ["Bug"], capture: failed }),
     );
@@ -278,7 +278,7 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
 
   test(`${name}: images must be fresh image uploads that no thread uses yet`, async () => {
     const backend = fresh();
-    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype" }));
+    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype", reviewAccess: "anyone" }));
     const create = (fileId: string) =>
       backend.run((store) =>
         ops.createThread(store, dana, { projectId, anchor, body: "Look", tags: [], capture: { status: "captured", fileId } }),
@@ -831,7 +831,7 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
     const backend = fresh();
     // A deployment under a path, with its own parameter (encoded as the app wrote it) and a hash route.
     const reviewPage = "https://team.github.io/admin-prototype/?env=a%20b#/start";
-    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype", reviewUrl: reviewPage }));
+    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype", reviewUrl: reviewPage, reviewAccess: "anyone" }));
     expect((await backend.run((store) => ops.getProject(store, dana, { projectId }))).reviewUrl).toBe(reviewPage);
     await expect(backend.run((store) => ops.setReviewUrl(store, lee, { projectId, reviewUrl: "https://elsewhere.example" }))).rejects.toThrow(
       "Only the person who set up",
@@ -873,7 +873,7 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
   test(`${name}: a review address keeps its hash route and drops a copied Critiqs parameter; changing it affects later emails only`, async () => {
     const backend = fresh();
     const projectId = await backend.run((store) =>
-      ops.createProject(store, dana, { name: "Admin prototype", reviewUrl: " https://proto.example/app/?critiqs=t1.m2&tab=a#/home " }),
+      ops.createProject(store, dana, { name: "Admin prototype", reviewUrl: " https://proto.example/app/?critiqs=t1.m2&tab=a#/home ", reviewAccess: "anyone" }),
     );
     expect((await backend.run((store) => ops.getProject(store, dana, { projectId }))).reviewUrl).toBe("https://proto.example/app/?tab=a#/home");
     // Setup from older versions could send an address emails can't link to; the project is created without one.
@@ -900,7 +900,7 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
   test(`${name}: a long review address links in full; one too long to repeat keeps its path, never just the site`, async () => {
     const backend = fresh();
     const long = `https://proto.example/app/?filters=${"x".repeat(1_900)}#/home`;
-    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype", reviewUrl: long }));
+    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype", reviewUrl: long, reviewAccess: "anyone" }));
     expect((await backend.run((store) => ops.getProject(store, dana, { projectId }))).reviewUrl).toBe(long);
     await expect(
       backend.run((store) => ops.setReviewUrl(store, dana, { projectId, reviewUrl: `https://proto.example/app/?filters=${"x".repeat(2_000)}` })),
@@ -914,7 +914,7 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
     await backend.run((store) => notify.completeDeliveries(store, [{ deliveryId: ids[0]!, claimToken: "worker", result: "sent" }], sentAt));
 
     // An address saved before today's limits, too long to repeat in every link.
-    const legacy = await backend.run((store) => ops.createProject(store, dana, { name: "Legacy" }));
+    const legacy = await backend.run((store) => ops.createProject(store, dana, { name: "Legacy", reviewAccess: "anyone" }));
     await backend.run((store) => store.projects.patch(legacy, { reviewUrl: `https://proto.example/app/?q=${"x".repeat(5_000)}#/home` }));
     const legacyThread = await backend.run((store) => ops.createThread(store, lee, { projectId: legacy, anchor, body: "Legacy", tags: [], capture: failed }));
     await backend.run((store) => ops.reply(store, dana, { threadId: legacyThread, body: "@Lee", revision: null, mentions: [mention(leeId, "Lee")] }));
@@ -931,7 +931,7 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
    */
   async function reviewedProject(backend: ContractBackend) {
     const riley = reviewer("Riley");
-    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype", reviewUrl: "https://proto.example/app" }));
+    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype", reviewUrl: "https://proto.example/app", reviewAccess: "anyone" }));
     const started: string[] = [];
     for (const who of [lee, riley]) {
       started.push(await backend.run((store) => ops.createThread(store, who, { projectId, anchor, body: `${who.name} was here`, tags: [], capture: failed })));
@@ -1085,7 +1085,7 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
     const backend = fresh();
     // A backend's clock never goes back, so the discussion's times are set from the start.
     setSystemTime(new Date("2026-10-24T09:00:00Z"));
-    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype", reviewUrl: "https://proto.example/" }));
+    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype", reviewUrl: "https://proto.example/", reviewAccess: "anyone" }));
     await quietReplies(backend, projectId);
     setSystemTime(new Date("2026-10-24T09:05:00Z"));
     const threadId = await backend.run((store) =>
@@ -1152,7 +1152,7 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
 
   test(`${name}: an email shows the thread's capture or supplied screenshot, or says why there is none`, async () => {
     const backend = fresh();
-    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype" }));
+    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype", reviewAccess: "anyone" }));
     // Lee comments first, so they can be mentioned.
     await backend.run((store) => ops.createThread(store, lee, { projectId, anchor, body: "Hi", tags: [], capture: failed }));
     const leeId = await idOf(backend, lee);
@@ -1214,7 +1214,7 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
 
   test(`${name}: a saved page with a very long address keeps the stored delivery small and links to the review address`, async () => {
     const backend = fresh();
-    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype", reviewUrl: "https://proto.example/" }));
+    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype", reviewUrl: "https://proto.example/", reviewAccess: "anyone" }));
     const huge = { ...anchor, evidence: { ...anchor.evidence, url: `https://proto.example/users/alex?q=${"x".repeat(200_000)}` } };
     const threadId = await backend.run((store) => ops.createThread(store, lee, { projectId, anchor: huge, body: "Long page", tags: [], capture: failed }));
     const leeId = await idOf(backend, lee);
@@ -1264,7 +1264,7 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
 
   test(`${name}: 320 long comments and the largest capture all fit one email`, async () => {
     const backend = fresh();
-    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype", reviewUrl: "https://proto.example/" }));
+    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype", reviewUrl: "https://proto.example/", reviewAccess: "anyone" }));
     await backend.run((store) => ops.createThread(store, lee, { projectId, anchor, body: "Hi", tags: [], capture: failed }));
     const leeId = await idOf(backend, lee);
     const image = png(10 * 1024 * 1024);
@@ -1282,7 +1282,7 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
 
   test(`${name}: 461 long comments and the largest capture, near the limit, still fit one email with the capture`, async () => {
     const backend = fresh();
-    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype", reviewUrl: "https://proto.example/" }));
+    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype", reviewUrl: "https://proto.example/", reviewAccess: "anyone" }));
     await backend.run((store) => ops.createThread(store, lee, { projectId, anchor, body: "Hi", tags: [], capture: failed }));
     const leeId = await idOf(backend, lee);
     const fileId = await backend.storeFile(png(10 * 1024 * 1024));
@@ -1300,7 +1300,7 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
 
   test(`${name}: the longest discussion always fits whole; only past the mail service's limit do the plain text and then the capture make room`, async () => {
     const backend = fresh();
-    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype", reviewUrl: "https://proto.example/" }));
+    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype", reviewUrl: "https://proto.example/", reviewAccess: "anyone" }));
     await backend.run((store) => ops.createThread(store, lee, { projectId, anchor, body: "Hi", tags: [], capture: failed }));
     const leeId = await idOf(backend, lee);
     const small = await longThread(backend, projectId, leeId, 500, { status: "captured", fileId: await backend.storeFile(png(64 * 1024)) });
@@ -1380,7 +1380,7 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
 
   test(`${name}: a retry sends the identical request even when the capture is unreadable or gone, so the mail service accepts it`, async () => {
     const backend = fresh();
-    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype" }));
+    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype", reviewAccess: "anyone" }));
     await backend.run((store) => ops.createThread(store, lee, { projectId, anchor, body: "Hi", tags: [], capture: failed }));
     const leeId = await idOf(backend, lee);
     const fileId = await backend.storeFile(png(2048));
@@ -1528,7 +1528,7 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
 
   test(`${name}: a thread from before reply emails learns who is in it from its discussion at its first reply`, async () => {
     const backend = fresh();
-    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype" }));
+    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype", reviewAccess: "anyone" }));
     const riley = reviewer("Riley");
     for (const who of [lee, riley]) await backend.run((store) => ops.requireUser(store, who));
     const [danaId, leeId, rileyId] = [await idOf(backend, dana), await idOf(backend, lee), await idOf(backend, riley)];
@@ -1729,7 +1729,7 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
 
   test(`${name}: reading an older thread doesn't move back when someone mentioned later by an edit joined`, async () => {
     const backend = fresh();
-    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype" }));
+    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype", reviewAccess: "anyone" }));
     const riley = reviewer("Riley");
     const sam = reviewer("Sam");
     for (const who of [lee, riley, sam]) await backend.run((store) => ops.requireUser(store, who));
@@ -1808,7 +1808,7 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
 
   test(`${name}: an organization's admins, and a project's creator while still a member, manage the project; no one else does`, async () => {
     const backend = fresh();
-    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype" }));
+    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype", reviewAccess: "anyone" }));
     const own = await access(backend, dana, projectId);
     expect(own).toEqual({ isOwner: true, organization: { id: expect.any(String), name: "Dana's organization", role: "admin" }, canOrganize: true });
     const organizationId = own.organization!.id;
@@ -1995,7 +1995,7 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
 
   /** Dana's home organization, made by her first project, and that project. */
   async function danasOrganization(backend: ContractBackend) {
-    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype", reviewUrl: "https://proto.example/admin" }));
+    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype", reviewUrl: "https://proto.example/admin", reviewAccess: "anyone" }));
     const organizationId = (await access(backend, dana, projectId)).organization!.id;
     return { projectId, organizationId };
   }
@@ -2317,7 +2317,7 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
   const GB = 1024 ** 3;
 
   async function organizationProject(backend: ContractBackend, who: Identity = dana, name = "One") {
-    const projectId = await backend.run((store) => ops.createProject(store, who, { name }));
+    const projectId = await backend.run((store) => ops.createProject(store, who, { name, reviewAccess: "anyone" }));
     return { projectId, organizationId: (await access(backend, who, projectId)).organization!.id };
   }
 
@@ -2805,7 +2805,7 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
   test(`${name}: usage periods follow the clock, whatever the message order`, async () => {
     const backend = fresh().withPlans(planWith({ metric: "messages", period: "month", max: 1 }));
     setSystemTime(new Date("2026-10-31T23:59:59Z"));
-    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype" }));
+    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype", reviewAccess: "anyone" }));
     // The thread starts in October's last millisecond and the reply comes in that same millisecond. Convex never runs
     // a transaction before the last commit, and only the first commit in a millisecond leaves the next transaction in
     // it, so the thread is the first thing done at this time.
@@ -2867,7 +2867,7 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
    */
   async function limitedProject(backend: ContractBackend) {
     const riley = reviewer("Riley");
-    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype" }));
+    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype", reviewAccess: "anyone" }));
     const organizationId = (await backend.run((store) => ops.getProject(store, dana, { projectId }))).organization!.id;
     const image = await backend.saveFile("image/png");
     const threadId = await backend.run((store) =>
@@ -2919,15 +2919,39 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
     return results;
   }
 
-  test(`${name}: projects let anyone who signs in review them until their owners limit them, and report which`, async () => {
+  test(`${name}: new projects default to organization-only, explicit anyone works, and legacy records without reviewAccess keep anyone`, async () => {
     const backend = fresh();
     const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype" }));
+    const image = await backend.saveFile("image/png");
+    const threadId = await backend.run((store) =>
+      ops.createThread(store, dana, { projectId, anchor, body: "Internal note", tags: [], capture: { status: "captured", fileId: image } }),
+    );
+    expect((await backend.run((store) => store.projects.get(projectId)))!.reviewAccess).toBe("organization");
+    expect((await backend.run((store) => ops.getProject(store, dana, { projectId }))).reviewAccess).toBe("organization");
+    // Outsiders with only the projectId are blocked immediately by default.
+    expect(await outcome(backend.run((store) => ops.getProject(store, lee, { projectId })))).toBe(refusedOutsideOrganization);
+    expect(await outcome(backend.run((store) => ops.listThreads(store, reviewer("Sam"), { projectId }, page)))).toBe(refusedOutsideOrganization);
+    expect(await outcome(backend.run((store) => ops.authorizedCapture(store, lee, { threadId })))).toBe(refusedOutsideOrganization);
+    expect(await outcome(backend.run((store) => ops.createThread(store, lee, { projectId, anchor, body: "Blocked", tags: [], capture: failed })))).toBe(refusedOutsideOrganization);
+    // Owners can open it to anyone via setReviewAccess, and close it again.
+    await backend.run((store) => ops.setReviewAccess(store, dana, { projectId, reviewAccess: "anyone" }));
     expect((await backend.run((store) => ops.getProject(store, lee, { projectId }))).reviewAccess).toBe("anyone");
     expect(await outcome(backend.run((store) => ops.listThreads(store, reviewer("Sam"), { projectId }, page)))).toBe("allowed");
     await backend.run((store) => ops.setReviewAccess(store, dana, { projectId, reviewAccess: "organization" }));
-    expect((await backend.run((store) => ops.getProject(store, dana, { projectId }))).reviewAccess).toBe("organization");
-    await backend.run((store) => ops.setReviewAccess(store, dana, { projectId, reviewAccess: "anyone" }));
-    expect((await backend.run((store) => ops.getProject(store, lee, { projectId }))).reviewAccess).toBe("anyone");
+    expect(await outcome(backend.run((store) => ops.getProject(store, lee, { projectId })))).toBe(refusedOutsideOrganization);
+
+    // Explicit opt-in to "anyone" at creation works, and invalid values are rejected.
+    const openId = await backend.run((store) => ops.createProject(store, dana, { name: "Open prototype", reviewAccess: "anyone" }));
+    expect((await backend.run((store) => store.projects.get(openId)))!.reviewAccess).toBe("anyone");
+    expect((await backend.run((store) => ops.getProject(store, lee, { projectId: openId }))).reviewAccess).toBe("anyone");
+    expect(await outcome(backend.run((store) => ops.createProject(store, dana, { name: "Bad", reviewAccess: "everyone" as "anyone" })))).toBe(
+      "invalid: Choose anyone who signs in, or members of the organization.",
+    );
+
+    // Legacy projects stored with reviewAccess: undefined keep falling back to "anyone".
+    const { projectId: legacyId } = await storedBeforeOrganizations(backend, reviewer("Pat"));
+    expect((await backend.run((store) => ops.getProject(store, lee, { projectId: legacyId }))).reviewAccess).toBe("anyone");
+    expect(await outcome(backend.run((store) => ops.createThread(store, lee, { projectId: legacyId, anchor, body: "Legacy works", tags: [], capture: failed })))).toBe("allowed");
   });
 
   test(`${name}: limited to its organization, a project refuses everyone outside it on every operation, and lets its members in`, async () => {
@@ -3092,7 +3116,7 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
 
   test(`${name}: an email being prepared when its project is limited to the organization reads no capture and isn't sent`, async () => {
     const backend = fresh();
-    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype" }));
+    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype", reviewAccess: "anyone" }));
     const image = await backend.saveFile("image/png");
     const threadId = await backend.run((store) =>
       ops.createThread(store, dana, { projectId, anchor, body: "Department is wrong", tags: [], capture: { status: "captured", fileId: image } }),
@@ -3186,7 +3210,7 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
     const riley = reviewer("Riley");
     const mo = reviewer("Mo");
     const sam = reviewer("Sam");
-    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype", reviewUrl: "https://proto.example/app" }));
+    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype", reviewUrl: "https://proto.example/app", reviewAccess: "anyone" }));
     const organizationId = (await backend.run((store) => ops.getProject(store, dana, { projectId }))).organization!.id;
     const image = await backend.saveFile("image/png");
     const threadId = await backend.run((store) =>
@@ -3399,7 +3423,7 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
   test(`${name}: two people outside the team in one thread are offered each other, and the @ list offers exactly whom a mention is accepted for`, async () => {
     const backend = fresh();
     const [riley, mo, sam] = [reviewer("Riley"), reviewer("Mo"), reviewer("Sam")];
-    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Open prototype", reviewUrl: "https://proto.example" }));
+    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Open prototype", reviewUrl: "https://proto.example", reviewAccess: "anyone" }));
     const organizationId = (await backend.run((store) => ops.getProject(store, dana, { projectId }))).organization!.id;
     await backend.run((store) => organizations.inviteMember(store, dana, { organizationId, email: "riley@example.com", role: "member" }, Date.now()));
     await backend.run((store) => ops.syncReviewer(store, riley));
@@ -3426,7 +3450,7 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
     expect(await offered(lee)).toEqual(["Dana", "Riley"]);
     expect(await offered(riley, leesThread)).toEqual(["Dana", "Lee", "Mo", "Sam"]);
     // A thread from another project is refused.
-    const otherProject = await backend.run((store) => ops.createProject(store, dana, { name: "Other" }));
+    const otherProject = await backend.run((store) => ops.createProject(store, dana, { name: "Other", reviewAccess: "anyone" }));
     const otherThread = await backend.run((store) => ops.createThread(store, dana, { projectId: otherProject, anchor, body: "Other", tags: [], capture: failed }));
     expect(await outcome(offered(lee, otherThread))).toBe("not-found: This thread does not exist.");
     await expectListMatchesAcceptance(backend, projectId, [dana, riley, lee, mo, sam], [leesThread, samsThread]);
@@ -3468,7 +3492,7 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
 
   test(`${name}: a thread from before people in threads were recorded opens for those its discussion names`, async () => {
     const backend = fresh();
-    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Old prototype" }));
+    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Old prototype", reviewAccess: "anyone" }));
     const mo = reviewer("Mo");
     const sam = reviewer("Sam");
     for (const who of [lee, mo, sam]) await backend.run((store) => ops.syncReviewer(store, who));
@@ -3500,7 +3524,7 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
 
   test(`${name}: editing an older thread's message, keeping its mentions, before its people are recorded still emails them a waiting reply`, async () => {
     const backend = fresh();
-    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Old prototype" }));
+    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Old prototype", reviewAccess: "anyone" }));
     const mo = reviewer("Mo");
     for (const who of [lee, mo]) await backend.run((store) => ops.syncReviewer(store, who));
     const [danaId, moId] = [await idOf(backend, dana), await idOf(backend, mo)];
@@ -3518,7 +3542,7 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
 
   test(`${name}: someone whose mention is edited out of an older thread before its people are recorded can still open its page`, async () => {
     const backend = fresh();
-    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Old prototype" }));
+    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Old prototype", reviewAccess: "anyone" }));
     const mo = reviewer("Mo");
     for (const who of [lee, mo]) await backend.run((store) => ops.syncReviewer(store, who));
     const [danaId, leeId, moId] = [await idOf(backend, dana), await idOf(backend, lee), await idOf(backend, mo)];

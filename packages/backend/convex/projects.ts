@@ -51,6 +51,7 @@ export const create = mutation({
     onboarding: v.optional(projectAnswersArgs),
     stack: v.optional(v.string()),
     idempotencyKey: v.optional(v.string()),
+    reviewAccess: v.optional(v.union(v.literal("anyone"), v.literal("organization"))),
   },
   handler: async (ctx, args) =>
     run(async () => (await operations.createProject(convexStore(ctx), await identityOf(ctx), args)) as Id<"projects">),

@@ -381,6 +381,14 @@ test("SQLite: upgrading a version 13 database keeps every project open to anyone
   await store.transaction((s) => operations.setReviewAccess(s, reviewer("Dana"), { projectId: ids.project, reviewAccess: "organization" }));
   expect(driver.get<{ review_access: string }>("SELECT review_access FROM projects WHERE id = ?", [ids.project])?.review_access).toBe("organization");
   await expect(store.transaction((s) => operations.getProject(s, lee, { projectId: ids.project }))).rejects.toThrow("limited to members of its organization");
+
+  // New projects created after the upgrade explicitly persist "organization" in SQLite.
+  const created = await store.transaction((s) => operations.createProject(s, reviewer("Dana"), { name: "Fresh" }));
+  expect(driver.get<{ review_access: string }>("SELECT review_access FROM projects WHERE id = ?", [created])?.review_access).toBe("organization");
+  await expect(store.transaction((s) => operations.getProject(s, lee, { projectId: created }))).rejects.toThrow("limited to members of its organization");
+  const open = await store.transaction((s) => operations.createProject(s, reviewer("Dana"), { name: "Open", reviewAccess: "anyone" }));
+  expect(driver.get<{ review_access: string }>("SELECT review_access FROM projects WHERE id = ?", [open])?.review_access).toBe("anyone");
+  expect((await store.transaction((s) => operations.getProject(s, lee, { projectId: open }))).reviewAccess).toBe("anyone");
 });
 
 test("SQLite: upgrading a version 10 database holds Critiqs AI credits against what its organizations already used", async () => {

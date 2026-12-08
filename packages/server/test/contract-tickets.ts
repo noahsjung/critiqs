@@ -67,7 +67,7 @@ export function defineTicketContract(name: string, fresh: () => ContractBackend)
 
   /** A project with two threads, Dana's, and Lee's user record. */
   async function setup(backend: ContractBackend) {
-    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype" }));
+    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype", reviewAccess: "anyone" }));
     const threadId = await backend.run((store) => ops.createThread(store, dana, { projectId, anchor, body: "Department is wrong", tags: [], capture: failed }));
     const otherThreadId = await backend.run((store) => ops.createThread(store, lee, { projectId, anchor, body: "Label is unclear", tags: [], capture: failed }));
     return { projectId, threadId, otherThreadId, danaId: await userId(backend, dana), leeId: await userId(backend, lee) };

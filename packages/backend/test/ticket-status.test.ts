@@ -44,7 +44,7 @@ async function project() {
   const dana = t.withIdentity(reviewer("Dana"));
   const lee = t.withIdentity(reviewer("Lee"));
   const sam = t.withIdentity(reviewer("Sam"));
-  const projectId = await dana.mutation(api.projects.create, { name: "Admin prototype", reviewUrl: "https://review.example/app" });
+  const projectId = await dana.mutation(api.projects.create, { name: "Admin prototype", reviewUrl: "https://review.example/app", reviewAccess: "anyone" });
   const threadId = await lee.mutation(api.threads.create, { projectId, anchor, body: "Department is wrong", tags: [], capture: failedCapture });
   const otherId = await lee.mutation(api.threads.create, { projectId, anchor, body: "Same label elsewhere", tags: [], capture: failedCapture });
   await sam.query(api.trackers.mine, {});
@@ -257,7 +257,7 @@ test("a status check never uses the token of someone removed from the project's 
   const t = setup();
   const dana = t.withIdentity(reviewer("Dana"));
   const riley = t.withIdentity(reviewer("Riley"));
-  const projectId = await dana.mutation(api.projects.create, { name: "Admin prototype", reviewUrl: "https://review.example/app" });
+  const projectId = await dana.mutation(api.projects.create, { name: "Admin prototype", reviewUrl: "https://review.example/app", reviewAccess: "anyone" });
   const [organization] = await dana.query(api.organizations.mine, {});
   await dana.mutation(api.organizations.invite, { organizationId: organization!.id, email: "riley@example.com", role: "member" });
   await riley.mutation(api.users.sync, {});
