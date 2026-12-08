@@ -248,21 +248,21 @@ npx critiqs init --<span class="hljs-built_in">dir</span> apps/admin</code></pre
 </tr>
 </thead>
 <tbody><tr>
-<td><strong>Anyone signed in with the link</strong> (default)</td>
-<td>Everything a reviewer does: read and export threads, search, download captures and page copies, use Mockup mode, see who has commented, comment, reply, react, and resolve threads. They don&#39;t need to open your build to do this.</td>
+<td><strong>Your organization only</strong> (default for new projects)</td>
+<td>Nothing, unless they are a member of the project&#39;s organization. Everyone else is refused with &quot;This project is limited to members of its organization.&quot;</td>
 </tr>
 <tr>
-<td><strong>Your organization only</strong></td>
-<td>Nothing, unless they are a member of the project&#39;s organization. Everyone else is refused with &quot;This project is limited to members of its organization.&quot;</td>
+<td><strong>Anyone signed in with the link</strong></td>
+<td>Everything a reviewer does: read and export threads, search, download captures and page copies, use Mockup mode, see who has commented, comment, reply, react, and resolve threads. They don&#39;t need to open your build to do this.</td>
 </tr>
 </tbody></table>
 </div>
-<p>With <strong>Anyone signed in with the link</strong>, there is no invitation list or member roster, so sharing a staging link with a client just works. Control who can review by controlling who can reach your staging, preview, or QA build (for example, through your hosting provider&#39;s preview authentication, VPN, or app login), and remember that the project ID alone is enough to read the feedback.</p>
-<p>With <strong>Your organization only</strong>, only people in the project&#39;s organization can review. To add a reviewer, <a href="/docs/organizations">invite them to the organization</a> as a member; they join the next time they sign in with that email address. People outside the organization are no longer suggested for mentions and get no more emails about the project.</p>
+<p>With <strong>Your organization only</strong>, only people in the project&#39;s organization can review. To add a reviewer, <a href="/docs/organizations">invite them to the organization</a> as a member; they join the next time they sign in with that email address. People outside the organization are not suggested for mentions and get no emails about the project.</p>
+<p>With <strong>Anyone signed in with the link</strong>, there is no invitation list or member roster, so sharing a staging link with a client works without inviting them. Control who can review by controlling who can reach your staging, preview, or QA build (for example, through your hosting provider&#39;s preview authentication, VPN, or app login), and remember that the project ID alone is enough to read the feedback. Existing projects created before the default changed keep their existing setting.</p>
 <h3 id="change-who-can-review">Change who can review<a class="anchor" href="#change-who-can-review"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h3>
 <ol>
 <li>Open the <strong>Project</strong> panel in <strong>Browse mode</strong> and click <strong>Project setup</strong>.</li>
-<li>Under <strong>Who can review</strong>, choose <strong>Anyone signed in with the link</strong> or <strong>Your organization only</strong>. The change applies at once.</li>
+<li>Under <strong>Who can review</strong>, choose <strong>Your organization only</strong> or <strong>Anyone signed in with the link</strong>. The change applies at once.</li>
 </ol>
 <p>Only the project&#39;s owners (organization admins, and the person who created the project while they remain a member) can change it; everyone else sees the current setting. Project settings, the review address and <strong>Manage sites</strong>, <strong>Tags and AI</strong>, and the <strong>&lt;plan name&gt; plan</strong> usage block are restricted to the same people.</p>
 <h3 id="who-can-delete-a-thread">Who can delete a thread<a class="anchor" href="#who-can-delete-a-thread"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h3>
