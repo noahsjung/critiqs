@@ -171,6 +171,9 @@ kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--border); borde
 /* Sidebar */
 .sidebar { position: fixed; top: 0; right: 0; bottom: 0; width: 360px; max-width: 100vw; background: var(--surface);
   border-left: 1px solid var(--border); box-shadow: -8px 0 24px rgb(0 0 0 / 0.08); display: flex; flex-direction: column; }
+.sidebar.animated { transition: transform 180ms ease-out; }
+.sidebar.animated.offscreen { transform: translateX(100%); pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .sidebar.animated { transition: none; } }
 .sidebar[hidden] { display: none; }
 /* A review link's page on a narrow screen: the sidebar is a sheet over the frame's lower part. */
 .sidebar.sheet { top: auto; left: 0; width: auto; max-width: none; height: var(--sheet-height); border-left: 0; border-top: 1px solid var(--border);

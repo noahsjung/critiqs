@@ -31,6 +31,7 @@ import { isShown, locateShown } from "../model.ts";
 import { waitForViewMotion } from "../motion.ts";
 import { Highlight, Pins, type PinTarget } from "../ui/Pins.tsx";
 import { type PickedTarget, Picker, useElementRect } from "../ui/Picker.tsx";
+import { activeViewportPushWidth } from "../ui/viewport-push.ts";
 import { notRestoredReason, RESTORE_TIMEOUT_MS, sameViewState, wrongViewReason } from "./view.ts";
 
 /** The host app's functions the page layer calls. Changing them is a page-side setting, never a message. */
@@ -229,10 +230,11 @@ export function createPageLayer({
       const element = elementOf(ref);
       const box = element?.isConnected ? element.getBoundingClientRect() : null;
       const marker: Rect | null = box === null ? null : { x: box.x + window.scrollX, y: box.y + window.scrollY, width: box.width, height: box.height };
+      const contentWidth = Math.max(1, window.innerWidth - activeViewportPushWidth());
       return {
         context: context(),
         url: window.location.href,
-        viewport: { width: window.innerWidth, height: window.innerHeight },
+        viewport: { width: contentWidth, height: window.innerHeight },
         marker,
         userAgent: navigator.userAgent,
       };

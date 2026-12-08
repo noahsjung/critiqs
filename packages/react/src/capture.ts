@@ -1,6 +1,7 @@
 import type { Rect } from "@critiqs/core";
 import { createContext, destroyContext, domToForeignObjectSvg, type Context } from "modern-screenshot";
 import { isCritiqsHostElement, MASK_ATTRIBUTE } from "./constants.ts";
+import { activeViewportPushWidth } from "./ui/viewport-push.ts";
 
 const CAPTURE_TIMEOUT_MS = 10_000;
 /** How long copying the page runs before the page gets a turn to handle input and timers. */
@@ -116,9 +117,14 @@ async function renderViewport(exclude: Element, marker: Rect | null, deadline: n
 
   // Keep only the visible part of the page. `restoreScrollPosition` already
   // shifts the page by the document's scroll (and keeps nested scroll
-  // containers scrolled), so its top left is the view.
+  // containers scrolled), so its top left is the view. When desktop viewport
+  // push reserves the right strip for Critiqs's sidebar, crop that strip off
+  // so captures show only the host page while keeping 1:1 coordinate parity
+  // with `marker` (measured in the same pushed layout).
+  const pushWidth = activeViewportPushWidth();
+  const captureWidth = Math.max(1, innerWidth - pushWidth);
   const canvas = document.createElement("canvas");
-  canvas.width = Math.round(innerWidth * scale);
+  canvas.width = Math.round(captureWidth * scale);
   canvas.height = Math.round(innerHeight * scale);
   const drawing = canvas.getContext("2d");
   if (drawing === null) throw new Error("The browser could not create a drawing surface.");
