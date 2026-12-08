@@ -364,10 +364,25 @@ test("Convex purge: erases expired project completely across all tables and _sto
   const doomed = await seedConvexProject(doomedId, "doomed");
   const active = await seedConvexProject(activeId, "active");
 
-  // Seed non-project records that MUST be preserved, plus preferences muting both projects.
+  // Seed non-project records that MUST be preserved, plus 7 preference rows (> batchSize 5) to exercise prefCursor pagination.
+  const extraPrefUsers: Id<"users">[] = [];
   await t.run(async (ctx) => {
     await ctx.db.insert("preferences", { userId: danaUser._id, mentionEmails: true, mutedProjects: [doomedId, activeId] });
     await ctx.db.insert("preferences", { userId: leeUser._id, mentionEmails: true, mutedProjects: [doomedId] });
+    for (let i = 0; i < 5; i++) {
+      const uid = await ctx.db.insert("users", {
+        tokenIdentifier: `test|extra-${i}`,
+        name: `Extra ${i}`,
+        email: `extra-${i}@example.com`,
+        imageUrl: null,
+      });
+      extraPrefUsers.push(uid);
+      await ctx.db.insert("preferences", {
+        userId: uid,
+        mentionEmails: true,
+        mutedProjects: i === 4 ? [doomedId, activeId] : [activeId],
+      });
+    }
     await ctx.db.insert("reviewDeny", { subject: "origin:https://global-bad.example", reason: "phishing", createdAt: start });
     await ctx.db.insert("billingUsage", { organizationId: orgId, credits: 15, createdAt: start, status: "sent", attempts: 1, dueAt: start, finishedAt: start });
     await ctx.db.insert("usage", { key: usageKey("aiCredits", "month", orgId, utcDay(start)), count: 15 });
@@ -482,11 +497,13 @@ test("Convex purge: erases expired project completely across all tables and _sto
     for (const id of doomed.storageIds) expect(await ctx.db.system.get(id)).toBeNull();
     for (const id of active.storageIds) expect(await ctx.db.system.get(id)).not.toBeNull();
 
-    // preferences.mutedProjects scrubbed doomedId, kept activeId.
+    // preferences.mutedProjects scrubbed doomedId across paginated batches, kept activeId.
     const danaPref = await ctx.db.query("preferences").withIndex("by_user", (q) => q.eq("userId", danaUser._id)).unique();
     const leePref = await ctx.db.query("preferences").withIndex("by_user", (q) => q.eq("userId", leeUser._id)).unique();
+    const lastExtraPref = await ctx.db.query("preferences").withIndex("by_user", (q) => q.eq("userId", extraPrefUsers[4]!)).unique();
     expect(danaPref?.mutedProjects).toEqual([activeId]);
     expect(leePref?.mutedProjects).toEqual([]);
+    expect(lastExtraPref?.mutedProjects).toEqual([activeId]);
 
     // Non-project / billing / anti-abuse / sign-in tables remain untouched.
     expect(await ctx.db.query("billingUsage").collect()).toHaveLength(1);
