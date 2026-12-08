@@ -104,7 +104,7 @@ describe("Project soft delete & restore UI (approved D1–D7 spec)", () => {
     expect(olderRoot.querySelector('[role="separator"]')).toBeNull();
   });
 
-  test("Delete dialog follows D1–D4 copy, trims surrounding spaces, omits slot bullet on self-hosted, preserves text on error, and shows Undo toast on success", async () => {
+  test("Delete dialog follows D1–D4 copy, trims surrounding spaces, omits Cloud-only slot and storage bullets on self-hosted, preserves text on error, and shows Undo toast on success", async () => {
     const project = makeProject({ _id: "p1", name: "Checkout Flow", isOwner: true });
     let shouldFail = true;
     const backend = fakeBackend({
@@ -127,6 +127,11 @@ describe("Project soft delete & restore UI (approved D1–D7 spec)", () => {
     expect(dialog.textContent).toContain("Right away");
     expect(dialog.textContent).toContain("Acme gets its project slot back.");
     expect(dialog.textContent).toContain("Kept for 30 days");
+    const keptGroup = [...dialog.querySelectorAll(".delete-dialog-group")].find((group) => group.querySelector(".delete-dialog-label")?.textContent === "Kept for 30 days");
+    expect([...(keptGroup?.querySelectorAll("li") ?? [])].map((item) => item.textContent)).toEqual([
+      "Comments, replies, captures, mockups, and settings.",
+      "Its images still count toward storage until then.",
+    ]);
     expect(dialog.textContent).toContain("Admins of Acme get an email about it.");
 
     const input = dialog.querySelector<HTMLInputElement>("input.field")!;
@@ -162,7 +167,7 @@ describe("Project soft delete & restore UI (approved D1–D7 spec)", () => {
     expect(backend.calls.filter((c) => c.name === "restoreProject")).toEqual([{ name: "restoreProject", args: ["p1"] }]);
     expect(root.querySelector(".workspace-toast")?.textContent).toContain("Checkout Flow is back.");
 
-    // Self-hosted omits the Cloud-only project slot bullet.
+    // Self-hosted omits the Cloud-only project slot and storage bullets.
     const selfHostedBackend = fakeBackend({
       workspace: true,
       projectDeletion: true,
@@ -172,7 +177,13 @@ describe("Project soft delete & restore UI (approved D1–D7 spec)", () => {
     const shRoot = await render(<Workspace />, { backend: selfHostedBackend });
     await click(shRoot.querySelector('button[aria-label="More actions for Checkout Flow"]')!);
     await click([...shRoot.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent === "Delete project…")!);
-    expect(shRoot.querySelector('[role="dialog"]')?.textContent).not.toContain("gets its project slot back");
+    const shDialog = shRoot.querySelector('[role="dialog"]')!;
+    expect(shDialog.textContent).not.toContain("gets its project slot back");
+    expect(shDialog.textContent).not.toContain("Its images still count toward storage until then.");
+    const shKeptGroup = [...shDialog.querySelectorAll(".delete-dialog-group")].find((group) => group.querySelector(".delete-dialog-label")?.textContent === "Kept for 30 days");
+    expect([...(shKeptGroup?.querySelectorAll("li") ?? [])].map((item) => item.textContent)).toEqual([
+      "Comments, replies, captures, mockups, and settings.",
+    ]);
   });
 
   test("ProjectPage More menu and SetupPage bottom section offer Delete project for owners and redirect to /projects", async () => {

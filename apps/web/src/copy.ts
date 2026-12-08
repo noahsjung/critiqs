@@ -570,6 +570,7 @@ export const copy = {
     rightAwaySlotNoOrg: "Your organization gets its project slot back.",
     keptHeading: "Kept for 30 days",
     keptItems: "Comments, replies, captures, mockups, and settings.",
+    keptStorage: "Its images still count toward storage until then.",
     emailNote: (org: string) => `Admins of ${org} get an email about it.`,
     emailNoteNoOrg: "You'll get an email about it.",
     confirmPrefix: "Type ",

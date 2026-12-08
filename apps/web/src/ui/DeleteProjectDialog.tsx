@@ -149,6 +149,7 @@ export function DeleteProjectDialog({
             <p className="delete-dialog-label">{copy.deleteProject.keptHeading}</p>
             <ul className="delete-dialog-list">
               <li>{copy.deleteProject.keptItems}</li>
+              {backend.selfHosted !== true && <li>{copy.deleteProject.keptStorage}</li>}
             </ul>
           </div>
           <p className="note">{orgName === null ? copy.deleteProject.emailNoteNoOrg : copy.deleteProject.emailNote(orgName)}</p>
