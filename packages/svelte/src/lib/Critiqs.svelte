@@ -9,7 +9,7 @@
 	import { ROUTE_PARAM_PREFIX, routeContext, routePath } from 'critiqs/router';
 	import type { CritiqsProps } from './types.js';
 
-	let { projectId, requireProjectId, backend, version, getContext, restoreContext, router }: CritiqsProps = $props();
+	let { projectId, requireProjectId, backend, version, sidebarLayout, getContext, restoreContext, router }: CritiqsProps = $props();
 
 	let instance: CritiqsInstance | null = null;
 	let loading = false;
@@ -54,6 +54,7 @@
 		requireProjectId,
 		backend,
 		version,
+		...(sidebarLayout !== undefined ? { sidebarLayout } : {}),
 		getContext,
 		restoreContext: restoreContext ?? (routed ? restoreRoute : undefined)
 	});
