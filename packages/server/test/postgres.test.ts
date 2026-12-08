@@ -767,7 +767,7 @@ function definePostgresTests(adminUrl: string) {
     const dana = await signIn(a, mail[0]!, "dana@example.com", "Dana");
     const lee = await signIn(b, mail[1]!, "lee@example.com", "Lee");
     const leeId = (await (await lee.request("/critiqs/me")).json()).reviewer.id as string;
-    const projectId = (await dana.api("createProject", { name: "Pilot", reviewUrl: `${SITE}/app` })).body.value as string;
+    const projectId = (await dana.api("createProject", { name: "Pilot", reviewUrl: `${SITE}/app`, reviewAccess: "anyone" })).body.value as string;
     const threads = 6;
     for (let i = 0; i < threads; i++) {
       const threadId = (await lee.api("createThread", { projectId, anchor, body: `Thread ${i}`, tags: [], capture: failed })).body.value as string;
