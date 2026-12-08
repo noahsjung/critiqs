@@ -149,7 +149,7 @@ for (const mode of ["open", "closed"] as const) {
   });
 }
 
-test("toolbar non-text controls prevent default on mousedown, dragging still moves the bar, and Comment shows the C shortcut hint", async () => {
+test("toolbar non-text controls prevent default on mousedown, dragging still moves the bar, and Comment keeps icon-only layout", async () => {
   const attached = attachHost(document.body, { mode: "open" });
   host = attached.host;
   root = createRoot(attached.container);
@@ -222,11 +222,13 @@ test("toolbar non-text controls prevent default on mousedown, dragging still mov
   expect(modes).toEqual(["comment", "browse"]);
   expect(sidebarToggles).toBe(1);
 
-  // Comment button surfaces the C shortcut hint on the button and native title tooltip without breaking accessible naming.
+  // Comment button keeps the icon-only layout with accessible shortcut metadata and native title tooltip.
+  expect(comment.className).toBe("icon-btn");
   expect(comment.getAttribute("aria-label")).toBe("Comment mode");
   expect(comment.getAttribute("aria-keyshortcuts")).toBe("C");
   expect(comment.getAttribute("title")).toBe("Comment mode: select an element to comment on (C)");
-  expect(comment.querySelector(":scope > kbd.toolbar-kbd")?.textContent).toBe("C");
+  expect(comment.querySelector("kbd")).toBeNull();
+  expect(comment.textContent?.trim()).toBe("");
 
   // Dragging the handle still moves the toolbar cleanly and leaks nothing to host document.
   const startLeft = Number.parseFloat(bar.style.left);

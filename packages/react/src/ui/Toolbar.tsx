@@ -195,7 +195,7 @@ export function Toolbar(props: ToolbarProps) {
             </button>
             <button
               type="button"
-              className="icon-btn comment-btn"
+              className="icon-btn"
               aria-pressed={props.mode === "comment"}
               title="Comment mode: select an element to comment on (C)"
               aria-label="Comment mode"
@@ -204,7 +204,6 @@ export function Toolbar(props: ToolbarProps) {
               onClick={() => props.onMode(props.mode === "comment" ? "browse" : "comment")}
             >
               <CommentIcon />
-              <kbd className="toolbar-kbd" aria-hidden="true">C</kbd>
             </button>
             {props.mockupAvailable && (
               <button
