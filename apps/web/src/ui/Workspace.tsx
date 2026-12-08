@@ -8,8 +8,8 @@ import {
   validReviewUrl,
   type WorkspaceProject,
 } from "@critiqs/core";
-import { type ReactNode, type RefObject, useCallback, useEffect, useId, useRef, useState } from "react";
-import { type Backend, failureMessage, type NewProject, useAcceptInvites, useAuth, useBackend } from "../backend.ts";
+import { Fragment, type ReactNode, type RefObject, useCallback, useEffect, useId, useRef, useState } from "react";
+import { type Backend, failureCode, failureMessage, type NewProject, useAcceptInvites, useAuth, useBackend } from "../backend.ts";
 import { copy } from "../copy.ts";
 import { defaultProjectName, newCreateKey } from "../flow.ts";
 import { ChevronDownIcon, Dialog, DialogHeader, fullTime, Menu, MenuItem, MoreIcon, type QueryState, relativeTime, Select, useMenu } from "../shared.ts";
@@ -27,7 +27,7 @@ import {
   type ReviewTarget,
   rowSites,
 } from "../workspace.ts";
-import { DeleteProjectDialog } from "./DeleteProjectDialog.tsx";
+import { consumeDeletedToast, DeleteProjectDialog, formatLocalDate, formatLocalTime, formatShortDate } from "./DeleteProjectDialog.tsx";
 import { GlobeIcon, ImageIcon, RowsIcon, SettingsIcon, TilesIcon, TrashIcon } from "./icons.tsx";
 import { useOpenSite } from "./OpenSite.tsx";
 import { Heading, SignInButton } from "./parts.tsx";
@@ -140,9 +140,15 @@ function SignedIn({ website }: { website: string | null }) {
   const requestKey = useRequestKeys();
   const projects = workspace.status === "ready" ? workspace.data.projects : [];
   const choices = organizations.status === "ready" ? organizations.data : [];
+  const [organization, setOrganization] = useState(ALL);
   const addButton = useRef<HTMLButtonElement>(null);
   const projectsSection = useRef<HTMLElement>(null);
   const [deletedFocus, setDeletedFocus] = useState<{ deletedId: string; neighborId: string | null } | null>(null);
+  const [toast, setToast] = useState<WorkspaceToast | null>(() => {
+    const stashed = consumeDeletedToast();
+    return stashed === null ? null : { kind: "deleted", ...stashed };
+  });
+  const [restoreLimit, setRestoreLimit] = useState<{ project: DeletedProject; fallbackMessage: string } | null>(null);
   const add = () => setAdding(true);
   // After deleting a row, move focus to the neighboring project link or the Add button once the row leaves the list (or immediately if already gone).
   useEffect(() => {
@@ -156,6 +162,32 @@ function SignedIn({ website }: { website: string | null }) {
     (neighbor ?? addButton.current)?.focus();
     if (!stillListed) setDeletedFocus(null);
   }, [deletedFocus, projects]);
+  const handleUndo = useCallback(
+    (projectId: string, name: string) => {
+      backend.restoreProject(projectId).then(
+        () => setToast({ kind: "restored", name }),
+        (failure: unknown) => {
+          if (failureCode(failure) === "limit") {
+            const matched = deleted.status === "ready" ? deleted.data.projects.find((p) => p._id === projectId) : undefined;
+            const fallbackProject: DeletedProject = matched ?? {
+              _id: projectId,
+              name,
+              reviewUrl: null,
+              deletedAt: Date.now(),
+              deletedBy: "",
+              deletedByName: null,
+              purgeAfter: Date.now() + DAY_MS,
+            };
+            setToast(null);
+            setRestoreLimit({ project: fallbackProject, fallbackMessage: failureMessage(failure, copy.workspace.restoreLimitFallback(name)) });
+          } else {
+            setToast(null);
+          }
+        },
+      );
+    },
+    [backend, deleted],
+  );
   return (
     <>
       <div className="workspace-header">
@@ -186,12 +218,39 @@ function SignedIn({ website }: { website: string | null }) {
             projects={workspace.data.projects}
             complete={workspace.data.complete}
             organizations={choices}
+            organization={organization}
+            onOrganizationChange={setOrganization}
             onAdd={add}
-            onDeleted={(deletedId, neighborId) => setDeletedFocus({ deletedId, neighborId })}
+            onDeleted={(deletedId, neighborId, name, purgeAfter) => {
+              setDeletedFocus({ deletedId, neighborId });
+              setToast({ kind: "deleted", projectId: deletedId, name, purgeAfter });
+            }}
           />
         )}
       </section>
-      {backend.projectDeletion && <RecentlyDeleted state={deleted} showOrganization={choices.length > 1} />}
+      {backend.projectDeletion && (
+        <RecentlyDeleted
+          state={deleted}
+          organizationFilter={organization}
+          showOrganization={organization === ALL && choices.length > 1}
+          onRestored={(name) => setToast({ kind: "restored", name })}
+          onLimitReached={(project, fallbackMessage) => setRestoreLimit({ project, fallbackMessage })}
+        />
+      )}
+      {restoreLimit !== null && (
+        <RestoreLimitDialog
+          project={restoreLimit.project}
+          fallbackMessage={restoreLimit.fallbackMessage}
+          onClose={() => setRestoreLimit(null)}
+        />
+      )}
+      {toast !== null && (
+        <ActionToast
+          toast={toast}
+          onDismiss={() => setToast(null)}
+          onUndo={toast.kind === "deleted" ? () => handleUndo(toast.projectId, toast.name) : undefined}
+        />
+      )}
     </>
   );
 }
@@ -426,7 +485,7 @@ function PasteForm({ projects, organizations, ready, website, requestKey, field 
 }
 
 /** One item of a row's menus, with its icon: an action, or a link (`newTab` opens it in a new tab with no referrer). */
-export type RowAction = { label: string; icon: ReactNode; detail?: string; danger?: boolean } & ({ run: () => void } | { href: string; newTab?: boolean });
+export type RowAction = { label: string; icon: ReactNode; detail?: string; danger?: boolean; dividerBefore?: boolean } & ({ run: () => void } | { href: string; newTab?: boolean });
 
 /** A button that opens a menu of a row's actions: More (⋯), or Open review's list of sites. Nothing shows without actions. */
 export function RowMenu({
@@ -455,35 +514,36 @@ export function RowMenu({
       {menu.open && (
         <Menu anchor={menu.anchor!} onClose={menu.close}>
           {/* Two sites may share a name, so an item is known by its place. */}
-          {actions.map((action, index) =>
-            "href" in action ? (
-              // An anchor, so the browser treats it as a link; it still navigates once the menu it was in has closed.
-              <a
-                key={index}
-                role="menuitem"
-                className="menu-item"
-                href={action.href}
-                {...(action.newTab ? { target: "_blank", rel: "noreferrer noopener" } : {})}
-                onClick={menu.close}
-              >
-                {action.icon}
-                {action.label}
-              </a>
-            ) : (
-              <MenuItem
-                key={index}
-                detail={action.detail}
-                danger={action.danger}
-                onSelect={() => {
-                  menu.close();
-                  action.run();
-                }}
-              >
-                {action.icon}
-                {action.label}
-              </MenuItem>
-            ),
-          )}
+          {actions.map((action, index) => (
+            <Fragment key={index}>
+              {action.dividerBefore && index > 0 && <div className="menu-divider" role="separator" />}
+              {"href" in action ? (
+                // An anchor, so the browser treats it as a link; it still navigates once the menu it was in has closed.
+                <a
+                  role="menuitem"
+                  className="menu-item"
+                  href={action.href}
+                  {...(action.newTab ? { target: "_blank", rel: "noreferrer noopener" } : {})}
+                  onClick={menu.close}
+                >
+                  {action.icon}
+                  {action.label}
+                </a>
+              ) : (
+                <MenuItem
+                  detail={action.detail}
+                  danger={action.danger}
+                  onSelect={() => {
+                    menu.close();
+                    action.run();
+                  }}
+                >
+                  {action.icon}
+                  {action.label}
+                </MenuItem>
+              )}
+            </Fragment>
+          ))}
         </Menu>
       )}
     </>
@@ -604,18 +664,21 @@ function ProjectList({
   projects,
   complete,
   organizations,
+  organization,
+  onOrganizationChange,
   onAdd,
   onDeleted,
 }: {
   projects: readonly WorkspaceProject[];
   complete: boolean;
   organizations: readonly OrganizationSummary[];
+  organization: string;
+  onOrganizationChange: (next: string) => void;
   onAdd: () => void;
-  onDeleted: (deletedId: string, neighborId: string | null) => void;
+  onDeleted: (deletedId: string, neighborId: string | null, name: string, purgeAfter: number) => void;
 }) {
   const organizationLabel = useId();
   const [search, setSearch] = useState("");
-  const [organization, setOrganization] = useState(ALL);
   const [layout, setLayout] = useLayout();
   const several = organizations.length > 1;
   const query = search.trim().toLowerCase();
@@ -648,7 +711,7 @@ function ProjectList({
               value={organization}
               options={[{ value: ALL, label: copy.workspace.allOrganizations }, ...organizations.map((choice) => ({ value: choice.id, label: choice.name }))]}
               labelledBy={organizationLabel}
-              onChange={setOrganization}
+              onChange={onOrganizationChange}
             />
           </>
         )}
@@ -663,7 +726,13 @@ function ProjectList({
             <ul className={`workspace-list ${layout}`}>
               {group.projects.map((project, index) => {
                 const neighbor = group.projects[index + 1] ?? group.projects[index - 1] ?? null;
-                return <ProjectRow key={project._id} project={project} onDeleted={() => onDeleted(project._id, neighbor?._id ?? null)} />;
+                return (
+                  <ProjectRow
+                    key={project._id}
+                    project={project}
+                    onDeleted={({ purgeAfter }) => onDeleted(project._id, neighbor?._id ?? null, project.name, purgeAfter)}
+                  />
+                );
               })}
             </ul>
           </div>
@@ -702,7 +771,7 @@ const NO_SITES: ReturnType<typeof rowSites> = { button: null, menu: [] };
  * (`OpenSiteSplit`). More holds Manage sites and Change thumbnail, for its
  * owners.
  */
-function ProjectRow({ project, onDeleted }: { project: WorkspaceProject; onDeleted: () => void }) {
+function ProjectRow({ project, onDeleted }: { project: WorkspaceProject; onDeleted: (result: { deletedAt: number; purgeAfter: number }) => void }) {
   const backend = useBackend();
   const activity = backend.useProjectActivity(project._id);
   const host = hostOf(project.reviewUrl);
@@ -712,7 +781,7 @@ function ProjectRow({ project, onDeleted }: { project: WorkspaceProject; onDelet
   const actions: RowAction[] = [
     ...(project.isOwner && backend.reviewLinks !== null ? [{ label: copy.workspace.manage, icon: <SettingsIcon />, href: `/sites/${encodeURIComponent(project._id)}` }] : []),
     ...(project.isOwner && backend.customThumbnails ? [{ label: copy.workspace.changeThumbnail, icon: <ImageIcon />, run: () => setChangingThumbnail(true) }] : []),
-    ...(project.isOwner && backend.projectDeletion ? [{ label: copy.workspace.deleteProject, icon: <TrashIcon />, danger: true, run: () => setDeleting(true) }] : []),
+    ...(project.isOwner && backend.projectDeletion ? [{ label: copy.workspace.deleteProject, icon: <TrashIcon />, danger: true, dividerBefore: true, run: () => setDeleting(true) }] : []),
   ];
 
   const image = useThumbnailImage(project.thumbnail?.url ?? null);
@@ -749,37 +818,97 @@ function ProjectRow({ project, onDeleted }: { project: WorkspaceProject; onDelet
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const TOAST_DURATION_MS = 8_000;
+
+type WorkspaceToast =
+  | { kind: "deleted"; projectId: string; name: string; purgeAfter: number }
+  | { kind: "restored"; name: string };
 
 /**
- * Restorable soft-deleted projects the signed-in person may restore, below
- * their active projects. Hidden when empty so the page stays uncluttered.
+ * Collapsible Recently deleted section below active projects on `/projects` (§3).
+ * Starts open, follows the active organization filter, hides expired rows, and
+ * stays hidden when there are no restorable projects.
  */
-function RecentlyDeleted({ state, showOrganization }: { state: QueryState<DeletedProjects>; showOrganization: boolean }) {
+function RecentlyDeleted({
+  state,
+  organizationFilter,
+  showOrganization,
+  onRestored,
+  onLimitReached,
+}: {
+  state: QueryState<DeletedProjects>;
+  organizationFilter: string;
+  showOrganization: boolean;
+  onRestored: (name: string) => void;
+  onLimitReached: (project: DeletedProject, fallbackMessage: string) => void;
+}) {
   const headingId = useId();
+  const listId = useId();
+  const [open, setOpen] = useState(true);
   if (state.status === "loading") return null;
-  if (state.status === "ready" && state.data.projects.length === 0) return null;
+  const now = Date.now();
+  const visible =
+    state.status === "ready"
+      ? state.data.projects.filter(
+          (project) =>
+            project.purgeAfter > now &&
+            (organizationFilter === ALL || project.organization?.id === organizationFilter),
+        )
+      : [];
+  if (state.status === "ready" && visible.length === 0) return null;
   return (
     <section className="workspace-deleted" aria-labelledby={headingId}>
       <div className="workspace-deleted-head">
-        <h2 id={headingId}>{copy.workspace.recentlyDeleted}</h2>
-        <p className="note">{copy.workspace.recentlyDeletedNote}</p>
+        <button
+          id={headingId}
+          type="button"
+          className="workspace-deleted-toggle"
+          aria-expanded={open}
+          aria-controls={listId}
+          onClick={() => setOpen((was) => !was)}
+        >
+          <ChevronDownIcon />
+          <span>{copy.workspace.recentlyDeleted}</span>
+          {state.status === "ready" && <span className="workspace-deleted-count">{visible.length}</span>}
+        </button>
+        {open && <p className="note">{copy.workspace.recentlyDeletedNote}</p>}
       </div>
-      {state.status === "error" ? (
-        <p className="error" role="alert">
-          {copy.workspace.recentlyDeletedFailed(state.message)}
-        </p>
-      ) : (
-        <ul className="workspace-list">
-          {state.data.projects.map((project) => (
-            <DeletedProjectRow key={project._id} project={project} showOrganization={showOrganization} />
-          ))}
-        </ul>
+      {open && (
+        <div id={listId}>
+          {state.status === "error" ? (
+            <p className="error" role="alert">
+              {copy.workspace.recentlyDeletedFailed(state.message)}
+            </p>
+          ) : (
+            <ul className="workspace-list">
+              {visible.map((project) => (
+                <DeletedProjectRow
+                  key={project._id}
+                  project={project}
+                  showOrganization={showOrganization}
+                  onRestored={onRestored}
+                  onLimitReached={onLimitReached}
+                />
+              ))}
+            </ul>
+          )}
+        </div>
       )}
     </section>
   );
 }
 
-function DeletedProjectRow({ project, showOrganization }: { project: DeletedProject; showOrganization: boolean }) {
+function DeletedProjectRow({
+  project,
+  showOrganization,
+  onRestored,
+  onLimitReached,
+}: {
+  project: DeletedProject;
+  showOrganization: boolean;
+  onRestored: (name: string) => void;
+  onLimitReached: (project: DeletedProject, fallbackMessage: string) => void;
+}) {
   const backend = useBackend();
   const [restoring, setRestoring] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -791,13 +920,19 @@ function DeletedProjectRow({ project, showOrganization }: { project: DeletedProj
     };
   }, []);
 
-  const remainingMs = Math.max(0, project.purgeAfter - Date.now());
-  const remainingDays = remainingMs === 0 ? 0 : Math.min(PROJECT_RESTORE_WINDOW_DAYS, Math.ceil(remainingMs / DAY_MS));
-  const details = [
-    ...(showOrganization && project.organization ? [project.organization.name] : []),
-    copy.workspace.deletedBy(project.deletedByName),
-    copy.workspace.daysLeft(remainingDays),
-  ];
+  const now = Date.now();
+  const remainingMs = Math.max(1, project.purgeAfter - now);
+  const isLastDay = remainingMs < DAY_MS;
+  const remainingDays = Math.max(1, Math.min(PROJECT_RESTORE_WINDOW_DAYS, Math.ceil(remainingMs / DAY_MS)));
+  const urgent = isLastDay || remainingDays <= 3;
+  const deletedDate = formatShortDate(project.deletedAt, now);
+  const deletedDetail =
+    project.deletedByName !== null
+      ? copy.workspace.deletedByOn(project.deletedByName, deletedDate)
+      : copy.workspace.deletedOn(deletedDate);
+  const exactPurgeText = copy.workspace.deletedForGoodAt(formatLocalDate(project.purgeAfter), formatLocalTime(project.purgeAfter));
+  const countdownText = isLastDay ? copy.workspace.lastDay(formatLocalTime(project.purgeAfter)) : copy.workspace.daysLeft(remainingDays);
+  const monogram = (project.name.trim()[0] ?? "P").toUpperCase();
 
   const restore = () => {
     if (restoring) return;
@@ -805,26 +940,41 @@ function DeletedProjectRow({ project, showOrganization }: { project: DeletedProj
     setError(null);
     backend.restoreProject(project._id).then(
       () => {
-        if (mounted.current) setRestoring(false);
+        if (!mounted.current) return;
+        setRestoring(false);
+        onRestored(project.name);
       },
       (failure: unknown) => {
         if (!mounted.current) return;
-        setError(failureMessage(failure, copy.workspace.restoreFailed));
         setRestoring(false);
+        if (failureCode(failure) === "limit") {
+          onLimitReached(project, failureMessage(failure, copy.workspace.restoreLimitFallback(project.name)));
+        } else {
+          setError(failureMessage(failure, copy.workspace.restoreFailed(project.name)));
+        }
       },
     );
   };
 
   return (
     <li className="workspace-row">
+      <div className="workspace-thumb deleted" aria-hidden="true">
+        {monogram}
+      </div>
       <div className="workspace-row-text">
-        <span className="workspace-row-name">{project.name}</span>
+        <span className="workspace-row-name deleted">{project.name}</span>
         <span className="note">
-          {details.join(" · ")}
+          {showOrganization && project.organization ? `${project.organization.name} · ` : null}
+          {deletedDetail}
           {" · "}
-          <time dateTime={new Date(project.purgeAfter).toISOString()} title={fullTime(project.purgeAfter)}>
-            {copy.workspace.erasedOn(project.purgeAfter)}
+          <time
+            dateTime={new Date(project.purgeAfter).toISOString()}
+            title={exactPurgeText}
+            className={`deleted-countdown${urgent ? " urgent" : ""}`}
+          >
+            {countdownText}
           </time>
+          <span className="visually-hidden"> {exactPurgeText}</span>
         </span>
       </div>
       <div className="workspace-row-actions">
@@ -845,6 +995,101 @@ function DeletedProjectRow({ project, showOrganization }: { project: DeletedProj
         </p>
       )}
     </li>
+  );
+}
+
+/**
+ * Shown when restoring a project hits the organization's active-project limit (D5).
+ * Offers `See plans` when an upgrade link is available for the org's billing admin.
+ */
+function RestoreLimitDialog({
+  project,
+  fallbackMessage,
+  onClose,
+}: {
+  project: DeletedProject;
+  fallbackMessage: string;
+  onClose: () => void;
+}) {
+  const backend = useBackend();
+  const layer = useRef<HTMLDivElement>(null);
+  useInertBehind(layer);
+  const organization = project.organization ?? null;
+  const billing = backend.useBillingStatus(organization?.id ?? null);
+  const status = billing.status === "ready" ? billing.data : null;
+  const upgrade = backend.useUpgradeUrl(status !== null && status.canManage);
+
+  const plan = status === null ? null : status.plans[status.plan];
+  const projectLimit = plan?.limits.find((limit) => limit.metric === "projects")?.max ?? null;
+  const body =
+    organization !== null && plan !== null && projectLimit !== null
+      ? copy.workspace.restoreLimitBody(project.name, organization.name, plan.label, projectLimit)
+      : fallbackMessage;
+  const upgradeUrl = upgrade.status === "ready" ? upgrade.data : null;
+  const title = copy.workspace.restoreLimitTitle(project.name);
+
+  return (
+    <div ref={layer}>
+      <Dialog label={title} onClose={onClose}>
+        <DialogHeader title={title} onClose={onClose} />
+        <div className="restore-limit-dialog">
+          <p>{body}</p>
+          {status !== null && !status.canManage && organization !== null && <p className="note">{copy.about.plan.askAdmin(organization.name)}</p>}
+          <div className="ds-actions">
+            <button type="button" className="btn" onClick={onClose}>
+              {copy.workspace.restoreLimitCancel}
+            </button>
+            {upgradeUrl !== null && (
+              <a className="btn primary" href={upgradeUrl} target="_blank" rel="noreferrer noopener">
+                {copy.workspace.restoreLimitSeePlans}
+              </a>
+            )}
+          </div>
+        </div>
+      </Dialog>
+    </div>
+  );
+}
+
+/**
+ * Ephemeral confirmation toast for soft delete (with Undo) and restore (§3.3).
+ * Stays up for 8 seconds; hover or keyboard focus pauses auto-dismissal.
+ */
+function ActionToast({ toast, onDismiss, onUndo }: { toast: WorkspaceToast; onDismiss: () => void; onUndo?: () => void }) {
+  const [paused, setPaused] = useState(false);
+  useEffect(() => {
+    if (paused) return;
+    const timer = setTimeout(onDismiss, TOAST_DURATION_MS);
+    return () => clearTimeout(timer);
+  }, [toast, paused, onDismiss]);
+
+  const text =
+    toast.kind === "deleted"
+      ? copy.workspace.toastDeleted(toast.name, formatShortDate(toast.purgeAfter))
+      : copy.workspace.toastRestored(toast.name);
+
+  return (
+    <div
+      className="workspace-toast"
+      role="status"
+      aria-live="polite"
+      onMouseEnter={() => setPaused(true)}
+      onMouseLeave={() => setPaused(false)}
+      onFocus={() => setPaused(true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setPaused(false);
+      }}
+    >
+      <span className="workspace-toast-text">{text}</span>
+      {onUndo !== undefined && (
+        <button type="button" className="workspace-toast-undo" onClick={onUndo}>
+          {copy.workspace.toastUndo}
+        </button>
+      )}
+      <button type="button" className="workspace-toast-close" aria-label={copy.workspace.toastDismiss} onClick={onDismiss}>
+        ×
+      </button>
+    </div>
   );
 }
 

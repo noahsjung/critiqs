@@ -193,10 +193,12 @@ test("Convex: soft delete emails organization admins once (idempotent) and index
   expect(first.purgeAfter).toBe(first.deletedAt + PROJECT_RESTORE_WINDOW_MS);
   expect(sent.map((e) => e.to).sort()).toEqual(["dana@example.com", "kim@example.com"]);
   for (const email of sent) {
-    expect(email.subject).toContain("Billing portal");
-    expect(email.text).toContain("Kim");
-    expect(email.text).toContain(`${PROJECT_RESTORE_WINDOW_DAYS} days`);
+    expect(email.subject).toBe("Billing portal was deleted from Dana's organization");
+    expect(email.text).toContain("Kim (kim@example.com) deleted the project Billing portal from Dana's organization on Dec 7, 2026 (UTC).");
+    expect(email.text).toContain("It's kept until Jan 6, 2027 (UTC).");
     expect(email.text).toContain("https://critiqs.example/projects");
+    expect(email.text).toContain("deleted for good.");
+    expect(email.text).toContain("You get this email as an admin of Dana's organization.");
     expect(email.idempotencyKey).toContain(`critiqs-project-deleted:${projectId}:${first.deletedAt}:`);
   }
 

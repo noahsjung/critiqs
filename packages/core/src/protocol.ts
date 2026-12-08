@@ -70,8 +70,8 @@ export interface DeletedProject {
   organization?: { id: string; name: string; role: OrganizationRole };
   deletedAt: number;
   deletedBy: string;
-  /** Display name of whoever deleted the project. */
-  deletedByName: string;
+  /** Display name of whoever deleted the project, or null when they are no longer in the organization. */
+  deletedByName: string | null;
   /** When the project becomes eligible for permanent erasure; restoring is allowed before this time. */
   purgeAfter: number;
 }

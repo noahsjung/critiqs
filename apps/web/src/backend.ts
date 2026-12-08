@@ -109,6 +109,8 @@ export interface Backend {
    * (`linkedThreadCount`, `linkedThreads`). Older backends are read whole and ordered here.
    */
   insights: boolean;
+  /** True on self-hosted servers without Cloud plans (omits Cloud-only plan-slot copy). */
+  selfHosted?: boolean;
   /** The backend supports soft-deleting and restoring projects (`projects:remove`, `projects:restore`, `projects:recentlyDeleted`). */
   projectDeletion: boolean;
   /** Soft-deletes a project immediately (restorable for 30 days); owners only. */
@@ -427,6 +429,7 @@ export function convexBackend(client: ConvexReactClient, componentBackend: strin
           } satisfies TrackersBackend,
         }),
     componentBackend,
+    selfHosted: false,
     ...features,
     openReviewLink: (key) => client.mutation(api.reviewLinks.open, { key }),
     renewReviewLease: (leaseId, renewalSecret) => client.mutation(api.reviewLinks.renew, { leaseId, renewalSecret }),

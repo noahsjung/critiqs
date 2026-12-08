@@ -113,6 +113,8 @@ export const APP_STYLES = `
 .btn[aria-disabled="true"]:active { transform: none; }
 .btn.primary { border-color: var(--text); background: var(--text); color: #fff; }
 .btn.primary:hover { border-color: #2b2b2b; background: #2b2b2b; }
+.btn.danger { border-color: var(--line); background: var(--surface); color: var(--danger); }
+.btn.danger:hover { border-color: color-mix(in srgb, var(--danger) 45%, var(--line)); background: color-mix(in srgb, var(--danger) 6%, var(--surface)); }
 .btn.danger.solid { border-color: var(--danger); background: var(--danger); color: #fff; }
 .btn.danger.solid:hover { border-color: color-mix(in srgb, var(--danger) 85%, #000); background: color-mix(in srgb, var(--danger) 85%, #000); }
 .btn.danger.solid:disabled:hover, .btn.danger.solid[aria-disabled="true"]:hover { border-color: var(--danger); background: var(--danger); }
@@ -420,19 +422,48 @@ a.ticket-chip:hover { border-color: var(--line-strong); background: var(--surfac
 }
 .menu .menu-item > svg { flex: none; color: var(--muted); }
 .menu .menu-item.danger > svg { color: var(--danger); }
+.menu-divider { height: 1px; margin: 4px 0; background: var(--line); }
 a.menu-item { box-sizing: border-box; color: var(--text); text-decoration: none; }
-/* Delete project confirmation dialog and Recently deleted section on Projects. */
+/* Delete project confirmation dialog, Project setup danger section, Recently deleted section, and toasts. */
+.dialog:has(.delete-dialog) { width: min(520px, calc(100vw - 32px)); }
 .delete-dialog { display: flex; flex-direction: column; gap: var(--space-3); margin-top: var(--space-3); }
-.delete-dialog-copy { color: var(--text); overflow-wrap: anywhere; }
-.delete-dialog-field { display: flex; flex-direction: column; gap: 6px; }
+.delete-dialog-copy { margin: 0; color: var(--text); overflow-wrap: anywhere; }
+.delete-dialog-copy strong { font-weight: 600; color: var(--text); }
+.delete-dialog-group { display: flex; flex-direction: column; gap: 4px; }
+.delete-dialog-label { margin: 0; font-size: 13px; line-height: 18px; font-weight: 600; color: var(--text); }
+.delete-dialog-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 3px; font-size: 14px; line-height: 20px; color: var(--muted); }
+.delete-dialog-field { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; }
 .delete-dialog-field label { font-size: 13px; line-height: 18px; color: var(--muted); overflow-wrap: anywhere; }
 .delete-dialog-field strong { color: var(--text); font-weight: 600; }
 .delete-dialog .error { margin: 0; }
 .delete-dialog .ds-actions { margin-top: var(--space-1); }
+.restore-limit-dialog { display: flex; flex-direction: column; gap: var(--space-3); margin-top: var(--space-3); }
+.restore-limit-dialog p { margin: 0; }
+.setup-danger { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); margin-top: var(--space-6); padding-top: var(--space-6); border-top: 1px solid var(--line); }
+.setup-danger h2 { margin: 0; font-size: 16px; line-height: 24px; font-weight: 600; }
+.setup-danger p { margin: 0; }
 .workspace-deleted { display: flex; flex-direction: column; gap: var(--space-3); margin-top: var(--space-6); padding-top: var(--space-6); border-top: 1px solid var(--line); }
 .workspace-deleted-head { display: flex; flex-direction: column; gap: var(--space-1); }
-.workspace-deleted h2 { margin: 0; font-size: 18px; line-height: 26px; font-weight: 600; }
+.workspace-deleted-toggle { display: inline-flex; align-items: center; gap: var(--space-2); align-self: flex-start; padding: 0; border: 0; background: none; color: var(--text);
+  font: 600 18px/26px var(--font); cursor: pointer; }
+.workspace-deleted-toggle svg { width: 16px; height: 16px; color: var(--muted); transition: transform 180ms var(--ease); }
+.workspace-deleted-toggle[aria-expanded="false"] svg { transform: rotate(-90deg); }
+.workspace-deleted-count { font-size: 14px; line-height: 20px; font-weight: 500; color: var(--muted); }
+.workspace-thumb.deleted { border-style: dashed; opacity: 0.6; }
+.workspace-row-name.deleted { color: var(--muted); }
+.deleted-countdown { font-weight: 600; color: var(--text); }
+.deleted-countdown.urgent { color: var(--danger); }
 .workspace-row-error { flex-basis: 100%; margin: 0; }
+.workspace-toast { position: fixed; left: 50%; bottom: 24px; z-index: 900; transform: translateX(-50%); display: inline-flex; align-items: center; gap: var(--space-3);
+  max-width: min(560px, calc(100vw - 32px)); padding: 10px 12px 10px 16px; border: 1px solid var(--line-strong); border-radius: 12px;
+  background: var(--text); color: #fff; font: 500 14px/20px var(--font); box-shadow: 0 12px 32px rgb(0 0 0 / 0.18); }
+.workspace-toast-text { min-width: 0; overflow-wrap: anywhere; }
+.workspace-toast-undo { flex: none; padding: 4px 10px; border: 1px solid rgb(255 255 255 / 0.25); border-radius: 6px; background: transparent; color: #fff;
+  font: 600 13px/18px var(--font); cursor: pointer; }
+.workspace-toast-undo:hover { background: rgb(255 255 255 / 0.12); }
+.workspace-toast-close { flex: none; display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px;
+  background: transparent; color: rgb(255 255 255 / 0.72); font-size: 16px; line-height: 1; cursor: pointer; }
+.workspace-toast-close:hover { color: #fff; background: rgb(255 255 255 / 0.12); }
 /* Opening a site where Critiqs may not be: one line, Install on the site and Get the extension, then Open site anyway as a quiet link under them. */
 .open-site-lead { margin: 0 0 var(--space-4); color: var(--muted); }
 .open-site-actions { flex-wrap: wrap; }

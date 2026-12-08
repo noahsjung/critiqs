@@ -126,6 +126,7 @@ export function fakeBackend(
   return {
     calls,
     componentBackend: overrides.componentBackend ?? null,
+    selfHosted: overrides.selfHosted ?? false,
     createKeys: overrides.createKeys ?? false,
     addressEdits: overrides.addressEdits ?? false,
     workspace: overrides.workspace ?? false,

@@ -6,7 +6,7 @@ import { copy } from "../copy.ts";
 import { ALL_SITES, type CommentFilter, commentPlace, commentSummary, isFiltered, mockupPlace, PAGE_SIZE, type SiteNames, shownComments, siteChoices, siteNames, STATUS_FILTERS } from "../insights.ts";
 import { BackIcon, fullTime, MoreIcon, relativeTime, Select } from "../shared.ts";
 import { siteName } from "../workspace.ts";
-import { DeleteProjectDialog } from "./DeleteProjectDialog.tsx";
+import { DeleteProjectDialog, stashDeletedToast } from "./DeleteProjectDialog.tsx";
 import { CodeIcon, SettingsIcon, TrashIcon } from "./icons.tsx";
 import { Heading, SignInButton } from "./parts.tsx";
 import { projectSetupUrl } from "./Ways.tsx";
@@ -135,7 +135,7 @@ function Insights({ project, sites }: { project: ProjectInfo; sites: ProjectSite
     ? [
         ...(backend.reviewLinks !== null ? [{ label: copy.project.manageSites, icon: <SettingsIcon />, href: `/sites/${encodeURIComponent(project._id)}` }] : []),
         { label: copy.project.setup, icon: <CodeIcon />, href: projectSetupUrl(project._id) },
-        ...(backend.projectDeletion ? [{ label: copy.project.deleteProject, icon: <TrashIcon />, danger: true, run: () => setDeleting(true) }] : []),
+        ...(backend.projectDeletion ? [{ label: copy.project.deleteProject, icon: <TrashIcon />, danger: true, dividerBefore: true, run: () => setDeleting(true) }] : []),
       ]
     : [];
   return (
@@ -155,7 +155,10 @@ function Insights({ project, sites }: { project: ProjectInfo; sites: ProjectSite
           project={project}
           returnFocus={more.current}
           onClose={() => setDeleting(false)}
-          onDeleted={() => window.location.assign("/projects")}
+          onDeleted={({ purgeAfter }) => {
+            stashDeletedToast({ projectId: project._id, name: project.name, purgeAfter });
+            window.location.assign("/projects");
+          }}
         />
       )}
       <Comments projectId={project._id} names={siteNames(sites)} />

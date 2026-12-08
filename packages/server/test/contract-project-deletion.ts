@@ -323,17 +323,27 @@ export function defineProjectDeletionContract(name: string, fresh: () => Contrac
     // Only admins (Dana and Kim), never regular member Lee.
     expect(emails.map((m) => m.to).sort()).toEqual(["dana@example.com", "kim@example.com"]);
     for (const email of emails) {
-      expect(email.subject).toContain("Checkout flow");
-      expect(email.text).toContain("Kim");
-      expect(email.text).toContain("Checkout flow");
-      expect(email.text).toContain(`${PROJECT_RESTORE_WINDOW_DAYS} days`);
-      expect(email.text).toContain("January 6, 2027 UTC");
-      expect(email.text).toContain("https://critiqs.app/projects");
+      expect(email.subject).toBe("Checkout flow was deleted from Dana's organization");
+      expect(email.text).toContain("Kim (kim@example.com) deleted the project Checkout flow from Dana's organization on Dec 7, 2026 (UTC).");
+      expect(email.text).toContain("It's kept until Jan 6, 2027 (UTC).");
+      expect(email.text).toContain("Recently deleted on the Projects page:\nhttps://critiqs.app/projects");
+      expect(email.text).toContain("After Jan 6, 2027 (UTC), the project and its comments, captures, and mockups are deleted for good.");
+      expect(email.text).toContain("You get this email as an admin of Dana's organization.");
       expect(email.html).toContain("Checkout flow");
+      expect(email.html).toContain("https://critiqs.app/projects");
       expect(email.idempotencyKey).toContain(`critiqs-project-deleted:${projectId}:${start}:`);
     }
 
-    // Once restored (or with a stale deletedAt), no deletion emails are produced.
+    // When the deleter is removed from the organization, listDeletedProjects falls back to deletedByName: null.
+    const kimId = (await backend.run((store) => store.users.byToken(kim.tokenIdentifier)))!._id;
+    await backend.run(async (store) => {
+      const m = await store.memberships.find(orgId, kimId);
+      if (m !== null) await store.memberships.delete(m._id);
+    });
+    const afterRemoval = await backend.run((store) => listDeletedProjects(store, dana, start + 500));
+    expect(afterRemoval.projects[0]?.deletedByName).toBeNull();
+
+    // Once restored (or with a stale deletedAt), no deletion emails are produced (D7).
     expect(await backend.run((store) => projectDeletionEmails(store, { projectId, deletedAt: start - 1 }))).toEqual([]);
     await backend.run((store) => restoreProject(store, dana, { projectId }, start + 1000));
     expect(await backend.run((store) => projectDeletionEmails(store, { projectId, deletedAt: start }))).toEqual([]);

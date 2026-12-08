@@ -1313,8 +1313,9 @@ test("HTTP server soft-deletes and restores projects, hides them from health, an
   expect((await dana.api("deletedProjects")).body.value.projects.map((p: { _id: string }) => p._id)).toEqual([projectId]);
   expect((await lee.api("deletedProjects")).body.value.projects).toEqual([]);
   expect(delivered.map((m) => m.to)).toEqual(["dana@acme.test"]);
-  expect(delivered[0]!.text).toContain("Pilot App");
-  expect(delivered[0]!.text).toContain("30 days");
+  expect(delivered[0]!.subject).toContain("Pilot App was deleted from ");
+  expect(delivered[0]!.text).toContain("dana@acme.test");
+  expect(delivered[0]!.text).toContain("deleted for good.");
 
   // Idempotent second delete sends no duplicate email.
   const second = await dana.api("deleteProject", { projectId });

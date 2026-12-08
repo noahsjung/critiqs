@@ -150,7 +150,8 @@ export async function listDeletedProjects(
       const purgeAfter = project.purgeAfter ?? project.deletedAt + PROJECT_RESTORE_WINDOW_MS;
       if (now >= purgeAfter) return null;
       const deletedBy = project.deletedBy ?? project.createdBy;
-      const deleter = await store.users.get(deletedBy);
+      const stillInOrg = organization === null || (await store.memberships.find(organization.id, deletedBy)) !== null;
+      const deleter = stillInOrg ? await store.users.get(deletedBy) : null;
       return {
         _id: project._id,
         name: project.name,
@@ -158,7 +159,7 @@ export async function listDeletedProjects(
         ...(organization === null ? {} : { organization }),
         deletedAt: project.deletedAt,
         deletedBy,
-        deletedByName: deleter?.name ?? "Unknown",
+        deletedByName: deleter?.name ?? null,
         purgeAfter,
       };
     }),
@@ -193,10 +194,11 @@ export async function projectDeletionEmails(
   const { organization } = await projectOrganization(store, project);
   const deleter = await store.users.get(project.deletedBy);
   const actorName = shorten(deleter?.name ?? "Someone");
+  const actorEmail = deleter?.email ? normalizeEmail(deleter.email) : null;
   const projectName = shorten(project.name);
   const organizationName = organization === null ? null : shorten(organization.name);
   const projectsUrl = args.website ? `${args.website.replace(/\/$/, "")}/projects` : null;
-  const body = deletionEmailContent({ actorName, projectName, organizationName, purgeAfter, projectsUrl });
+  const body = deletionEmailContent({ actorName, actorEmail, projectName, organizationName, deletedAt: project.deletedAt, purgeAfter, projectsUrl });
 
   const adminUserIds: string[] = [];
   if (organization !== null) {
@@ -224,45 +226,50 @@ export async function projectDeletionEmails(
 }
 
 function formatUtcDate(timestamp: number): string {
-  return new Date(timestamp).toLocaleDateString("en-US", {
-    month: "long",
+  const formatted = new Intl.DateTimeFormat("en-US", {
+    month: "short",
     day: "numeric",
     year: "numeric",
     timeZone: "UTC",
-  });
+  }).format(timestamp);
+  return `${formatted} (UTC)`;
 }
 
 function deletionEmailContent(parts: {
   actorName: string;
+  actorEmail: string | null;
   projectName: string;
   organizationName: string | null;
+  deletedAt: number;
   purgeAfter: number;
   projectsUrl: string | null;
 }): { subject: string; text: string; html: string } {
-  const purgeDate = formatUtcDate(parts.purgeAfter);
-  const inOrg = parts.organizationName === null ? "" : ` in ${parts.organizationName}`;
+  const deletedDate = formatUtcDate(parts.deletedAt);
+  const restoreByDate = formatUtcDate(parts.purgeAfter);
+  const actor = parts.actorEmail === null ? parts.actorName : `${parts.actorName} (${parts.actorEmail})`;
   const subject =
     parts.organizationName === null
-      ? `Project "${parts.projectName}" was deleted`
-      : `Project "${parts.projectName}" was deleted from ${parts.organizationName}`;
-  const what = `${parts.actorName} deleted the project "${parts.projectName}"${inOrg}.`;
-  const windowText = `The project is hidden immediately and can be restored for ${PROJECT_RESTORE_WINDOW_DAYS} days (until ${purgeDate} UTC). After that, it will be permanently erased.`;
-  const where = parts.projectsUrl === null ? "To restore it, open Recently deleted on the Projects page in Critiqs." : `To restore it, open Projects: ${parts.projectsUrl}`;
+      ? `${parts.projectName} was deleted`
+      : `${parts.projectName} was deleted from ${parts.organizationName}`;
+  const what =
+    parts.organizationName === null
+      ? `${actor} deleted the project ${parts.projectName} on ${deletedDate}.`
+      : `${actor} deleted the project ${parts.projectName} from ${parts.organizationName} on ${deletedDate}.`;
+  const whoCanRestore =
+    parts.organizationName === null ? "the project's owner" : `an admin of ${parts.organizationName} or the project's creator`;
+  const restoreLead = `It's kept until ${restoreByDate}. Until then, ${whoCanRestore} can restore it from Recently deleted on the Projects page`;
+  const restoreText = parts.projectsUrl === null ? `${restoreLead}.` : `${restoreLead}:\n${parts.projectsUrl}`;
+  const restoreHtml =
+    parts.projectsUrl === null
+      ? `<p>${escapeHtml(restoreLead)}.</p>`
+      : `<p>${escapeHtml(restoreLead)}:<br><a href="${escapeHtml(parts.projectsUrl)}">${escapeHtml(parts.projectsUrl)}</a></p>`;
+  const afterText = `After ${restoreByDate}, the project and its comments, captures, and mockups are deleted for good.`;
   const why =
     parts.organizationName === null
-      ? "You received this email as the project's owner."
-      : `You received this email as an admin of ${parts.organizationName}.`;
+      ? "You get this email as the project's owner."
+      : `You get this email as an admin of ${parts.organizationName}.`;
 
-  const text = [what, windowText, where, why].join("\n\n");
-  const whereHtml =
-    parts.projectsUrl === null
-      ? `<p>${escapeHtml(where)}</p>`
-      : `<p>To restore it, open <a href="${escapeHtml(parts.projectsUrl)}">Projects</a>.</p>`;
-  const html = [
-    `<p>${escapeHtml(parts.actorName)} deleted the project <strong>${escapeHtml(parts.projectName)}</strong>${escapeHtml(inOrg)}.</p>`,
-    `<p>${escapeHtml(windowText)}</p>`,
-    whereHtml,
-    `<p style="color:#666">${escapeHtml(why)}</p>`,
-  ].join("\n");
+  const text = [what, restoreText, afterText, why].join("\n\n");
+  const html = `<p>${escapeHtml(what)}</p>${restoreHtml}<p>${escapeHtml(afterText)}</p><p>${escapeHtml(why)}</p>`;
   return { subject, text, html };
 }
