@@ -140,7 +140,7 @@ All 13 tools below are served by `npx critiqs mcp`. Pass `backend` only when you
 
 | Tool | Main inputs | What it returns |
 | --- | --- | --- |
-| `critiqs_setup_start` | `dir`, `target` (`"cloud"`, `"own-convex"`, or backend URL), `name`, `reviewUrl`, `signIn`, `entry`, `mount`, `newProject`, `envFile` | Plans component placement, deploys to your own Convex if requested, and returns the sign-in URL (and setup code for remote approval). |
+| `critiqs_setup_start` | `dir`, `target` (`"cloud"`, `"own-convex"`, or backend URL), `name`, `org`, `reviewUrl`, `signIn`, `entry`, `mount`, `newProject`, `envFile` | Plans component placement, deploys to your own Convex if requested, and returns the sign-in URL (and setup code for remote approval). |
 | `critiqs_setup_finish` | `waitSeconds` (1 to 50, default 45) | Waits for sign-in, creates or reuses the project, writes the component and ID, and returns structured `stages` and `env` matching `critiqs init --json`. |
 | `critiqs_write_project_id` | `projectId` (required), `dir`, `dryRun`, `entry`, `mount`, `envFile` | Connects the app's Critiqs to an existing project without signing in. |
 | `critiqs_doctor` | `dir`, `envFile`, `backend` | Runs all setup checks and returns structured results matching `critiqs doctor --json`. |
