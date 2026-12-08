@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { PROJECT_RESTORE_WINDOW_DAYS, PROJECT_RESTORE_WINDOW_MS } from "@critiqs/core";
 import { frameHostHash } from "@critiqs/server/review-links";
 import { sha256Hex } from "@critiqs/server";
-import { api } from "../convex/_generated/api";
+import { api, internal } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import { anchor, reviewer, setup, upload } from "./harness";
 
@@ -152,7 +152,7 @@ test("Convex: soft delete immediately revokes review links, ends shared builds, 
   expect((await dana.fetch(`/mockup/snapshot?snapshotId=${snapshotId}`)).status).toBe(404);
 });
 
-test("Convex: soft delete emails organization admins once (idempotent) and indexes purgeAfter for PR 2", async () => {
+test("Convex: soft delete emails organization admins once (idempotent) and indexes purgeAfter", async () => {
   process.env.RESEND_API_KEY = "re_test_key";
   process.env.CRITIQS_EMAIL_FROM = "Critiqs <noreply@critiqs.example>";
   const sent: { to: string; subject: string; text: string; idempotencyKey: string | null }[] = [];
@@ -206,7 +206,7 @@ test("Convex: soft delete emails organization admins once (idempotent) and index
   expect(second).toEqual(first);
   expect(sent).toHaveLength(2);
 
-  // Verify the by_purge_after index finds expired projects cleanly for PR 2's background purge cron.
+  // Verify the by_purge_after index finds expired projects cleanly.
   const beforeDue = await t.run((ctx) =>
     ctx.db
       .query("projects")
@@ -225,4 +225,46 @@ test("Convex: soft delete emails organization admins once (idempotent) and index
   // Verify recentlyDeleted lists the project for admins and not for regular members.
   expect((await dana.query(api.projects.recentlyDeleted, {})).projects.map((p) => p._id)).toEqual([projectId]);
   expect((await lee.query(api.projects.recentlyDeleted, {})).projects).toEqual([]);
+});
+
+test("Convex: soft delete clears Allow Critiqs verification and recheck schedule so restore requires re-verification", async () => {
+  const start = Date.UTC(2026, 11, 7, 16, 0, 0);
+  setSystemTime(new Date(start));
+  const t = setup();
+  const dana = t.withIdentity(reviewer("Dana"));
+  const projectId = await dana.mutation(api.projects.create, { name: "Protected app", reviewUrl: "https://app.acme.com/" });
+
+  // Seed a verified Allow Critiqs row with a scheduled recheck.
+  const danaUser = (await t.run((ctx) => ctx.db.query("users").collect()))[0]!;
+  const allowId = await t.run((ctx) =>
+    ctx.db.insert("reviewAllow", {
+      projectId,
+      origin: "https://app.acme.com",
+      version: 1,
+      verifiedAt: start,
+      recheckAt: start + 24 * 60 * 60_000,
+      createdBy: danaUser._id,
+      createdAt: start,
+    }),
+  );
+
+  // Soft delete clears both verifiedAt and recheckAt so restore cannot resume an un-rechecked allowance.
+  await dana.mutation(api.projects.remove, { projectId });
+  const afterDelete = await t.run((ctx) => ctx.db.get(allowId));
+  expect(afterDelete?.verifiedAt).toBeUndefined();
+  expect(afterDelete?.recheckAt).toBeUndefined();
+
+  // Even if a verified row somehow still hit startRecheck while deleted, startRecheck clears both fields.
+  await t.run((ctx) => ctx.db.patch(allowId, { verifiedAt: start, recheckAt: start }));
+  const recheck = await t.mutation(internal.reviewAllow.startRecheck, { rowId: allowId });
+  expect(recheck).toBeNull();
+  const afterRecheck = await t.run((ctx) => ctx.db.get(allowId));
+  expect(afterRecheck?.verifiedAt).toBeUndefined();
+  expect(afterRecheck?.recheckAt).toBeUndefined();
+
+  // After restore, the allowance stays unverified until re-checked.
+  await dana.mutation(api.projects.restore, { projectId });
+  const afterRestore = await t.run((ctx) => ctx.db.get(allowId));
+  expect(afterRestore?.verifiedAt).toBeUndefined();
+  expect(afterRestore?.recheckAt).toBeUndefined();
 });

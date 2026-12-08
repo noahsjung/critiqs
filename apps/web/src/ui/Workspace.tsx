@@ -1,4 +1,13 @@
-import { type DeletedProject, type DeletedProjects, type OrganizationSummary, type ProjectLookup, type SiteLookup, validReviewUrl, type WorkspaceProject } from "@critiqs/core";
+import {
+  type DeletedProject,
+  type DeletedProjects,
+  type OrganizationSummary,
+  PROJECT_RESTORE_WINDOW_DAYS,
+  type ProjectLookup,
+  type SiteLookup,
+  validReviewUrl,
+  type WorkspaceProject,
+} from "@critiqs/core";
 import { type ReactNode, type RefObject, useCallback, useEffect, useId, useRef, useState } from "react";
 import { type Backend, failureMessage, type NewProject, useAcceptInvites, useAuth, useBackend } from "../backend.ts";
 import { copy } from "../copy.ts";
@@ -131,12 +140,27 @@ function SignedIn({ website }: { website: string | null }) {
   const requestKey = useRequestKeys();
   const projects = workspace.status === "ready" ? workspace.data.projects : [];
   const choices = organizations.status === "ready" ? organizations.data : [];
+  const addButton = useRef<HTMLButtonElement>(null);
+  const projectsSection = useRef<HTMLElement>(null);
+  const [deletedFocus, setDeletedFocus] = useState<{ deletedId: string; neighborId: string | null } | null>(null);
   const add = () => setAdding(true);
+  // After deleting a row, move focus to the neighboring project link or the Add button once the row leaves the list (or immediately if already gone).
+  useEffect(() => {
+    if (deletedFocus === null) return;
+    const stillListed = projects.some((project) => project._id === deletedFocus.deletedId);
+    const neighbor =
+      deletedFocus.neighborId === null
+        ? null
+        : projectsSection.current?.querySelector<HTMLElement>(`a.workspace-row-name[href="${projectPageUrl(deletedFocus.neighborId)}"]`) ?? null;
+    if (stillListed && neighbor === null) return;
+    (neighbor ?? addButton.current)?.focus();
+    if (!stillListed) setDeletedFocus(null);
+  }, [deletedFocus, projects]);
   return (
     <>
       <div className="workspace-header">
         <Heading title={copy.workspace.title} />
-        <button type="button" className="btn primary" onClick={add}>
+        <button ref={addButton} type="button" className="btn primary" onClick={add}>
           {copy.workspace.add}
         </button>
       </div>
@@ -150,14 +174,22 @@ function SignedIn({ website }: { website: string | null }) {
           onClose={() => setAdding(false)}
         />
       )}
-      <section className="workspace-projects" aria-label={copy.workspace.projects}>
+      <section ref={projectsSection} className="workspace-projects" aria-label={copy.workspace.projects}>
         {workspace.status === "loading" && <p className="note">{copy.loading}</p>}
         {workspace.status === "error" && (
           <p className="error" role="alert">
             {copy.workspace.failed(workspace.message)}
           </p>
         )}
-        {workspace.status === "ready" && <ProjectList projects={workspace.data.projects} complete={workspace.data.complete} organizations={choices} onAdd={add} />}
+        {workspace.status === "ready" && (
+          <ProjectList
+            projects={workspace.data.projects}
+            complete={workspace.data.complete}
+            organizations={choices}
+            onAdd={add}
+            onDeleted={(deletedId, neighborId) => setDeletedFocus({ deletedId, neighborId })}
+          />
+        )}
       </section>
       {backend.projectDeletion && <RecentlyDeleted state={deleted} showOrganization={choices.length > 1} />}
     </>
@@ -573,11 +605,13 @@ function ProjectList({
   complete,
   organizations,
   onAdd,
+  onDeleted,
 }: {
   projects: readonly WorkspaceProject[];
   complete: boolean;
   organizations: readonly OrganizationSummary[];
   onAdd: () => void;
+  onDeleted: (deletedId: string, neighborId: string | null) => void;
 }) {
   const organizationLabel = useId();
   const [search, setSearch] = useState("");
@@ -627,9 +661,10 @@ function ProjectList({
           <div key={group.id}>
             {group.name !== null && <h2 className="workspace-group-label">{group.name}</h2>}
             <ul className={`workspace-list ${layout}`}>
-              {group.projects.map((project) => (
-                <ProjectRow key={project._id} project={project} />
-              ))}
+              {group.projects.map((project, index) => {
+                const neighbor = group.projects[index + 1] ?? group.projects[index - 1] ?? null;
+                return <ProjectRow key={project._id} project={project} onDeleted={() => onDeleted(project._id, neighbor?._id ?? null)} />;
+              })}
             </ul>
           </div>
         ))
@@ -667,7 +702,7 @@ const NO_SITES: ReturnType<typeof rowSites> = { button: null, menu: [] };
  * (`OpenSiteSplit`). More holds Manage sites and Change thumbnail, for its
  * owners.
  */
-function ProjectRow({ project }: { project: WorkspaceProject }) {
+function ProjectRow({ project, onDeleted }: { project: WorkspaceProject; onDeleted: () => void }) {
   const backend = useBackend();
   const activity = backend.useProjectActivity(project._id);
   const host = hostOf(project.reviewUrl);
@@ -708,7 +743,7 @@ function ProjectRow({ project }: { project: WorkspaceProject }) {
         </RowMenu>
       </div>
       {changingThumbnail && <ThumbnailDialog project={project} image={image} returnFocus={more.current} onClose={() => setChangingThumbnail(false)} />}
-      {deleting && <DeleteProjectDialog project={project} returnFocus={more.current} onClose={() => setDeleting(false)} />}
+      {deleting && <DeleteProjectDialog project={project} returnFocus={more.current} onClose={() => setDeleting(false)} onDeleted={onDeleted} />}
     </li>
   );
 }
@@ -757,7 +792,7 @@ function DeletedProjectRow({ project, showOrganization }: { project: DeletedProj
   }, []);
 
   const remainingMs = Math.max(0, project.purgeAfter - Date.now());
-  const remainingDays = Math.floor(remainingMs / DAY_MS);
+  const remainingDays = remainingMs === 0 ? 0 : Math.min(PROJECT_RESTORE_WINDOW_DAYS, Math.ceil(remainingMs / DAY_MS));
   const details = [
     ...(showOrganization && project.organization ? [project.organization.name] : []),
     copy.workspace.deletedBy(project.deletedByName),

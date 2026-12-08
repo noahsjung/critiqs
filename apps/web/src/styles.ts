@@ -114,7 +114,7 @@ export const APP_STYLES = `
 .btn.primary { border-color: var(--text); background: var(--text); color: #fff; }
 .btn.primary:hover { border-color: #2b2b2b; background: #2b2b2b; }
 .btn.danger.solid { border-color: var(--danger); background: var(--danger); color: #fff; }
-.btn.danger.solid:hover { border-color: #a82020; background: #a82020; }
+.btn.danger.solid:hover { border-color: color-mix(in srgb, var(--danger) 85%, #000); background: color-mix(in srgb, var(--danger) 85%, #000); }
 .btn.danger.solid:disabled:hover, .btn.danger.solid[aria-disabled="true"]:hover { border-color: var(--danger); background: var(--danger); }
 .btn.large { height: 48px; padding: 0 22px; border-radius: 10px; font-size: 15px; }
 .btn.small { height: 32px; padding: 0 12px; font-size: 13px; }

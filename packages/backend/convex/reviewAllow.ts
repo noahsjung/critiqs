@@ -253,7 +253,9 @@ export const startRecheck = internalMutation({
     if (row === null || row.verifiedAt === undefined || secret === null) return null;
     const project = await ctx.db.get(row.projectId);
     if (project === null || isProjectDeleted(project)) {
-      if (row.recheckAt !== undefined) await ctx.db.patch(row._id, { recheckAt: undefined });
+      if (row.verifiedAt !== undefined || row.recheckAt !== undefined) {
+        await ctx.db.patch(row._id, { verifiedAt: undefined, recheckAt: undefined });
+      }
       return null;
     }
     return { rowId: row._id, version: row.version, origin: row.origin, token: await allowToken(secret, row.projectId, row.origin, row.version), proof: await allowProof(secret, row.projectId, row.origin, row.version) };

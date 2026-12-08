@@ -480,8 +480,8 @@ export async function endBuild(ctx: MutationCtx, buildId: Id<"reviewBuilds">, st
 
 /**
  * Revokes every active or checking review link, ends every ready or uploading
- * shared build, and stops scheduled Allow Critiqs rechecks for a soft-deleted
- * project.
+ * shared build, and clears Allow Critiqs verifications and scheduled rechecks
+ * for a soft-deleted project so restore never resumes an un-rechecked allowance.
  */
 export async function revokeProjectReviewResources(ctx: MutationCtx, projectId: Id<"projects">) {
   for (const status of ["active", "checking"] as const) {
@@ -503,7 +503,9 @@ export async function revokeProjectReviewResources(ctx: MutationCtx, projectId: 
     .withIndex("by_project_origin", (q) => q.eq("projectId", projectId))
     .collect();
   for (const row of allowed) {
-    if (row.recheckAt !== undefined) await ctx.db.patch(row._id, { recheckAt: undefined });
+    if (row.verifiedAt !== undefined || row.recheckAt !== undefined) {
+      await ctx.db.patch(row._id, { verifiedAt: undefined, recheckAt: undefined });
+    }
   }
 }
 

@@ -173,7 +173,14 @@ describe("Project soft delete & restore UI", () => {
   });
 
   test("Recently deleted section lists restorable projects, restores on click, and surfaces quota limit errors", async () => {
-    const deleted = makeDeleted({ _id: "p_del", name: "Old Onboarding", deletedByName: "Sam Lee" });
+    const now = Date.now();
+    const deleted = makeDeleted({
+      _id: "p_del",
+      name: "Old Onboarding",
+      deletedByName: "Sam Lee",
+      deletedAt: now - 500,
+      purgeAfter: now + 30 * DAY_MS - 500,
+    });
     let limitError = true;
     const backend = fakeBackend({
       workspace: true,
@@ -194,7 +201,7 @@ describe("Project soft delete & restore UI", () => {
     expect(section.textContent).toContain("Recently deleted");
     expect(section.textContent).toContain("Old Onboarding");
     expect(section.textContent).toContain("Deleted by Sam Lee");
-    expect(section.textContent).toContain("days left");
+    expect(section.textContent).toContain("30 days left");
 
     const restoreBtn = section.querySelector<HTMLButtonElement>('button[aria-label="Restore Old Onboarding"]')!;
     await click(restoreBtn);
@@ -217,5 +224,26 @@ describe("Project soft delete & restore UI", () => {
     });
     const root = await render(<Workspace />, { backend });
     expect(root.querySelector("section.workspace-deleted")).toBeNull();
+  });
+
+  test("Deleting a project from Workspace moves focus to the neighboring project row instead of body", async () => {
+    const first = makeProject({ _id: "p1", name: "Alpha", isOwner: true });
+    const second = makeProject({ _id: "p2", name: "Beta", isOwner: true });
+    const backend = fakeBackend({
+      workspace: true,
+      projectDeletion: true,
+      workspaceState: { status: "ready", data: { projects: [first, second], complete: true } },
+    });
+    const root = await render(<Workspace />, { backend });
+
+    await click(root.querySelector('button[aria-label="More actions for Alpha"]')!);
+    const deleteMenuItem = [...root.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent === "Delete project…")!;
+    await click(deleteMenuItem);
+
+    const dialog = root.querySelector('[role="dialog"]')!;
+    await type(dialog.querySelector<HTMLInputElement>("input.field")!, "Alpha");
+    await click(dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!);
+
+    expect(document.activeElement?.textContent).toBe("Beta");
   });
 });

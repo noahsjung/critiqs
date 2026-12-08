@@ -1,7 +1,8 @@
 import { afterEach, expect, setSystemTime, test } from "bun:test";
 import { PROJECT_RESTORE_WINDOW_DAYS, PROJECT_RESTORE_WINDOW_MS } from "@critiqs/core";
+import { reserveCredits, settleCredits } from "../src/ai/credits.ts";
 import { getDeveloperSetup, getProjectSetup, reserveDeveloperSends } from "../src/developer-setup.ts";
-import { DEFAULT_PLANS } from "../src/limits.ts";
+import { DEFAULT_PLANS, usageKey, utcDay } from "../src/limits.ts";
 import { advanceReplyEmails, beginDelivery, claimDue, deliveryAllowed } from "../src/notify.ts";
 import { reportConnected } from "../src/onboarding.ts";
 import * as ops from "../src/operations.ts";
@@ -22,6 +23,7 @@ import {
 } from "../src/project-deletion.ts";
 import { listProjectSites } from "../src/sites.ts";
 import type { Identity } from "../src/store.ts";
+import { applyTicketStatus, resolveWhenDone } from "../src/tickets/status.ts";
 import { getProjectActivity, listWorkspace } from "../src/workspace.ts";
 import { anchor, type ContractBackend, reviewer } from "./contract.ts";
 
@@ -335,5 +337,76 @@ export function defineProjectDeletionContract(name: string, fresh: () => Contrac
     expect(await backend.run((store) => projectDeletionEmails(store, { projectId, deletedAt: start - 1 }))).toEqual([]);
     await backend.run((store) => restoreProject(store, dana, { projectId }, start + 1000));
     expect(await backend.run((store) => projectDeletionEmails(store, { projectId, deletedAt: start }))).toEqual([]);
+  });
+
+  test(`${name}: in-flight AI credits settle after soft delete while new reservations and ticket webhooks are blocked`, async () => {
+    const start = Date.UTC(2026, 11, 7, 15, 0, 0);
+    setSystemTime(new Date(start));
+    const backend = fresh().withPlans({
+      free: { ...DEFAULT_PLANS.plus!, name: "free" },
+    });
+    const projectId = await create(backend, dana, "In-flight AI");
+    const orgId = (await backend.run((store) => ops.getProject(store, dana, { projectId }))).organization!.id;
+
+    // Reserve credits before the project is soft-deleted (simulating a model call in flight).
+    const reserved = await backend.run((store) => reserveCredits(store, { payer: "project", ownerId: projectId }, 5, start));
+    expect(reserved.ok).toBe(true);
+    const holdId = reserved.ok ? reserved.hold : null;
+    expect(holdId).not.toBeNull();
+
+    // Soft-delete the project while the AI request is still running.
+    await backend.run((store) => deleteProject(store, dana, { projectId }, start + 1000));
+
+    // Settling the in-flight request still charges the organization and releases the hold.
+    await backend.run((store) => settleCredits(store, holdId, { payer: "project", ownerId: projectId, credits: 3 }, start + 2000));
+    const heldAfter = await backend.run((store) => store.creditHolds.held(`aiCredits:${orgId}`, start + 2000));
+    expect(heldAfter).toBe(0);
+    const usedAfter = await backend.run((store) => store.usage.find(usageKey("aiCredits", "month", orgId, utcDay(start + 2000))));
+    expect(usedAfter?.count).toBe(3);
+
+    // New AI credit reservations on the deleted project are rejected.
+    await expect(backend.run((store) => reserveCredits(store, { payer: "project", ownerId: projectId }, 1, start + 3000))).rejects.toThrow("does not exist");
+
+    // Ticket webhooks and Resolve-when-done ignore soft-deleted projects.
+    await backend.run((store) => restoreProject(store, dana, { projectId }, start + 4000));
+    const threadId = await backend.run((store) =>
+      ops.createThread(store, dana, { projectId, anchor, body: "Fix button", tags: [], capture: failed }),
+    );
+    const danaId = (await backend.run((store) => store.users.byToken(dana.tokenIdentifier)))!._id;
+    const hasTickets = await backend.run(async (store) => {
+      if (store.tickets === undefined) return false;
+      await store.tickets.settings.insert({ projectId, resolveWhenDone: true, templates: [], defaults: [], updatedAt: start + 4000, updatedBy: danaId });
+      await store.tickets.links.insert({
+        threadId,
+        projectId,
+        tracker: "linear",
+        externalId: "lin-1",
+        key: "ENG-1",
+        url: "https://linear.app/acme/issue/ENG-1",
+        title: "Fix button",
+        state: "linked",
+        linkedBy: danaId,
+        linkedAt: start + 4000,
+        createdFromCritiqs: false,
+        status: { label: "In Progress", category: "started" },
+        statusAsOf: start + 4000,
+        statusCheckedAt: start + 4000,
+      });
+      return true;
+    });
+    if (hasTickets) {
+      await backend.run((store) => deleteProject(store, dana, { projectId }, start + 5000));
+      const webhook = await backend.run((store) =>
+        applyTicketStatus(
+          store,
+          { tracker: "linear", site: null, externalId: "lin-1", status: { label: "Done", category: "done" }, asOf: start + 6000, deleted: false },
+          start + 6000,
+        ),
+      );
+      expect(webhook).toEqual({ updated: 0, resolved: [] });
+      expect(await backend.run((store) => resolveWhenDone(store, threadId, start + 6000))).toBe(false);
+      const threadAfter = await backend.run((store) => store.threads.get(threadId));
+      expect(threadAfter?.status).toBe("open");
+    }
   });
 }

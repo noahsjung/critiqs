@@ -16,7 +16,7 @@ import { type PgDriver, type PgQueryClient, sqlState } from "./driver.ts";
 export const SCHEMA_VERSION = 2;
 
 /**
- * The tables match SQLite's at its version 25, so the shared store's queries
+ * The tables match SQLite's at its version 26, so the shared store's queries
  * run unchanged: times and counts are `BIGINT` milliseconds, flags are 0 or
  * 1, and lists and objects are JSON text. Search folds case and accents and
  * splits on punctuation, as SQLite's FTS5 tokenizer does.
