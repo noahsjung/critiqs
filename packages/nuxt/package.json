@@ -34,7 +34,7 @@
     "check:consumer": "bun scripts/check-consumer.ts"
   },
   "dependencies": {
-    "@nuxt/kit": "^4.0.0",
+    "@nuxt/kit": "^4.7.1",
     "critiqs": "0.6.0",
     "critiqs-vue": "0.6.0"
   },
@@ -43,7 +43,7 @@
   },
   "devDependencies": {
     "@types/bun": "^1.4.5",
-    "nuxt": "^4.7.0"
+    "nuxt": "^4.7.1"
   },
   "files": [
     "dist",
