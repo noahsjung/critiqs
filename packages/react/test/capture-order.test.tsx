@@ -105,14 +105,14 @@ async function fixture({ thumbnail }: { thumbnail: boolean }) {
     </TransportContext.Provider>,
   ));
 
-  const sendComment = async (beforeSubmit: () => void | Promise<void> = () => {}) => {
+  const sendComment = async (beforePick: () => void | Promise<void> = () => {}) => {
+    await beforePick();
     await until(() => shadow.querySelector('button[aria-label="Comment mode"]') !== null, "comment mode button");
     await act(async () => shadow.querySelector<HTMLButtonElement>('button[aria-label="Comment mode"]')!.click());
     await act(async () => void target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: 50, clientY: 90 })));
     await until(() => shadow.querySelector('form[aria-label="New comment"]') !== null, "comment composer");
     const form = shadow.querySelector<HTMLFormElement>('form[aria-label="New comment"]')!;
     await typeInto(commentField(form)!, "Align the review button");
-    await beforeSubmit();
     await act(async () => form.requestSubmit());
   };
   return {

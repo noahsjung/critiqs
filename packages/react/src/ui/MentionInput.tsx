@@ -224,14 +224,19 @@ export function MentionInput({
     }
   });
 
+  const didAutoFocus = useRef(false);
   useEffect(() => {
     const element = field.current;
-    if (element === null || !autoFocus) return;
+    if (element === null || !autoFocus || didAutoFocus.current) return;
+    didAutoFocus.current = true;
+    const root = element.getRootNode() as Document | ShadowRoot;
+    // If the reviewer already moved focus into Critiqs while capture ran, keep their focus and caret.
+    if (root instanceof ShadowRoot && root.activeElement !== null) return;
     element.focus();
     const end = readText(element).length;
     selectIn(element, [end, end]);
     setCaret(end);
-  }, []);
+  }, [autoFocus]);
 
   const handlers = useRef({ replace, goTo });
   handlers.current = { replace, goTo };

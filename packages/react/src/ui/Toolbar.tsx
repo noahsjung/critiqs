@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import type { Rect } from "@critiqs/core";
 import { useStoredState } from "../hooks.ts";
 import type { AccountItem } from "../App.tsx";
@@ -138,7 +138,12 @@ export function Toolbar(props: ToolbarProps) {
     ...(atTop ? { top: MARGIN } : { bottom: props.aboveSheet ? `calc(var(--sheet-height) + ${MARGIN}px)` : MARGIN }),
   };
 
+  // Non-text toolbar controls keep focus on the host page on mouse press so
+  // clicking or dragging the toolbar doesn't blur and dismiss open host popovers.
+  const keepFocus = (event: ReactMouseEvent) => event.preventDefault();
+
   const dragHandlers = {
+    onMouseDown: keepFocus,
     onPointerDown: (event: ReactPointerEvent) => {
       event.currentTarget.setPointerCapture(event.pointerId);
       setDragging({ startX: event.clientX, startOffset: offset });
@@ -147,12 +152,13 @@ export function Toolbar(props: ToolbarProps) {
       if (dragging !== null) setOffset(clampOffset(dragging.startOffset + event.clientX - dragging.startX));
     },
     onPointerUp: () => setDragging(null),
+    onPointerCancel: () => setDragging(null),
   };
 
   if (collapsed) {
     return (
-      <div ref={ref} className="toolbar collapsed" style={style} role="toolbar" aria-label="Critiqs">
-        <button type="button" className="icon-btn" title="Show Critiqs toolbar" aria-label="Show Critiqs toolbar" onClick={() => setCollapsed(false)}>
+      <div ref={ref} className={`toolbar collapsed${atTop ? " at-top" : ""}`} style={style} role="toolbar" aria-label="Critiqs">
+        <button type="button" className="icon-btn" title="Show Critiqs toolbar" aria-label="Show Critiqs toolbar" onMouseDown={keepFocus} onClick={() => setCollapsed(false)}>
           <LogoIcon />
           {props.unreadCount > 0 && <span className="badge">{props.unreadCount}</span>}
         </button>
@@ -166,7 +172,7 @@ export function Toolbar(props: ToolbarProps) {
   const unread = props.unreadCount === 1 ? "1 unread comment" : `${props.unreadCount} unread comments`;
   return (
     <>
-      <div ref={ref} className="toolbar" style={style} role="toolbar" aria-label="Critiqs">
+      <div ref={ref} className={`toolbar${atTop ? " at-top" : ""}`} style={style} role="toolbar" aria-label="Critiqs">
         <span className="handle" title="Drag to move" {...dragHandlers}>
           <GripIcon />
         </span>
@@ -182,19 +188,25 @@ export function Toolbar(props: ToolbarProps) {
               aria-pressed={props.mode === "browse"}
               title="Browse mode: use the prototype (V)"
               aria-label="Browse mode"
+              onMouseDown={keepFocus}
               onClick={() => props.onMode("browse")}
             >
               <CursorIcon />
             </button>
             <button
               type="button"
-              className="icon-btn"
+              className="icon-btn comment-btn"
               aria-pressed={props.mode === "comment"}
-              title="Comment mode: select an element to comment on (C)"
               aria-label="Comment mode"
+              aria-keyshortcuts="C"
+              onMouseDown={keepFocus}
               onClick={() => props.onMode(props.mode === "comment" ? "browse" : "comment")}
             >
               <CommentIcon />
+              <kbd className="toolbar-kbd" aria-hidden="true">C</kbd>
+              <span className="toolbar-tip" aria-hidden="true">
+                Comment mode <kbd className="toolbar-kbd">C</kbd>
+              </span>
             </button>
             {props.mockupAvailable && (
               <button
@@ -203,6 +215,7 @@ export function Toolbar(props: ToolbarProps) {
                 aria-pressed={props.mode === "mockup"}
                 title="Mockup mode: freeze the page and ask Critiqs AI for changes (M)"
                 aria-label="Mockup mode"
+                onMouseDown={keepFocus}
                 onClick={() => props.onMode(props.mode === "mockup" ? "browse" : "mockup")}
               >
                 <MockupIcon />
@@ -215,6 +228,7 @@ export function Toolbar(props: ToolbarProps) {
               aria-pressed={props.sidebarOpen}
               title={props.unreadCount > 0 ? `${panelName} (${unread})` : panelName}
               aria-label={props.unreadCount > 0 ? `${panelName}, ${unread}` : panelName}
+              onMouseDown={keepFocus}
               onClick={props.onToggleSidebar}
             >
               <SidebarIcon />
@@ -239,7 +253,7 @@ export function Toolbar(props: ToolbarProps) {
             <Avatar name={props.reviewer.name} imageUrl={props.reviewer.pictureUrl} />
           </button>
         )}
-        <button type="button" className="icon-btn" title="Collapse toolbar" aria-label="Collapse toolbar" onClick={() => setCollapsed(true)}>
+        <button type="button" className="icon-btn" title="Collapse toolbar" aria-label="Collapse toolbar" onMouseDown={keepFocus} onClick={() => setCollapsed(true)}>
           <CollapseIcon />
         </button>
       </div>
