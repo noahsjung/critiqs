@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Self-hosting on your own Convex · Critiqs docs</title>
-  <meta name="description" content="Deploy Critiqs's open-source backend to your own Convex deployment, configure email, R2 capture storage, and AI keys.">
+  <title>Self-hosting Critiqs · Critiqs docs</title>
+  <meta name="description" content="Self-host Critiqs with SQLite, Postgres, or your own Convex deployment, and see how self-hosted projects differ from Critiqs Cloud.">
   <link rel="canonical" href="https://critiqs.app/docs/self-hosting">
   <meta name="theme-color" content="#fbfbfa">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -14,15 +14,15 @@
   <meta property="og:type" content="article">
   <meta property="og:url" content="https://critiqs.app/docs/self-hosting">
   <meta property="og:site_name" content="Critiqs">
-  <meta property="og:title" content="Self-hosting on your own Convex · Critiqs docs">
-  <meta property="og:description" content="Deploy Critiqs's open-source backend to your own Convex deployment, configure email, R2 capture storage, and AI keys.">
+  <meta property="og:title" content="Self-hosting Critiqs · Critiqs docs">
+  <meta property="og:description" content="Self-host Critiqs with SQLite, Postgres, or your own Convex deployment, and see how self-hosted projects differ from Critiqs Cloud.">
   <meta property="og:image" content="https://critiqs.app/og.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="Critiqs running in a customer accounts app, with comments from Priya, Mei and Daniel on the same page">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Self-hosting on your own Convex · Critiqs docs">
-  <meta name="twitter:description" content="Deploy Critiqs's open-source backend to your own Convex deployment, configure email, R2 capture storage, and AI keys.">
+  <meta name="twitter:title" content="Self-hosting Critiqs · Critiqs docs">
+  <meta name="twitter:description" content="Self-host Critiqs with SQLite, Postgres, or your own Convex deployment, and see how self-hosted projects differ from Critiqs Cloud.">
   <meta name="twitter:image" content="https://critiqs.app/og.png">
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -40,8 +40,8 @@
 {
   "@context": "https://schema.org",
   "@type": "TechArticle",
-  "headline": "Self-hosting on your own Convex",
-  "description": "Deploy Critiqs's open-source backend to your own Convex deployment, configure email, R2 capture storage, and AI keys.",
+  "headline": "Self-hosting Critiqs",
+  "description": "Self-host Critiqs with SQLite, Postgres, or your own Convex deployment, and see how self-hosted projects differ from Critiqs Cloud.",
   "url": "https://critiqs.app/docs/self-hosting",
   "mainEntityOfPage": "https://critiqs.app/docs/self-hosting",
   "articleSection": "Guides",
@@ -81,7 +81,7 @@
     {
       "@type": "ListItem",
       "position": 3,
-      "name": "Self-hosting on your own Convex",
+      "name": "Self-hosting Critiqs",
       "item": "https://critiqs.app/docs/self-hosting"
     }
   ]
@@ -118,7 +118,7 @@
   <div class="docs-layout">
       <aside class="docs-sidebar">
         <button class="docs-menu-button button-sm" type="button" aria-expanded="false" aria-controls="docs-nav">
-          <svg class="icon" aria-hidden="true"><use href="/icons.svg#list"></use></svg>Docs menu<span class="docs-menu-current body-6">Self-hosting on your own Convex</span>
+          <svg class="icon" aria-hidden="true"><use href="/icons.svg#list"></use></svg>Docs menu<span class="docs-menu-current body-6">Self-hosting Critiqs</span>
         </button>
         <nav class="docs-nav" id="docs-nav" aria-label="Docs">
           <a class="docs-home body-5" href="/docs">Docs home</a>
@@ -157,7 +157,7 @@
           <p class="docs-group title-4">Guides</p>
           <ul class="body-6">
             <li><a href="/docs/best-practices">Best practices for build reviews</a></li>
-            <li><a href="/docs/self-hosting" aria-current="page">Self-hosting on your own Convex</a></li>
+            <li><a href="/docs/self-hosting" aria-current="page">Self-hosting Critiqs</a></li>
           </ul>
           <p class="docs-group title-4">Reference</p>
           <ul class="body-6">
@@ -170,12 +170,110 @@
         <article class="prose">
           <header class="doc-header">
             <nav class="crumbs caption-4" aria-label="Breadcrumb"><ol><li><a href="/docs">Docs</a></li><li>Guides</li></ol></nav>
-            <h1 class="heading-3">Self-hosting on your own Convex</h1>
-            <p class="doc-lede title-2">Deploy Critiqs's open-source backend to your own Convex deployment, configure email, R2 capture storage, and AI keys.</p>
+            <h1 class="heading-3">Self-hosting Critiqs</h1>
+            <p class="doc-lede title-2">Self-host Critiqs with SQLite, Postgres, or your own Convex deployment, and see how self-hosted projects differ from Critiqs Cloud.</p>
           </header>
-<p>Critiqs is open source under the MIT license. Instead of using Critiqs Cloud, you can run Critiqs&#39;s Convex backend functions on your own Convex deployment so comments, captures, and mockups stay on storage your team controls.</p>
+<p>Critiqs is open source under the MIT license. Instead of using Critiqs Cloud, you can run Critiqs&#39;s server on your own database (SQLite or Postgres) or deploy Critiqs&#39;s Convex functions to your own Convex account.</p>
 <p>Self-hosted deployments have no Critiqs Cloud plans or plan limits.</p>
-<h2 id="prerequisites">Prerequisites<a class="anchor" href="#prerequisites"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
+<h2 id="where-your-projects-live-critiqs-cloud-vs-self-hosted">Where your projects live (Critiqs Cloud vs. Self-hosted)<a class="anchor" href="#where-your-projects-live-critiqs-cloud-vs-self-hosted"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Hosting option</th>
+<th>Where projects live</th>
+<th>Where you manage them</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>Critiqs Cloud</strong></td>
+<td>On Critiqs&#39;s hosted service</td>
+<td>In <a href="https://critiqs.app/projects">critiqs.app/projects</a> and in your app&#39;s Critiqs sidebar</td>
+</tr>
+<tr>
+<td><strong>Self-hosted (SQLite / Postgres)</strong></td>
+<td>In your own SQLite file or Postgres database</td>
+<td>Directly inside your app&#39;s Critiqs sidebar — they do <strong>not</strong> appear on <code>critiqs.app/projects</code></td>
+</tr>
+<tr>
+<td><strong>Self-hosted (your own Convex)</strong></td>
+<td>In your team&#39;s own Convex deployment</td>
+<td>Inside your app&#39;s Critiqs sidebar (not on <code>critiqs.app/projects</code>)</td>
+</tr>
+</tbody></table>
+</div>
+<ul>
+<li><strong>Critiqs Cloud:</strong> Projects live in <code>critiqs.app/projects</code>. Critiqs operates the database, sign-in emails, and notifications with no keys to configure.</li>
+<li><strong>Self-hosted (SQLite / Postgres):</strong> Projects live in your own database and are managed directly inside your app&#39;s Critiqs sidebar — they do not appear on <code>critiqs.app/projects</code>. No Critiqs service is involved.</li>
+</ul>
+<h2 id="self-hosting-inside-your-app-sqlite-or-postgres">Self-hosting inside your app (SQLite or Postgres)<a class="anchor" href="#self-hosting-inside-your-app-sqlite-or-postgres"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
+<p>You can embed Critiqs&#39;s server directly inside your own Node.js or Bun app and store feedback and screenshots in a local <strong>SQLite</strong> file or a shared <strong>Postgres</strong> database.</p>
+<ul>
+<li><strong>Use SQLite</strong> for local development or a single long-running server with a disk that survives restarts. SQLite requires <strong>Node.js 22.13 or later</strong>, or <strong>Bun</strong>. Static hosts and serverless platforms without persistent disk cannot keep a SQLite file.</li>
+<li><strong>Use Postgres</strong> when multiple server instances share one database, or when hosting on a platform with a managed Postgres database. Under Bun, Critiqs uses Bun&#39;s built-in Postgres client. Under Node.js, install the <code>pg</code> package (<code>npm install pg</code>).</li>
+</ul>
+<h3 id="set-up-in-one-pass">Set up in one pass<a class="anchor" href="#set-up-in-one-pass"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h3>
+<ol>
+<li><p>Install your framework&#39;s Critiqs package (for example, <code>npm install critiqs-react</code>).</p>
+</li>
+<li><p>Run <code>init</code> once for SQLite or Postgres (or run <code>npx critiqs init</code> interactively and pick a self-hosted option):</p>
+<div class="code-block"><div class="code-head"><span class="code-lang caption-4">sh</span><button class="code-copy caption-3" type="button"><svg class="icon i-copy" aria-hidden="true"><use href="/icons.svg#copy"></use></svg><svg class="icon i-check" aria-hidden="true"><use href="/icons.svg#check"></use></svg><span class="copy-label">Copy</span></button></div><pre><code class="hljs language-sh"><span class="hljs-comment"># SQLite (single server or local development)</span>
+npx critiqs init --self-hosted
+<span class="hljs-comment"># Equivalent shorthand:</span>
+npx critiqs init --sqlite
+
+<span class="hljs-comment"># Postgres (shared database across multiple servers)</span>
+npx critiqs init --self-hosted=postgres
+<span class="hljs-comment"># Equivalent shorthand:</span>
+npx critiqs init --postgres</code></pre></div>
+<p><code>init</code> finishes everything in <strong>one pass</strong>:</p>
+<ul>
+<li>Generates a valid self-hosted project ID (<code>p_</code> followed by 32 hex characters), or uses the ID you pass with <code>--project &lt;p_...&gt;</code>.</li>
+<li>Wires <code>&lt;Critiqs backend=&quot;/critiqs&quot; ... /&gt;</code> (or <code>/api/critiqs</code> for Next.js Pages Router) and sets the project ID in your app&#39;s <code>.env</code> file or code.</li>
+<li>Scaffolds your <code>/critiqs</code> server route (for Next.js App Router, Next.js Pages Router, SvelteKit, Nuxt, or Astro) or a ready-to-mount <code>critiqs.server.ts</code> module for Express, Node.js, or Bun servers. Existing handler files are never overwritten.</li>
+</ul>
+</li>
+<li><p>Configure your database (Postgres only):</p>
+<ul>
+<li>For <strong>SQLite</strong>, Critiqs defaults to <code>./critiqs.sqlite</code> (or <code>CRITIQS_DATABASE_URL</code> if set). Keep <code>critiqs.sqlite*</code> out of Git.</li>
+<li>For <strong>Postgres</strong>, set <code>CRITIQS_DATABASE_URL</code> (or <code>DATABASE_URL</code>) to your <code>postgres://</code> connection URL, and install <code>pg</code> if running on Node.js. Critiqs stores its tables in a <code>critiqs</code> schema.</li>
+</ul>
+</li>
+<li><p>Start your app, open it in a browser, sign in from the Critiqs toolbar, and comment right away — no second <code>npx critiqs init</code> run is needed.</p>
+</li>
+</ol>
+<h3 id="how-first-start-project-auto-bootstrap-works">How first-start project auto-bootstrap works<a class="anchor" href="#how-first-start-project-auto-bootstrap-works"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h3>
+<p>The scaffolded handler passes <code>project: { id, name }</code> to <code>createCritiqsHandler</code>:</p>
+<div class="code-block"><div class="code-head"><span class="code-lang caption-4">ts</span><button class="code-copy caption-3" type="button"><svg class="icon i-copy" aria-hidden="true"><use href="/icons.svg#copy"></use></svg><svg class="icon i-check" aria-hidden="true"><use href="/icons.svg#check"></use></svg><span class="copy-label">Copy</span></button></div><pre><code class="hljs language-ts"><span class="hljs-keyword">import</span> { createCritiqsHandler } <span class="hljs-keyword">from</span> <span class="hljs-string">&quot;critiqs-react/server&quot;</span>;
+
+<span class="hljs-keyword">const</span> projectId = process.<span class="hljs-property">env</span>.<span class="hljs-property">NEXT_PUBLIC_CRITIQS_PROJECT_ID</span>;
+
+<span class="hljs-keyword">const</span> critiqs = <span class="hljs-keyword">await</span> <span class="hljs-title function_">createCritiqsHandler</span>({
+  <span class="hljs-attr">database</span>: process.<span class="hljs-property">env</span>.<span class="hljs-property">CRITIQS_DATABASE_URL</span> || <span class="hljs-string">&quot;critiqs.sqlite&quot;</span>,
+  <span class="hljs-attr">basePath</span>: <span class="hljs-string">&quot;/critiqs&quot;</span>,
+  <span class="hljs-attr">developmentSignIn</span>: process.<span class="hljs-property">env</span>.<span class="hljs-property">NODE_ENV</span> !== <span class="hljs-string">&quot;production&quot;</span>,
+  ...(projectId ? { <span class="hljs-attr">project</span>: { <span class="hljs-attr">id</span>: projectId, <span class="hljs-attr">name</span>: <span class="hljs-string">&quot;my-app&quot;</span> } } : {}),
+});</code></pre></div>
+<ul>
+<li><strong>Idempotent on every start:</strong> On first start, Critiqs creates the project in your database if it does not already exist. Restarts, concurrent server startups across multiple Postgres instances, and re-runs never create duplicate projects, never overwrite an existing project&#39;s name or settings, and never recreate a project you deleted.</li>
+<li><strong>Safe default access, instant first-user commenting:</strong> Just like Critiqs Cloud, auto-bootstrapped projects default to <strong>Your organization only</strong> (<code>reviewAccess: &quot;organization&quot;</code>). The <strong>first verified reviewer who signs in</strong> automatically claims ownership of the project and becomes admin of its organization, so they can comment right away and invite teammates — or switch to <strong>Anyone signed in with the link</strong> — from <strong>Who has access</strong> in your app&#39;s Critiqs sidebar.</li>
+<li><strong>Optional starting settings:</strong> You can also pass <code>reviewUrl</code> or <code>reviewAccess: &quot;anyone&quot;</code> inside <code>project</code> on first creation; once created, manage settings in your app&#39;s Critiqs sidebar.</li>
+</ul>
+<h3 id="connect-an-already-running-self-hosted-server">Connect an already-running self-hosted server<a class="anchor" href="#connect-an-already-running-self-hosted-server"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h3>
+<p>If you already mounted <code>createCritiqsHandler</code> in your server, point <code>init</code> at its running URL:</p>
+<div class="code-block"><div class="code-head"><span class="code-lang caption-4">sh</span><button class="code-copy caption-3" type="button"><svg class="icon i-copy" aria-hidden="true"><use href="/icons.svg#copy"></use></svg><svg class="icon i-check" aria-hidden="true"><use href="/icons.svg#check"></use></svg><span class="copy-label">Copy</span></button></div><pre><code class="hljs language-sh">npx critiqs init --backend http://localhost:3000/critiqs</code></pre></div>
+<p>Pass <code>--project p_&lt;32 hex digits&gt;</code> to wire a specific project ID. You can verify any running self-hosted server at any time with:</p>
+<div class="code-block"><div class="code-head"><span class="code-lang caption-4">sh</span><button class="code-copy caption-3" type="button"><svg class="icon i-copy" aria-hidden="true"><use href="/icons.svg#copy"></use></svg><svg class="icon i-check" aria-hidden="true"><use href="/icons.svg#check"></use></svg><span class="copy-label">Copy</span></button></div><pre><code class="hljs language-sh">npx critiqs doctor --backend http://localhost:3000/critiqs</code></pre></div>
+<h3 id="sign-in-email-and-ai-on-sqlite-postgres">Sign-in, email, and AI on SQLite / Postgres<a class="anchor" href="#sign-in-email-and-ai-on-sqlite-postgres"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h3>
+<ul>
+<li><strong>Local development sign-in:</strong> <code>developmentSignIn: true</code> shows 6-digit sign-in codes directly in the sign-in popup for loopback connections (<code>localhost</code> / <code>127.0.0.1</code>), with no email service needed.</li>
+<li><strong>Email-code sign-in and mention emails:</strong> Pass <code>email: { resendApiKey, from }</code> (reading <code>RESEND_API_KEY</code> and <code>CRITIQS_EMAIL_FROM</code> from your server environment).</li>
+<li><strong>Your app&#39;s own sign-in:</strong> Pass <code>identify: (request) =&gt; ({ id, name, email })</code> (or <code>null</code> when signed out) to use your app&#39;s existing session with no email service required.</li>
+<li><strong>Optional AI:</strong> Pass <code>ai: { provider, model, apiKey, encryptionKey }</code> to <code>createCritiqsHandler</code> from your server environment to enable automatic tag grouping and natural-language search.</li>
+</ul>
+<hr>
+<h2 id="self-hosting-on-your-own-convex">Self-hosting on your own Convex<a class="anchor" href="#self-hosting-on-your-own-convex"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
+<p>Instead of running an embedded SQLite or Postgres server inside your app, you can deploy Critiqs&#39;s Convex backend functions to your own Convex deployment so comments, captures, and mockups stay in your own Convex account.</p>
+<h3 id="prerequisites">Prerequisites<a class="anchor" href="#prerequisites"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h3>
 <ul>
 <li>Node.js 20 or later</li>
 <li>An app with its framework&#39;s Critiqs package installed (see <a href="/docs/install">Install Critiqs</a>)</li>
@@ -186,7 +284,7 @@
 </li>
 <li>Optional: a Resend API key and verified sending domain if you want mention, reply, and invite emails</li>
 </ul>
-<h2 id="1-deploy-and-connect-your-app">1. Deploy and connect your app<a class="anchor" href="#1-deploy-and-connect-your-app"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
+<h3 id="1-deploy-and-connect-your-app">1. Deploy and connect your app<a class="anchor" href="#1-deploy-and-connect-your-app"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h3>
 <ol>
 <li><p>Install your framework&#39;s Critiqs package if you have not already, such as:</p>
 <div class="code-block"><div class="code-head"><span class="code-lang caption-4">sh</span><button class="code-copy caption-3" type="button"><svg class="icon i-copy" aria-hidden="true"><use href="/icons.svg#copy"></use></svg><svg class="icon i-check" aria-hidden="true"><use href="/icons.svg#check"></use></svg><span class="copy-label">Copy</span></button></div><pre><code class="hljs language-sh">npm install critiqs-react</code></pre></div>
@@ -209,11 +307,11 @@
 <div class="code-block"><div class="code-head"><span class="code-lang caption-4">sh</span><button class="code-copy caption-3" type="button"><svg class="icon i-copy" aria-hidden="true"><use href="/icons.svg#copy"></use></svg><svg class="icon i-check" aria-hidden="true"><use href="/icons.svg#check"></use></svg><span class="copy-label">Copy</span></button></div><pre><code class="hljs language-sh">npx critiqs init --review-url https://staging.example.com</code></pre></div>
 </li>
 </ol>
-<h2 id="connect-additional-apps-to-the-same-deployment">Connect additional apps to the same deployment<a class="anchor" href="#connect-additional-apps-to-the-same-deployment"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
+<h3 id="connect-additional-apps-to-the-same-deployment">Connect additional apps to the same deployment<a class="anchor" href="#connect-additional-apps-to-the-same-deployment"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h3>
 <p>Once Critiqs is deployed to your Convex backend, connect other apps to it without redeploying:</p>
 <div class="code-block"><div class="code-head"><span class="code-lang caption-4">sh</span><button class="code-copy caption-3" type="button"><svg class="icon i-copy" aria-hidden="true"><use href="/icons.svg#copy"></use></svg><svg class="icon i-check" aria-hidden="true"><use href="/icons.svg#check"></use></svg><span class="copy-label">Copy</span></button></div><pre><code class="hljs language-sh">npx critiqs init --backend https://&lt;deployment&gt;.convex.cloud</code></pre></div>
 <p>For coding agents, pass <code>--backend https://&lt;deployment&gt;.convex.cloud</code> to <code>npx critiqs sign-in</code> and in MCP tool calls (see <a href="/docs/mcp">MCP</a>).</p>
-<h2 id="configure-sign-in">Configure sign-in<a class="anchor" href="#configure-sign-in"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
+<h3 id="configure-sign-in">Configure sign-in<a class="anchor" href="#configure-sign-in"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h3>
 <p>By default, <code>init --own-convex</code> sets <code>CRITIQS_AUTH_ISSUER</code> to Critiqs Cloud&#39;s sign-in service. Your feedback, captures, and mockups stay on your Convex deployment, while Critiqs Cloud emails one-time sign-in codes.</p>
 <p>To run your own sign-in service on your Convex deployment with no Critiqs Cloud involvement, set these environment variables on your Convex deployment (passing secret values via standard input or the Convex dashboard):</p>
 <div class="table-wrap"><table>
@@ -242,12 +340,12 @@
 </tbody></table>
 </div>
 <p>If you run a custom sign-in service at another address, set <code>CRITIQS_SIGN_IN_URL</code> in your shell before running <code>npx critiqs init --own-convex</code>.</p>
-<h2 id="configure-mention-and-reply-emails">Configure mention and reply emails<a class="anchor" href="#configure-mention-and-reply-emails"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
+<h3 id="configure-mention-and-reply-emails">Configure mention and reply emails<a class="anchor" href="#configure-mention-and-reply-emails"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h3>
 <p>To send mention, reply, and organization invite emails from your Convex deployment, target the same deployment (for example with <code>--prod</code>, or by setting <code>CONVEX_DEPLOYMENT</code> or <code>CONVEX_DEPLOY_KEY</code> in the process environment) and set these variables:</p>
 <div class="code-block"><div class="code-head"><span class="code-lang caption-4">sh</span><button class="code-copy caption-3" type="button"><svg class="icon i-copy" aria-hidden="true"><use href="/icons.svg#copy"></use></svg><svg class="icon i-check" aria-hidden="true"><use href="/icons.svg#check"></use></svg><span class="copy-label">Copy</span></button></div><pre><code class="hljs language-sh">npx convex <span class="hljs-built_in">env</span> <span class="hljs-built_in">set</span> --prod RESEND_API_KEY
 npx convex <span class="hljs-built_in">env</span> <span class="hljs-built_in">set</span> --prod CRITIQS_EMAIL_FROM</code></pre></div>
 <p>Enter each value at the stdin prompt (for example <code>Critiqs &lt;critiqs@example.com&gt;</code> on a domain verified in Resend). Without Resend configured, mentions still post and highlight in threads, and no email is sent.</p>
-<h2 id="optional-store-captures-in-private-cloudflare-r2">Optional: store captures in private Cloudflare R2<a class="anchor" href="#optional-store-captures-in-private-cloudflare-r2"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
+<h3 id="optional-store-captures-in-private-cloudflare-r2">Optional: store captures in private Cloudflare R2<a class="anchor" href="#optional-store-captures-in-private-cloudflare-r2"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h3>
 <p>By default, captures and screenshots are stored in native Convex file storage. To store image bytes in a private Cloudflare R2 bucket while keeping comments, metadata, and access checks in Convex:</p>
 <ol>
 <li><p>Create a private Standard R2 bucket with public access disabled.</p>
@@ -289,7 +387,7 @@ npx convex <span class="hljs-built_in">env</span> <span class="hljs-built_in">se
 </li>
 </ol>
 <p>Existing Convex-stored captures remain readable without migration. Incomplete R2 settings fail explicitly instead of silently falling back to Convex storage.</p>
-<h2 id="optional-enable-ai-on-your-deployment">Optional: enable AI on your deployment<a class="anchor" href="#optional-enable-ai-on-your-deployment"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
+<h3 id="optional-enable-ai-on-your-deployment">Optional: enable AI on your deployment<a class="anchor" href="#optional-enable-ai-on-your-deployment"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h3>
 <p>AI is optional; commenting, threads, mentions, tags, and exports work without it. To enable AI features (automatic tag grouping, natural-language search with insights, and Mockup mode) on your Convex deployment:</p>
 <ol>
 <li><p>Generate a 32+ character encryption key so project owners and reviewers can save their own provider API keys encrypted with AES-256-GCM (target the same deployment with <code>--prod</code>, or with <code>CONVEX_DEPLOYMENT</code> or <code>CONVEX_DEPLOY_KEY</code>):</p>
@@ -318,7 +416,7 @@ npx convex <span class="hljs-built_in">env</span> <span class="hljs-built_in">se
 </ul>
 </li>
 </ol>
-<h2 id="upgrading-your-deployment">Upgrading your deployment<a class="anchor" href="#upgrading-your-deployment"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
+<h3 id="upgrading-your-deployment">Upgrading your deployment<a class="anchor" href="#upgrading-your-deployment"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h3>
 <!-- GAP: no supported backend-only upgrade command --><p>Keep your Convex backend functions in step with your installed Critiqs package version.</p>
 <p>Critiqs does not currently include a supported command for a backend-only upgrade. Do not rerun <code>npx critiqs init --own-convex</code> on an app that already names a project: <code>init</code> refuses when a project is already configured, and passing <code>--new-project</code> creates a replacement project instead of upgrading your existing one.</p>
 <p>To upgrade the backend while keeping your current project ID, existing data, and <code>CRITIQS_AUTH_ISSUER</code>:</p>
@@ -348,14 +446,21 @@ npx convex <span class="hljs-built_in">env</span> <span class="hljs-built_in">se
         <nav class="toc" aria-labelledby="toc-title">
           <p class="toc-title title-4" id="toc-title">On this page</p>
           <ul class="body-6">
-            <li class="toc-h2"><a href="#prerequisites">Prerequisites</a></li>
-            <li class="toc-h2"><a href="#1-deploy-and-connect-your-app">1. Deploy and connect your app</a></li>
-            <li class="toc-h2"><a href="#connect-additional-apps-to-the-same-deployment">Connect additional apps to the same deployment</a></li>
-            <li class="toc-h2"><a href="#configure-sign-in">Configure sign-in</a></li>
-            <li class="toc-h2"><a href="#configure-mention-and-reply-emails">Configure mention and reply emails</a></li>
-            <li class="toc-h2"><a href="#optional-store-captures-in-private-cloudflare-r2">Optional: store captures in private Cloudflare R2</a></li>
-            <li class="toc-h2"><a href="#optional-enable-ai-on-your-deployment">Optional: enable AI on your deployment</a></li>
-            <li class="toc-h2"><a href="#upgrading-your-deployment">Upgrading your deployment</a></li>
+            <li class="toc-h2"><a href="#where-your-projects-live-critiqs-cloud-vs-self-hosted">Where your projects live (Critiqs Cloud vs. Self-hosted)</a></li>
+            <li class="toc-h2"><a href="#self-hosting-inside-your-app-sqlite-or-postgres">Self-hosting inside your app (SQLite or Postgres)</a></li>
+            <li class="toc-h3"><a href="#set-up-in-one-pass">Set up in one pass</a></li>
+            <li class="toc-h3"><a href="#how-first-start-project-auto-bootstrap-works">How first-start project auto-bootstrap works</a></li>
+            <li class="toc-h3"><a href="#connect-an-already-running-self-hosted-server">Connect an already-running self-hosted server</a></li>
+            <li class="toc-h3"><a href="#sign-in-email-and-ai-on-sqlite-postgres">Sign-in, email, and AI on SQLite / Postgres</a></li>
+            <li class="toc-h2"><a href="#self-hosting-on-your-own-convex">Self-hosting on your own Convex</a></li>
+            <li class="toc-h3"><a href="#prerequisites">Prerequisites</a></li>
+            <li class="toc-h3"><a href="#1-deploy-and-connect-your-app">1. Deploy and connect your app</a></li>
+            <li class="toc-h3"><a href="#connect-additional-apps-to-the-same-deployment">Connect additional apps to the same deployment</a></li>
+            <li class="toc-h3"><a href="#configure-sign-in">Configure sign-in</a></li>
+            <li class="toc-h3"><a href="#configure-mention-and-reply-emails">Configure mention and reply emails</a></li>
+            <li class="toc-h3"><a href="#optional-store-captures-in-private-cloudflare-r2">Optional: store captures in private Cloudflare R2</a></li>
+            <li class="toc-h3"><a href="#optional-enable-ai-on-your-deployment">Optional: enable AI on your deployment</a></li>
+            <li class="toc-h3"><a href="#upgrading-your-deployment">Upgrading your deployment</a></li>
             <li class="toc-h2"><a href="#related-pages">Related pages</a></li>
           </ul>
         </nav>

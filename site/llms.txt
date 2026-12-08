@@ -39,7 +39,7 @@ Critiqs is installed with the package for the app's framework (`critiqs-react` f
 ## Guides
 
 - [Best practices for build reviews](https://critiqs.app/docs/best-practices.md): Practical patterns for configuring projects, naming builds, tagging threads, using Mockup mode, and handing work to coding agents.
-- [Self-hosting on your own Convex](https://critiqs.app/docs/self-hosting.md): Deploy Critiqs's open-source backend to your own Convex deployment, configure email, R2 capture storage, and AI keys.
+- [Self-hosting Critiqs](https://critiqs.app/docs/self-hosting.md): Self-host Critiqs with SQLite, Postgres, or your own Convex deployment, and see how self-hosted projects differ from Critiqs Cloud.
 
 ## Reference
 
