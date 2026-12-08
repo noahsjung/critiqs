@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, afterEach, expect, test } from "bun:test";
 import { createCritiqsHandler, type CritiqsHandler } from "../src/http/index.ts";
 import type { Plan } from "../src/limits.ts";
 import * as operations from "../src/operations.ts";
@@ -227,6 +227,10 @@ function definePostgresTests(adminUrl: string) {
   const ready = createDatabase("main");
   let sql: InstanceType<typeof Bun.SQL> | null = null;
   const closers: (() => Promise<void>)[] = [];
+  const closeHandler = (handler: CritiqsHandler) => async () => {
+    handler.close();
+    await handler.store.close();
+  };
   /** The driver every store uses, each in a schema of its own. */
   const shared: PgDriver = {
     query: async (text, params) => (await connect()).query(text, params),
@@ -241,6 +245,10 @@ function definePostgresTests(adminUrl: string) {
   }
   let schemas = 0;
   const freshSchema = () => `store_${++schemas}`;
+
+  afterEach(async () => {
+    for (const close of closers.splice(0)) await close().catch(() => undefined);
+  });
 
   afterAll(async () => {
     for (const close of closers.splice(0)) await close().catch(() => undefined);
@@ -775,7 +783,7 @@ function definePostgresTests(adminUrl: string) {
     const role = `critiqs_test_${run}_writer`;
     const identify = () => ({ id: "dana", name: "Dana", email: "dana@example.com" });
     const owner = await createCritiqsHandler({ database: url, identify });
-    closers.push(async () => owner.close());
+    closers.push(closeHandler(owner));
     await admin.unsafe(`CREATE ROLE "${role}" LOGIN PASSWORD 'writer'`);
     roles.push(role);
     const ownerSql = new Bun.SQL(url, { max: 1 });
@@ -787,7 +795,7 @@ function definePostgresTests(adminUrl: string) {
     writerUrl.username = role;
     writerUrl.password = "writer";
     const writer = await createCritiqsHandler({ database: writerUrl.toString(), identify });
-    closers.push(async () => writer.close());
+    closers.push(closeHandler(writer));
     const dana = browser(writer);
     const version = async () => (await (await owner.fetch(new Request(`${SITE}/critiqs/changes`))).json()).version as number;
     const projectId = (await dana.api("createProject", { name: "Pilot" })).body.value as string;
@@ -868,7 +876,7 @@ function definePostgresTests(adminUrl: string) {
     const servers: CritiqsHandler[] = [];
     for (const sent of mail) {
       const handler = await createCritiqsHandler({ database: url, mailer: { send: async (message) => void sent.push(message) } });
-      closers.push(async () => handler.close());
+      closers.push(closeHandler(handler));
       servers.push(handler);
     }
     return { a: servers[0]!, b: servers[1]!, mail };
@@ -937,10 +945,7 @@ function definePostgresTests(adminUrl: string) {
       createCritiqsHandler({ database: url, project: { id: bootstrapId, name: "PG Pilot" }, mailer: { send: async (m) => void mail[0].push(m) } }),
       createCritiqsHandler({ database: url, project: { id: bootstrapId, name: "PG Pilot" }, mailer: { send: async (m) => void mail[1].push(m) } }),
     ]);
-    closers.push(async () => {
-      a.close();
-      b.close();
-    });
+    closers.push(closeHandler(a), closeHandler(b));
     const dana = await signIn(a, mail[0], "dana@example.com", "Dana");
     const lee = await signIn(b, mail[1], "lee@example.com", "Lee");
     const [danaRes, leeRes] = await Promise.all([dana.api("project", { projectId: bootstrapId }), lee.api("project", { projectId: bootstrapId })]);
@@ -948,10 +953,12 @@ function definePostgresTests(adminUrl: string) {
     const winner = danaRes.status === 200 ? dana : lee;
     expect((await winner.api("createThread", { projectId: bootstrapId, anchor, body: "First PG comment", tags: [], capture: failed })).status).toBe(200);
     expect((await winner.api("setReviewAccess", { projectId: bootstrapId, reviewAccess: "anyone" })).status).toBe(200);
+    await closeHandler(a)();
+    await closeHandler(b)();
 
     // Restarting another server against the same Postgres DB keeps the project and settings intact.
     const c = await createCritiqsHandler({ database: url, project: { id: bootstrapId, name: "Ignored", reviewAccess: "organization" } });
-    closers.push(async () => c.close());
+    closers.push(closeHandler(c));
     const winnerOnC = browser(c);
     for (const [k, v] of winner.jar) winnerOnC.jar.set(k, v);
     expect((await winnerOnC.api("project", { projectId: bootstrapId })).body.value).toMatchObject({
