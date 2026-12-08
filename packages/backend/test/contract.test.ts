@@ -1,6 +1,7 @@
 import { defineContract, type ContractBackend, reviewer } from "@critiqs/server/contract";
 import { defineAddressContract } from "@critiqs/server/contract-addresses";
 import { defineWorkspaceContract } from "@critiqs/server/contract-workspace";
+import { defineProjectDeletionContract } from "@critiqs/server/contract-project-deletion";
 import { defineSitesContract } from "@critiqs/server/contract-sites";
 import { defineThumbnailsContract } from "@critiqs/server/contract-thumbnails";
 import { defineAiContract } from "@critiqs/server/contract-ai";
@@ -76,6 +77,7 @@ defineOnboardingContract("Convex", () => convexBackend());
 defineDeveloperEmailContract("Convex", () => convexBackend());
 defineAddressContract("Convex", () => convexBackend());
 defineWorkspaceContract("Convex", () => convexBackend());
+defineProjectDeletionContract("Convex", () => convexBackend());
 defineSitesContract("Convex", () => convexBackend());
 defineThumbnailsContract("Convex", () => convexBackend());
 defineTicketContract("Convex", () => convexBackend());

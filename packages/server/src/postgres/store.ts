@@ -13,10 +13,10 @@ import { type PgDriver, type PgQueryClient, sqlState } from "./driver.ts";
 // other's work and never claim the same background job twice.
 
 /** Schema version this code writes. Each migration below moves one version forward. */
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 /**
- * The tables match SQLite's at its version 25, so the shared store's queries
+ * The tables match SQLite's at its version 26, so the shared store's queries
  * run unchanged: times and counts are `BIGINT` milliseconds, flags are 0 or
  * 1, and lists and objects are JSON text. Search folds case and accents and
  * splits on punctuation, as SQLite's FTS5 tokenizer does.
@@ -432,6 +432,17 @@ export const MIGRATIONS: string[] = [
   CREATE TABLE change_buckets (bucket SMALLINT PRIMARY KEY, n BIGINT NOT NULL DEFAULT 0);
   INSERT INTO change_buckets (bucket) SELECT pg_catalog.generate_series(0, 63);
   UPDATE change_buckets SET n = (extract(epoch FROM pg_catalog.clock_timestamp()) * 1000)::bigint WHERE bucket = 0;
+  `,
+  // Project soft deletion: deleted timestamp, actor, and purge deadline, plus indexes for deleted listings, purge queries, and email cancellation.
+  `
+  ALTER TABLE projects ADD COLUMN deleted_at BIGINT;
+  ALTER TABLE projects ADD COLUMN deleted_by TEXT;
+  ALTER TABLE projects ADD COLUMN purge_after BIGINT;
+  CREATE INDEX projects_by_organization_deleted ON projects (organization_id, deleted_at, seq);
+  CREATE INDEX projects_by_creator_deleted ON projects (created_by, deleted_at, seq);
+  CREATE INDEX projects_by_purge_after ON projects (purge_after) WHERE purge_after IS NOT NULL;
+  CREATE INDEX deliveries_by_project_status ON deliveries (project_id, status);
+  CREATE INDEX reply_email_jobs_by_project ON reply_email_jobs (project_id);
   `,
 ];
 

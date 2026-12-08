@@ -186,9 +186,14 @@ export function convexStore(ctx: QueryCtx | MutationCtx): Store {
     projects: {
       get: async (id) => await db.get(id as Id<"projects">),
       // A new project has no thumbnail yet; `setProjectThumbnail` gives it one.
-      insert: async ({ organizationId, thumbnail: _none, ...project }) =>
-        await writer().insert("projects", { ...project, createdBy: project.createdBy as Id<"users">, ...organizationRef("organizationId", organizationId) }),
-      patch: async (id, { organizationId, connection, thumbnail, installs, ...changes }) =>
+      insert: async ({ organizationId, thumbnail: _none, deletedBy, ...project }) =>
+        await writer().insert("projects", {
+          ...project,
+          createdBy: project.createdBy as Id<"users">,
+          ...organizationRef("organizationId", organizationId),
+          ...(deletedBy === undefined ? {} : { deletedBy: deletedBy as Id<"users"> }),
+        }),
+      patch: async (id, { organizationId, connection, thumbnail, installs, deletion, ...changes }) =>
         await writer().patch(id as Id<"projects">, {
           ...defined(changes),
           ...organizationRef("organizationId", organizationId),
@@ -198,26 +203,51 @@ export function convexStore(ctx: QueryCtx | MutationCtx): Store {
             : { thumbnail: thumbnail === null ? undefined : { fileId: thumbnail.fileId as Id<"captureFiles"> | Id<"_storage">, capturedAt: thumbnail.capturedAt, ...(thumbnail.source === undefined ? {} : { source: thumbnail.source }) } }),
           ...(connection === undefined ? {} : { connectedAt: connection?.at, connectedOrigin: connection?.origin ?? undefined }),
           ...(installs === undefined ? {} : { installs: installs ?? undefined }),
+          ...(deletion === undefined
+            ? {}
+            : deletion === null
+              ? { deletedAt: undefined, deletedBy: undefined, purgeAfter: undefined }
+              : { deletedAt: deletion.deletedAt, deletedBy: deletion.deletedBy as Id<"users">, purgeAfter: deletion.purgeAfter }),
         }),
       listByCreator: async (userId, request) =>
         page(
           await db
             .query("projects")
-            .withIndex("by_creator", (q) => q.eq("createdBy", userId as Id<"users">))
+            .withIndex("by_creator_deleted", (q) => q.eq("createdBy", userId as Id<"users">).eq("deletedAt", undefined))
             .paginate(bounded(request)),
           (project) => project,
         ),
       createdIn: async (userId, organizationId, limit) =>
         await db
           .query("projects")
-          .withIndex("by_creator_organization", (q) =>
-            q.eq("createdBy", userId as Id<"users">).eq("organizationId", organizationId === null ? undefined : (organizationId as Id<"organizations">)),
+          .withIndex("by_creator_organization_deleted", (q) =>
+            q
+              .eq("createdBy", userId as Id<"users">)
+              .eq("organizationId", organizationId === null ? undefined : (organizationId as Id<"organizations">))
+              .eq("deletedAt", undefined),
           )
           .take(limit),
       inOrganization: async (organizationId, limit) =>
         await db
           .query("projects")
-          .withIndex("by_organization", (q) => q.eq("organizationId", organizationId as Id<"organizations">))
+          .withIndex("by_organization_deleted", (q) => q.eq("organizationId", organizationId as Id<"organizations">).eq("deletedAt", undefined))
+          .take(limit),
+      deletedInOrganization: async (organizationId, limit) =>
+        await db
+          .query("projects")
+          .withIndex("by_organization_deleted", (q) => q.eq("organizationId", organizationId as Id<"organizations">).gt("deletedAt", 0))
+          .order("desc")
+          .take(limit),
+      deletedCreatedIn: async (userId, organizationId, limit) =>
+        await db
+          .query("projects")
+          .withIndex("by_creator_organization_deleted", (q) =>
+            q
+              .eq("createdBy", userId as Id<"users">)
+              .eq("organizationId", organizationId === null ? undefined : (organizationId as Id<"organizations">))
+              .gt("deletedAt", 0),
+          )
+          .order("desc")
           .take(limit),
       byThumbnailFile: async (fileId) =>
         await db
@@ -633,6 +663,21 @@ export function convexStore(ctx: QueryCtx | MutationCtx): Store {
           .query("deliveries")
           .withIndex("by_finished", (q) => q.gt("finishedAt", 0).lt("finishedAt", before))
           .take(limit),
+      cancelForProject: async (projectId, now, reason) => {
+        const pending = await db
+          .query("deliveries")
+          .withIndex("by_project_status", (q) => q.eq("projectId", projectId as Id<"projects">).eq("status", "pending"))
+          .collect();
+        const sending = await db
+          .query("deliveries")
+          .withIndex("by_project_status", (q) => q.eq("projectId", projectId as Id<"projects">).eq("status", "sending"))
+          .collect();
+        const rows = [...pending, ...sending];
+        for (const row of rows) {
+          await writer().patch(row._id, { status: "skipped", finishedAt: now, reason });
+        }
+        return rows.length;
+      },
       delete: async (id) => await writer().delete(id as Id<"deliveries">),
     },
     notifications: {
@@ -684,6 +729,14 @@ export function convexStore(ctx: QueryCtx | MutationCtx): Store {
         }),
       next: async () => await db.query("replyEmailJobs").withIndex("by_created").first(),
       patch: async (id, changes) => await writer().patch(id as Id<"replyEmailJobs">, defined(changes)),
+      deleteForProject: async (projectId) => {
+        const jobs = await db
+          .query("replyEmailJobs")
+          .withIndex("by_project", (q) => q.eq("projectId", projectId as Id<"projects">))
+          .collect();
+        for (const job of jobs) await writer().delete(job._id);
+        return jobs.length;
+      },
       delete: async (id) => await writer().delete(id as Id<"replyEmailJobs">),
     },
     preferences: {

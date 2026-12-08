@@ -34,6 +34,7 @@ import {
   claimInviteEmail,
   getOrganization,
   inviteMember,
+  isProjectDeleted,
   listMyOrganizations,
   removeMember,
   renameOrganization,
@@ -41,6 +42,7 @@ import {
   setMemberRole,
   setOverageCap,
 } from "../organizations.ts";
+import { deleteProject, listDeletedProjects, projectDeletionEmails, restoreProject } from "../project-deletion.ts";
 import {
   applyPreferenceLink,
   beginDelivery,
@@ -463,6 +465,7 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     projectSites: (args) => (s, id) => listProjectSites(s, id, args),
     findProjectsForOrigin: (args) => (s, id) => findProjectsForOrigin(s, id, args),
     manageableProjects: () => (s, id) => listManageableProjects(s, id),
+    deletedProjects: () => (s, id) => listDeletedProjects(s, id, Date.now()),
   };
   const changes: Record<string, (args: any) => Run> = {
     sync: () => (s, id) => ops.syncReviewer(s, id),
@@ -503,9 +506,22 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     revokeInvite: (args) => (s, id) => revokeInvite(s, id, args),
     setMemberRole: (args) => (s, id) => setMemberRole(s, id, args),
     removeMember: (args) => (s, id) => removeMember(s, id, args),
+    restoreProject: (args) => (s, id) => restoreProject(s, id, args, Date.now()),
   };
   /** Calls that run in several transactions, with work between them such as a model request or an email. */
   const actions: Record<string, (args: any, identity: Identity | null) => Promise<unknown>> = {
+    deleteProject: async (args: { projectId: string }, identity) => {
+      const result = await change((s) => deleteProject(s, identity, args, Date.now()), (deleted) => deleted.status === "deleted");
+      if (result.status === "deleted" && mailer !== null) {
+        const messages = await store.transaction((s) => projectDeletionEmails(s, { projectId: result.projectId, deletedAt: result.deletedAt, website: web }));
+        for (const message of messages) {
+          await mailer.send(message).catch((error) =>
+            console.error("Critiqs couldn't send a project deletion email:", error instanceof Error ? error.message : "unknown error"),
+          );
+        }
+      }
+      return { deletedAt: result.deletedAt, purgeAfter: result.purgeAfter };
+    },
     inviteMember: async ({ projectId, ...args }: { organizationId: string; email: string; role: "admin" | "member"; projectId?: string }, identity) => {
       const result = await change((s) => inviteMember(s, identity, args, Date.now()), (invite) => invite.status === "invited");
       if (result.status !== "invited") return { status: result.status };
@@ -1085,7 +1101,8 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     const state = await store.withServer(async (records, s) => {
       const [stuck] = await s.deliveries.due(now - OVERDUE_MS, 1);
       const last = await records.lastDelivery();
-      const found = projectId === null ? undefined : await s.projects.get(projectId);
+      const raw = projectId === null ? undefined : await s.projects.get(projectId);
+      const found = raw === undefined ? undefined : raw !== null && !isProjectDeleted(raw) ? raw : null;
       const viewer = identity === null ? null : await s.users.byToken(identity.tokenIdentifier);
       const project = found === undefined || found === null || (await canReview(s, found, viewer?._id ?? null)) ? found : undefined;
       return {
@@ -1176,6 +1193,7 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
         threadMadeWith: true,
         threadMentions: true,
         sites: true,
+        projectDeletion: true,
       });
     }
     if (path === "/critiqs/connected" && request.method === "POST") return await connected(request);

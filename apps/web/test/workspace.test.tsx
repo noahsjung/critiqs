@@ -946,7 +946,7 @@ test("an image the browser can't read asks for another; only a failed upload say
   // The website's own Convex backend, with a browser that can't decode the bytes picked (a truncated PNG, or HTML named .png).
   const sent: string[] = [];
   const client = { mutation: async (ref: unknown) => void sent.push(getFunctionName(ref as never)) };
-  const convex = convexBackend(client as never, null, { siteUrl: "https://backend.convex.site", getToken: async () => "token" }, { createKeys: false, addressEdits: false, developerResends: false, workspace: true, sites: false, siteLookup: false, thumbnails: true, customThumbnails: true, mockups: false, insights: false, reviewLinks: null });
+  const convex = convexBackend(client as never, null, { siteUrl: "https://backend.convex.site", getToken: async () => "token" }, { createKeys: false, addressEdits: false, developerResends: false, workspace: true, sites: false, siteLookup: false, thumbnails: true, customThumbnails: true, mockups: false, insights: false, projectDeletion: false, reviewLinks: null });
   let upload: "convex" | "fails" = "convex";
   const backend = customProject({
     chooseThumbnail: async (projectId, image) => {

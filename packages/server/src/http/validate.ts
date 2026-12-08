@@ -167,6 +167,9 @@ export const ARGUMENTS: Record<string, Check> = {
   updateProjectAddress: object({ projectId: string, address: string, name: nullable(string), hidden: boolean }),
   projectAddressEntries: object({ projectId: string }),
   projectSites: object({ projectId: string }),
+  deleteProject: object({ projectId: string }),
+  restoreProject: object({ projectId: string }),
+  deletedProjects: object({}),
   setOverageCap: object({ organizationId: string, cap: union(nullable(number), literal("default")) }),
   createThread: object({
     projectId: string,

@@ -1,5 +1,6 @@
 import { ceilingOf, type OrganizationLimit, type OrganizationPlan } from "./limits.ts";
 import { LEASE_MS, MAX_ATTEMPTS, RETRY_MINUTES } from "./notify.ts";
+import { isProjectDeleted } from "./organizations.ts";
 import { MailError, type Mailer, type MailMessage } from "./signin.ts";
 import type { PlanAlertKind, PlanAlertRecord, Store } from "./store.ts";
 
@@ -70,7 +71,7 @@ export async function planAlertEmails(store: Store, args: { id: string; claimTok
   const organization = await store.organizations.get(alert.organizationId);
   if (organization === null) return [];
   const project = alert.projectId === undefined ? null : await store.projects.get(alert.projectId);
-  const email = alertEmail(alert, organization.name, project?.reviewUrl ?? null);
+  const email = alertEmail(alert, organization.name, project !== null && !isProjectDeleted(project) ? (project.reviewUrl ?? null) : null);
   const messages: MailMessage[] = [];
   for (const admin of await store.memberships.admins(organization._id, MAX_ADMINS)) {
     const to = (await store.users.get(admin.userId))?.email;

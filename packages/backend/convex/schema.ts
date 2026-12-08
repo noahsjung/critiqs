@@ -143,10 +143,20 @@ export default defineSchema({
     thumbnail: v.optional(v.object({ fileId: captureFileValidator, capturedAt: v.number(), source: v.optional(v.union(v.literal("auto"), v.literal("custom"))) })),
     /** When Critiqs last loaded on each of its sites (`projects:reportConnected`), one entry per site key. */
     installs: v.optional(v.array(v.object({ site: v.string(), at: v.number() }))),
+    /** When the project was soft-deleted; absent on active projects. */
+    deletedAt: v.optional(v.number()),
+    /** Who soft-deleted the project; absent on active projects. */
+    deletedBy: v.optional(v.id("users")),
+    /** When a soft-deleted project becomes eligible for permanent erasure (`deletedAt + 30 days`); absent on active projects. */
+    purgeAfter: v.optional(v.number()),
   })
     .index("by_creator", ["createdBy"])
     .index("by_creator_organization", ["createdBy", "organizationId"])
     .index("by_organization", ["organizationId"])
+    .index("by_creator_deleted", ["createdBy", "deletedAt"])
+    .index("by_creator_organization_deleted", ["createdBy", "organizationId", "deletedAt"])
+    .index("by_organization_deleted", ["organizationId", "deletedAt"])
+    .index("by_purge_after", ["purgeAfter"])
     .index("by_thumbnail", ["thumbnail.fileId"]),
 
   /**
@@ -798,6 +808,7 @@ export default defineSchema({
     .index("by_status_due", ["status", "dueAt"])
     .index("by_status_lease", ["status", "leaseUntil"])
     .index("by_recipient_thread", ["recipientId", "threadId", "status", "attempts"])
+    .index("by_project_status", ["projectId", "status"])
     .index("by_finished", ["finishedAt"]),
 
   /** An email owed to an organization's admins about its Critiqs AI credits, at most one of each kind per month and plan. */
@@ -921,7 +932,9 @@ export default defineSchema({
     position: v.number(),
     stage: v.union(v.literal("scan"), v.literal("notify")),
     cursor: v.union(v.string(), v.null()),
-  }).index("by_created", ["createdAt"]),
+  })
+    .index("by_created", ["createdAt"])
+    .index("by_project", ["projectId"]),
 
   /** A reviewer's email notification choices. */
   preferences: defineTable({
