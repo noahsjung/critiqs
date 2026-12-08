@@ -1,7 +1,22 @@
 import { Resolver } from "node:dns/promises";
 import http from "node:http";
 import https from "node:https";
-import { encodeBase64Url, type AiModelListDraft, type AiSettingsInput, type PageRequest, type PersonalAiSettingsInput, type ReactionRow, type SearchScope, type ThreadDetail, type ThreadDetailPage, type ThreadPageView } from "@critiqs/core";
+import {
+  type AiModelListDraft,
+  type AiSettingsInput,
+  encodeBase64Url,
+  MAX_PROJECT_NAME_LENGTH,
+  type PageRequest,
+  type PersonalAiSettingsInput,
+  type ReactionRow,
+  REVIEW_ACCESS,
+  type ReviewAccess,
+  type SearchScope,
+  type ThreadDetail,
+  type ThreadDetailPage,
+  type ThreadPageView,
+  validReviewUrl,
+} from "@critiqs/core";
 import {
   applyAiSettings,
   applyPersonalAiSettings,
@@ -33,6 +48,7 @@ import {
   canReview,
   claimInviteEmail,
   getOrganization,
+  homeOrganization,
   inviteMember,
   isProjectDeleted,
   listMyOrganizations,
@@ -118,7 +134,7 @@ import {
 } from "../signin.ts";
 import { openStore } from "../open-store.ts";
 import type { PgDriver } from "../postgres/driver.ts";
-import type { ServerRecords, ServerStore, SignInAttempt } from "../server-store.ts";
+import type { BootstrapProjectSpec, ServerRecords, ServerStore, SignInAttempt } from "../server-store.ts";
 import type { SqlDriver } from "../sqlite/driver.ts";
 import type { Identity, Store, UserRecord } from "../store.ts";
 import { codePage, donePage, emailPage, messagePage, namePage, preferencePage, reportPage } from "./pages.ts";
@@ -146,6 +162,11 @@ const MAX_FORM_BYTES = 16 * 1024;
 const OVERDUE_MS = 10 * 60_000;
 const BATCH = 25;
 
+/** Self-hosted project ID format (`p_` followed by 32 lowercase hex characters). */
+const SELF_HOSTED_PROJECT_ID = /^p_[0-9a-f]{32}$/;
+/** Sentinel creator ID for an auto-bootstrapped project until the first verified reviewer claims it. */
+const BOOTSTRAP_OWNER = "u_00000000000000000000000000000000";
+
 /** Someone the host app has already signed in. */
 export interface HostUser {
   /** The host app's permanent ID for them. */
@@ -154,6 +175,18 @@ export interface HostUser {
   /** Where mention emails go; the host app vouches that it is theirs. */
   email: string;
   pictureUrl?: string | null;
+}
+
+/** First-start project auto-bootstrap settings for self-hosted servers. */
+export interface CritiqsBootstrapProject {
+  /** Valid self-hosted project ID (`p_` followed by 32 lowercase hex digits). */
+  id: string;
+  /** Display name for the project on first creation (ignored once the project already exists). */
+  name: string;
+  /** Optional review address recorded on first creation (ignored once the project already exists). */
+  reviewUrl?: string;
+  /** Who can review on first creation. Default `"organization"` (ignored once the project already exists). */
+  reviewAccess?: ReviewAccess;
 }
 
 export interface CritiqsHandlerOptions {
@@ -214,6 +247,14 @@ export interface CritiqsHandlerOptions {
    * `webUrl`, or `email`, this server sends no setup emails.
    */
   publicUrl?: string;
+  /**
+   * Automatically creates this project in the database on first start if it
+   * does not already exist, so self-hosted apps work in one pass without a
+   * second `init` run. Existing projects and deleted projects are never
+   * overwritten or recreated. The first verified reviewer to sign in claims
+   * ownership of the project and becomes admin of its organization.
+   */
+  project?: CritiqsBootstrapProject;
 }
 
 export interface CritiqsAiOptions {
@@ -297,10 +338,51 @@ async function readForm(request: Request): Promise<URLSearchParams> {
 const json = (value: unknown, status = 200, headers: Record<string, string> = {}) =>
   Response.json(value, { status, headers: { "Cache-Control": "no-store", ...headers } });
 
+/** Validates `options.project` before opening the database; returns the spec to bootstrap, or null. */
+function parseBootstrapProject(project: CritiqsBootstrapProject | undefined): BootstrapProjectSpec | null {
+  if (project === undefined) return null;
+  if (typeof project.id !== "string" || !SELF_HOSTED_PROJECT_ID.test(project.id)) {
+    throw new Error('Critiqs\'s project.id must be a self-hosted project ID ("p_" followed by 32 lowercase hex digits).');
+  }
+  const name = typeof project.name === "string" ? project.name.trim() : "";
+  if (name === "") throw new Error("Critiqs's project.name must be a non-empty string.");
+  if (name.length > MAX_PROJECT_NAME_LENGTH) {
+    throw new Error(`Critiqs's project.name can have at most ${MAX_PROJECT_NAME_LENGTH} characters.`);
+  }
+  const reviewAccess = project.reviewAccess ?? "organization";
+  if (!REVIEW_ACCESS.includes(reviewAccess)) {
+    throw new Error('Critiqs\'s project.reviewAccess must be "organization" or "anyone".');
+  }
+  const rawReviewUrl = project.reviewUrl?.trim();
+  const reviewUrl = rawReviewUrl ? validReviewUrl(rawReviewUrl) : null;
+  if (rawReviewUrl && reviewUrl === null) {
+    throw new Error("Critiqs's project.reviewUrl must be an https:// address (or http://localhost while testing).");
+  }
+  return {
+    id: project.id,
+    name,
+    tags: [...ops.DEFAULT_TAGS],
+    createdBy: BOOTSTRAP_OWNER,
+    createdAt: Date.now(),
+    reviewAccess,
+    ...(reviewUrl === null ? {} : { reviewUrl }),
+  };
+}
+
 /** Creates Critiqs's request handler for a host app's server. */
 export async function createCritiqsHandler(options: CritiqsHandlerOptions): Promise<CritiqsHandler> {
   const base = (options.basePath ?? "/critiqs").replace(/\/$/, "");
+  const bootstrapSpec = parseBootstrapProject(options.project);
   const store = await openStore(options.database);
+  let unclaimedProjectId: string | null = null;
+  if (bootstrapSpec !== null) {
+    const state = await store.withServer(async (records) => {
+      const outcome = await records.bootstrap.ensureProject(bootstrapSpec);
+      if (outcome === "created") await store.bumpVersion();
+      return outcome;
+    });
+    if (state === "created" || state === "unclaimed") unclaimedProjectId = bootstrapSpec.id;
+  }
   const mailer = options.mailer ?? (options.email ? resendMailer({ apiKey: options.email.resendApiKey, from: options.email.from }) : null);
   const aiOptions = options.ai ?? {};
   const deployment: AiDeployment = {
@@ -388,6 +470,30 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     if (mailer !== null) return "email";
     if (options.developmentSignIn && isLoopbackAddress(clients.get(request))) return "development";
     return "unavailable";
+  }
+
+  /**
+   * Atomically transfers an unclaimed auto-bootstrapped project to the first
+   * verified reviewer who authenticates, creating their home organization with
+   * them as admin so they can review and comment right away under the default
+   * `organization` access policy. Safe under concurrent requests and restarts.
+   */
+  async function claimIfNeeded(identity: Identity | null): Promise<void> {
+    if (unclaimedProjectId === null || identity === null || !identity.emailVerified || !identity.email) return;
+    const projectId = unclaimedProjectId;
+    await store.withServer(async (records, s) => {
+      if (!(await records.bootstrap.isUnclaimed(projectId))) return;
+      const user = await ops.requireUser(s, identity);
+      const organization = await homeOrganization(s, user, Date.now());
+      const won = await records.bootstrap.claimProject({
+        projectId,
+        expectedOwner: BOOTSTRAP_OWNER,
+        userId: user._id,
+        organizationId: organization._id,
+      });
+      if (won) await store.bumpVersion();
+    });
+    unclaimedProjectId = null;
   }
 
   /** Who made the request, as Critiqs's operations expect it. */
@@ -693,6 +799,7 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
       const args = JSON.parse(new TextDecoder().decode(await readBody(request, MAX_JSON_BYTES)));
       shape(args, "args");
       const identity = await identityOf(request);
+      await claimIfNeeded(identity);
       // Recording an opened project changes nothing anyone is shown.
       const value =
         action !== undefined
@@ -715,6 +822,7 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     try {
       // Who may upload is checked before reading any of the image.
       const identity = await identityOf(request);
+      await claimIfNeeded(identity);
       await store.transaction((s) => ops.authorizeUpload(s, identity, { projectId }));
       const contentType = request.headers.get("Content-Type")?.split(";")[0]?.trim().toLowerCase() ?? "";
       if (!ops.IMAGE_TYPES.includes(contentType)) fail("invalid", "Upload a PNG, JPEG, WebP, or GIF image.");
@@ -740,6 +848,7 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     const threadId = params.get("threadId") ?? "";
     const identity = await identityOf(request);
     try {
+      await claimIfNeeded(identity);
       // Read in the transaction that checks access, so no change to access can come between them.
       const file = await store.transaction(async (s) => {
         const fileId = key === null ? await ops.authorizedCapture(s, identity, { threadId }) : await ops.authorizedPageCapture(s, identity, { key });
@@ -765,6 +874,7 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     const identity = await identityOf(request);
     if (identity === null) return json({ reviewer: null });
     try {
+      await claimIfNeeded(identity);
       // Records a host-app reviewer the first time, so their ID never changes between answers.
       const user = await store.transaction((s) => ops.requireUser(s, identity));
       return json({ reviewer: { id: user._id, name: user.name, email: identity.email, pictureUrl: identity.pictureUrl } });
@@ -1107,6 +1217,7 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     const projectId = new URL(request.url).searchParams.get("projectId");
     const now = Date.now();
     const identity = projectId === null ? null : await identityOf(request);
+    await claimIfNeeded(identity);
     const state = await store.withServer(async (records, s) => {
       const [stuck] = await s.deliveries.due(now - OVERDUE_MS, 1);
       const last = await records.lastDelivery();

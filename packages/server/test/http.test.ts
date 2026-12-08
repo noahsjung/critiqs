@@ -1,5 +1,8 @@
 import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { AddressCheckDeps } from "../src/address-check.ts";
 import { createCritiqsHandler, type CritiqsAiOptions, type CritiqsHandler, type HostUser } from "../src/http/index.ts";
 import { ADDRESS_CHECKS_PER_HOUR, ADDRESS_CHECKS_PER_PERSON_PER_HOUR, claimAddressCheck } from "../src/onboarding.ts";
@@ -1375,4 +1378,160 @@ test("HTTP server periodic purge erases expired soft-deleted projects and their 
   expect(await handler.store.transaction((s) => s.projects.get(projectId))).toBeNull();
   expect(await handler.store.readFile(fileId)).toBeNull();
   expect(await handler.store.readVersion()).toBeGreaterThan(beforeVersion);
+});
+
+const BOOTSTRAP_ID = "p_0123456789abcdef0123456789abcdef";
+
+test("auto-bootstrap creates the first project with organization-only access and lets the first email reviewer comment right away", async () => {
+  const database = new Database(":memory:");
+  const sent: MailMessage[] = [];
+  const handler = await createCritiqsHandler({
+    database: bunDriver(database),
+    project: { id: BOOTSTRAP_ID, name: "Pilot App" },
+    mailer: { send: async (message) => void sent.push(message) },
+  });
+  handlers.push(handler);
+
+  // Before anyone signs in, health must not report "missing" (so requireProjectId still renders the toolbar).
+  const beforeHealth = await (await handler.fetch(new Request(`${SITE}/critiqs/critiqs/health?projectId=${BOOTSTRAP_ID}`))).json();
+  expect(beforeHealth.project).toBeUndefined();
+
+  // First reviewer signs in via email code and can immediately read the project and post a comment without a second init.
+  const alice = await signIn(handler, sent, "alice@example.com", "Alice");
+  const projectRes = await alice.api("project", { projectId: BOOTSTRAP_ID });
+  expect(projectRes.status).toBe(200);
+  expect(projectRes.body.value).toMatchObject({
+    _id: BOOTSTRAP_ID,
+    name: "Pilot App",
+    isOwner: true,
+    reviewAccess: "organization",
+    organization: { name: "Alice's organization", role: "admin" },
+  });
+  const threadRes = await alice.api("createThread", {
+    projectId: BOOTSTRAP_ID,
+    anchor,
+    body: "First comment right after single-pass init",
+    tags: [],
+    capture: { status: "failed", failureReason: "test" },
+  });
+  expect(threadRes.status).toBe(200);
+  const threadId = threadRes.body.value as string;
+  expect((await alice.api("threads", { projectId: BOOTSTRAP_ID })).body.value).toHaveLength(1);
+
+  // A second uninvited reviewer is blocked by the safe organization-only default until invited by Alice.
+  const bob = await signIn(handler, sent, "bob@example.com", "Bob");
+  expect((await bob.api("project", { projectId: BOOTSTRAP_ID })).status).toBe(403);
+  expect((await bob.api("createThread", { projectId: BOOTSTRAP_ID, anchor, body: "Blocked", tags: [], capture: { status: "failed", failureReason: "test" } })).status).toBe(403);
+
+  // Once Alice invites Bob, Bob joins on sync and can reply.
+  const orgId = projectRes.body.value.organization.id as string;
+  expect((await alice.api("inviteMember", { organizationId: orgId, email: "bob@example.com", role: "member", projectId: BOOTSTRAP_ID })).status).toBe(200);
+  await bob.api("sync");
+  expect((await bob.api("reply", { threadId, body: "Looks good", revision: null })).status).toBe(200);
+});
+
+test("auto-bootstrap works with host-app identify sign-in and is idempotent across restarts, edits, and deletion", async () => {
+  const database = new Database(":memory:");
+  const first = await createCritiqsHandler({
+    database: bunDriver(database),
+    identify: asPerson,
+    project: { id: BOOTSTRAP_ID, name: "Initial Name" },
+  });
+  handlers.push(first);
+
+  const dana = personBrowser(first, "dana");
+  const lee = personBrowser(first, "lee");
+  // Even without calling /me first, Dana's very first API call claims ownership and comments immediately.
+  const created = await dana.api("createThread", {
+    projectId: BOOTSTRAP_ID,
+    anchor,
+    body: "Host-auth first comment",
+    tags: [],
+    capture: { status: "failed", failureReason: "test" },
+  });
+  expect(created.status).toBe(200);
+  expect((await lee.api("project", { projectId: BOOTSTRAP_ID })).status).toBe(403);
+
+  // Dana updates project settings (reviewUrl and reviewAccess).
+  expect((await dana.api("setReviewUrl", { projectId: BOOTSTRAP_ID, reviewUrl: "https://staging.acme.test" })).status).toBe(200);
+  expect((await dana.api("setReviewAccess", { projectId: BOOTSTRAP_ID, reviewAccess: "anyone" })).status).toBe(200);
+  first.close();
+
+  // Restart with different bootstrap config: never duplicates, never overwrites Dana's name/settings/access/owner.
+  const restarted = await createCritiqsHandler({
+    database: bunDriver(database),
+    identify: asPerson,
+    project: { id: BOOTSTRAP_ID, name: "Should Not Overwrite", reviewAccess: "organization", reviewUrl: "https://other.example" },
+  });
+  handlers.push(restarted);
+  const projectCount = database.query<{ n: number }, []>("SELECT count(*) AS n FROM projects").get()!.n;
+  expect(projectCount).toBe(1);
+  const danaAfter = personBrowser(restarted, "dana");
+  expect((await danaAfter.api("project", { projectId: BOOTSTRAP_ID })).body.value).toMatchObject({
+    _id: BOOTSTRAP_ID,
+    name: "Initial Name",
+    reviewUrl: "https://staging.acme.test/",
+    reviewAccess: "anyone",
+    isOwner: true,
+  });
+  expect((await danaAfter.api("threads", { projectId: BOOTSTRAP_ID })).body.value).toHaveLength(1);
+
+  // Soft-deleting the project prevents future restarts from resurrecting it.
+  expect((await danaAfter.api("deleteProject", { projectId: BOOTSTRAP_ID })).status).toBe(200);
+  restarted.close();
+  const afterDelete = await createCritiqsHandler({
+    database: bunDriver(database),
+    identify: asPerson,
+    project: { id: BOOTSTRAP_ID, name: "Should Not Resurrect" },
+  });
+  handlers.push(afterDelete);
+  expect((await personBrowser(afterDelete, "dana").api("project", { projectId: BOOTSTRAP_ID })).status).toBe(404);
+  expect(database.query<{ n: number }, []>("SELECT count(*) AS n FROM projects").get()!.n).toBe(1);
+});
+
+test("auto-bootstrap handles concurrent first-user claim and repeated restarts safely on SQLite", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "critiqs-bootstrap-"));
+  const dbPath = join(dir, "critiqs.sqlite");
+  try {
+    // One SQLite handler serves concurrent startup requests safely; repeated restarts converge to one project.
+    const handler = await createCritiqsHandler({ database: dbPath, identify: asPerson, project: { id: BOOTSTRAP_ID, name: "Concurrent App" } });
+    handlers.push(handler);
+
+    // Concurrent first-user requests race to claim: exactly one user wins ownership and the other gets 403.
+    const [danaRes, leeRes, danaHealth] = await Promise.all([
+      personBrowser(handler, "dana").api("project", { projectId: BOOTSTRAP_ID }),
+      personBrowser(handler, "lee").api("project", { projectId: BOOTSTRAP_ID }),
+      handler.fetch(new Request(`${SITE}/critiqs/critiqs/health?projectId=${BOOTSTRAP_ID}`, { headers: { "X-Test-Person": "dana" } })),
+    ]);
+    expect(danaHealth.status).toBe(200);
+    expect([danaRes.status, leeRes.status].sort()).toEqual([200, 403]);
+    const winner = danaRes.status === 200 ? danaRes : leeRes;
+    expect(winner.body.value.isOwner).toBe(true);
+    handler.close();
+
+    // Restarting on the same SQLite file keeps exactly one project row and preserves the winner.
+    const restarted = await createCritiqsHandler({ database: dbPath, identify: asPerson, project: { id: BOOTSTRAP_ID, name: "Concurrent App" } });
+    handlers.push(restarted);
+    const db = new Database(dbPath, { readonly: true });
+    try {
+      expect(db.query<{ n: number }, []>("SELECT count(*) AS n FROM projects").get()!.n).toBe(1);
+    } finally {
+      db.close();
+    }
+    restarted.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("auto-bootstrap validates project options before opening the store", async () => {
+  await expect(createCritiqsHandler({ database: bunDriver(new Database(":memory:")), project: { id: "not-valid", name: "App" } })).rejects.toThrow("p_");
+  await expect(createCritiqsHandler({ database: bunDriver(new Database(":memory:")), project: { id: BOOTSTRAP_ID, name: "   " } })).rejects.toThrow("non-empty");
+  await expect(createCritiqsHandler({ database: bunDriver(new Database(":memory:")), project: { id: BOOTSTRAP_ID, name: "x".repeat(201) } })).rejects.toThrow("200");
+  await expect(
+    createCritiqsHandler({ database: bunDriver(new Database(":memory:")), project: { id: BOOTSTRAP_ID, name: "App", reviewAccess: "public" as never } }),
+  ).rejects.toThrow("organization");
+  await expect(
+    createCritiqsHandler({ database: bunDriver(new Database(":memory:")), project: { id: BOOTSTRAP_ID, name: "App", reviewUrl: "ftp://bad" } }),
+  ).rejects.toThrow("https://");
 });

@@ -12,6 +12,7 @@ const addressCheck: Same<Published.CritiqsHandlerOptions["addressCheck"], false 
 // Developer setup emails need both addresses: the website setup links open, and this server's public one for report links.
 const emailLinks: Same<Pick<Published.CritiqsHandlerOptions, "webUrl" | "publicUrl">, { webUrl?: string; publicUrl?: string }> = true;
 const user: Same<Published.HostUser, Real.HostUser> = true;
+const bootstrapProject: Same<Published.CritiqsBootstrapProject, Real.CritiqsBootstrapProject> = true;
 const ai: Same<Published.CritiqsAiOptions, Real.CritiqsAiOptions> = true;
 const handler: Same<Omit<Published.CritiqsHandler, never>, Omit<Real.CritiqsHandler, "store">> = true;
 // Postgres: the drivers and what they take, and a URL, a SQLite driver, or a Postgres driver as the database.
@@ -21,5 +22,5 @@ const drivers: Same<[typeof Published.pgDriver, typeof Published.bunPgDriver], [
 const database: Same<Exclude<Published.CritiqsHandlerOptions["database"], Published.SqlDriver>, Exclude<Real.CritiqsHandlerOptions["database"], Real.CritiqsHandlerOptions["database"] & { exec: unknown }>> = true;
 
 test("critiqs/server's published types match the server", () => {
-  expect([options, optionNames, addressCheck, emailLinks, user, ai, handler, pg, pgInputs, drivers, database]).toEqual(Array(11).fill(true));
+  expect([options, optionNames, addressCheck, emailLinks, user, bootstrapProject, ai, handler, pg, pgInputs, drivers, database]).toEqual(Array(12).fill(true));
 });

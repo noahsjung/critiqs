@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterAll, expect, test } from "bun:test";
 import { createCritiqsHandler, type CritiqsHandler } from "../src/http/index.ts";
 import type { Plan } from "../src/limits.ts";
@@ -63,6 +64,139 @@ test("Postgres: bundling the server never looks for pg, which only apps that use
   expect(result.logs.filter((log) => log.level === "error")).toEqual([]);
   expect(result.success).toBe(true);
   expect(looked).toEqual([]);
+});
+
+test("Postgres: auto-bootstrap and first-user claim retry cleanly on serialization conflict (40001)", async () => {
+  // Exercise PostgresStore's full query translation ($1..$N), SERIALIZABLE retry loop,
+  // and bootstrap/claim SQL without needing a live Postgres daemon.
+  const sqlite = new Database(":memory:");
+  // Initialize SQLite schema using SqliteStore's migrations, plus a mock change_buckets table matching PostgresStore.
+  const { bunDriver, SqliteStore } = await import("../src/sqlite/index.ts");
+  new SqliteStore(bunDriver(sqlite));
+  sqlite.exec("CREATE TABLE change_buckets (bucket INTEGER PRIMARY KEY, n INTEGER NOT NULL DEFAULT 0);");
+
+  let conflictOnce = true;
+  let retries = 0;
+  let inTx = false;
+  let queue: Promise<unknown> = Promise.resolve();
+
+  const translateFromPg = (text: string) =>
+    text
+      .replace(/^SET\b.+$/i, "")
+      .replace(/^CREATE SCHEMA IF NOT EXISTS .+$/i, "")
+      .replace(/"[^"]+"\./g, "")
+      .replace(/abs\(mod\(pg_backend_pid\(\), 64\)\)/g, "0")
+      .replace(/COALESCE\(sum\(n\), 0\)::bigint/g, "COALESCE(sum(n), 0)")
+      .replace(/\$\d+/g, "?");
+
+  const runOnSqlite = (text: string, params: unknown[] = []) => {
+    const trimmed = text.trim();
+    if (/^SELECT 1::bigint AS one$/i.test(trimmed)) return [{ one: 1 }];
+    if (/^SELECT pg_advisory_xact_lock/i.test(trimmed)) return [];
+    if (/^SELECT 1 FROM pg_namespace/i.test(trimmed)) return [{ 1: 1 }];
+    if (/^CREATE TABLE IF NOT EXISTS critiqs_meta/i.test(trimmed)) return [];
+    if (/FROM critiqs_meta/i.test(trimmed)) return [{ value: String(SCHEMA_VERSION) }];
+    const sql = translateFromPg(trimmed);
+    if (sql === "") return [];
+    if (/^(SELECT|WITH)\b/i.test(sql)) return sqlite.query(sql).all(...(params as never[]));
+    sqlite.query(sql).run(...(params as never[]));
+    return [];
+  };
+
+  const fakePgDriver: PgDriver = {
+    query: async <T>(text: string, params: unknown[] = []) => runOnSqlite(text, params) as T[],
+    transaction: <T>(work: (client: { query<R>(text: string, params?: unknown[]): Promise<R[]> }) => Promise<T>): Promise<T> => {
+      const execute = async (): Promise<T> => {
+        sqlite.exec("BEGIN IMMEDIATE");
+        inTx = true;
+        try {
+          const result = await work({
+            query: async <R>(text: string, params: unknown[] = []) => {
+              if (conflictOnce && text.includes("UPDATE projects SET created_by")) {
+                conflictOnce = false;
+                retries++;
+                throw Object.assign(new Error("could not serialize access due to concurrent update"), { code: "40001" });
+              }
+              return runOnSqlite(text, params) as R[];
+            },
+          });
+          sqlite.exec("COMMIT");
+          inTx = false;
+          return result;
+        } catch (error) {
+          if (inTx) {
+            try {
+              sqlite.exec("ROLLBACK");
+            } catch {}
+            inTx = false;
+          }
+          throw error;
+        }
+      };
+      const next = queue.then(execute, execute);
+      queue = next.catch(() => undefined);
+      return next;
+    },
+  };
+
+  const bootstrapId = "p_fedcba9876543210fedcba9876543210";
+  const identify = (request: Request) => {
+    const who = request.headers.get("X-Test-User");
+    if (who === "alice") return { id: "u1", name: "Alice", email: "alice@example.com" };
+    if (who === "bob") return { id: "u2", name: "Bob", email: "bob@example.com" };
+    return null;
+  };
+
+  const handler = await createCritiqsHandler({
+    database: fakePgDriver,
+    identify,
+    project: { id: bootstrapId, name: "Postgres App" },
+  });
+  try {
+    // Restart on the same Postgres driver: idempotent, no duplicate project.
+    const handler2 = await createCritiqsHandler({
+      database: fakePgDriver,
+      identify,
+      project: { id: bootstrapId, name: "Should Not Overwrite" },
+    });
+    try {
+      expect(sqlite.query<{ n: number }, []>("SELECT count(*) AS n FROM projects").get()!.n).toBe(1);
+
+      const callAs = async (h: CritiqsHandler, who: string, op: string, args: unknown) => {
+        const res = await h.fetch(
+          new Request(`${SITE}/critiqs/api/${op}`, {
+            method: "POST",
+            headers: { "X-Critiqs-Request": "1", "Content-Type": "application/json", Origin: SITE, "X-Test-User": who },
+            body: JSON.stringify(args),
+          }),
+        );
+        return { status: res.status, body: await res.json() };
+      };
+
+      // Alice's first call hits our injected 40001 serialization conflict, retries cleanly, claims ownership, and comments right away!
+      const comment = await callAs(handler, "alice", "createThread", {
+        projectId: bootstrapId,
+        anchor,
+        body: "Postgres first comment after 40001 retry",
+        tags: [],
+        capture: failed,
+      });
+      expect(retries).toBe(1);
+      expect(comment.status).toBe(200);
+      expect((await callAs(handler, "alice", "project", { projectId: bootstrapId })).body.value).toMatchObject({
+        _id: bootstrapId,
+        name: "Postgres App",
+        isOwner: true,
+        reviewAccess: "organization",
+      });
+      // Bob on handler2 is blocked by organization-only access (handler2 sees the DB claim made by handler).
+      expect((await callAs(handler2, "bob", "project", { projectId: bootstrapId })).status).toBe(403);
+    } finally {
+      handler2.close();
+    }
+  } finally {
+    handler.close();
+  }
 });
 
 if (DATABASE_URL === undefined) {
@@ -793,6 +927,39 @@ function definePostgresTests(adminUrl: string) {
     expect(await driver.query<{ one: number }>("SELECT 1::bigint AS one")).toEqual([{ one: 1 }]);
     await driver.close!();
     await expect(createCritiqsHandler({ database: databaseUrl(`critiqs_test_${run}_missing`) })).rejects.toThrow();
+  });
+
+  test("Postgres: auto-bootstrap is idempotent across concurrent servers and first reviewer claims ownership once", async () => {
+    const url = await createDatabase("bootstrap");
+    const bootstrapId = "p_abcdef0123456789abcdef0123456789";
+    const mail: [MailMessage[], MailMessage[]] = [[], []];
+    const [a, b] = await Promise.all([
+      createCritiqsHandler({ database: url, project: { id: bootstrapId, name: "PG Pilot" }, mailer: { send: async (m) => void mail[0].push(m) } }),
+      createCritiqsHandler({ database: url, project: { id: bootstrapId, name: "PG Pilot" }, mailer: { send: async (m) => void mail[1].push(m) } }),
+    ]);
+    closers.push(async () => {
+      a.close();
+      b.close();
+    });
+    const dana = await signIn(a, mail[0], "dana@example.com", "Dana");
+    const lee = await signIn(b, mail[1], "lee@example.com", "Lee");
+    const [danaRes, leeRes] = await Promise.all([dana.api("project", { projectId: bootstrapId }), lee.api("project", { projectId: bootstrapId })]);
+    expect([danaRes.status, leeRes.status].sort()).toEqual([200, 403]);
+    const winner = danaRes.status === 200 ? dana : lee;
+    expect((await winner.api("createThread", { projectId: bootstrapId, anchor, body: "First PG comment", tags: [], capture: failed })).status).toBe(200);
+    expect((await winner.api("setReviewAccess", { projectId: bootstrapId, reviewAccess: "anyone" })).status).toBe(200);
+
+    // Restarting another server against the same Postgres DB keeps the project and settings intact.
+    const c = await createCritiqsHandler({ database: url, project: { id: bootstrapId, name: "Ignored", reviewAccess: "organization" } });
+    closers.push(async () => c.close());
+    const winnerOnC = browser(c);
+    for (const [k, v] of winner.jar) winnerOnC.jar.set(k, v);
+    expect((await winnerOnC.api("project", { projectId: bootstrapId })).body.value).toMatchObject({
+      _id: bootstrapId,
+      name: "PG Pilot",
+      reviewAccess: "anyone",
+      isOwner: true,
+    });
   });
 }
 

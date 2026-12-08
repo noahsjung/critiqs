@@ -54,10 +54,32 @@ export interface PurgeStepResult {
   prefAfterSeq?: number;
 }
 
-/** Records only the HTTP server keeps: its generated secrets, sign-ins in progress, the counters limiting codes, and sessions. */
+/** Specification for auto-bootstrapping a self-hosted project on first server start. */
+export interface BootstrapProjectSpec {
+  id: string;
+  name: string;
+  tags: string[];
+  createdBy: string;
+  createdAt: number;
+  reviewAccess: "organization" | "anyone";
+  reviewUrl?: string;
+}
+
+/** Records only the HTTP server keeps: its generated secrets, sign-ins in progress, the counters limiting codes, sessions, and bootstrap markers. */
 export interface ServerRecords {
   /** The secret stored under `key`, storing `create()`'s the first time. */
   secret(key: string, create: () => string): Promise<string>;
+  bootstrap: {
+    /**
+     * Ensures a self-hosted project exists on first start without ever overwriting
+     * an existing project or resurrecting one that was previously bootstrapped and deleted.
+     */
+    ensureProject(spec: BootstrapProjectSpec): Promise<"created" | "unclaimed" | "existing">;
+    /** Whether a bootstrapped project still awaits its first verified reviewer to claim ownership. */
+    isUnclaimed(projectId: string): Promise<boolean>;
+    /** Atomically transfers an unclaimed bootstrapped project to the first verified reviewer and their organization. */
+    claimProject(args: { projectId: string; expectedOwner: string; userId: string; organizationId: string }): Promise<boolean>;
+  };
   attempts: {
     get(keyHash: string): Promise<SignInAttempt | null>;
     /** Stores a new sign-in, removing those that expired by `now`. */

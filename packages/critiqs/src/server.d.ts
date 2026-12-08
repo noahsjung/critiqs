@@ -69,6 +69,18 @@ export declare function pgDriver(pool: PgPool | PgClient): PgDriver;
 /** A Postgres driver over `Bun.SQL`, Bun's built-in client: `bunPgDriver(new Bun.SQL({ url, bigint: true }))`. */
 export declare function bunPgDriver(sql: BunSql & { begin<T>(work: (tx: BunSql) => Promise<T>): Promise<T> }): PgDriver;
 
+/** First-start project auto-bootstrap settings for self-hosted servers. */
+export interface CritiqsBootstrapProject {
+  /** Valid self-hosted project ID (`p_` followed by 32 lowercase hex digits). */
+  id: string;
+  /** Display name for the project on first creation (ignored once the project already exists). */
+  name: string;
+  /** Optional review address recorded on first creation (ignored once the project already exists). */
+  reviewUrl?: string;
+  /** Who can review on first creation. Default `"organization"` (ignored once the project already exists). */
+  reviewAccess?: "organization" | "anyone";
+}
+
 export interface CritiqsHandlerOptions {
   /**
    * Where feedback is stored: a SQLite file path (Bun's SQLite under Bun,
@@ -119,6 +131,14 @@ export interface CritiqsHandlerOptions {
    * `webUrl`, or `email`, this server sends no setup emails.
    */
   publicUrl?: string;
+  /**
+   * Automatically creates this project in the database on first start if it
+   * does not already exist, so self-hosted apps work in one pass without a
+   * second `init` run. Existing projects and deleted projects are never
+   * overwritten or recreated. The first verified reviewer to sign in claims
+   * ownership of the project and becomes admin of its organization.
+   */
+  project?: CritiqsBootstrapProject;
 }
 
 export interface CritiqsAiOptions {
