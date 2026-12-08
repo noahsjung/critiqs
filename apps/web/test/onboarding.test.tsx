@@ -101,7 +101,8 @@ describe("the second screen: who adds Critiqs", () => {
     expect(choices[0]?.className).toContain("recommended");
     expect(page.querySelectorAll(".badge").length).toBe(1);
     const why = page.querySelector(".choices")?.getAttribute("aria-describedby");
-    expect(page.querySelector(`[id="${why}"]`)?.textContent).toBe("Adding Critiqs to the code is the main way: everyone who opens the prototype can comment, with nothing to install.");
+    expect(page.querySelector(`[id="${why}"]`)?.textContent).toBe("Adding Critiqs to the code is the main way: your team opens the prototype and comments, with nothing to install.");
+    expect(text(page)).toContain("New projects default to Your organization only. You can change who can review in Project setup.");
     const offline = await render(<Flow from={flowReducer(initialFlow(SAM), { type: "address-none" })} />);
     expect(button(offline, NO_ONE)).toBeUndefined();
     expect(button(offline, I_WILL)).toBeDefined();

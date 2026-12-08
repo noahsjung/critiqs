@@ -216,7 +216,7 @@ export const DOCS: DocTopic[] = [
       "If you are in more than one organization, choose which one the project goes in; it starts as your own.",
       "The project ID names the project; it is not a secret.",
       "Sites: the places the project runs, such as production and QA, with the default marked; reviews and mention emails open the default. Owners open Manage sites to name, add, hide, or make one the default on the website. Without a website, such as on a self-hosted server, owners change the review address and the address list here.",
-      "Who can review: Anyone signed in with the link, the default, lets anyone with the project ID read and add feedback, so share the prototype's link with clients freely. Your organization only limits the project to its organization: invite reviewers to the organization, and they join when they sign in. Members of the organization can always review. Only the project's owners change it; everyone else sees it.",
+      "Who can review: Your organization only, the default for new projects, limits the project to members of its organization: invite reviewers to the organization, and they join when they sign in. Anyone signed in with the link lets anyone with the project ID read and add feedback, so you can share the prototype's link with clients without inviting them. Members of the organization can always review. Only the project's owners change it; everyone else sees it.",
       "Those who manage the project see its plan: Critiqs AI credits, and any other limit near full. All usage lists the rest; Plan and billing, where offered, changes the plan.",
     ],
   },

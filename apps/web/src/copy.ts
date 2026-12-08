@@ -56,11 +56,12 @@ export const copy = {
     recommended: "Recommended",
     /** One sentence under the choices: why the first one is recommended. */
     reason: {
-      "install-is-default": "Adding Critiqs to the code is the main way: everyone who opens the prototype can comment, with nothing to install.",
+      "install-is-default": "Adding Critiqs to the code is the main way: your team opens the prototype and comments, with nothing to install.",
       "can-change-code": "You can change the code, so Critiqs can go right into the prototype.",
-      "someone-else-changes-code": "Someone else changes the code, so they can add Critiqs for everyone.",
-      "no-code-access": "You can't change the code, so whoever does can add Critiqs for everyone.",
+      "someone-else-changes-code": "Someone else changes the code, so they can add Critiqs for your team.",
+      "no-code-access": "You can't change the code, so whoever does can add Critiqs for your team.",
     } satisfies Record<RecommendationReason, string>,
+    reviewAccessNote: "New projects default to Your organization only. You can change who can review in Project setup.",
     creating: "Setting up your project…",
     failed: "Your project couldn't be set up. Try again.",
     organization: "Project goes in",
@@ -503,6 +504,7 @@ export const copy = {
     newProjectDetail: (host: string) => `Add ${host} as a new project`,
     newProjectUnchecked: "To add it as a new project instead, press Add project again once your projects can be checked.",
     organization: "Organization",
+    reviewAccessNote: "New projects default to Your organization only. You can change who can review in Project setup.",
     createProject: "Create project",
     createFailed: "The project couldn't be created. Try again.",
     findFailed: "Your projects couldn't be checked for this link. Try again.",

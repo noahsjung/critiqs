@@ -149,6 +149,7 @@ test("while Add is open the page behind it is inert, so focus can't leave the di
   expect(behind.length).toBeGreaterThan(2);
   for (const element of behind) expect(element.closest("[inert]")).not.toBeNull();
   expect(dialog.closest("[inert]")).toBeNull();
+  expect(dialog.textContent).toContain("New projects default to Your organization only. You can change who can review in Project setup.");
   await click(button(dialog, "Close"));
   expect(document.querySelector("[inert]")).toBeNull();
   expect(document.activeElement).toBe(add);
