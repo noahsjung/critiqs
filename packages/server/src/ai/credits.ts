@@ -1,6 +1,6 @@
 import { CritiqsError, fail } from "../errors.ts";
 import { ceilingOf, type OrganizationPlan, requireRoom, usageKey, useQuota, utcDay } from "../limits.ts";
-import { type Coverage, personalQuota, projectQuota } from "../organizations.ts";
+import { type Coverage, isProjectDeleted, personalQuota, projectQuota } from "../organizations.ts";
 import { crossedLine, owePlanAlert } from "../plan-alerts.ts";
 import type { Store } from "../store.ts";
 import type { Generated, ModelUsage, StructuredModel, StructuredRequest } from "./model.ts";
@@ -81,7 +81,7 @@ export const NO_PERSONAL_AI = "Your plan doesn't include Critiqs AI. Connect you
 async function creditsQuota(store: Store, payer: CreditCharge["payer"], ownerId: string) {
   if (payer === "project") {
     const project = await store.projects.get(ownerId);
-    if (project === null) throw new Error("A project pays only for its own requests.");
+    if (project === null || isProjectDeleted(project)) throw new Error("A project pays only for its own requests.");
     return await projectQuota(store, project);
   }
   return { ...(await personalQuota(store, ownerId)), projectId: null };

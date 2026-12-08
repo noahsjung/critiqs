@@ -8,6 +8,7 @@ import {
   countWithinAll,
   deriveLinkKey,
   fail,
+  isProjectDeleted,
   linkKeyHash,
   manifestDigest,
   newBuildPublicId,
@@ -292,7 +293,10 @@ export const uploadTarget = internalQuery({
     const build = id === null ? null : await ctx.db.get(id);
     if (build === null || (await hashSecret(args.grant)) !== build.grantHash) invalid("This upload is unavailable.");
     if (!fresh(build, Date.now())) invalid("This upload expired. Run critiqs share again.");
-    if ((await projectAccess(convexStore(ctx), (await ctx.db.get(build.projectId))!, build.createdBy)) !== "manage") invalid("This upload is unavailable.");
+    const project = await ctx.db.get(build.projectId);
+    if (project === null || isProjectDeleted(project) || (await projectAccess(convexStore(ctx), project, build.createdBy)) !== "manage") {
+      invalid("This upload is unavailable.");
+    }
     const files = await ctx.db
       .query("reviewBuildFiles")
       .withIndex("by_build_hash", (q) => q.eq("buildId", build._id).eq("sha256", args.sha256))
@@ -310,6 +314,8 @@ export const finishUpload = internalMutation({
   handler: async (ctx, args): Promise<boolean> => {
     const build = await ctx.db.get(args.buildId);
     if (build === null || (await hashSecret(args.grant)) !== build.grantHash || !fresh(build, Date.now())) return false;
+    const project = await ctx.db.get(build.projectId);
+    if (project === null || isProjectDeleted(project)) return false;
     const files = await ctx.db
       .query("reviewBuildFiles")
       .withIndex("by_build_hash", (q) => q.eq("buildId", build._id).eq("sha256", args.sha256))

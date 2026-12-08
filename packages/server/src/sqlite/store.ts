@@ -16,7 +16,7 @@ export { ID_PATTERN, PREFIX } from "../sql-store.ts";
 // transaction, and operations on one database run one at a time.
 
 /** Schema version this code writes. Each migration below moves one version forward. */
-export const SCHEMA_VERSION = 25;
+export const SCHEMA_VERSION = 26;
 
 /** A migration: SQL, or a step that needs code, such as reading hashtags from existing messages. */
 type Migration = string | ((sql: SqlDriver) => void);
@@ -547,6 +547,17 @@ export const MIGRATIONS: Migration[] = [
   // Custom thumbnails: where each project's thumbnail came from, 'auto' or 'custom'; null on those saved before, all automatic.
   `
   ALTER TABLE projects ADD COLUMN thumbnail_source TEXT;
+  `,
+  // Project soft deletion: deleted timestamp, actor, and purge deadline, plus indexes for deleted listings, purge queries, and email cancellation.
+  `
+  ALTER TABLE projects ADD COLUMN deleted_at INTEGER;
+  ALTER TABLE projects ADD COLUMN deleted_by TEXT;
+  ALTER TABLE projects ADD COLUMN purge_after INTEGER;
+  CREATE INDEX projects_by_organization_deleted ON projects (organization_id, deleted_at, seq);
+  CREATE INDEX projects_by_creator_deleted ON projects (created_by, deleted_at, seq);
+  CREATE INDEX projects_by_purge_after ON projects (purge_after) WHERE purge_after IS NOT NULL;
+  CREATE INDEX deliveries_by_project_status ON deliveries (project_id, status);
+  CREATE INDEX reply_email_jobs_by_project ON reply_email_jobs (project_id);
   `,
 ];
 

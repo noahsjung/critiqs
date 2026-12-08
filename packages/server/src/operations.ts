@@ -35,7 +35,7 @@ import { installedOn, siteLoads } from "./installs.ts";
 import { siteOf } from "./site-key.ts";
 import { planFor, requireRoom, usageDay, usageSummary, useQuota } from "./limits.ts";
 import { checkThreadMockup } from "./mockups.ts";
-import { acceptInvites, canOpenThreadPage, canReview, homeOrganization, ORGANIZATION_ONLY, projectAccess, projectQuota, projectRole } from "./organizations.ts";
+import { acceptInvites, canOpenThreadPage, canReview, homeOrganization, isProjectDeleted, ORGANIZATION_ONLY, projectAccess, projectQuota, projectRole } from "./organizations.ts";
 import {
   changePreferences,
   enqueueMentions,
@@ -173,7 +173,7 @@ export type Viewer = { _id: string } | null;
 export async function requireProject(store: Store, viewer: Viewer, projectId: string): Promise<ProjectRecord> {
   const id = store.normalizeId("projects", projectId);
   const project = id === null ? null : await store.projects.get(id);
-  if (project === null) fail("not-found", "This project does not exist.");
+  if (project === null || isProjectDeleted(project)) fail("not-found", "This project does not exist.");
   if (!(await canReview(store, project, viewer?._id ?? null))) fail("forbidden", ORGANIZATION_ONLY);
   return project;
 }
@@ -250,7 +250,8 @@ export async function createProject(
   const now = Date.now();
   if (key !== undefined) {
     const earlier = await store.projectCreations.find(user._id, key);
-    if (earlier !== null && now - earlier.createdAt < CREATE_KEY_MS && (await store.projects.get(earlier.projectId)) !== null) return earlier.projectId;
+    const existing = earlier === null ? null : await store.projects.get(earlier.projectId);
+    if (earlier !== null && now - earlier.createdAt < CREATE_KEY_MS && existing !== null && !isProjectDeleted(existing)) return earlier.projectId;
   }
   const name = args.name.trim();
   if (name === "") fail("invalid", "A project needs a name.");
@@ -897,7 +898,7 @@ const NO_THREAD_PAGE = "This thread doesn't exist, or you can't open it.";
  */
 async function openThreadPage(store: Store, user: UserRecord | null, thread: ThreadRecord | null): Promise<{ thread: ThreadRecord; project: ProjectRecord }> {
   const project = thread === null ? null : await store.projects.get(thread.projectId);
-  if (thread === null || project === null || !(await canOpenThreadPage(store, project, thread, user?._id ?? null))) fail("not-found", NO_THREAD_PAGE);
+  if (thread === null || project === null || isProjectDeleted(project) || !(await canOpenThreadPage(store, project, thread, user?._id ?? null))) fail("not-found", NO_THREAD_PAGE);
   if (thread.status === "deleted") fail("unavailable", "This thread was deleted.");
   return { thread, project };
 }
