@@ -26,6 +26,7 @@ import { defineProjectDeletionContract } from "./contract-project-deletion.ts";
 import { defineSitesContract } from "./contract-sites.ts";
 import { defineThumbnailsContract } from "./contract-thumbnails.ts";
 import { defineWorkspaceContract } from "./contract-workspace.ts";
+import { defineSqlProjectPurgeTests } from "./sql-project-purge.ts";
 import { browser, signIn, SITE } from "./http-browser.ts";
 
 // Critiqs on a real Postgres: every contract the SQLite store passes, and what
@@ -141,6 +142,21 @@ function definePostgresTests(adminUrl: string) {
   defineAddressContract("Postgres", () => postgresBackend());
   defineWorkspaceContract("Postgres", () => postgresBackend());
   defineProjectDeletionContract("Postgres", () => postgresBackend());
+  defineSqlProjectPurgeTests("Postgres", (plans) => {
+    const schema = freshSchema();
+    const store = new PostgresStore(shared, { schema, ...(plans === undefined ? {} : { plans }) });
+    return {
+      store,
+      count: async (sql, params = []) => {
+        await store.migrate();
+        return await shared.transaction(async (client) => {
+          await client.query(`SET LOCAL search_path TO "${schema}", pg_temp`);
+          const [row] = await client.query<{ count: number }>(numberParameters(sql), params);
+          return Number(row?.count ?? 0);
+        });
+      },
+    };
+  });
   defineSitesContract("Postgres", () => postgresBackend());
   defineThumbnailsContract("Postgres", () => postgresBackend());
 

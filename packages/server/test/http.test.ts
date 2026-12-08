@@ -1329,3 +1329,42 @@ test("HTTP server soft-deletes and restores projects, hides them from health, an
   expect((await (await handler.fetch(new Request(`${SITE}/critiqs/critiqs/health?projectId=${projectId}`))).json()).project).toBe("found");
   expect((await dana.api("deletedProjects")).body.value.projects).toEqual([]);
 });
+
+test("HTTP server periodic purge erases expired soft-deleted projects and their stored files", async () => {
+  const { handler } = await server({ identify: asPerson });
+  const dana = personBrowser(handler, "dana");
+  const projectId = (await dana.api("createProject", { name: "Expiring App" })).body.value as string;
+  const uploadRes = await handler.fetch(
+    new Request(`${SITE}/critiqs/upload?projectId=${projectId}`, {
+      method: "POST",
+      headers: { "X-Critiqs-Request": "1", "Content-Type": "image/png", Origin: SITE, "X-Test-Person": "dana" },
+      body: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]),
+    }),
+  );
+  expect(uploadRes.status).toBe(200);
+  const { fileId } = (await uploadRes.json()) as { fileId: string };
+  const threadRes = await dana.api("createThread", {
+    projectId,
+    anchor,
+    body: "Needs cleanup",
+    tags: [],
+    capture: { status: "captured", fileId },
+  });
+  expect(threadRes.status).toBe(200);
+
+  expect((await dana.api("deleteProject", { projectId })).status).toBe(200);
+  // Before expiry: purge does nothing.
+  await handler.purgeExpiredProjects();
+  expect(await handler.store.transaction((s) => s.projects.get(projectId))).not.toBeNull();
+  expect(await handler.store.readFile(fileId)).not.toBeNull();
+
+  // Backdate purgeAfter past now and trigger the server's purge pass.
+  await handler.store.transaction((s) =>
+    s.projects.patch(projectId, { deletion: { deletedAt: Date.now() - 31 * 24 * 60 * 60_000, deletedBy: "u_actor", purgeAfter: Date.now() - 1000 } }),
+  );
+  const beforeVersion = await handler.store.readVersion();
+  await handler.purgeExpiredProjects();
+  expect(await handler.store.transaction((s) => s.projects.get(projectId))).toBeNull();
+  expect(await handler.store.readFile(fileId)).toBeNull();
+  expect(await handler.store.readVersion()).toBeGreaterThan(beforeVersion);
+});
