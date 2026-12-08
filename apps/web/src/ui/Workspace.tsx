@@ -1,9 +1,9 @@
-import { type OrganizationSummary, type ProjectLookup, type SiteLookup, validReviewUrl, type WorkspaceProject } from "@critiqs/core";
+import { type DeletedProject, type DeletedProjects, type OrganizationSummary, type ProjectLookup, type SiteLookup, validReviewUrl, type WorkspaceProject } from "@critiqs/core";
 import { type ReactNode, type RefObject, useCallback, useEffect, useId, useRef, useState } from "react";
 import { type Backend, failureMessage, type NewProject, useAcceptInvites, useAuth, useBackend } from "../backend.ts";
 import { copy } from "../copy.ts";
 import { defaultProjectName, newCreateKey } from "../flow.ts";
-import { ChevronDownIcon, Dialog, DialogHeader, fullTime, Menu, MenuItem, MoreIcon, relativeTime, Select, useMenu } from "../shared.ts";
+import { ChevronDownIcon, Dialog, DialogHeader, fullTime, Menu, MenuItem, MoreIcon, type QueryState, relativeTime, Select, useMenu } from "../shared.ts";
 import {
   matchingProjects,
   ownPage,
@@ -18,7 +18,8 @@ import {
   type ReviewTarget,
   rowSites,
 } from "../workspace.ts";
-import { GlobeIcon, ImageIcon, RowsIcon, SettingsIcon, TilesIcon } from "./icons.tsx";
+import { DeleteProjectDialog } from "./DeleteProjectDialog.tsx";
+import { GlobeIcon, ImageIcon, RowsIcon, SettingsIcon, TilesIcon, TrashIcon } from "./icons.tsx";
 import { useOpenSite } from "./OpenSite.tsx";
 import { Heading, SignInButton } from "./parts.tsx";
 import { ThumbnailDialog } from "./ThumbnailDialog.tsx";
@@ -124,6 +125,7 @@ function SignedIn({ website }: { website: string | null }) {
   const backend = useBackend();
   const workspace = backend.useWorkspace(true);
   const organizations = backend.useOrganizations(true);
+  const deleted = backend.useDeletedProjects(true);
   const [adding, setAdding] = useState(false);
   // The page's, not Add's: closing Add while a create is on the way and adding the same link again resends it under the same key, making one project.
   const requestKey = useRequestKeys();
@@ -157,6 +159,7 @@ function SignedIn({ website }: { website: string | null }) {
         )}
         {workspace.status === "ready" && <ProjectList projects={workspace.data.projects} complete={workspace.data.complete} organizations={choices} onAdd={add} />}
       </section>
+      {backend.projectDeletion && <RecentlyDeleted state={deleted} showOrganization={choices.length > 1} />}
     </>
   );
 }
@@ -391,7 +394,7 @@ function PasteForm({ projects, organizations, ready, website, requestKey, field 
 }
 
 /** One item of a row's menus, with its icon: an action, or a link (`newTab` opens it in a new tab with no referrer). */
-export type RowAction = { label: string; icon: ReactNode; detail?: string } & ({ run: () => void } | { href: string; newTab?: boolean });
+export type RowAction = { label: string; icon: ReactNode; detail?: string; danger?: boolean } & ({ run: () => void } | { href: string; newTab?: boolean });
 
 /** A button that opens a menu of a row's actions: More (⋯), or Open review's list of sites. Nothing shows without actions. */
 export function RowMenu({
@@ -438,6 +441,7 @@ export function RowMenu({
               <MenuItem
                 key={index}
                 detail={action.detail}
+                danger={action.danger}
                 onSelect={() => {
                   menu.close();
                   action.run();
@@ -669,9 +673,11 @@ function ProjectRow({ project }: { project: WorkspaceProject }) {
   const host = hostOf(project.reviewUrl);
   const more = useRef<HTMLButtonElement>(null);
   const [changingThumbnail, setChangingThumbnail] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const actions: RowAction[] = [
     ...(project.isOwner && backend.reviewLinks !== null ? [{ label: copy.workspace.manage, icon: <SettingsIcon />, href: `/sites/${encodeURIComponent(project._id)}` }] : []),
     ...(project.isOwner && backend.customThumbnails ? [{ label: copy.workspace.changeThumbnail, icon: <ImageIcon />, run: () => setChangingThumbnail(true) }] : []),
+    ...(project.isOwner && backend.projectDeletion ? [{ label: copy.workspace.deleteProject, icon: <TrashIcon />, danger: true, run: () => setDeleting(true) }] : []),
   ];
 
   const image = useThumbnailImage(project.thumbnail?.url ?? null);
@@ -702,6 +708,107 @@ function ProjectRow({ project }: { project: WorkspaceProject }) {
         </RowMenu>
       </div>
       {changingThumbnail && <ThumbnailDialog project={project} image={image} returnFocus={more.current} onClose={() => setChangingThumbnail(false)} />}
+      {deleting && <DeleteProjectDialog project={project} returnFocus={more.current} onClose={() => setDeleting(false)} />}
+    </li>
+  );
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Restorable soft-deleted projects the signed-in person may restore, below
+ * their active projects. Hidden when empty so the page stays uncluttered.
+ */
+function RecentlyDeleted({ state, showOrganization }: { state: QueryState<DeletedProjects>; showOrganization: boolean }) {
+  const headingId = useId();
+  if (state.status === "loading") return null;
+  if (state.status === "ready" && state.data.projects.length === 0) return null;
+  return (
+    <section className="workspace-deleted" aria-labelledby={headingId}>
+      <div className="workspace-deleted-head">
+        <h2 id={headingId}>{copy.workspace.recentlyDeleted}</h2>
+        <p className="note">{copy.workspace.recentlyDeletedNote}</p>
+      </div>
+      {state.status === "error" ? (
+        <p className="error" role="alert">
+          {copy.workspace.recentlyDeletedFailed(state.message)}
+        </p>
+      ) : (
+        <ul className="workspace-list">
+          {state.data.projects.map((project) => (
+            <DeletedProjectRow key={project._id} project={project} showOrganization={showOrganization} />
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function DeletedProjectRow({ project, showOrganization }: { project: DeletedProject; showOrganization: boolean }) {
+  const backend = useBackend();
+  const [restoring, setRestoring] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const remainingMs = Math.max(0, project.purgeAfter - Date.now());
+  const remainingDays = Math.floor(remainingMs / DAY_MS);
+  const details = [
+    ...(showOrganization && project.organization ? [project.organization.name] : []),
+    copy.workspace.deletedBy(project.deletedByName),
+    copy.workspace.daysLeft(remainingDays),
+  ];
+
+  const restore = () => {
+    if (restoring) return;
+    setRestoring(true);
+    setError(null);
+    backend.restoreProject(project._id).then(
+      () => {
+        if (mounted.current) setRestoring(false);
+      },
+      (failure: unknown) => {
+        if (!mounted.current) return;
+        setError(failureMessage(failure, copy.workspace.restoreFailed));
+        setRestoring(false);
+      },
+    );
+  };
+
+  return (
+    <li className="workspace-row">
+      <div className="workspace-row-text">
+        <span className="workspace-row-name">{project.name}</span>
+        <span className="note">
+          {details.join(" · ")}
+          {" · "}
+          <time dateTime={new Date(project.purgeAfter).toISOString()} title={fullTime(project.purgeAfter)}>
+            {copy.workspace.erasedOn(project.purgeAfter)}
+          </time>
+        </span>
+      </div>
+      <div className="workspace-row-actions">
+        <button
+          type="button"
+          className="btn small"
+          aria-label={copy.workspace.restoreOf(project.name)}
+          disabled={restoring}
+          aria-busy={restoring || undefined}
+          onClick={restore}
+        >
+          {restoring ? copy.workspace.restoring : copy.workspace.restore}
+        </button>
+      </div>
+      {error !== null && (
+        <p className="error workspace-row-error" role="alert">
+          {error}
+        </p>
+      )}
     </li>
   );
 }

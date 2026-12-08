@@ -6,7 +6,8 @@ import { copy } from "../copy.ts";
 import { ALL_SITES, type CommentFilter, commentPlace, commentSummary, isFiltered, mockupPlace, PAGE_SIZE, type SiteNames, shownComments, siteChoices, siteNames, STATUS_FILTERS } from "../insights.ts";
 import { BackIcon, fullTime, MoreIcon, relativeTime, Select } from "../shared.ts";
 import { siteName } from "../workspace.ts";
-import { CodeIcon, SettingsIcon } from "./icons.tsx";
+import { DeleteProjectDialog } from "./DeleteProjectDialog.tsx";
+import { CodeIcon, SettingsIcon, TrashIcon } from "./icons.tsx";
 import { Heading, SignInButton } from "./parts.tsx";
 import { projectSetupUrl } from "./Ways.tsx";
 import { OpenSiteSplit, projectPageUrl, type RowAction, RowMenu } from "./Workspace.tsx";
@@ -128,10 +129,13 @@ function Loaded({ projectId, retry }: { projectId: string; retry: () => void }) 
 
 function Insights({ project, sites }: { project: ProjectInfo; sites: ProjectSite[] | null }) {
   const backend = useBackend();
+  const more = useRef<HTMLButtonElement>(null);
+  const [deleting, setDeleting] = useState(false);
   const actions: RowAction[] = project.isOwner
     ? [
         ...(backend.reviewLinks !== null ? [{ label: copy.project.manageSites, icon: <SettingsIcon />, href: `/sites/${encodeURIComponent(project._id)}` }] : []),
         { label: copy.project.setup, icon: <CodeIcon />, href: projectSetupUrl(project._id) },
+        ...(backend.projectDeletion ? [{ label: copy.project.deleteProject, icon: <TrashIcon />, danger: true, run: () => setDeleting(true) }] : []),
       ]
     : [];
   return (
@@ -141,11 +145,19 @@ function Insights({ project, sites }: { project: ProjectInfo; sites: ProjectSite
         <Heading title={project.name} lead={sites !== null && sites.length > 0 ? <SiteLine sites={sites} /> : undefined} />
         <div className="project-actions">
           <OpenSiteSplit project={project} primary />
-          <RowMenu label={copy.project.more(project.name)} className="icon-btn workspace-row-more" actions={actions} disabled={false}>
+          <RowMenu label={copy.project.more(project.name)} className="icon-btn workspace-row-more" actions={actions} disabled={false} buttonRef={more}>
             <MoreIcon />
           </RowMenu>
         </div>
       </div>
+      {deleting && (
+        <DeleteProjectDialog
+          project={project}
+          returnFocus={more.current}
+          onClose={() => setDeleting(false)}
+          onDeleted={() => window.location.assign("/projects")}
+        />
+      )}
       <Comments projectId={project._id} names={siteNames(sites)} />
       {backend.mockups && <Mockups projectId={project._id} names={siteNames(sites)} />}
     </>

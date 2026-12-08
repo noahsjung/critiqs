@@ -113,6 +113,9 @@ export const APP_STYLES = `
 .btn[aria-disabled="true"]:active { transform: none; }
 .btn.primary { border-color: var(--text); background: var(--text); color: #fff; }
 .btn.primary:hover { border-color: #2b2b2b; background: #2b2b2b; }
+.btn.danger.solid { border-color: var(--danger); background: var(--danger); color: #fff; }
+.btn.danger.solid:hover { border-color: #a82020; background: #a82020; }
+.btn.danger.solid:disabled:hover, .btn.danger.solid[aria-disabled="true"]:hover { border-color: var(--danger); background: var(--danger); }
 .btn.large { height: 48px; padding: 0 22px; border-radius: 10px; font-size: 15px; }
 .btn.small { height: 32px; padding: 0 12px; font-size: 13px; }
 .quiet { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0; border: 0; background: none; color: var(--muted);
@@ -416,7 +419,20 @@ a.ticket-chip:hover { border-color: var(--line-strong); background: var(--surfac
   .insight-row { flex-wrap: wrap; }
 }
 .menu .menu-item > svg { flex: none; color: var(--muted); }
+.menu .menu-item.danger > svg { color: var(--danger); }
 a.menu-item { box-sizing: border-box; color: var(--text); text-decoration: none; }
+/* Delete project confirmation dialog and Recently deleted section on Projects. */
+.delete-dialog { display: flex; flex-direction: column; gap: var(--space-3); margin-top: var(--space-3); }
+.delete-dialog-copy { color: var(--text); overflow-wrap: anywhere; }
+.delete-dialog-field { display: flex; flex-direction: column; gap: 6px; }
+.delete-dialog-field label { font-size: 13px; line-height: 18px; color: var(--muted); overflow-wrap: anywhere; }
+.delete-dialog-field strong { color: var(--text); font-weight: 600; }
+.delete-dialog .error { margin: 0; }
+.delete-dialog .ds-actions { margin-top: var(--space-1); }
+.workspace-deleted { display: flex; flex-direction: column; gap: var(--space-3); margin-top: var(--space-6); padding-top: var(--space-6); border-top: 1px solid var(--line); }
+.workspace-deleted-head { display: flex; flex-direction: column; gap: var(--space-1); }
+.workspace-deleted h2 { margin: 0; font-size: 18px; line-height: 26px; font-weight: 600; }
+.workspace-row-error { flex-basis: 100%; margin: 0; }
 /* Opening a site where Critiqs may not be: one line, Install on the site and Get the extension, then Open site anyway as a quiet link under them. */
 .open-site-lead { margin: 0 0 var(--space-4); color: var(--muted); }
 .open-site-actions { flex-wrap: wrap; }
