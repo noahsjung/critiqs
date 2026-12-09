@@ -119,17 +119,21 @@ export function useViewportPush({ managed, active, width, dragging, immediate }:
   const managedSnapshot = useRef<ManagedSnapshot | null>(null);
   const pushSnapshot = useRef<PushSnapshot | null>(null);
   const cancelCloseWatch = useRef<(() => void) | null>(null);
+  const closingAnimations = useRef<readonly Animation[]>([]);
   const wasImmediate = useRef(true);
 
   const stopCloseWatch = () => {
     cancelCloseWatch.current?.();
     cancelCloseWatch.current = null;
+    closingAnimations.current = [];
   };
 
   const restorePushStyles = (root: HTMLElement) => {
+    const tracked = closingAnimations.current;
     stopCloseWatch();
     const saved = pushSnapshot.current;
     if (saved === null) return;
+    cancelRunningTransitions(new Set<Animation>([...tracked, ...runningTransitions(root, "padding-right")]));
     restoreInline(root.style, "padding-right", saved.paddingRight);
     restoreInline(root.style, "box-sizing", saved.boxSizing);
     restoreInline(root.style, "transition", saved.transition);
@@ -232,17 +236,20 @@ export function useViewportPush({ managed, active, width, dragging, immediate }:
     }
 
     let cancelled = false;
+    closingAnimations.current = running;
     const finish = () => {
       if (cancelled) return;
       cancelled = true;
       clearTimeout(timer);
       cancelCloseWatch.current = null;
+      closingAnimations.current = [];
       if (pushSnapshot.current !== saved) return;
+      cancelRunningTransitions(running);
       restoreInline(root.style, "box-sizing", saved.boxSizing);
       restoreInline(root.style, "transition", saved.transition);
       pushSnapshot.current = null;
     };
-    const timer = setTimeout(finish, SIDEBAR_MOTION_MS + 60);
+    const timer = setTimeout(finish, SIDEBAR_MOTION_MS + 320);
     cancelCloseWatch.current = () => {
       cancelled = true;
       clearTimeout(timer);
@@ -270,6 +277,16 @@ export function runningTransitions(element: Element, property: string): Animatio
     const transitionProperty = (animation as { transitionProperty?: string }).transitionProperty;
     return transitionProperty === property;
   });
+}
+
+function cancelRunningTransitions(animations: Iterable<Animation>): void {
+  for (const animation of animations) {
+    if (animation.playState === "running") {
+      try {
+        animation.cancel?.();
+      } catch {}
+    }
+  }
 }
 
 function applyPushTransition(root: HTMLElement, saved: PushSnapshot, { animate, dragging }: { animate: boolean; dragging: boolean }): void {

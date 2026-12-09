@@ -406,6 +406,110 @@ test("keeps transition and sidebar mounted until running close animations settle
   expect(shadow.querySelector("aside.sidebar")).toBeNull();
 });
 
+test("cancels still-running close transitions on fallback timeout and immediate teardown so re-opening does not double padding-right", async () => {
+  const originalGetComputedStyle = window.getComputedStyle;
+  let activeAnim: {
+    playState: AnimationPlayState;
+    transitionProperty: string;
+    finished: Promise<void>;
+    cancel: () => void;
+    cancelCalls: number;
+  } | null = null;
+
+  const startStuckCloseAnimation = () => {
+    let rejectFinished!: (reason?: unknown) => void;
+    const finished = new Promise<void>((_resolve, reject) => {
+      rejectFinished = reject;
+    });
+    // Prevent unhandled rejection noise if the runtime does not attach a handler immediately.
+    finished.catch(() => undefined);
+    const anim = {
+      playState: "running" as AnimationPlayState,
+      transitionProperty: "padding-right",
+      finished,
+      cancelCalls: 0,
+      cancel() {
+        anim.cancelCalls += 1;
+        anim.playState = "idle";
+        rejectFinished(new DOMException("Animation cancelled", "AbortError"));
+      },
+    };
+    activeAnim = anim;
+    return anim;
+  };
+
+  Element.prototype.getAnimations = function (this: Element) {
+    if (this === document.documentElement && activeAnim !== null && activeAnim.playState === "running") {
+      return [activeAnim as unknown as Animation];
+    }
+    return [];
+  };
+
+  window.getComputedStyle = ((element: Element, pseudo?: string | null) => {
+    const computed = originalGetComputedStyle(element, pseudo);
+    if (element !== document.documentElement) return computed;
+    return new Proxy(computed, {
+      get(target, prop, receiver) {
+        if (prop === "paddingRight" && activeAnim?.playState === "running") {
+          return `${SIDEBAR_WIDTH}px`;
+        }
+        const value = Reflect.get(target, prop, receiver);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+  }) as typeof window.getComputedStyle;
+
+  try {
+    const html = document.documentElement;
+    const { shadow, rerender } = await mountApp({ sidebarOpen: true });
+    expect(html.style.paddingRight).toBe(`${SIDEBAR_WIDTH}px`);
+
+    // 1. Slow/unresolved close transition hits the fallback timer.
+    const timedOutAnim = startStuckCloseAnimation();
+    await act(async () => shadow.querySelector<HTMLButtonElement>('button[aria-label="Close sidebar"]')!.click());
+    expect(html.style.paddingRight).toBe("");
+    expect(html.style.boxSizing).toBe("border-box");
+
+    // Past the old 240ms timeout, still within the 500ms fallback window: must not snap prematurely.
+    await act(async () => new Promise((resolve) => setTimeout(resolve, SIDEBAR_MOTION_MS + 70)));
+    expect(timedOutAnim.cancelCalls).toBe(0);
+    expect(html.style.boxSizing).toBe("border-box");
+
+    // Past the 500ms fallback timer: cancels the running animation and restores styles.
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 350)));
+    expect(timedOutAnim.cancelCalls).toBe(1);
+    expect(timedOutAnim.playState).toBe("idle");
+    expect(html.style.boxSizing).toBe("");
+    expect(html.style.transition).toBe("");
+
+    // Re-opening right afterward reads base 0px and sets 360px (not 720px).
+    await act(async () => shadow.querySelector<HTMLButtonElement>('button[aria-label="Project"]')!.click());
+    await frames();
+    expect(html.style.paddingRight).toBe(`${SIDEBAR_WIDTH}px`);
+
+    // 2. Immediate teardown mid-close (sidebarLayout="overlay" followed by Cmd/Ctrl+\ hide) also cancels the running transition.
+    const teardownAnim = startStuckCloseAnimation();
+    await rerender({ sidebarOpen: true, props: { sidebarLayout: "overlay" } });
+    expect(html.style.paddingRight).toBe("");
+    expect(html.style.boxSizing).toBe("border-box");
+    expect(teardownAnim.cancelCalls).toBe(0);
+
+    await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "\\", code: "Backslash", ctrlKey: true, bubbles: true })));
+    await frames();
+    expect(teardownAnim.cancelCalls).toBe(1);
+    expect(teardownAnim.playState).toBe("idle");
+    expect(html.style.boxSizing).toBe("");
+    expect(html.style.transition).toBe("");
+
+    // Returning to push + visible reads base 0px and sets 360px (not 720px).
+    await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "\\", code: "Backslash", ctrlKey: true, bubbles: true })));
+    await rerender({ sidebarOpen: true, props: { sidebarLayout: "push" } });
+    expect(html.style.paddingRight).toBe(`${SIDEBAR_WIDTH}px`);
+  } finally {
+    window.getComputedStyle = originalGetComputedStyle;
+  }
+});
+
 test("SidebarResizer disables padding-right transition while dragging for 1:1 tracking and falls back below 640px host width", async () => {
   setViewport(1100, 800);
   const html = document.documentElement;
