@@ -19,7 +19,7 @@ import {
   type TargetLocation,
   type TicketBadge,
 } from "@critiqs/core";
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { reportConnected } from "./connected.ts";
 import type { Deployment, PanelSurface } from "./deployment.ts";
 import { CritiqsRootContext, madeUp } from "./root.ts";
@@ -56,7 +56,8 @@ import { BulkCreateTicketsDialog } from "./ui/BulkTickets.tsx";
 import { connectedTrackers } from "./ui/Tickets.tsx";
 import { type ReplyState, type RevealState, ThreadView } from "./ui/ThreadView.tsx";
 import { ThreadWindow } from "./ui/ThreadWindow.tsx";
-import { SidebarResizer, sidebarWidth, useSidebarWidth, useWindowWidth } from "./ui/sidebar-width.tsx";
+import { SidebarResizer, sidebarWidth, useSidebarDragging, useSidebarWidth, useWindowWidth } from "./ui/sidebar-width.tsx";
+import { prefersReducedMotion, runningTransitions, shouldPushViewport, SIDEBAR_MOTION_MS, useViewportPush } from "./ui/viewport-push.ts";
 import { type Mode, Toolbar } from "./ui/Toolbar.tsx";
 import { type MockupRequest, MockupMode, type ShowPage } from "./ui/mockup/MockupMode.tsx";
 import { InReviewPage, type ReviewPanel } from "./ui/review-panel.ts";
@@ -321,6 +322,7 @@ function PanelApp({
   const sidebarBeside = sidebarOpen && !sheet;
   // Pins and the composer stay left of the sidebar, as wide as it is now.
   const sideWidth = useSidebarWidth();
+  const sidebarDragging = useSidebarDragging();
   // Placing beside the sidebar follows the window as it resizes, even when the sidebar's width doesn't change.
   const windowWidth = useWindowWidth();
   // For revealing a thread, which reads the sidebar as of the latest render.
@@ -457,6 +459,35 @@ function PanelApp({
   const inMockup = mode === "mockup" && mockupsAvailable;
   // Whether a panel shows now, Mockup mode's or the sidebar: the toolbar keeps beside it, or above a sheet.
   const panelShown = inMockup ? mockupOpen : sidebarOpen;
+  // Desktop viewport push: only for an active in-page mount (never review links, extension side panel, Mockup, hidden, or narrow viewports).
+  const unavailable = required && projectMissing;
+  const pushManaged = page.overPage && reviewPanel === null && !unavailable;
+  const pushActive =
+    pushManaged &&
+    props.sidebarLayout !== "overlay" &&
+    sidebarOpen &&
+    !inMockup &&
+    !hidden &&
+    shouldPushViewport(windowWidth, sideWidth);
+  useViewportPush({
+    managed: pushManaged,
+    active: pushActive,
+    width: sideWidth,
+    dragging: sidebarDragging,
+    immediate: hidden || inMockup,
+  });
+  const animateSidebar = pushManaged && !inMockup;
+  const wantSidebar = sidebarOpen && !inMockup;
+  const [sidebarRendered, setSidebarRendered] = useState(wantSidebar);
+  const [animateSidebarEnter, setAnimateSidebarEnter] = useState(false);
+  if (wantSidebar && !sidebarRendered) {
+    setSidebarRendered(true);
+    setAnimateSidebarEnter(animateSidebar && !hidden && !prefersReducedMotion());
+  } else if (!wantSidebar && sidebarRendered && (!animateSidebar || hidden || prefersReducedMotion())) {
+    setSidebarRendered(false);
+  }
+  const sidebarClosing = sidebarRendered && !wantSidebar;
+  const finishSidebarClose = useCallback(() => setSidebarRendered(false), []);
   // The review page shows the Mockup segment only while the panel offers it.
   useEffect(() => {
     reviewRef.current?.onMockupOffered?.(mockupsOffered);
@@ -1580,7 +1611,16 @@ function PanelApp({
           notify={notify}
         />
       )}
-      {sidebarOpen && !inMockup && sidebar}
+      {sidebarRendered && !inMockup && (
+        <SidebarMotion
+          animate={animateSidebar}
+          animateEnter={animateSidebarEnter}
+          closing={sidebarClosing}
+          onCloseComplete={finishSidebarClose}
+        >
+          {sidebar}
+        </SidebarMotion>
+      )}
       {signedIn && !showSetup && !backendRejected && !inMockup && selected !== null && projectId !== null && projectQuery.status === "ready" && (
         <ThreadWindow
           key={selected.threadId}
@@ -1763,6 +1803,38 @@ const NO_ACCOUNT_ITEMS: AccountItem[] = [];
 
 const EMPTY_REPLY: ReplyState = { draft: EMPTY_MENTION_TEXT, sending: false, error: null };
 
+const SidebarMotionContext = createContext<{
+  animate: boolean;
+  animateEnter: boolean;
+  closing: boolean;
+  onCloseComplete: () => void;
+}>({
+  animate: false,
+  animateEnter: false,
+  closing: false,
+  onCloseComplete: () => undefined,
+});
+
+function SidebarMotion({
+  animate,
+  animateEnter,
+  closing,
+  onCloseComplete,
+  children,
+}: {
+  animate: boolean;
+  animateEnter: boolean;
+  closing: boolean;
+  onCloseComplete: () => void;
+  children: ReactNode;
+}) {
+  const value = useMemo(
+    () => ({ animate, animateEnter, closing, onCloseComplete }),
+    [animate, animateEnter, closing, onCloseComplete],
+  );
+  return <SidebarMotionContext.Provider value={value}>{children}</SidebarMotionContext.Provider>;
+}
+
 function SidebarFrame({
   title,
   label = "Critiqs comments",
@@ -1782,8 +1854,70 @@ function SidebarFrame({
   const width = useSidebarWidth();
   // A review link's page on a narrow screen shows the sidebar as a sheet over the frame's lower part, closing back to the frame.
   const sheet = useContext(InReviewPage)?.layout === "sheet";
+  const { animate, animateEnter, closing, onCloseComplete } = useContext(SidebarMotionContext);
+  const animated = animate && !sheet;
+  const ref = useRef<HTMLElement>(null);
+  const closeDone = useRef(onCloseComplete);
+  closeDone.current = onCloseComplete;
+
+  // Slide in cleanly from offscreen when opened interactively, leaving `transform: none` at rest
+  // so `position: fixed` menus inside the sidebar stay anchored to the viewport.
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!animated || !animateEnter || element === null || prefersReducedMotion()) return;
+    element.style.transition = "none";
+    element.style.transform = "translateX(100%)";
+    element.getBoundingClientRect();
+    element.style.transition = "";
+    element.style.transform = "";
+  }, [animated, animateEnter]);
+
+  // Slide out cleanly when closed; unmount immediately when reduced motion or no transition runs.
+  useLayoutEffect(() => {
+    if (!closing) return;
+    const element = ref.current;
+    if (!animated || element === null || prefersReducedMotion()) {
+      closeDone.current();
+      return;
+    }
+    element.getBoundingClientRect();
+    const running = runningTransitions(element, "transform");
+    if (running.length === 0) {
+      closeDone.current();
+      return;
+    }
+    let cancelled = false;
+    const finish = () => {
+      if (cancelled) return;
+      cancelled = true;
+      clearTimeout(timer);
+      closeDone.current();
+    };
+    const timer = setTimeout(finish, SIDEBAR_MOTION_MS + 60);
+    void Promise.allSettled(running.map((animation) => animation.finished)).then(finish);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [closing, animated]);
+
+  // Set `inert` imperatively so React 18 and 19 both block keyboard focus while closing without warnings.
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (element === null) return;
+    if (closing) element.setAttribute("inert", "");
+    else element.removeAttribute("inert");
+  }, [closing]);
+
+  const className = sheet ? "sidebar sheet" : animated ? (closing ? "sidebar animated offscreen" : "sidebar animated") : "sidebar";
   return (
-    <aside className={sheet ? "sidebar sheet" : "sidebar"} aria-label={label} style={sheet ? undefined : { width }}>
+    <aside
+      ref={ref}
+      className={className}
+      aria-label={label}
+      aria-hidden={closing || undefined}
+      style={sheet ? undefined : { width }}
+    >
       {!sheet && <SidebarResizer />}
       <div className="sidebar-header">
         <h2>{title}</h2>

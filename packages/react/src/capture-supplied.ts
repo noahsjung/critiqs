@@ -1,6 +1,7 @@
 import type { Rect } from "@critiqs/core";
 import { isCritiqsHostElement, MASK_ATTRIBUTE } from "./constants.ts";
 import type { CaptureResult } from "./capture.ts";
+import { activeViewportPushWidth } from "./ui/viewport-push.ts";
 
 const MARKER_COLOR = "#0d63f3";
 const MAX_CAPTURE_BYTES = 8 * 1024 * 1024;
@@ -36,14 +37,15 @@ export async function markSuppliedCapture(
 ): Promise<CaptureResult> {
   try {
     const bitmap = await createImageBitmap(image);
+    const scale = bitmap.width / Math.max(1, viewport.width);
+    const captureWidth = Math.max(1, viewport.width - activeViewportPushWidth());
     const canvas = document.createElement("canvas");
-    canvas.width = bitmap.width;
+    canvas.width = Math.min(bitmap.width, Math.round(captureWidth * scale));
     canvas.height = bitmap.height;
     const drawing = canvas.getContext("2d");
     if (drawing === null) return { status: "failed", reason: "The browser could not create a drawing surface." };
     drawing.drawImage(bitmap, 0, 0);
     bitmap.close();
-    const scale = canvas.width / Math.max(1, viewport.width);
     drawing.scale(scale, scale);
     if (marker !== null) {
       drawing.strokeStyle = MARKER_COLOR;

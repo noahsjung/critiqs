@@ -1,4 +1,4 @@
-import type { CritiqsProps, HostContext, RestoreRequest } from "../../react/src/host.ts";
+import type { CritiqsProps, HostContext, RestoreRequest, SidebarLayout } from "../../react/src/host.ts";
 import { type CritiqsInstance, mountCritiqs } from "../../react/src/mount.tsx";
 
 /** The tag `critiqs/element` defines. */
@@ -9,15 +9,16 @@ export const ELEMENT_TAG = "critiqs-app";
  * to the page while the element is in the document, for pages a server
  * renders (Rails, Django, Flask, Astro) or that have no build at all. It
  * renders nothing in place; Critiqs draws above the page in its own shadow
- * root. Attributes: `project-id`, `backend`, `version`, `require-project-id`.
- * `getContext` and `restoreContext` are functions, so they are set as
- * properties from a script; `setContext(...)` reports the current view.
+ * root. Attributes: `project-id`, `backend`, `version`, `sidebar-layout`,
+ * `require-project-id`. `getContext` and `restoreContext` are functions, so
+ * they are set as properties from a script; `setContext(...)` reports the
+ * current view.
  */
 // A plain class where there is no DOM (server rendering), so importing this module never throws there.
 const ElementBase: typeof HTMLElement = typeof HTMLElement === "undefined" ? (class {} as typeof HTMLElement) : HTMLElement;
 
 export class CritiqsElement extends ElementBase {
-  static observedAttributes = ["project-id", "backend", "version", "require-project-id"];
+  static observedAttributes = ["project-id", "backend", "version", "sidebar-layout", "require-project-id"];
 
   #instance: CritiqsInstance | null = null;
   #getContext: (() => HostContext) | undefined;
@@ -75,15 +76,21 @@ export class CritiqsElement extends ElementBase {
 
   #options(): CritiqsProps {
     const text = (name: string) => this.getAttribute(name) ?? undefined;
+    const sidebarLayout = parseSidebarLayout(text("sidebar-layout"));
     return {
       projectId: text("project-id"),
       requireProjectId: this.hasAttribute("require-project-id"),
       backend: text("backend"),
       version: text("version"),
+      ...(sidebarLayout !== undefined ? { sidebarLayout } : {}),
       getContext: this.#getContext,
       restoreContext: this.#restoreContext,
     };
   }
+}
+
+function parseSidebarLayout(value: string | undefined): SidebarLayout | undefined {
+  return value === "push" || value === "overlay" ? value : undefined;
 }
 
 if (typeof customElements !== "undefined" && customElements.get(ELEMENT_TAG) === undefined) {

@@ -189,13 +189,15 @@ describe("Critiqs", () => {
   });
 
   test("passes changed settings to update, and destroys on unmount", async () => {
-    const props = reactiveProps({ projectId: PROJECT, version: "v1" });
+    const props = reactiveProps({ projectId: PROJECT, version: "v1", sidebarLayout: "overlay" as "push" | "overlay" });
     const component = mount(Critiqs, { target, props });
     await settle();
+    expect(latest()).toMatchObject({ projectId: PROJECT, version: "v1", sidebarLayout: "overlay" });
     props.version = "v2";
+    props.sidebarLayout = "push";
     flushSync();
     expect(mounted).toHaveLength(1);
-    expect(latest()).toMatchObject({ projectId: PROJECT, version: "v2" });
+    expect(latest()).toMatchObject({ projectId: PROJECT, version: "v2", sidebarLayout: "push" });
     unmount(component);
     flushSync();
     expect(mounted[0]!.destroyed).toBe(true);

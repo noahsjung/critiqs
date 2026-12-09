@@ -47,6 +47,29 @@ function stored(): number {
 /** The width chosen in this page; null until read from storage, and again when another tab changes it. */
 let chosen: number | null = null;
 const listeners = new Set<() => void>();
+let draggingSidebar = false;
+const dragListeners = new Set<() => void>();
+
+function setSidebarDragging(active: boolean) {
+  if (draggingSidebar === active) return;
+  draggingSidebar = active;
+  for (const listener of dragListeners) listener();
+}
+
+function subscribeDragging(listener: () => void) {
+  dragListeners.add(listener);
+  return () => dragListeners.delete(listener);
+}
+
+/** Whether the user is currently dragging `SidebarResizer`. */
+export function isSidebarDragging(): boolean {
+  return draggingSidebar;
+}
+
+/** Re-renders when pointer dragging of `SidebarResizer` starts or stops. */
+export function useSidebarDragging(): boolean {
+  return useSyncExternalStore(subscribeDragging, isSidebarDragging, () => false);
+}
 
 /** The sidebar's width now, in pixels. */
 export function sidebarWidth(): number {
@@ -128,6 +151,7 @@ export function SidebarResizer() {
       // Without capture the drag still follows the pointer while it stays over the edge.
     }
     handle.classList.add("dragging");
+    setSidebarDragging(true);
     const move = (next: globalThis.PointerEvent) => {
       if (next.pointerId === pointer) setSidebarWidth(window.innerWidth - next.clientX);
     };
@@ -135,6 +159,7 @@ export function SidebarResizer() {
     const end = () => {
       ending.current = null;
       handle.classList.remove("dragging");
+      setSidebarDragging(false);
       handle.removeEventListener("pointermove", move);
       handle.removeEventListener("lostpointercapture", stop);
       for (const type of ["pointerup", "pointercancel"] as const) window.removeEventListener(type, stop, true);
