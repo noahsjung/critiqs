@@ -198,7 +198,7 @@
       "name": "critiqs-nuxt",
       "version": "0.6.0",
       "dependencies": {
-        "@nuxt/kit": "^4.7.1",
+        "@nuxt/kit": "^4.0.0",
         "critiqs": "0.6.0",
         "critiqs-vue": "0.6.0",
       },
