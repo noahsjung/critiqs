@@ -2,6 +2,7 @@ import type { ThreadMockup } from "./mockup.ts";
 import type { ProjectThumbnail } from "./thumbnails.ts";
 import type { ThreadTicket, TicketBadge, TicketLinkView } from "./tickets.ts";
 import type { Anchor, Revision, TargetLocation } from "./types.ts";
+import type { AgentMentionView } from "./webhooks.ts";
 
 // What a Critiqs backend returns to the interface, independent of how the
 // backend stores it (Convex, or SQLite in the host app's server). IDs are
@@ -316,6 +317,8 @@ export interface MessageView {
   body: string;
   /** Reviewers this message mentions; the body shows each as `@Name`. */
   mentions: MentionView[];
+  /** Project `@agent` handles mentioned in this message; absent when none or from older backends. */
+  agentMentions?: AgentMentionView[];
   createdAt: number;
   editedAt: number | null;
   revision: Revision;
