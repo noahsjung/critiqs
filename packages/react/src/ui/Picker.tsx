@@ -90,8 +90,6 @@ export function Picker({
       "keyup",
       "keypress",
     ] as const;
-    const focused = document.activeElement;
-    if (focused instanceof HTMLElement && focused !== host && focused !== document.body) focused.blur();
     window.addEventListener("pointermove", onMove, true);
     window.addEventListener("click", onClick, true);
     for (const type of blocked) window.addEventListener(type, block, true);
@@ -169,6 +167,7 @@ export function Composer({
   projectId,
   reviewer,
   signInOnPost = false,
+  autoFocus = true,
   saving,
   error,
   onSignIn,
@@ -189,6 +188,8 @@ export function Composer({
   reviewer: Reviewer | null;
   /** Write first, sign in on posting: a review link's reviewer, who is signed out until then. */
   signInOnPost?: boolean;
+  /** Waits for a pick-time capture to finish before moving focus from the host page. */
+  autoFocus?: boolean;
   saving: boolean;
   error: string | null;
   onSignIn: () => void;
@@ -297,7 +298,7 @@ export function Composer({
               placeholder="Add a comment. Type @ to mention someone, # to tag."
               aria-label="Comment"
               value={body}
-              autoFocus
+              autoFocus={autoFocus}
               onChange={setBody}
             />
             {recordKey !== null && (

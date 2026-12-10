@@ -33,6 +33,8 @@
   <script>document.documentElement.classList.add("js")</script>
   <script src="/main.js" defer></script>
   <script src="/docs.js" defer></script>
+  <script src="/analytics.js"></script>
+  <script src="/_vercel/insights/script.js" defer></script>
 
 <script type="application/ld+json">
 {
@@ -192,7 +194,7 @@
 <p>A typical review cycle runs in five steps:</p>
 <ol>
 <li><strong>Deploy a build with Critiqs enabled.</strong> Add <code>&lt;Critiqs /&gt;</code> once in your app, set your project ID in staging, preview, and QA build settings, and leave it unset in production so customers never see Critiqs. See <a href="/docs/install">Install Critiqs</a> and <a href="/docs/projects">Projects and project IDs</a>.</li>
-<li><strong>Reviewers open the link and sign in.</strong> Reviewers click <strong>Sign in</strong> on the toolbar, enter their email address, and type the six-digit code Critiqs emails them. Their first sign-in creates an account and asks for a display name.</li>
+<li><strong>Invite reviewers and let them sign in.</strong> New projects default to <strong>Your organization only</strong>, so invite reviewers to your organization by email (they join when they sign in), or switch <strong>Who can review</strong> to <strong>Anyone signed in with the link</strong> in Project setup for external reviewers. Reviewers open the build link, click <strong>Sign in</strong> on the toolbar, enter their email address, and type the six-digit code Critiqs emails them. Their first sign-in creates an account and asks for a display name.</li>
 <li><strong>Reviewers pin comments or mock up changes.</strong> In <strong>Comment mode</strong>, reviewers click elements, write comments with <code>@mentions</code> and <code>#tags</code>, and post. In <strong>Mockup mode</strong>, they ask Critiqs AI to try wording, spacing, or layout changes on a frozen page copy.</li>
 <li><strong>People discuss and triage in threads.</strong> Mentioned reviewers and people in a thread receive notification emails with the capture, the discussion, and a link back to the build. Reviewers reply, react, filter by tag or screen, and resolve threads when addressed.</li>
 <li><strong>Developers or coding agents build the fixes.</strong> Developers open threads on the build or export a collection as Markdown or JSON. Coding agents read open threads and mockup diffs through the MCP server, apply changes in the codebase, and post a reply asking reviewers to verify the next build.</li>

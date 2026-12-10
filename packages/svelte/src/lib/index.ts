@@ -6,7 +6,7 @@
 // SvelteKit's router.
 export { default as Critiqs } from './Critiqs.svelte';
 export type { CritiqsProps, CritiqsRouter } from './types.js';
-export type { HostContext, RestoreRequest, Scope, ViewState } from 'critiqs';
+export type { HostContext, RestoreRequest, Scope, SidebarLayout, ViewState } from 'critiqs';
 
 /** Elements with this attribute are covered in captures. The same as `critiqs`'s `MASK_ATTRIBUTE`, copied so importing it doesn't load that bundle. */
 export const MASK_ATTRIBUTE = 'data-critiqs-mask';

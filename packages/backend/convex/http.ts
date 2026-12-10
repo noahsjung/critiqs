@@ -221,6 +221,7 @@ http.route({
         thumbnails: true,
         customThumbnails: true,
         insights: true,
+        projectDeletion: true,
         ...(reviewLinksCapability() === null ? {} : { reviewLinks: reviewLinksCapability() }),
         ...tickets(),
         ...(workosConfig() === null ? {} : { sso: true }),

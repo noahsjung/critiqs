@@ -16,5 +16,5 @@ test("the README's Settings table is one table naming every property", () => {
   const lines = section.trim().split("\n");
   const table = lines.slice(0, lines.findIndex((line) => !line.startsWith("|")));
   const properties = table.slice(2).map((row) => /^\| `(\w+)` \|/.exec(row)?.[1]);
-  expect(properties).toEqual(["projectId", "requireProjectId", "backend", "version", "getContext", "restoreContext", "router"]);
+  expect(properties).toEqual(["projectId", "requireProjectId", "backend", "version", "sidebarLayout", "getContext", "restoreContext", "router"]);
 });

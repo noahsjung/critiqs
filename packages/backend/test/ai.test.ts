@@ -81,7 +81,7 @@ async function project() {
   const t = setup();
   const dana = t.withIdentity(reviewer("Dana"));
   const lee = t.withIdentity(reviewer("Lee"));
-  const projectId = await dana.mutation(api.projects.create, { name: "Pilot" });
+  const projectId = await dana.mutation(api.projects.create, { name: "Pilot", reviewAccess: "anyone" });
   const threadId = await dana.mutation(api.threads.create, { projectId, anchor, body: "The department label is unclear #layout #wording", tags: [], capture: failed });
   return { t, dana, lee, projectId, threadId };
 }
@@ -280,7 +280,7 @@ test("Critiqs AI's models come from the deployment, and each request costs its m
 test("the tag backfill derives tags for feedback written before tags were derived", async () => {
   const t = setup();
   const dana = t.withIdentity(reviewer("Dana"));
-  const projectId = await dana.mutation(api.projects.create, { name: "Pilot" });
+  const projectId = await dana.mutation(api.projects.create, { name: "Pilot", reviewAccess: "anyone" });
   // A thread and messages as an earlier backend stored them: no hashtags, project, or text tags.
   const threadId = await t.run(async (ctx) => {
     const project = (await ctx.db.get(projectId))!;
@@ -317,7 +317,7 @@ test("the tag backfill derives tags for feedback written before tags were derive
 test("Convex's functions take an older client's whole tag list and refuse hashtags beyond a message's limit", async () => {
   const t = setup();
   const dana = t.withIdentity(reviewer("Dana"));
-  const projectId = await dana.mutation(api.projects.create, { name: "Pilot" });
+  const projectId = await dana.mutation(api.projects.create, { name: "Pilot", reviewAccess: "anyone" });
   const hashtags = (count: number, from = 0) => Array.from({ length: count }, (_, i) => `#w${from + i}`).join(" ");
   const threadId = await dana.mutation(api.threads.create, { projectId, anchor, body: hashtags(30), tags: ["Bug"], capture: failed });
   await dana.mutation(api.threads.reply, { threadId, body: hashtags(30, 30), revision: null });
@@ -335,7 +335,7 @@ test("Convex's functions take an older client's whole tag list and refuse hashta
 test("the tag backfill keeps a message's first hashtags when it has more than new messages may use", async () => {
   const t = setup();
   const dana = t.withIdentity(reviewer("Dana"));
-  const projectId = await dana.mutation(api.projects.create, { name: "Pilot" });
+  const projectId = await dana.mutation(api.projects.create, { name: "Pilot", reviewAccess: "anyone" });
   const body = `Older ${Array.from({ length: 31 }, (_, i) => `#w${i}`).join(" ")}`;
   const { threadId, messageId } = await t.run(async (ctx) => {
     const project = (await ctx.db.get(projectId))!;

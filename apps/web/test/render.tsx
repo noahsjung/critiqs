@@ -1,5 +1,5 @@
 import { afterEach } from "bun:test";
-import type { BillingStatus, DeveloperSendSummary, DeveloperSetup, MockupDetail, MockupSummary, OrganizationSummary, ProjectActivity, ProjectAddressEntry, ProjectInfo, ProjectSetup, ProjectSite, ThreadSummary, Workspace } from "@critiqs/core";
+import type { BillingStatus, DeletedProjects, DeveloperSendSummary, DeveloperSetup, MockupDetail, MockupSummary, OrganizationSummary, ProjectActivity, ProjectAddressEntry, ProjectInfo, ProjectSetup, ProjectSite, ThreadSummary, Workspace } from "@critiqs/core";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { type Auth, AuthContext, type Backend, BackendContext, type ThreadPageData } from "../src/backend.ts";
@@ -106,6 +106,7 @@ export function fakeBackend(
     projectState?: QueryState<ProjectInfo>;
     threadPageState?: QueryState<ThreadPageData>;
     workspaceState?: QueryState<Workspace>;
+    deletedProjectsState?: QueryState<DeletedProjects>;
     activity?: Record<string, QueryState<ProjectActivity>>;
     projectSites?: Record<string, ProjectSite[] | null>;
     addressEntries?: Record<string, ProjectAddressEntry[]>;
@@ -125,6 +126,7 @@ export function fakeBackend(
   return {
     calls,
     componentBackend: overrides.componentBackend ?? null,
+    selfHosted: overrides.selfHosted ?? false,
     createKeys: overrides.createKeys ?? false,
     addressEdits: overrides.addressEdits ?? false,
     workspace: overrides.workspace ?? false,
@@ -136,6 +138,10 @@ export function fakeBackend(
     resetThumbnail: record("resetThumbnail", overrides.resetThumbnail ?? (async () => {})),
     mockups: overrides.mockups ?? false,
     insights: overrides.insights ?? true,
+    projectDeletion: overrides.projectDeletion ?? false,
+    deleteProject: record("deleteProject", overrides.deleteProject ?? (async () => ({ deletedAt: Date.now(), purgeAfter: Date.now() + 30 * 24 * 60 * 60 * 1000 }))),
+    restoreProject: record("restoreProject", overrides.restoreProject ?? (async (projectId: string) => ({ _id: projectId, name: "Restored", tags: [], createdAt: 1, reviewUrl: null, isOwner: true }))),
+    useDeletedProjects: overrides.useDeletedProjects ?? ((enabled) => (enabled ? (overrides.deletedProjectsState ?? { status: "ready", data: { projects: [], complete: true } }) : loading)),
     loadThumbnail: record("loadThumbnail", overrides.loadThumbnail ?? (async () => new Blob([new Uint8Array([255, 216])], { type: "image/jpeg" }))),
     checkAddress: record("checkAddress", overrides.checkAddress ?? (async () => ({ kind: "public", stack: null }) as const)),
     saveAboutYou: record("saveAboutYou", overrides.saveAboutYou ?? (async () => {})),

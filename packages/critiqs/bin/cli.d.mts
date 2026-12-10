@@ -7,6 +7,7 @@ export interface CommandOptions {
   /** "cloud", "own-convex", or a backend URL. */
   target: string | null;
   name: string | null;
+  org: string | null;
   reviewUrl: string | null;
   help: boolean;
   entry: string | null;
@@ -23,9 +24,10 @@ export declare function runCli(
   options?: {
     cwd?: string;
     print?: (message: string) => void;
-    /** Stand-ins for `sign-in`. */
+    /** Stand-ins for `init`, `sign-in`, and `sign-out`. */
     env?: Record<string, string | undefined>;
     fetchFn?: typeof fetch;
     sleep?: (ms: number) => Promise<void>;
+    ask?: ((question: string, options?: { hidden?: boolean }) => Promise<string>) | null;
   },
 ): Promise<number>;

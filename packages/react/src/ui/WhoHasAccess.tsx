@@ -9,8 +9,8 @@ import { inviteToast } from "./OrganizationDialog.tsx";
 const ANYONE = "Anyone who signs in while using this prototype can see and add comments. Control access by controlling who can reach the prototype.";
 
 const WHO_CAN_COMMENT: SelectOption[] = [
-  { value: "anyone", label: "Anyone who can reach the prototype" },
   { value: "organization", label: "Only people added here" },
+  { value: "anyone", label: "Anyone who can reach the prototype" },
 ];
 
 /**

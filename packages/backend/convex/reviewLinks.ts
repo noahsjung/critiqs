@@ -3,6 +3,7 @@ import {
   canReview,
   countWithinAll,
   fail,
+  isProjectDeleted,
   mayGetReviewLinks,
   operations,
   projectAccess,
@@ -184,7 +185,7 @@ async function denied(ctx: QueryCtx, subject: string): Promise<boolean> {
 /** Whether an exact origin is still in the project's address list (`listsOrigin`); a pattern that matches it doesn't count. */
 export async function listed(ctx: QueryCtx, projectId: Id<"projects">, origin: string): Promise<boolean> {
   const project = await ctx.db.get(projectId);
-  if (project === null) return false;
+  if (project === null || isProjectDeleted(project)) return false;
   const rows = await ctx.db
     .query("projectAddresses")
     .withIndex("by_project_key", (q) => q.eq("projectId", projectId).eq("key", origin))
@@ -219,7 +220,7 @@ async function serving(
   userId: string | null,
   now: number,
 ): Promise<Serving> {
-  if (reviewSetup() === null || project === null || project._id !== link.projectId) return "denied";
+  if (reviewSetup() === null || project === null || isProjectDeleted(project) || project._id !== link.projectId) return "denied";
   if (link.status === "revoked" || link.status === "blocked") return "denied";
   for (const subject of denySubjects(link)) if (await denied(ctx, subject)) return "denied";
   if (!(await canReview(store, project, userId))) return "denied";
@@ -274,7 +275,7 @@ export async function managed(ctx: QueryCtx, store: Store, projectId: string) {
   if (user === null) fail("forbidden", OWNERS_ONLY);
   const id = store.normalizeId("projects", projectId);
   const project = id === null ? null : await store.projects.get(id);
-  if (project === null || (await projectAccess(store, project, user._id)) !== "manage") fail("forbidden", OWNERS_ONLY);
+  if (project === null || isProjectDeleted(project) || (await projectAccess(store, project, user._id)) !== "manage") fail("forbidden", OWNERS_ONLY);
   return { user, project: project as unknown as Doc<"projects"> };
 }
 
@@ -475,6 +476,37 @@ export async function endBuild(ctx: MutationCtx, buildId: Id<"reviewBuilds">, st
   const link = build.linkId === undefined ? null : await ctx.db.get(build.linkId);
   if (link !== null) await revokeLink(ctx, link);
   await ctx.scheduler.runAfter(0, internal.reviewBuilds.purge, {});
+}
+
+/**
+ * Revokes every active or checking review link, ends every ready or uploading
+ * shared build, and clears Allow Critiqs verifications and scheduled rechecks
+ * for a soft-deleted project so restore never resumes an un-rechecked allowance.
+ */
+export async function revokeProjectReviewResources(ctx: MutationCtx, projectId: Id<"projects">) {
+  for (const status of ["active", "checking"] as const) {
+    const links = await ctx.db
+      .query("reviewLinks")
+      .withIndex("by_project_status", (q) => q.eq("projectId", projectId).eq("status", status))
+      .collect();
+    for (const link of links) await revokeLink(ctx, link);
+  }
+  for (const status of ["ready", "uploading"] as const) {
+    const builds = await ctx.db
+      .query("reviewBuilds")
+      .withIndex("by_project_status", (q) => q.eq("projectId", projectId).eq("status", status))
+      .collect();
+    for (const build of builds) await endBuild(ctx, build._id, "deleted");
+  }
+  const allowed = await ctx.db
+    .query("reviewAllow")
+    .withIndex("by_project_origin", (q) => q.eq("projectId", projectId))
+    .collect();
+  for (const row of allowed) {
+    if (row.verifiedAt !== undefined || row.recheckAt !== undefined) {
+      await ctx.db.patch(row._id, { verifiedAt: undefined, recheckAt: undefined });
+    }
+  }
 }
 
 async function removeLease(ctx: MutationCtx, leaseId: Id<"reviewLeases">) {

@@ -32,6 +32,28 @@ export interface SignInAttempt {
   expiresAt: number;
 }
 
+/** Options for one bounded batch of permanent project erasure. */
+export interface PurgeStepOptions {
+  /** Maximum rows/operations deleted or scanned in this transaction. */
+  batchSize?: number;
+  /** The project whose `preferences.muted_projects` scrub is continuing across batches. */
+  projectId?: string;
+  /** Last scanned `preferences.seq` when continuing a preferences scrub across batches. */
+  prefAfterSeq?: number;
+}
+
+/** Result of one bounded transaction of permanent project erasure. */
+export interface PurgeStepResult {
+  /** True when more expired project data remains to be purged in subsequent batches. */
+  more: boolean;
+  /** Number of expired projects whose `projects` row was permanently deleted in this batch. */
+  purgedProjects: number;
+  /** Project ID when `preferences.muted_projects` scrubbing must continue in the next batch. */
+  projectId?: string;
+  /** Last scanned `preferences.seq` when continuing a preferences scrub. */
+  prefAfterSeq?: number;
+}
+
 /** Records only the HTTP server keeps: its generated secrets, sign-ins in progress, the counters limiting codes, and sessions. */
 export interface ServerRecords {
   /** The secret stored under `key`, storing `create()`'s the first time. */
@@ -59,6 +81,8 @@ export interface ServerRecords {
   localUser(email: string): Promise<string | null>;
   /** The mention email that finished most recently, for `critiqs doctor`. */
   lastDelivery(): Promise<{ status: string; finishedAt: number } | null>;
+  /** Permanently erases up to one bounded batch of expired soft-deleted project data (`deleted_at IS NOT NULL AND purge_after <= now`). */
+  purgeExpiredProjectsStep(now: number, options?: PurgeStepOptions): Promise<PurgeStepResult>;
 }
 
 export interface ServerStore {

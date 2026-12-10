@@ -219,13 +219,22 @@ Bun server instead, see [self-hosting](#self-hosting-inside-your-apps-server).
 
 ## Optional: more context for feedback
 
-Optional properties record the prototype version and let the host app report
-and restore context: `version`, `getContext`, and `restoreContext`. The package
-exports their TypeScript types: `CritiqsProps`, `HostContext`, `RestoreRequest`,
-`Scope`, and `ViewState`. Elements marked `data-critiqs-mask` are covered in captures.
+Optional properties record the prototype version, control desktop sidebar layout,
+and let the host app report and restore context: `version`, `sidebarLayout`,
+`getContext`, and `restoreContext`. The package exports their TypeScript types:
+`CritiqsProps`, `HostContext`, `RestoreRequest`, `Scope`, `SidebarLayout`, and
+`ViewState`. Elements marked `data-critiqs-mask` are covered in captures.
 For canvas, video or iframe content, mark a containing element: directly marked
 media fail automatic capture safely because the renderer replaces their nodes
 without retaining the privacy marker. The comment still saves with the reason.
+
+On wide desktop viewports (`>= 1024px` with at least `640px` left for the app),
+opening the sidebar smoothly pushes the page aside (`sidebarLayout="push"`, the
+default) and falls back to an overlay on narrower screens. While pushing,
+Critiqs sets `data-critiqs-sidebar-open` and `--critiqs-sidebar-width`
+(`<width>px`, or `0px` otherwise) on `<html>` so fixed headers or drawers can
+offset themselves. Pass `sidebarLayout="overlay"` to keep the sidebar over the
+page without shifting it.
 
 Opening a thread from the list or a link, or choosing **Show in prototype**,
 shows its target in the screen and view state where it was left. Unless that

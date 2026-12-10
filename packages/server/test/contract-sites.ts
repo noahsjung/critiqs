@@ -156,7 +156,7 @@ export function defineSitesContract(name: string, fresh: () => ContractBackend) 
 
   test(`${name}: owners and organization members see the sites; another reviewer gets none, and an outsider is refused`, async () => {
     const backend = fresh();
-    const projectId = await create(backend, dana, "Acme", "https://app.acme.com/");
+    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Acme", reviewUrl: "https://app.acme.com/", reviewAccess: "anyone" }));
     await join(backend, lee, projectId, "member");
     await join(backend, kim, projectId, "admin");
     const riley = reviewer("Riley");

@@ -66,7 +66,6 @@ async function limitedProject() {
   const [organization] = await dana.query(api.organizations.mine, {});
   await dana.mutation(api.organizations.invite, { organizationId: organization!.id, email: "riley@example.com", role: "member" });
   await riley.mutation(api.users.sync, {});
-  await dana.mutation(api.projects.setReviewAccess, { projectId, reviewAccess: "organization" });
   return { t, dana, lee, riley, projectId, threadId, failedThreadId, mockupId, snapshotId, mockupThreadId, upload, copy };
 }
 
@@ -158,18 +157,31 @@ test("a member of the project's organization may use its mockups, captures, uplo
   expect(results).toEqual(Object.fromEntries(Object.keys(inside).filter((name) => name !== "ai.mockupReply").map((name) => [name, "allowed"])));
 });
 
-test("projects report who can review them, and only their owners change it", async () => {
+test("new projects default to organization-only, explicit anyone works, and legacy undefined records keep anyone", async () => {
   const f = await limitedProject();
+  // Creating a project with reviewAccess omitted persists "organization" directly.
+  const storedDefault = await f.t.run((ctx) => ctx.db.get(f.projectId));
+  expect(storedDefault!.reviewAccess).toBe("organization");
   expect((await f.riley.query(api.projects.get, { projectId: f.projectId })).reviewAccess).toBe("organization");
   expect(await outcome(f.riley.mutation(api.projects.setReviewAccess, { projectId: f.projectId, reviewAccess: "anyone" }))).toBe(
     "Only the project's owners can change who can review it.",
   );
   expect(await outcome(f.lee.query(api.projects.get, { projectId: f.projectId }))).toBe(REFUSED);
+
+  // Owners can opt in to "anyone" via setReviewAccess.
   await f.dana.mutation(api.projects.setReviewAccess, { projectId: f.projectId, reviewAccess: "anyone" });
   expect((await f.lee.query(api.projects.get, { projectId: f.projectId })).reviewAccess).toBe("anyone");
-  // A project from before the setting has none stored, and anyone may review it.
   const stored = await f.t.run((ctx) => ctx.db.get(f.projectId));
   expect(stored!.reviewAccess).toBe("anyone");
+
+  // Explicit opt-in to "anyone" at creation also works.
+  const openProjectId = await f.dana.mutation(api.projects.create, { name: "Open", reviewAccess: "anyone" });
+  expect((await f.t.run((ctx) => ctx.db.get(openProjectId)))!.reviewAccess).toBe("anyone");
+  expect((await f.lee.query(api.projects.get, { projectId: openProjectId })).reviewAccess).toBe("anyone");
+
+  // A legacy project from before the setting has reviewAccess: undefined, and anyone may still review it.
   await f.t.run((ctx) => ctx.db.patch(f.projectId, { reviewAccess: undefined }));
   expect((await f.lee.query(api.projects.get, { projectId: f.projectId })).reviewAccess).toBe("anyone");
+  const legacyCapture = await f.lee.fetch(`/capture?threadId=${f.threadId}`);
+  expect([legacyCapture.status, await legacyCapture.text()]).toEqual([200, "png-bytes"]);
 });

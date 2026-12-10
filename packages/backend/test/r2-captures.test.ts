@@ -56,7 +56,7 @@ async function fixture() {
   }) as typeof fetch;
   const t = setup();
   const dana = t.withIdentity(reviewer("Dana")), lee = t.withIdentity(reviewer("Lee"));
-  const projectId = await dana.mutation(api.projects.create, { name: "R2 pilot" });
+  const projectId = await dana.mutation(api.projects.create, { name: "R2 pilot", reviewAccess: "anyone" });
   const reserve = async () => new URL(await dana.mutation(api.captures.generateUploadUrl, { projectId }));
   const upload = (url: URL, body: BodyInit = "original screenshot", type = "image/png") => dana.fetch(url.pathname + url.search, { method: "POST", headers: { "Content-Type": type }, body });
   const create = (storageId: Id<"captureFiles">) => dana.mutation(api.threads.create, { projectId, anchor, body: "Look", tags: [], capture: { status: "captured", storageId } });

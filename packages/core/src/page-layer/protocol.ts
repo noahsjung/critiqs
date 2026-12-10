@@ -101,6 +101,8 @@ export interface PinSpec {
   resolved: boolean;
   /** The thread's linked tickets, marked on its pin; empty where the backend has no tickets. */
   tickets: TicketBadge[];
+  /** Set when the thread was left on another site, so its pin shows where it came from. */
+  site?: string;
 }
 
 /**
@@ -351,11 +353,24 @@ function pageChecks(limits: PageLimits): PageChecks {
   });
   const ticketStatus: Check<TicketStatus> = object({ label: text(MAX_TEXT), category: oneOf(["open", "started", "done", "canceled", "unknown"]) });
   const ticketBadge: Check<TicketBadge> = object({ tracker: oneOf<TrackerId>(["linear", "github", "jira"]), key: text(TRACKER_LIMITS.key), status: nullable(ticketStatus) });
+  const pinSpec: Check<PinSpec> = (value, path) => {
+    if (!isRecord(value)) throw new ProtocolError(`${path} must be an object.`);
+    const { site, ...rest } = value;
+    const base = object<Omit<PinSpec, "site">>({
+      threadId: id,
+      authorName: text(MAX_TEXT),
+      unread: boolean,
+      resolved: boolean,
+      tickets: array(ticketBadge, MAX_PIN_TICKETS),
+    })(rest, path);
+    if (site === undefined) return base;
+    return { ...base, site: text(MAX_TEXT)(site, `${path}.site`) };
+  };
   const display: Check<PageDisplay> = object({
     hidden: boolean,
     exposedRight: nullable(finite),
     watch: array(object<WatchedThread>({ threadId: id, location })),
-    pins: array(object<PinSpec>({ threadId: id, authorName: text(MAX_TEXT), unread: boolean, resolved: boolean, tickets: array(ticketBadge, MAX_PIN_TICKETS) })),
+    pins: array(pinSpec),
     selected: nullable(object({ threadId: id, ref: nullable(ref) })),
     highlight: nullable(object({ id: integer, location })),
     picking: nullable(object({ hint: nullable(text(MAX_TEXT)), paused: boolean })),

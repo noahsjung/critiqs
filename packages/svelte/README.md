@@ -101,6 +101,7 @@ offers project setup instead.
 | `requireProjectId` | Show Critiqs only where `projectId` is a valid project ID, such as one read from a deployment's environment. Without one, Critiqs renders nothing and contacts no backend. |
 | `backend` | A team's own Critiqs backend URL. Defaults to Critiqs's hosted service. |
 | `version` | Prototype version, such as a release label or Git commit, recorded with each message. |
+| `sidebarLayout` | `"push"` (default) shifts wide desktop viewports beside the open sidebar and falls back to an overlay on narrow screens; `"overlay"` keeps the sidebar over the page. |
 | `getContext` | Returns the current `screen`, `viewState`, and demo `persona`. |
 | `restoreContext` | Shows a thread's view again: navigate, select tabs, open dialogs. Return `false` when it can't. |
 | `router` | `critiqs-svelte/kit`: `false` turns route support off. `critiqs-svelte`: your own router, see [Routes](#routes). |

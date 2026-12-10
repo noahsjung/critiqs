@@ -1,6 +1,7 @@
 import {
   expandTagFilter,
   groupThreads,
+  isOtherSite,
   type ProjectTags,
   type SidebarFilters,
   type SidebarThread,
@@ -9,9 +10,10 @@ import {
   tagKey,
   type ThreadPlacement,
 } from "@critiqs/core";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
 import { describeTargetState, type LiveThread, targetState } from "../model.ts";
 import { Avatar, Menu, MenuItem, useMenu } from "./common.tsx";
+import { Switch } from "./ds.tsx";
 import { TicketBadges } from "./Tickets.tsx";
 import { relativeTime } from "./format.ts";
 import { tagDisplay } from "./MentionInput.tsx";
@@ -37,6 +39,9 @@ export function ThreadList({
   currentSite,
   siteOf,
   siteNames,
+  hasOtherSiteThreads = false,
+  showOtherSitePins = false,
+  onShowOtherSitePins,
   filters,
   defaultFilters,
   onFilters,
@@ -58,6 +63,11 @@ export function ThreadList({
   siteOf: (pageUrl: string) => SiteKey | null;
   /** The owners' names for the project's sites, by site key (`siteOf`); a site without one shows its host. */
   siteNames: ReadonlyMap<string, string>;
+  /** Whether the project has any non-deleted threads left on another site. */
+  hasOtherSiteThreads?: boolean;
+  /** Whether cross-site threads are shown in this page's groups and pinned on the current host. */
+  showOtherSitePins?: boolean;
+  onShowOtherSitePins?: (show: boolean) => void;
   filters: SidebarFilters;
   defaultFilters: SidebarFilters;
   onFilters: (filters: SidebarFilters) => void;
@@ -90,8 +100,13 @@ export function ThreadList({
     [threads, siteOf],
   );
   const view = useMemo(
-    () => ({ currentScreen, currentSite, isLive: (id: string) => byId.get(id)?.located?.status === "found" }),
-    [byId, currentScreen, currentSite],
+    () => ({
+      currentScreen,
+      currentSite,
+      includeOtherSites: showOtherSitePins,
+      isLive: (id: string) => byId.get(id)?.located?.status === "found",
+    }),
+    [byId, currentScreen, currentSite, showOtherSitePins],
   );
   // A group filter shows threads with any of its tags, each thread once.
   const groups = groupThreads(sidebarThreads, view, expandTagFilter(filters, (groupId) => groupMembers(tags, groupId)));
@@ -101,6 +116,9 @@ export function ThreadList({
   return (
     <>
       <FilterSummary filters={filters} defaultFilters={defaultFilters} hidden={hidden} onFilters={onFilters} tags={tags} />
+      {hasOtherSiteThreads && onShowOtherSitePins !== undefined && (
+        <CrossSitePinsToggle checked={showOtherSitePins} onChange={onShowOtherSitePins} />
+      )}
       {shown === 0 ? (
         <EmptyState
           total={threads.length}
@@ -112,29 +130,57 @@ export function ThreadList({
         />
       ) : (
         groups.map((group) => {
-          const entries = (list: SidebarThread[]) =>
-            list.map((entry) => (
-              <Entry
-                key={entry.id}
-                thread={byId.get(entry.id)!}
-                selected={entry.id === selectedId}
-                selecting={selecting}
-                checked={checked.has(entry.id)}
-                onCheck={(value) => onCheck(entry.id, value)}
-                onSelect={() => onSelect(entry.id)}
-                onTag={onTag}
+          const entries = (list: SidebarThread[], showSiteBadge: boolean) =>
+            list.map((entry) => {
+              const badge =
+                showSiteBadge && entry.site !== null && isOtherSite(entry.site, currentSite) ? siteLabel(entry.site, siteNames) : null;
+              return (
+                <Entry
+                  key={entry.id}
+                  thread={byId.get(entry.id)!}
+                  siteBadge={badge}
+                  selected={entry.id === selectedId}
+                  selecting={selecting}
+                  checked={checked.has(entry.id)}
+                  onCheck={(value) => onCheck(entry.id, value)}
+                  onSelect={() => onSelect(entry.id)}
+                  onTag={onTag}
+                />
+              );
+            });
+          if (group.placement === "other-site") {
+            return (
+              <OtherSites
+                key={group.placement}
+                threads={group.threads}
+                entries={(list) => entries(list, false)}
+                names={siteNames}
+                selectedId={selectedId}
               />
-            ));
-          if (group.placement === "other-site") return <OtherSites key={group.placement} threads={group.threads} entries={entries} names={siteNames} selectedId={selectedId} />;
+            );
+          }
           return (
             <section key={group.placement} aria-label={GROUP_TITLES[group.placement]}>
               <div className="group-title">{GROUP_TITLES[group.placement]}</div>
-              {entries(group.threads)}
+              {entries(group.threads, showOtherSitePins)}
             </section>
           );
         })
       )}
     </>
+  );
+}
+
+/** Quiet sidebar row that pins cross-site (QA/staging) comments directly on the current host. */
+function CrossSitePinsToggle({ checked, onChange }: { checked: boolean; onChange: (checked: boolean) => void }) {
+  const labelId = useId();
+  return (
+    <div className="cross-site-toggle">
+      <span id={labelId} className="cross-site-toggle-label">
+        Show pins from other sites
+      </span>
+      <Switch checked={checked} labelledBy={labelId} onChange={onChange} />
+    </div>
   );
 }
 
@@ -185,6 +231,7 @@ function OtherSites({
 
 function Entry({
   thread,
+  siteBadge,
   selected,
   selecting,
   checked,
@@ -193,6 +240,7 @@ function Entry({
   onTag,
 }: {
   thread: LiveThread;
+  siteBadge: string | null;
   selected: boolean;
   selecting: boolean;
   checked: boolean;
@@ -217,6 +265,11 @@ function Entry({
         </span>
         <span className="excerpt">{summary.preview?.body ?? ""}</span>
         <span className="details">
+          {siteBadge !== null && (
+            <span className="site-badge" title={`Left on ${siteBadge}`}>
+              {siteBadge}
+            </span>
+          )}
           {replies > 0 && <span>{replies === 1 ? "1 reply" : `${replies} replies`}</span>}
           {summary.status === "resolved" && <span className="resolved-tag">Resolved</span>}
           {state !== "live" && <span className="status-tag">{describeTargetState(thread)}</span>}

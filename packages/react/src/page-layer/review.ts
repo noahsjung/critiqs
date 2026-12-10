@@ -93,8 +93,8 @@ export function reviewEndpoint(inner: PagePanelEndpoint, frame: ReviewFrame): Pa
   const mapDisplay = (display: PageDisplay): PageDisplay => ({
     ...display,
     watch: display.watch.map((watched) => ({ ...watched, threadId: alias(watched.threadId) })),
-    // A pin's tickets name the team's tracker issues and their status, which the prototype's scripts have no need of.
-    pins: display.pins.map((pin) => ({ ...pin, threadId: alias(pin.threadId), authorName: PIN_NAME, tickets: [] })),
+    // A pin's tickets and other-site names belong to the team's workspace, which the prototype's scripts have no need of.
+    pins: display.pins.map(({ site: _site, ...pin }) => ({ ...pin, threadId: alias(pin.threadId), authorName: PIN_NAME, tickets: [] })),
     selected: display.selected === null ? null : { ...display.selected, threadId: alias(display.selected.threadId) },
   });
 

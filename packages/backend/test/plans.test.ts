@@ -13,7 +13,7 @@ const today = () => new Date().toISOString().slice(0, 10);
 
 test("without plans turned on, usage is null and nothing is counted", async () => {
   const t = setup();
-  const projectId = await t.withIdentity(dana).mutation(api.projects.create, { name: "Pilot" });
+  const projectId = await t.withIdentity(dana).mutation(api.projects.create, { name: "Pilot", reviewAccess: "anyone" });
   expect(await t.withIdentity(dana).query(api.projects.usage, { projectId, day: today() })).toBeNull();
   expect(await t.run((ctx) => ctx.db.query("usage").collect())).toEqual([]);
 });
@@ -21,7 +21,7 @@ test("without plans turned on, usage is null and nothing is counted", async () =
 test("Critiqs Cloud counts usage against the default plan and shows it to the owner only", async () => {
   process.env.CRITIQS_PLANS = "enabled";
   const t = setup();
-  const projectId = await t.withIdentity(dana).mutation(api.projects.create, { name: "Pilot" });
+  const projectId = await t.withIdentity(dana).mutation(api.projects.create, { name: "Pilot", reviewAccess: "anyone" });
   const usage = await t.withIdentity(dana).query(api.projects.usage, { projectId, day: today() });
   expect(usage?.plan).toBe("Free");
   expect(usage?.rows.find((row) => row.metric === "projects")).toEqual({ metric: "projects", period: "total", used: 1, max: 1 });
@@ -32,7 +32,7 @@ test("Critiqs Cloud counts usage against the default plan and shows it to the ow
 test("operators configure plans and move accounts between them without a deploy", async () => {
   process.env.CRITIQS_PLANS = "enabled";
   const t = setup();
-  const projectId = await t.withIdentity(dana).mutation(api.projects.create, { name: "Pilot" });
+  const projectId = await t.withIdentity(dana).mutation(api.projects.create, { name: "Pilot", reviewAccess: "anyone" });
   await t.mutation(internal.plans.set, {
     name: "pilot",
     label: "Pilot",
@@ -58,7 +58,7 @@ test("each person sees their own Critiqs AI credits against their own plan, and 
   await expect(t.query(api.aiSettings.myUsage, { day: today() })).rejects.toThrow("Sign in");
 
   process.env.CRITIQS_PLANS = "enabled";
-  const projectId = await t.withIdentity(dana).mutation(api.projects.create, { name: "Pilot" });
+  const projectId = await t.withIdentity(dana).mutation(api.projects.create, { name: "Pilot", reviewAccess: "anyone" });
   const organizationId = (await t.run((ctx) => ctx.db.get(projectId)))!.organizationId!;
   // The built-in Free plan's credits cover the organization's projects and its members' own.
   expect(await t.withIdentity(dana).query(api.aiSettings.myUsage, { day: today() })).toEqual({ plan: "Free", organizationId, rows: [{ period: "month", used: 0, max: 200 }] });

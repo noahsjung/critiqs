@@ -2,6 +2,7 @@ import { api } from "@critiqs/backend/api";
 import type {
   AddressCheck,
   BillingStatus,
+  DeletedProjects,
   DeveloperSendResult,
   DeveloperSendSummary,
   DeveloperSetup,
@@ -108,6 +109,16 @@ export interface Backend {
    * (`linkedThreadCount`, `linkedThreads`). Older backends are read whole and ordered here.
    */
   insights: boolean;
+  /** True on self-hosted servers without Cloud plans (omits Cloud-only plan-slot copy). */
+  selfHosted?: boolean;
+  /** The backend supports soft-deleting and restoring projects (`projects:remove`, `projects:restore`, `projects:recentlyDeleted`). */
+  projectDeletion: boolean;
+  /** Soft-deletes a project immediately (restorable for 30 days); owners only. */
+  deleteProject(projectId: string): Promise<{ deletedAt: number; purgeAfter: number }>;
+  /** Restores a soft-deleted project within its 30-day restore window; owners only. */
+  restoreProject(projectId: string): Promise<ProjectInfo>;
+  /** Soft-deleted projects the signed-in person may restore; skipped when disabled or unsupported. */
+  useDeletedProjects(enabled: boolean): QueryState<DeletedProjects>;
   /**
    * A thumbnail's image, from the address the workspace gave, read with the
    * person's sign-in; null when it's gone, or the address isn't the backend's
@@ -355,7 +366,10 @@ export function failureCode(error: unknown): string {
 export type InviteAnswer = { status: "invited"; email?: "pending" | "not-sent" } | { status: "member" } | { status: "pending" };
 
 /** What a backend reports it can do, beyond what every backend the website works with does. */
-export type BackendFeatures = Pick<Backend, "createKeys" | "addressEdits" | "developerResends" | "workspace" | "sites" | "thumbnails" | "customThumbnails" | "mockups" | "insights" | "reviewLinks"> & {
+export type BackendFeatures = Pick<
+  Backend,
+  "createKeys" | "addressEdits" | "developerResends" | "workspace" | "sites" | "thumbnails" | "customThumbnails" | "mockups" | "insights" | "projectDeletion" | "reviewLinks"
+> & {
   /** The backend finds a pasted link's projects by every form of its site (`projects:findForSite`). */
   siteLookup: boolean;
 };
@@ -389,6 +403,7 @@ export async function resolveBackend(given: string, fetchFn: typeof fetch = fetc
     customThumbnails: config?.thumbnails === true && config?.customThumbnails === true,
     mockups: config?.mockups === true,
     insights: config?.insights === true,
+    projectDeletion: config?.projectDeletion === true,
     reviewLinks: reviewLinksOf(config?.reviewLinks),
   };
 }
@@ -414,6 +429,7 @@ export function convexBackend(client: ConvexReactClient, componentBackend: strin
           } satisfies TrackersBackend,
         }),
     componentBackend,
+    selfHosted: false,
     ...features,
     openReviewLink: (key) => client.mutation(api.reviewLinks.open, { key }),
     renewReviewLease: (leaseId, renewalSecret) => client.mutation(api.reviewLinks.renew, { leaseId, renewalSecret }),
@@ -546,6 +562,12 @@ export function convexBackend(client: ConvexReactClient, componentBackend: strin
     },
     replyOnThreadPage: async (threadId, body, mentions = []) => {
       await client.mutation(api.threads.reply, { threadId: threadId as Id<"threads">, body, revision: null, threadPage: true, ...(mentions.length === 0 ? {} : { mentions: mentions.map(({ userId, label }) => ({ userId: userId as Id<"users">, label })) }) });
+    },
+    deleteProject: (projectId) => client.mutation(api.projects.remove, { projectId }),
+    restoreProject: (projectId) => client.mutation(api.projects.restore, { projectId }),
+    useDeletedProjects: (enabled) => {
+      const state = useQueryState(api.projects.recentlyDeleted, enabled && features.projectDeletion ? {} : "skip");
+      return features.projectDeletion ? state : { status: "ready", data: { projects: [], complete: true } };
     },
     loadThumbnail: async (url) => {
       const address = new URL(url);

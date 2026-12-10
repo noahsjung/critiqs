@@ -1,4 +1,4 @@
-import type { TargetLocation, ViewState } from "@critiqs/core";
+import { sameScreen, type TargetLocation, type ViewState } from "@critiqs/core";
 import type { ResolvedContext } from "../host.ts";
 import { describeViewState } from "../ui/format.ts";
 
@@ -20,7 +20,7 @@ export function sameViewState(saved: ViewState, current: ViewState, { restored =
 
 /** Why a thread's target can't be shown in a prototype that doesn't restore views. */
 export function notRestoredReason(location: TargetLocation, current: ResolvedContext): string {
-  if (location.screen !== current.screen) {
+  if (!sameScreen(location.screen, current.screen)) {
     return `This comment is on ${location.screen}, and this prototype doesn't restore views automatically.`;
   }
   if (!sameViewState(location.viewState, current.viewState)) {
@@ -31,6 +31,6 @@ export function notRestoredReason(location: TargetLocation, current: ResolvedCon
 
 /** Why a restore the host reported as done didn't reach the thread's saved view. */
 export function wrongViewReason(location: TargetLocation, current: ResolvedContext): string {
-  if (location.screen !== current.screen) return `The prototype didn't open ${location.screen}.`;
+  if (!sameScreen(location.screen, current.screen)) return `The prototype didn't open ${location.screen}.`;
   return `The prototype didn't open the saved view (${describeViewState(location.viewState) || "default view"}).`;
 }

@@ -1,19 +1,23 @@
 import { shortenProjectName } from "@critiqs/core";
 import {
   addProjectAddress,
+  deleteProject,
   findProjectsForOrigin,
   findProjectsForSite,
   getProjectActivity,
   getProjectAddressEntries,
   getProjectAddresses,
   getProjectAddressNotes,
+  listDeletedProjects,
   listManageableProjects,
   listProjectSites,
   listWorkspace,
   operations,
+  projectDeletionEmails,
   recordProjectOpened,
   removeProjectAddress,
   resetProjectThumbnail,
+  restoreProject,
   setProjectAddresses,
   setProjectThumbnail,
   updateProjectAddress,
@@ -22,10 +26,11 @@ import { paginationOptsValidator } from "convex/server";
 import { v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
-import { internalMutation, mutation, query } from "./_generated/server";
+import { internalMutation, internalQuery, mutation, query } from "./_generated/server";
 import { checkAttachment, markAttached } from "./captures";
 import { convexStore, identityOf, run } from "./lib/store";
-import { linkedOrigins, refusedHosts } from "./reviewLinks";
+import { threadPageWebsite } from "./notifications";
+import { linkedOrigins, refusedHosts, revokeProjectReviewResources } from "./reviewLinks";
 import { captureFileValidator, projectAnswersArgs } from "./lib/validators";
 
 export { DEFAULT_TAGS } from "@critiqs/server";
@@ -46,6 +51,7 @@ export const create = mutation({
     onboarding: v.optional(projectAnswersArgs),
     stack: v.optional(v.string()),
     idempotencyKey: v.optional(v.string()),
+    reviewAccess: v.optional(v.union(v.literal("anyone"), v.literal("organization"))),
   },
   handler: async (ctx, args) =>
     run(async () => (await operations.createProject(convexStore(ctx), await identityOf(ctx), args)) as Id<"projects">),
@@ -287,4 +293,50 @@ export const findForOrigin = query({
 export const findForSite = query({
   args: { origin: v.string() },
   handler: async (ctx, args) => run(async () => findProjectsForSite(convexStore(ctx), await identityOf(ctx), args)),
+});
+
+/**
+ * Soft-deletes a project immediately, freeing its organization's project slot,
+ * revoking its active review links and shared builds, cancelling pending
+ * mention/reply emails, and emailing organization admins. Restorable for 30
+ * days before permanent erasure. Only the project's owners may delete it.
+ * Idempotent if already deleted.
+ */
+export const remove = mutation({
+  args: { projectId: v.string() },
+  handler: async (ctx, args) =>
+    run(async () => {
+      const now = Date.now();
+      const result = await deleteProject(convexStore(ctx), await identityOf(ctx), args, now);
+      if (result.status === "deleted") {
+        await revokeProjectReviewResources(ctx, result.projectId as Id<"projects">);
+        await ctx.scheduler.runAfter(0, internal.organizationEmails.sendProjectDeleted, {
+          projectId: result.projectId as Id<"projects">,
+          deletedAt: result.deletedAt,
+        });
+      }
+      return { deletedAt: result.deletedAt, purgeAfter: result.purgeAfter };
+    }),
+});
+
+/**
+ * Restores a soft-deleted project before its 30-day restore window expires,
+ * enforcing the organization's active project quota. Only the project's owners
+ * may restore it.
+ */
+export const restore = mutation({
+  args: { projectId: v.string() },
+  handler: async (ctx, args) => run(async () => restoreProject(convexStore(ctx), await identityOf(ctx), args, Date.now())),
+});
+
+/** Soft-deleted projects the signed-in person may restore, newest deleted first. */
+export const recentlyDeleted = query({
+  args: {},
+  handler: async (ctx) => run(async () => listDeletedProjects(convexStore(ctx), await identityOf(ctx), Date.now())),
+});
+
+/** Notification emails owed to an organization's admins for a specific soft-delete event. */
+export const deletionEmails = internalQuery({
+  args: { projectId: v.id("projects"), deletedAt: v.number() },
+  handler: async (ctx, args) => await projectDeletionEmails(convexStore(ctx), { ...args, website: threadPageWebsite() }),
 });

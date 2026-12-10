@@ -143,10 +143,20 @@ export default defineSchema({
     thumbnail: v.optional(v.object({ fileId: captureFileValidator, capturedAt: v.number(), source: v.optional(v.union(v.literal("auto"), v.literal("custom"))) })),
     /** When Critiqs last loaded on each of its sites (`projects:reportConnected`), one entry per site key. */
     installs: v.optional(v.array(v.object({ site: v.string(), at: v.number() }))),
+    /** When the project was soft-deleted; absent on active projects. */
+    deletedAt: v.optional(v.number()),
+    /** Who soft-deleted the project; absent on active projects. */
+    deletedBy: v.optional(v.id("users")),
+    /** When a soft-deleted project becomes eligible for permanent erasure (`deletedAt + 30 days`); absent on active projects. */
+    purgeAfter: v.optional(v.number()),
   })
     .index("by_creator", ["createdBy"])
     .index("by_creator_organization", ["createdBy", "organizationId"])
     .index("by_organization", ["organizationId"])
+    .index("by_creator_deleted", ["createdBy", "deletedAt"])
+    .index("by_creator_organization_deleted", ["createdBy", "organizationId", "deletedAt"])
+    .index("by_organization_deleted", ["organizationId", "deletedAt"])
+    .index("by_purge_after", ["purgeAfter"])
     .index("by_thumbnail", ["thumbnail.fileId"]),
 
   /**
@@ -183,7 +193,8 @@ export default defineSchema({
     createdAt: v.number(),
   })
     .index("by_user_key", ["userId", "key"])
-    .index("by_user_time", ["userId", "createdAt"]),
+    .index("by_user_time", ["userId", "createdAt"])
+    .index("by_project", ["projectId"]),
 
   /** That a person opened a project through an install (or later a review link); the lookup searches these too. */
   openedProjects: defineTable({
@@ -193,7 +204,8 @@ export default defineSchema({
     openedAt: v.number(),
   })
     .index("by_user_project", ["userId", "projectId"])
-    .index("by_user_time", ["userId", "openedAt"]),
+    .index("by_user_time", ["userId", "openedAt"])
+    .index("by_project", ["projectId"]),
 
   /**
    * A review link: a durable key on the Critiqs website (`/r/<key>`) that
@@ -331,7 +343,8 @@ export default defineSchema({
     linkId: v.id("reviewLinks"),
   })
     .index("by_host_hash", ["hostHash"])
-    .index("by_lease", ["leaseId"]),
+    .index("by_lease", ["leaseId"])
+    .index("by_link", ["linkId"]),
 
   /**
    * An operator's takedown: a link, a project, or a prototype origin that review
@@ -399,7 +412,7 @@ export default defineSchema({
     image: v.optional(imageHeaderValidator),
     createdAt: v.number(),
     cleanupAt: v.optional(v.number()),
-  }).index("by_cleanup", ["cleanupAt"]).index("by_uploader_status", ["uploadedBy", "status"]),
+  }).index("by_cleanup", ["cleanupAt"]).index("by_uploader_status", ["uploadedBy", "status"]).index("by_project", ["projectId"]),
 
   /**
    * An upload to Convex's own storage, reserved by someone who may add to the
@@ -798,6 +811,7 @@ export default defineSchema({
     .index("by_status_due", ["status", "dueAt"])
     .index("by_status_lease", ["status", "leaseUntil"])
     .index("by_recipient_thread", ["recipientId", "threadId", "status", "attempts"])
+    .index("by_project_status", ["projectId", "status"])
     .index("by_finished", ["finishedAt"]),
 
   /** An email owed to an organization's admins about its Critiqs AI credits, at most one of each kind per month and plan. */
@@ -824,7 +838,8 @@ export default defineSchema({
   })
     .index("by_organization_kind_month_plan", ["organizationId", "kind", "month", "plan"])
     .index("by_status_due", ["status", "dueAt"])
-    .index("by_status_lease", ["status", "leaseUntil"]),
+    .index("by_status_lease", ["status", "leaseUntil"])
+    .index("by_project", ["projectId"]),
 
   /**
    * An organization's Autumn customer (same ID), on deployments that take
@@ -921,7 +936,9 @@ export default defineSchema({
     position: v.number(),
     stage: v.union(v.literal("scan"), v.literal("notify")),
     cursor: v.union(v.string(), v.null()),
-  }).index("by_created", ["createdAt"]),
+  })
+    .index("by_created", ["createdAt"])
+    .index("by_project", ["projectId"]),
 
   /** A reviewer's email notification choices. */
   preferences: defineTable({
@@ -1199,5 +1216,7 @@ export default defineSchema({
     threadId: v.id("threads"),
     lastReadAt: v.number(),
     manualUnread: v.boolean(),
-  }).index("by_user_thread", ["userId", "threadId"]),
+  })
+    .index("by_user_thread", ["userId", "threadId"])
+    .index("by_thread", ["threadId"]),
 });

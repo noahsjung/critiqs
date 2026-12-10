@@ -320,7 +320,7 @@ export function defineDeveloperEmailContract(name: string, fresh: () => Contract
 
   test(`${name}: sending again keeps the other rules: owners only, the suppression list, and the person's daily limit`, async () => {
     const backend = fresh();
-    const projectId = await create(backend);
+    const projectId = await create(backend, dana, { reviewAccess: "anyone" });
     const DAY = 24 * HOUR;
     const first = await send(backend, projectId, ["sam@acme.com", "kim@acme.com"]);
     await deliver(backend, first.reserved, "ok", day);
@@ -600,7 +600,7 @@ export function defineDeveloperEmailContract(name: string, fresh: () => Contract
 
   test(`${name}: only the people who manage a project send its setup steps or see who it sent them to`, async () => {
     const backend = fresh();
-    const projectId = await create(backend);
+    const projectId = await create(backend, dana, { reviewAccess: "anyone" });
     await expect(send(backend, projectId, ["sam@acme.com"], day, lee)).rejects.toThrow("Only the people who manage this project");
     await expect(backend.run((store) => reserveDeveloperSends(store, null, { projectId, emails: ["sam@acme.com"] }, day))).rejects.toThrow("Sign in");
     await expect(send(backend, "not-a-project", ["sam@acme.com"])).rejects.toThrow("This project does not exist.");
@@ -735,6 +735,7 @@ export function defineDeveloperEmailContract(name: string, fresh: () => Contract
     await report("https://acme-proto.vercel.app", day, "p_00000000000000000000000000000000");
     await report("https://acme-proto.vercel.app", day, "not-a-project");
     // Only the people who manage the project clear it; then the next real load counts again.
+    await backend.run((store) => ops.setReviewAccess(store, dana, { projectId, reviewAccess: "anyone" }));
     await expect(backend.run((store) => onboarding.clearConnected(store, lee, { projectId }))).rejects.toThrow("Only the people who manage");
     await backend.run((store) => onboarding.clearConnected(store, dana, { projectId }));
     expect(await connected()).toBeNull();

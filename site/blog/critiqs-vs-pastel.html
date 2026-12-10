@@ -39,6 +39,8 @@
   <script>document.documentElement.classList.add("js")</script>
   <script src="/main.js" defer></script>
   <script src="/docs.js" defer></script>
+  <script src="/analytics.js"></script>
+  <script src="/_vercel/insights/script.js" defer></script>
 
 <script type="application/ld+json">
 {
@@ -150,7 +152,7 @@ npx critiqs-react init</code></pre></div>
 <h2 id="who-can-comment">Who can comment<a class="anchor" href="#who-can-comment"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
 <p>Neither tool requires a browser extension or a password.</p>
 <p>In Pastel, guest reviewers are unlimited on every plan. Clients open the shared canvas link, enter their name and email on their first comment, and leave feedback with no account. Paid seats cover team users who create canvases, manage labels and assignments, write private team-only comments, and run integrations.</p>
-<p>In Critiqs, reviewers open your staging or preview URL in any browser and sign in with an email address and a one-time code. Anyone who can reach your staging build can join without a separate invite list. On Critiqs Cloud, plans count monthly reviewers per project (5 on Free, 25 on Plus, unlimited on Pro and self-hosted).</p>
+<p>In Critiqs, reviewers open your staging or preview URL in any browser and sign in with an email address and a one-time code. New projects default to organization members, and project owners can switch <strong>Who can review</strong> to <strong>Anyone signed in with the link</strong> in Project setup when they want external reviewers to join without an invite. On Critiqs Cloud, plans count monthly reviewers per project (5 on Free, 25 on Plus, unlimited on Pro and self-hosted).</p>
 <h2 id="context-saved-with-each-comment">Context saved with each comment<a class="anchor" href="#context-saved-with-each-comment"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
 <p>Pastel saves a screenshot, page URL, browser details, and screen size with each comment. It includes a responsive tester with device presets, and clicking a comment restores its recorded width. If an element is deleted later, the comment stays in the sidebar with its original screenshot.</p>
 <p>Critiqs pins each comment to an element and saves a capture with that element outlined, plus the page, viewport, browser, and optional build version. Optional <code>getContext</code> and <code>restoreContext</code> callbacks let Critiqs save and reopen the exact tab, dialog, or customer record when someone picks a thread later. Reviewers can also scope a note to <strong>This component</strong> (one record) or <strong>Matching components</strong> (the same component across records). If an element disappears in a newer build, the thread remains in the sidebar with its original capture and context.</p>

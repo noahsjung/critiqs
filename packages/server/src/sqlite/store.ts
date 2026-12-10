@@ -16,7 +16,7 @@ export { ID_PATTERN, PREFIX } from "../sql-store.ts";
 // transaction, and operations on one database run one at a time.
 
 /** Schema version this code writes. Each migration below moves one version forward. */
-export const SCHEMA_VERSION = 25;
+export const SCHEMA_VERSION = 27;
 
 /** A migration: SQL, or a step that needs code, such as reading hashtags from existing messages. */
 type Migration = string | ((sql: SqlDriver) => void);
@@ -548,6 +548,25 @@ export const MIGRATIONS: Migration[] = [
   `
   ALTER TABLE projects ADD COLUMN thumbnail_source TEXT;
   `,
+  // Project soft deletion: deleted timestamp, actor, and purge deadline, plus indexes for deleted listings, purge queries, and email cancellation.
+  `
+  ALTER TABLE projects ADD COLUMN deleted_at INTEGER;
+  ALTER TABLE projects ADD COLUMN deleted_by TEXT;
+  ALTER TABLE projects ADD COLUMN purge_after INTEGER;
+  CREATE INDEX projects_by_organization_deleted ON projects (organization_id, deleted_at, seq);
+  CREATE INDEX projects_by_creator_deleted ON projects (created_by, deleted_at, seq);
+  CREATE INDEX projects_by_purge_after ON projects (purge_after) WHERE purge_after IS NOT NULL;
+  CREATE INDEX deliveries_by_project_status ON deliveries (project_id, status);
+  CREATE INDEX reply_email_jobs_by_project ON reply_email_jobs (project_id);
+  `,
+  // Indexes for paginated hard-purge of expired soft-deleted projects across all project-scoped tables.
+  `
+  CREATE INDEX threads_deleted_by_project ON threads (project_id, seq) WHERE status = 'deleted';
+  CREATE INDEX opened_projects_by_project ON opened_projects (project_id);
+  CREATE INDEX project_creations_by_project ON project_creations (project_id);
+  CREATE INDEX read_states_by_thread ON read_states (thread_id);
+  CREATE INDEX plan_alerts_by_project ON plan_alerts (project_id);
+  `,
 ];
 
 /**
@@ -734,7 +753,7 @@ export class SqliteStore implements ServerStore {
     migrate(sql);
     const db = asyncSql(sql);
     this.store = sqlStore(db, sqliteDialect(sql), options);
-    this.records = sqlServerRecords(db);
+    this.records = sqlServerRecords(db, this.store);
   }
 
   /**

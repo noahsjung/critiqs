@@ -28,7 +28,7 @@ async function project() {
   const dana = t.withIdentity(reviewer("Dana"));
   const lee = t.withIdentity(reviewer("Lee"));
   const sam = t.withIdentity(reviewer("Sam"));
-  const projectId = await dana.mutation(api.projects.create, { name: "Pilot" });
+  const projectId = await dana.mutation(api.projects.create, { name: "Pilot", reviewAccess: "anyone" });
   const snapshot = (storageId: Id<"_storage">) => ({ storageId, width: 1440, height: 2000, scrollY: 0, viewportHeight: 900, capturedAt: 1 });
   const startMockup = (who: typeof dana, storageId: Id<"_storage">) => who.action(api.mockups.create, { projectId, title: "Bigger save", source, snapshot: snapshot(storageId) });
   const exists = (id: Id<"_storage">) => t.run(async (ctx) => (await ctx.db.system.get(id)) !== null);

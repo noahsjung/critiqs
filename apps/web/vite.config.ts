@@ -1,5 +1,7 @@
+import { sentryVitePlugin } from "@sentry/vite-plugin";
 import react from "@vitejs/plugin-react";
-import { defineConfig, type Plugin } from "vite";
+import { fileURLToPath } from "node:url";
+import { defineConfig, type Plugin, type PluginOption } from "vite";
 
 /**
  * The headers a review link's page (/r/<key>) and a project's Sites page
@@ -79,5 +81,37 @@ function reviewHeaders(): Plugin {
   return { name: "critiqs-review-headers", configureServer: apply(true), configurePreviewServer: apply(false) };
 }
 
+/** The commit Vercel builds, which names the release in error reports and their uploaded source maps. */
+const RELEASE = process.env.VERCEL_GIT_COMMIT_SHA?.trim() || undefined;
+
+/**
+ * Source maps for error reports, only when `SENTRY_AUTH_TOKEN` is set (in the
+ * host's build settings, never in the repository): built without a
+ * `sourceMappingURL`, uploaded to Sentry, then deleted from both output
+ * folders (`build` and `build:site`), so the website never serves them.
+ * Without the token the build makes no source maps.
+ */
+function sourceMapUpload(token: string | undefined): PluginOption[] {
+  if (!token) return [];
+  const output = (path: string) => fileURLToPath(new URL(path, import.meta.url));
+  return [
+    sentryVitePlugin({
+      authToken: token,
+      org: process.env.SENTRY_ORG?.trim() || "noah-jung",
+      project: process.env.SENTRY_PROJECT?.trim() || "critiqs-web",
+      telemetry: false,
+      ...(RELEASE === undefined ? {} : { release: { name: RELEASE } }),
+      sourcemaps: { filesToDeleteAfterUpload: [output("./dist/**/*.map"), output("../../site/app/**/*.map")] },
+    }),
+  ];
+}
+
+const SENTRY_AUTH_TOKEN = process.env.SENTRY_AUTH_TOKEN?.trim() || undefined;
+
 // Every path serves index.html, so /start and /setup/<id> both load the app.
-export default defineConfig({ plugins: [react(), reviewHeaders()], appType: "spa" });
+export default defineConfig({
+  plugins: [react(), reviewHeaders(), ...sourceMapUpload(SENTRY_AUTH_TOKEN)],
+  appType: "spa",
+  define: { "import.meta.env.VITE_SENTRY_RELEASE": JSON.stringify(RELEASE ?? "") },
+  build: { sourcemap: SENTRY_AUTH_TOKEN === undefined ? false : "hidden" },
+});

@@ -75,6 +75,42 @@ test("<critiqs-app> follows the element: added, configured by attributes, and re
   expect(hosts()).toBe(0);
 });
 
+test("<critiqs-app> forwards sidebar-layout attribute (overlay opt-out) without shifting <html>", async () => {
+  fakeBackend();
+  const originalWidth = window.innerWidth;
+  Object.defineProperty(window, "innerWidth", { value: 1280, configurable: true, writable: true });
+  localStorage.setItem("critiqs:sidebar-open", "true");
+  try {
+    const element = document.createElement("critiqs-app");
+    element.setAttribute("backend", BACKEND);
+    element.setAttribute("project-id", PROJECT);
+    element.setAttribute("sidebar-layout", "overlay");
+    document.body.append(element);
+    for (let waited = 0; document.documentElement.style.getPropertyValue("--critiqs-sidebar-width") === "" && waited < 2000; waited += 25) {
+      await settle(25);
+    }
+    expect(document.documentElement.style.paddingRight).toBe("");
+    expect(document.documentElement.hasAttribute("data-critiqs-sidebar-open")).toBe(false);
+    expect(document.documentElement.style.getPropertyValue("--critiqs-sidebar-width")).toBe("0px");
+
+    element.setAttribute("sidebar-layout", "push");
+    for (let waited = 0; !document.documentElement.hasAttribute("data-critiqs-sidebar-open") && waited < 2000; waited += 25) {
+      await settle(25);
+    }
+    expect(document.documentElement.style.paddingRight).toBe("360px");
+    expect(document.documentElement.style.getPropertyValue("--critiqs-sidebar-width")).toBe("360px");
+
+    element.remove();
+    await settle(60);
+    expect(document.documentElement.style.paddingRight).toBe("");
+    expect(document.documentElement.style.getPropertyValue("--critiqs-sidebar-width")).toBe("");
+    expect(document.documentElement.hasAttribute("data-critiqs-sidebar-open")).toBe(false);
+  } finally {
+    localStorage.clear();
+    Object.defineProperty(window, "innerWidth", { value: originalWidth, configurable: true, writable: true });
+  }
+});
+
 test("pushed context fills in what getContext doesn't report, and getContext wins key by key", () => {
   expect(combineContext({}, undefined)).toBeUndefined();
   const own = () => ({ screen: "own" });

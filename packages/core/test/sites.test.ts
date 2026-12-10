@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { canonicalOrigin } from "../src/host.ts";
 import { isPublicSuffix } from "../src/public-suffix.ts";
-import { isWebSite, type SiteKey, siteHost, siteKeyIn, siteKeyOf, siteLabel } from "../src/sites.ts";
+import { isWebSite, originalSiteLink, type SiteKey, siteHost, siteKeyIn, siteKeyOf, siteLabel } from "../src/sites.ts";
 
 test("a public address's site is its exact origin", () => {
   expect(siteKeyOf("https://qa.acme.com/patients/12?tab=notes#top")).toBe("https://qa.acme.com");
@@ -99,4 +99,20 @@ test("an origin is compared in one form: case, a default port and a final dot ar
   }
   expect(canonicalOrigin(new URL("https://acme.com.:8443/x"))).toBe("https://acme.com:8443");
   expect(siteKeyOf("https://baaaaaaaaaaaaaaaaaaa2.build.invalid./pricing")).toBe("builds");
+});
+
+test("originalSiteLink builds a thread link only for real public http(s) addresses", () => {
+  expect(originalSiteLink("https://qa.acme.com/pricing?plan=pro#cta", "thr_1")).toBe("https://qa.acme.com/pricing?plan=pro&critiqs=thr_1#cta");
+  expect(originalSiteLink("http://staging.acme.com:8080/app", "thr_2")).toBe("http://staging.acme.com:8080/app?critiqs=thr_2");
+  for (const blocked of [
+    "http://localhost:5173/pricing",
+    "http://127.0.0.1:3000/pricing",
+    "https://mac.tail1234.ts.net/pricing",
+    "https://baaaaaaaaaaaaaaaaaaa2.build.invalid/pricing",
+    "https://other.build.invalid/pricing",
+    "javascript:alert(1)",
+    "not a url",
+  ]) {
+    expect(originalSiteLink(blocked, "thr_1")).toBeNull();
+  }
 });

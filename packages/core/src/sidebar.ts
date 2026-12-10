@@ -21,6 +21,8 @@ export interface SidebarView {
   currentScreen: string;
   /** The page's site; null when the panel can't read the page's address, so every thread counts as this site. */
   currentSite: SiteKey | null;
+  /** Whether to place other sites' threads into this page's view and screen groups instead of collapsing them under Other sites. */
+  includeOtherSites?: boolean;
   /** Whether a thread's target is located in the active view. */
   isLive: (threadId: string) => boolean;
 }
@@ -72,10 +74,26 @@ export function groupThreads(threads: SidebarThread[], view: SidebarView, filter
   });
 }
 
+/**
+ * Whether two screens refer to the same page. Path screens (starting with `/`)
+ * treat trailing slashes as equivalent (`/pricing/` and `/pricing`), so QA or
+ * staging hosts that normalize trailing slashes still match localhost routes.
+ */
+export function sameScreen(a: string, b: string): boolean {
+  if (a === b) return true;
+  if (!a.startsWith("/") || !b.startsWith("/")) return false;
+  return stripTrailingSlashes(a) === stripTrailingSlashes(b);
+}
+
+function stripTrailingSlashes(path: string): string {
+  const trimmed = path.replace(/\/+$/, "");
+  return trimmed === "" ? "/" : trimmed;
+}
+
 function placementOf(thread: SidebarThread, view: SidebarView): ThreadPlacement {
-  // Another site's screens aren't this page's, so the site decides first.
-  if (isOtherSite(thread.site, view.currentSite)) return "other-site";
-  if (thread.screen !== view.currentScreen) return "other-screen";
+  // Another site's screens aren't this page's unless the reviewer chose to show them here.
+  if (!view.includeOtherSites && isOtherSite(thread.site, view.currentSite)) return "other-site";
+  if (!sameScreen(thread.screen, view.currentScreen)) return "other-screen";
   return view.isLive(thread.id) ? "current-view" : "other-view";
 }
 

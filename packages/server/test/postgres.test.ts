@@ -2,6 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { createCritiqsHandler, type CritiqsHandler } from "../src/http/index.ts";
 import type { Plan } from "../src/limits.ts";
 import * as operations from "../src/operations.ts";
+import * as projectDeletion from "../src/project-deletion.ts";
 import {
   bunPgDriver,
   migrate,
@@ -14,15 +15,18 @@ import {
   SCHEMA_VERSION,
   searchQuery,
 } from "../src/postgres/index.ts";
+import { MIGRATIONS } from "../src/postgres/store.ts";
 import { type PgPool, sqlState } from "../src/postgres/driver.ts";
 import type { MailMessage } from "../src/signin.ts";
 import { anchor, type ContractBackend, defineContract, reviewer } from "./contract.ts";
 import { defineAddressContract } from "./contract-addresses.ts";
 import { defineAiContract } from "./contract-ai.ts";
 import { defineDeveloperEmailContract, defineOnboardingContract } from "./contract-onboarding.ts";
+import { defineProjectDeletionContract } from "./contract-project-deletion.ts";
 import { defineSitesContract } from "./contract-sites.ts";
 import { defineThumbnailsContract } from "./contract-thumbnails.ts";
 import { defineWorkspaceContract } from "./contract-workspace.ts";
+import { defineSqlProjectPurgeTests } from "./sql-project-purge.ts";
 import { browser, signIn, SITE } from "./http-browser.ts";
 
 // Critiqs on a real Postgres: every contract the SQLite store passes, and what
@@ -137,6 +141,22 @@ function definePostgresTests(adminUrl: string) {
   defineDeveloperEmailContract("Postgres", () => postgresBackend());
   defineAddressContract("Postgres", () => postgresBackend());
   defineWorkspaceContract("Postgres", () => postgresBackend());
+  defineProjectDeletionContract("Postgres", () => postgresBackend());
+  defineSqlProjectPurgeTests("Postgres", (plans) => {
+    const schema = freshSchema();
+    const store = new PostgresStore(shared, { schema, ...(plans === undefined ? {} : { plans }) });
+    return {
+      store,
+      count: async (sql, params = []) => {
+        await store.migrate();
+        return await shared.transaction(async (client) => {
+          await client.query(`SET LOCAL search_path TO "${schema}", pg_temp`);
+          const [row] = await client.query<{ count: number }>(numberParameters(sql), params);
+          return Number(row?.count ?? 0);
+        });
+      },
+    };
+  });
   defineSitesContract("Postgres", () => postgresBackend());
   defineThumbnailsContract("Postgres", () => postgresBackend());
 
@@ -152,6 +172,37 @@ function definePostgresTests(adminUrl: string) {
     await shared.query(`UPDATE "${schema}".critiqs_meta SET value = $1 WHERE key = 'schema_version'`, [String(SCHEMA_VERSION + 1)]);
     await expect(migrate(shared, schema)).rejects.toThrow("upgrade Critiqs");
     await expect(new PostgresStore(shared, { schema }).transaction(async () => "never")).rejects.toThrow("upgrade Critiqs");
+  });
+
+  test("Postgres: upgrades a version 1 schema to add project soft-delete columns and indexes", async () => {
+    const schema = freshSchema();
+    const userId = `u_${"1".repeat(32)}`;
+    const orgId = `o_${"1".repeat(32)}`;
+    const memberId = `b_${"1".repeat(32)}`;
+    const projectId = `p_${"1".repeat(32)}`;
+    await shared.transaction(async (client) => {
+      await client.query(`CREATE SCHEMA "${schema}"`);
+      await client.query(`SET LOCAL search_path TO "${schema}"`);
+      await client.query(`CREATE TABLE critiqs_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`);
+      await client.query(MIGRATIONS[0]!);
+      await client.query(`INSERT INTO critiqs_meta (key, value) VALUES ('schema_version', '1')`);
+      await client.query(`INSERT INTO users (id, token, name, email) VALUES ($1, 'test|dana', 'Dana', 'dana@example.com')`, [userId]);
+      await client.query(`INSERT INTO organizations (id, name, created_by, created_at) VALUES ($1, 'Dana', $2, 1000)`, [orgId, userId]);
+      await client.query(`INSERT INTO memberships (id, organization_id, user_id, role, created_at) VALUES ($1, $2, $3, 'admin', 1000)`, [memberId, orgId, userId]);
+      await client.query(`UPDATE users SET home_organization_id = $1 WHERE id = $2`, [orgId, userId]);
+      await client.query(`INSERT INTO projects (id, name, tags, created_by, created_at, organization_id) VALUES ($1, 'Legacy', '[]', $2, 1000, $3)`, [projectId, userId, orgId]);
+    });
+    const store = await PostgresStore.open(shared, { schema });
+    const version = (await shared.query<{ value: string }>(`SELECT value FROM "${schema}".critiqs_meta WHERE key = 'schema_version'`))[0]!.value;
+    expect(version).toBe(String(SCHEMA_VERSION));
+    const dana = { tokenIdentifier: "test|dana", name: "Dana", email: "dana@example.com", emailVerified: true, pictureUrl: null, profileVersion: null };
+    expect((await store.transaction((s) => operations.getProject(s, dana, { projectId }))).name).toBe("Legacy");
+    const deleted = await store.transaction((s) => projectDeletion.deleteProject(s, dana, { projectId }));
+    expect(deleted.status).toBe("deleted");
+    await expect(store.transaction((s) => operations.getProject(s, dana, { projectId }))).rejects.toThrow("does not exist");
+    expect((await store.transaction((s) => projectDeletion.listDeletedProjects(s, dana))).projects.map((p) => p._id)).toEqual([projectId]);
+    await store.transaction((s) => projectDeletion.restoreProject(s, dana, { projectId }));
+    expect((await store.transaction((s) => operations.getProject(s, dana, { projectId }))).name).toBe("Legacy");
   });
 
   test("Postgres: the version clients poll increases with every change, for every store on the database", async () => {
@@ -716,7 +767,7 @@ function definePostgresTests(adminUrl: string) {
     const dana = await signIn(a, mail[0]!, "dana@example.com", "Dana");
     const lee = await signIn(b, mail[1]!, "lee@example.com", "Lee");
     const leeId = (await (await lee.request("/critiqs/me")).json()).reviewer.id as string;
-    const projectId = (await dana.api("createProject", { name: "Pilot", reviewUrl: `${SITE}/app` })).body.value as string;
+    const projectId = (await dana.api("createProject", { name: "Pilot", reviewUrl: `${SITE}/app`, reviewAccess: "anyone" })).body.value as string;
     const threads = 6;
     for (let i = 0; i < threads; i++) {
       const threadId = (await lee.api("createThread", { projectId, anchor, body: `Thread ${i}`, tags: [], capture: failed })).body.value as string;

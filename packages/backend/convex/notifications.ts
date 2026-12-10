@@ -10,6 +10,7 @@ import {
   discussionPage,
   freezeDelivery,
   isLocalReviewAddress,
+  isProjectDeleted,
   makeDeliveryPageKey,
   operations,
   preferenceToken,
@@ -184,7 +185,8 @@ export const health = internalQuery({
       .first();
     const id = projectId === undefined ? null : ctx.db.normalizeId("projects", projectId);
     const store = convexStore(ctx);
-    const found = id === null ? null : await store.projects.get(id);
+    const raw = id === null ? null : await store.projects.get(id);
+    const found = raw !== null && !isProjectDeleted(raw) ? raw : null;
     const identity = found === null || (found.reviewAccess ?? "anyone") === "anyone" ? null : await identityOf(ctx);
     const viewer = identity === null ? null : await store.users.byToken(identity.tokenIdentifier);
     const project = found === null || (await canReview(store, found, viewer?._id ?? null)) ? found : undefined;

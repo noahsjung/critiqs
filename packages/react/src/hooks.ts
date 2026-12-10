@@ -61,23 +61,27 @@ export function useFrameValue<T>(read: () => T, active: boolean, equal: (a: T, b
   return value;
 }
 
-/** Stores a small JSON value in this site's local storage. */
-export function useStoredState<T>(key: string, initial: T): [T, (value: T) => void] {
+/** Stores a small JSON value in this site's local storage; a null key stays unpersisted in memory. */
+export function useStoredState<T>(key: string | null, initial: T, parse?: (value: unknown) => T): [T, (value: T) => void] {
   const read = (): T => {
+    if (key === null) return initial;
     try {
       const raw = window.localStorage.getItem(key);
-      return raw === null ? initial : (JSON.parse(raw) as T);
+      if (raw === null) return initial;
+      const parsed: unknown = JSON.parse(raw);
+      return parse === undefined ? (parsed as T) : parse(parsed);
     } catch {
       return initial;
     }
   };
-  const [state, setState] = useState<{ key: string; value: T }>(() => ({ key, value: read() }));
+  const [state, setState] = useState<{ key: string | null; value: T }>(() => ({ key, value: read() }));
   // Another key, such as another project's, reads its own stored value.
   const value = state.key === key ? state.value : read();
   if (state.key !== key) setState({ key, value });
   const store = (next: T) => {
     // Storing the same value again changes nothing, as with useState, so an effect that stores it doesn't render again.
     setState((current) => (current.key === key && Object.is(current.value, next) ? current : { key, value: next }));
+    if (key === null) return;
     try {
       window.localStorage.setItem(key, JSON.stringify(next));
     } catch {
@@ -85,6 +89,11 @@ export function useStoredState<T>(key: string, initial: T): [T, (value: T) => vo
     }
   };
   return [value, store];
+}
+
+/** Stores a boolean preference in local storage, keyed by `key` (or unpersisted when null), safely guarded for SSR, restricted storage, and corrupt values. */
+export function useStoredFlag(key: string | null, initial = false): [boolean, (value: boolean) => void] {
+  return useStoredState(key, initial, (value) => (typeof value === "boolean" ? value : initial));
 }
 
 /**
