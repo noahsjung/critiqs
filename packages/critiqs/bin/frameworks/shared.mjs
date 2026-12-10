@@ -26,11 +26,6 @@ export function readText(path) {
   }
 }
 
-/** A plan for frameworks whose setup isn't automated yet: the manual instructions. */
-export function manualPlan(adapter, settings) {
-  return { ok: false, reason: "manual", message: adapter.manual(settings) };
-}
-
 /** How settings read in instructions: the ID or the variable that holds it. */
 export function describeProjectId(settings) {
   return "literal" in settings.projectId ? settings.projectId.literal : settings.projectId.env.expression;

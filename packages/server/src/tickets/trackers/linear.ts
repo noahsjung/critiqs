@@ -30,8 +30,6 @@ import {
 export const LINEAR_API_URL = "https://api.linear.app";
 /** Where people sign in to Linear and allow Critiqs. */
 export const LINEAR_APP_URL = "https://linear.app";
-/** Where a person creates a personal API key. */
-export const LINEAR_API_KEY_PAGE = "https://linear.app/settings/account/security";
 
 /** An operator's Linear OAuth app. */
 export interface LinearApp {

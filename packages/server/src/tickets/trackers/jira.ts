@@ -34,8 +34,6 @@ import {
 export const JIRA_API_URL = "https://api.atlassian.com";
 /** Where people sign in to Atlassian and allow Critiqs, and where sign-in's tokens come from. */
 export const JIRA_AUTH_URL = "https://auth.atlassian.com";
-/** Where a person creates an Atlassian API token. */
-export const JIRA_API_TOKEN_PAGE = "https://id.atlassian.com/manage-profile/security/api-tokens";
 
 /** An operator's Atlassian OAuth 2.0 (3LO) app. Its client secret also signs the webhooks Jira sends it. */
 export interface JiraApp {
@@ -764,8 +762,6 @@ export async function jiraSignInSite(endpoint: TrackerEndpointOptions, accessTok
 export const JIRA_WEBHOOK_LEEWAY_MS = 5 * 60_000;
 /** The longest a webhook token may be good for: Atlassian's tokens last minutes, so one good for longer isn't a delivery's. */
 export const JIRA_WEBHOOK_TOKEN_MAX_MS = 60 * 60_000;
-/** The status Critiqs records for an issue Jira deleted: the work is closed there. */
-export const JIRA_DELETED_STATUS = { label: "Deleted", category: "canceled" } as const;
 
 /** A Jira site as a delivery's issue address names it: by its cloud ID through Atlassian's gateway, or by its own host. */
 export type JiraDeliverySite = { id: string } | { name: string };

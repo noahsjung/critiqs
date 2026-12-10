@@ -247,11 +247,6 @@ export function contentType(header: string | undefined | null): ContentType | nu
   return result;
 }
 
-/** The media type of a Content-Type value, as a browser reads it; "" when there is none. */
-export function mediaType(header: string | undefined | null): string {
-  return contentType(header)?.essence ?? "";
-}
-
 /** The charset a Content-Type names, as a browser reads it, or null. */
 export function charsetOf(header: string | undefined | null): string | null {
   return contentType(header)?.charset ?? null;

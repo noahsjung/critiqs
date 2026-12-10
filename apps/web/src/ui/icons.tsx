@@ -14,17 +14,9 @@ export const TilesIcon = () => (
 export const GlobeIcon = () => (
   <svg {...base} aria-hidden="true"><circle cx="8" cy="8" r="5.75" /><path d="M2.5 8h11M8 2.25c1.6 1.6 2.4 3.5 2.4 5.75S9.6 12.15 8 13.75C6.4 12.15 5.6 10.25 5.6 8S6.4 3.85 8 2.25z" /></svg>
 );
-/** A link to copy. */
-export const LinkIcon = () => (
-  <svg {...base} aria-hidden="true"><path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2-2a2.6 2.6 0 0 0-3.7-3.7l-.6.6" /><path d="M9.2 6.8a2.6 2.6 0 0 0-3.7 0l-2 2a2.6 2.6 0 0 0 3.7 3.7l.6-.6" /></svg>
-);
 /** Settings to manage, such as a project's sites. */
 export const SettingsIcon = () => (
   <svg {...base} aria-hidden="true"><path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6" /><circle cx="10" cy="4.5" r="1.5" /><circle cx="6" cy="11.5" r="1.5" /></svg>
-);
-/** Opens outside Critiqs, in a new tab. */
-export const ExternalIcon = () => (
-  <svg {...base} aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5L8 8" /><path d="M11.5 9.5v3a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3" /></svg>
 );
 /** A picture, such as a project's thumbnail. */
 export const ImageIcon = () => (

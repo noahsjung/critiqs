@@ -131,9 +131,3 @@ export function uniqueTags(labels: Iterable<string>): string[] {
   }
   return [...seen.values()];
 }
-
-/** Whether `labels` include a tag with the same key as `label`. */
-export function hasTag(labels: readonly string[], label: string): boolean {
-  const key = tagKey(label);
-  return labels.some((candidate) => tagKey(candidate) === key);
-}

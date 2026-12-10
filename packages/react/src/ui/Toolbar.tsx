@@ -19,7 +19,6 @@ export const ACCOUNT_ITEMS = {
   billing: "Plan and billing…",
   notifications: "Email notifications…",
 } as const;
-export type AccountItemId = keyof typeof ACCOUNT_ITEMS;
 
 interface ToolbarProps {
   mode: Mode;
