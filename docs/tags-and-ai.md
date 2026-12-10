@@ -17,7 +17,7 @@ once an operator configures or deploys something outside the repository.
 | --- | --- |
 | Author avatar and name start at the same height in message headers. | Agreed, built. |
 | V returns to Browse mode outside text fields, cancelling reattachment and keeping a comment draft for C. C and layered Escape are unchanged. | Agreed, built. |
-| Ctrl or Cmd with backslash (`\`) or pipe hides all of Critiqs, even while typing, and shows it again with drafts, windows, and focus intact. Not kept across reloads. | Agreed, built. |
+| Ctrl or Cmd + Shift + `\` hides or shows the side panel while keeping the floating toolbar's state; Ctrl or Cmd + `\` hides or shows all of Critiqs (toolbar and side panel), even while typing, with drafts, windows, and focus intact. Not kept across reloads. | Agreed, built. |
 | Hashtags: typing `#` opens suggestions; draft hashtags as padded pills inside the editable input, with the text kept plain; posted hashtags and sidebar, search and settings chips share the same pill colors, chips read with a leading `#`, and they filter; mentions look different. | Agreed, built. |
 | The server derives tags from text on every new message, reply, and edit, on Convex and SQLite, keeping explicit tags and older clients working. | Agreed, built. |
 | Shared tag groups expand filters and list each thread once; people's choices are final. | Agreed, built. |

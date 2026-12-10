@@ -28,7 +28,7 @@ import type { Deployment, PanelSurface } from "./deployment.ts";
 import { CritiqsRootContext, eventPath, madeUp } from "./root.ts";
 import type { CritiqsProps } from "./host.ts";
 import { errorMessage, useTransport } from "./transport.ts";
-import { isHideShortcut, isTyping, useStoredFlag, useStoredState } from "./hooks.ts";
+import { isHideShortcut, isSidePanelShortcut, isTyping, useStoredFlag, useStoredState } from "./hooks.ts";
 import { type LiveThread, locationOf, type ThreadSummary } from "./model.ts";
 import { inDocumentPage } from "./page-layer/in-document.ts";
 import type { PageLink } from "./page-layer/link.ts";
@@ -235,7 +235,7 @@ interface AppProps {
   trustedEventsOnly?: boolean;
   /** More items in the account menu, after Critiqs's own. */
   accountItems?: AccountItem[];
-  /** Hides or shows all of Critiqs from outside, as Ctrl or Cmd + \ does, such as the extension's icon. */
+  /** Hides or shows Critiqs from outside, such as the extension's icon. */
   hidden?: boolean;
   /** Told each time Critiqs is hidden or shown, by either. */
   onHiddenChange?: (hidden: boolean) => void;
@@ -346,6 +346,7 @@ function PanelApp({
       const asked = reviewRef.current?.panel;
       if (asked === undefined) setStoredSidebarOpen(open);
       else asked.onOpenChange(open);
+      if (!open) setVisibility((current) => (current === "panel-only" ? "hidden" : current));
     },
     [setStoredSidebarOpen],
   );
@@ -403,17 +404,22 @@ function PanelApp({
   const [billing, setBilling] = useState<{ organizationId: string | null; awaiting: Awaiting } | null>(null);
   const [tagsDialog, setTagsDialog] = useState<"groups" | "ai" | "tickets" | "webhooks" | null>(null);
   const [search, setSearch] = useState<SearchState>({ status: "idle" });
-  /** Everything of Critiqs hidden (Ctrl or Cmd + \), keeping its state for when it returns. Not kept across reloads. */
-  const [hidden, setHidden] = useState(hiddenFromSurface ?? false);
+  /**
+   * Session-only visibility of Critiqs (not kept across reloads):
+   * - `"visible"`: floating toolbar shown; side panel follows `panelShown`.
+   * - `"panel-only"`: floating toolbar hidden; side panel shown (treated as hidden whenever no panel is open).
+   * - `"hidden"`: everything hidden (Ctrl or Cmd + `\`), keeping drafts and open windows for when it returns.
+   */
+  const [visibility, setVisibility] = useState<"visible" | "panel-only" | "hidden">(hiddenFromSurface ? "hidden" : "visible");
+  const toolbarVisible = visibility === "visible";
   // The panel's surface may hide or show Critiqs too, and hears of every change, the shortcut's included.
   useEffect(() => {
-    if (hiddenFromSurface !== undefined) setHidden(hiddenFromSurface);
+    if (hiddenFromSurface === undefined) return;
+    setVisibility((current) => {
+      if (hiddenFromSurface) return "hidden";
+      return current === "hidden" ? "visible" : current;
+    });
   }, [hiddenFromSurface]);
-  const hiddenChanged = useRef(onHiddenChange);
-  hiddenChanged.current = onHiddenChange;
-  useEffect(() => {
-    hiddenChanged.current?.(hidden);
-  }, [hidden]);
   const [pendingLink, setPendingLink] = useState(() => parseLink(page.getState().url) ?? (openThread === undefined ? null : { threadId: openThread, messageId: null }));
   // Mockup mode: a mockup to open on entering it, its panel (in the sidebar's place), and what Escape closes there.
   const [mockupRequest, setMockupRequest] = useState<MockupRequest | null>(() =>
@@ -423,7 +429,12 @@ function PanelApp({
   const [mockupPanelOpen, setMockupPanelOpen] = useState(true);
   // A review link's page shows Mockup mode's panel where it shows the sidebar, beside the frame or as its sheet, and opens and closes both alike.
   const mockupOpen = reviewPanel === null ? mockupPanelOpen : reviewPanel.open;
-  const setMockupOpen = reviewPanel === null ? setMockupPanelOpen : reviewPanel.onOpenChange;
+  const setMockupOpen = useCallback((open: boolean) => {
+    const asked = reviewRef.current?.panel;
+    if (asked === undefined) setMockupPanelOpen(open);
+    else asked.onOpenChange(open);
+    if (!open) setVisibility((current) => (current === "panel-only" ? "hidden" : current));
+  }, []);
   // Its Close button and Escape close it the same way.
   const closeMockupPanel = () => setMockupOpen(false);
   const mockupEscape = useRef<(() => boolean) | null>(null);
@@ -508,6 +519,13 @@ function PanelApp({
   const inMockup = mode === "mockup" && mockupsAvailable;
   // Whether a panel shows now, Mockup mode's or the sidebar: the toolbar keeps beside it, or above a sheet.
   const panelShown = inMockup ? mockupOpen : sidebarOpen;
+  // Panel-only with no open panel (e.g. after leaving Mockup mode or closing from a review bar) is hidden.
+  const hidden = visibility === "hidden" || (visibility === "panel-only" && !panelShown);
+  const hiddenChanged = useRef(onHiddenChange);
+  hiddenChanged.current = onHiddenChange;
+  useEffect(() => {
+    hiddenChanged.current?.(hidden);
+  }, [hidden]);
   // Desktop viewport push: only for an active in-page mount (never review links, extension side panel, Mockup, hidden, or narrow viewports).
   const unavailable = required && projectMissing;
   const pushManaged = page.overPage && reviewPanel === null && !unavailable;
@@ -1217,20 +1235,52 @@ function PanelApp({
 
   // Keyboard: C toggles Comment mode; M toggles Mockup mode; V returns to
   // Browse mode; Escape closes what is innermost, ending with the side panel,
-  // and never changes the mode; Ctrl or Cmd + \ hides or shows all of Critiqs, even
-  // while typing. Registered once, at mount and in the capture phase, so it
-  // runs before Comment mode's listener stops keys from reaching the
-  // prototype; it reads current state from a ref.
+  // and never changes the mode; Ctrl or Cmd + \ hides or shows all of Critiqs
+  // (toolbar and side panel); Ctrl or Cmd + Shift + \ hides or shows only the
+  // side panel while keeping the floating toolbar's state. Registered once, at
+  // mount and in the capture phase, so it runs before Comment mode's listener
+  // stops keys from reaching the prototype; it reads current state from a ref.
+  const setPanelOpen = useCallback(
+    (open: boolean) => {
+      if (inMockup) setMockupOpen(open);
+      else setSidebarOpen(open);
+    },
+    [inMockup, setMockupOpen, setSidebarOpen],
+  );
+  const toggleAllVisibility = () => {
+    if (hidden) {
+      setVisibility("visible");
+      setPanelOpen(true);
+    } else {
+      setVisibility("hidden");
+    }
+  };
+  const toggleSidePanel = () => {
+    if (hidden) {
+      setVisibility("panel-only");
+      setPanelOpen(true);
+    } else if (visibility === "panel-only") {
+      setPanelOpen(false);
+    } else {
+      setPanelOpen(!panelShown);
+    }
+  };
   const dismissScopeHelp = useRef<(() => void) | null>(null);
-  const keys = useRef({ mode, reattaching, picked, needsSetup, cancelComment, closeThread, hidden, unavailable: required && projectMissing, inMockup, mockupsOffered, chooseMode, signedIn, authLoading, signIn, closeMockupPanel });
-  keys.current = { mode, reattaching, picked, needsSetup, cancelComment, closeThread, hidden, unavailable: required && projectMissing, inMockup, mockupsOffered, chooseMode, signedIn, authLoading, signIn, closeMockupPanel };
+  const keys = useRef({ mode, reattaching, picked, needsSetup, cancelComment, closeThread, hidden, toggleAllVisibility, toggleSidePanel, unavailable: required && projectMissing, inMockup, mockupsOffered, chooseMode, signedIn, authLoading, signIn, closeMockupPanel });
+  keys.current = { mode, reattaching, picked, needsSetup, cancelComment, closeThread, hidden, toggleAllVisibility, toggleSidePanel, unavailable: required && projectMissing, inMockup, mockupsOffered, chooseMode, signedIn, authLoading, signIn, closeMockupPanel };
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (keys.current.unavailable || madeUp(event, trustedEventsOnly)) return;
       if (isHideShortcut(event)) {
         event.preventDefault();
         event.stopImmediatePropagation();
-        setHidden((value) => !value);
+        keys.current.toggleAllVisibility();
+        return;
+      }
+      if (isSidePanelShortcut(event)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        keys.current.toggleSidePanel();
         return;
       }
       // Hidden, every other key belongs to the host page.
@@ -1345,15 +1395,16 @@ function PanelApp({
     host.style.removeProperty("display");
     const previous = focusBeforeHide.current;
     focusBeforeHide.current = null;
-    if (previous?.isConnected) previous.focus({ preventScroll: true });
+    if (previous?.isConnected && previous.closest("[hidden]") === null) previous.focus({ preventScroll: true });
   }, [hidden, host]);
   // A review link's page gives the frame the sidebar's space while Critiqs is hidden.
   useEffect(() => reviewRef.current?.onHiddenChange?.(hidden), [hidden]);
-  // The toolbar shows for as long as this panel does; a review link's page offers the account itself otherwise.
+  // The toolbar shows while visible; a review link's page offers the account itself otherwise.
   useEffect(() => {
-    const surface = reviewRef.current;
-    surface?.onToolbarShown?.(true);
-    return () => surface?.onToolbarShown?.(false);
+    reviewRef.current?.onToolbarShown?.(toolbarVisible);
+  }, [toolbarVisible]);
+  useEffect(() => {
+    return () => reviewRef.current?.onToolbarShown?.(false);
   }, []);
 
   // Mockup mode covers the prototype with its copy, so a thread open beside the prototype closes.
@@ -1856,6 +1907,7 @@ function PanelApp({
         />
       )}
       <Toolbar
+        hidden={!toolbarVisible}
         mode={mode === "mockup" && !mockupsOffered ? "browse" : mode}
         onMode={chooseMode}
         mockupAvailable={mockupsOffered}

@@ -148,7 +148,11 @@ test("a project query failure after successful health stays private in required 
       expect(shownText()).toBe("");
       expect(hosts()[0]?.shadowRoot?.querySelector(".toolbar")).toBeNull();
       expect(warned.join("\n")).toContain("isn't available on the Critiqs backend");
-      for (const key of [new KeyboardEvent("keydown", { key: "c", cancelable: true }), new KeyboardEvent("keydown", { key: "\\", ctrlKey: true, cancelable: true })]) {
+      for (const key of [
+        new KeyboardEvent("keydown", { key: "c", cancelable: true }),
+        new KeyboardEvent("keydown", { key: "\\", ctrlKey: true, cancelable: true }),
+        new KeyboardEvent("keydown", { key: "|", code: "Backslash", ctrlKey: true, shiftKey: true, cancelable: true }),
+      ]) {
         window.dispatchEvent(key);
         expect(key.defaultPrevented).toBe(false);
       }

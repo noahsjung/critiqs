@@ -16,7 +16,8 @@ Single-key shortcuts (`C`, `V`, `M`, and `O`) work whenever your cursor is not i
 | `C` | Toggle **Comment mode** | Switches straight to **Comment mode** from **Browse mode** or **Mockup mode**, or returns to **Browse mode** when already in **Comment mode**. Brings back a kept comment draft if you left **Comment mode** with unsent text. |
 | `V` | Switch to **Browse mode** | Leaves **Comment mode** or **Mockup mode**. Cancels element reattachment and keeps any non-empty comment draft for `C`. |
 | `M` | Toggle **Mockup mode** | Enters **Mockup mode** from **Browse mode** or **Comment mode**, or returns to **Browse mode** when already in **Mockup mode**, on backends that support mockups. |
-| `Ctrl + \` (Windows/Linux) or `Cmd + \` (macOS) | Hide or show Critiqs | Works everywhere, even while typing. Also responds to `|` on keyboards where Shift produces pipe. Keeps drafts, open windows, dialogs, and focus intact; resets when you reload the page. |
+| `Ctrl + Shift + \` (Windows/Linux) or `Cmd + Shift + \` (macOS) | Hide or show the side panel | Works everywhere, even while typing, and matches the physical backslash key. Toggles only the side panel (**Project**, **Comments**, or **Mockup**) while the floating toolbar keeps its current visibility and state. |
+| `Ctrl + \` (Windows/Linux) or `Cmd + \` (macOS) | Hide or show all of Critiqs | Works everywhere, even while typing (without Shift). Hides or shows both the floating toolbar and the side panel, plus pins and overlays. Keeps drafts, open windows, dialogs, and focus intact; resets when you reload the page. |
 | `Esc` | Close the innermost open item | Never changes your current mode. See the closing order below. |
 
 ### What Escape closes

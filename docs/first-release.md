@@ -102,9 +102,13 @@ never covers a target being commented on. Keyboard shortcuts:
   thread. It never changes the mode; C, V and M do.
 - **O**, held in Mockup mode, shows the live page instead of the copy, as
   **Hold to compare** does.
-- **Ctrl or Cmd + `\`** (or `|`) hides all of Critiqs, even while typing, so the
-  prototype can be used and seen without it; the same keys show it again, with
-  drafts, open windows, and dialogs as they were. Hidden isn't kept across reloads.
+- **Ctrl or Cmd + Shift + `\`** hides or shows the side panel while keeping the
+  floating toolbar in its current state (visible stays visible; hidden stays
+  hidden).
+- **Ctrl or Cmd + `\`** hides all of Critiqs (toolbar, side panel, and overlays),
+  even while typing, so the prototype can be used and seen without it; the same
+  keys show everything again, with drafts, open windows, and dialogs as they
+  were. Hidden isn't kept across reloads.
 
 Exact contents and styling remain open.
 

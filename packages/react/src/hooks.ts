@@ -120,11 +120,27 @@ export function useUtcDay(): string {
   return day;
 }
 
+function backslashShortcut(event: KeyboardEvent): "hide" | "side-panel" | null {
+  if (event.isComposing || event.repeat || event.altKey || !(event.ctrlKey || event.metaKey)) return null;
+  if (event.shiftKey) {
+    return event.code === "Backslash" || event.key === "\\" || event.key === "|" ? "side-panel" : null;
+  }
+  return event.code === "Backslash" || event.key === "\\" ? "hide" : null;
+}
+
 /**
- * Ctrl or Cmd with \ (or |, as Shift turns it on many keyboards): hides or
- * shows Critiqs. Matched by the physical key first, so other layouts work.
+ * Ctrl or Cmd with \ (without Shift): hides or shows all of Critiqs. Matched
+ * by the physical key first, so non-US layouts work without colliding with
+ * Ctrl or Cmd + Shift + \.
  */
 export function isHideShortcut(event: KeyboardEvent): boolean {
-  if (event.isComposing || event.repeat || event.altKey || !(event.ctrlKey || event.metaKey)) return false;
-  return event.code === "Backslash" || event.key === "\\" || event.key === "|";
+  return backslashShortcut(event) === "hide";
+}
+
+/**
+ * Ctrl or Cmd + Shift + \ (or |): hides or shows only the side panel while
+ * keeping the floating toolbar's current visibility state.
+ */
+export function isSidePanelShortcut(event: KeyboardEvent): boolean {
+  return backslashShortcut(event) === "side-panel";
 }

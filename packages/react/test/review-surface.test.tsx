@@ -341,13 +341,26 @@ test("on a narrow screen the sidebar is a sheet: shown while the page opens it, 
 
 test("the hide shortcut tells the review page Critiqs is hidden, and shown again", async () => {
   const hidden: boolean[] = [];
-  const panel = await reviewPanel({ surface: { onHiddenChange: (value) => void hidden.push(value) } });
+  const toolbarShown: boolean[] = [];
+  const panel = await reviewPanel({ surface: { onHiddenChange: (value) => void hidden.push(value), onToolbarShown: (up) => void toolbarShown.push(up) } });
   const shortcut = () => act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "\\", code: "Backslash", metaKey: true, ctrlKey: true, bubbles: true })));
+  const sidePanel = () => act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "|", code: "Backslash", metaKey: true, shiftKey: true, bubbles: true })));
   await shortcut();
   expect(hidden.at(-1)).toBe(true);
+  expect(toolbarShown.at(-1)).toBe(false);
   expect(panel.shadow.host instanceof HTMLElement && panel.shadow.host.style.display).toBe("none");
+  // Cmd/Ctrl+Shift+\ while hidden opens only the side panel, keeping the toolbar hidden.
+  await sidePanel();
+  expect(hidden.at(-1)).toBe(false);
+  expect(toolbarShown.at(-1)).toBe(false);
+  expect(toolbar(panel.shadow)!.hidden).toBe(true);
+  // Cmd/Ctrl+\ hides everything again, then restores both.
+  await shortcut();
+  expect(hidden.at(-1)).toBe(true);
   await shortcut();
   expect(hidden.at(-1)).toBe(false);
+  expect(toolbarShown.at(-1)).toBe(true);
+  expect(toolbar(panel.shadow)!.hidden).toBe(false);
 });
 
 test("the toolbar's account menu: name and email, the panel's items with Project setup, and Sign out, which asks the page", async () => {

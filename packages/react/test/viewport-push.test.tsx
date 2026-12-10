@@ -781,3 +781,54 @@ test("Pins, Picker, Composer, and ThreadWindow recalculate cleanly as viewport p
   await frames(4);
   expect(Number.parseFloat(pin().style.left)).toBe(1240);
 });
+
+test("Cmd/Ctrl+Shift+\\ toggles viewport push independently while toolbar retains state, and Cmd/Ctrl+\\ tears down and restores cleanly", async () => {
+  setViewport(1280, 800);
+  const html = document.documentElement;
+  const { shadow } = await mountApp({ sidebarOpen: true });
+  const toolbar = () => shadow.querySelector<HTMLElement>('[role="toolbar"]')!;
+
+  expect(html.style.paddingRight).toBe(`${SIDEBAR_WIDTH}px`);
+  expect(html.hasAttribute(SIDEBAR_OPEN_ATTR)).toBe(true);
+  expect(toolbar().hidden).toBe(false);
+
+  // Cmd/Ctrl+Shift+\ closes side panel -> tears down viewport push while toolbar stays visible.
+  await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "|", code: "Backslash", metaKey: true, shiftKey: true, bubbles: true })));
+  await frames();
+  expect(html.style.paddingRight).toBe("");
+  expect(html.style.getPropertyValue(SIDEBAR_WIDTH_VAR)).toBe("0px");
+  expect(html.hasAttribute(SIDEBAR_OPEN_ATTR)).toBe(false);
+  expect(toolbar().hidden).toBe(false);
+
+  // Cmd/Ctrl+Shift+\ reopens side panel -> restores viewport push while toolbar stays visible.
+  await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "|", code: "Backslash", ctrlKey: true, shiftKey: true, bubbles: true })));
+  await frames();
+  expect(html.style.paddingRight).toBe(`${SIDEBAR_WIDTH}px`);
+  expect(html.hasAttribute(SIDEBAR_OPEN_ATTR)).toBe(true);
+  expect(toolbar().hidden).toBe(false);
+
+  // Cmd/Ctrl+\ hides everything -> immediately tears down push.
+  await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "\\", code: "Backslash", ctrlKey: true, bubbles: true })));
+  await frames();
+  expect(html.style.paddingRight).toBe("");
+  expect(html.hasAttribute(SIDEBAR_OPEN_ATTR)).toBe(false);
+
+  // Cmd/Ctrl+Shift+\ from all-hidden -> shows only side panel and activates viewport push while toolbar stays hidden.
+  await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "|", code: "Backslash", metaKey: true, shiftKey: true, bubbles: true })));
+  await frames();
+  expect(html.style.paddingRight).toBe(`${SIDEBAR_WIDTH}px`);
+  expect(html.hasAttribute(SIDEBAR_OPEN_ATTR)).toBe(true);
+  expect(toolbar().hidden).toBe(true);
+
+  // Cmd/Ctrl+\ from panel-only -> hides everything and tears down push; next Cmd/Ctrl+\ restores both toolbar and push.
+  await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "\\", code: "Backslash", ctrlKey: true, bubbles: true })));
+  await frames();
+  expect(html.style.paddingRight).toBe("");
+  expect(html.hasAttribute(SIDEBAR_OPEN_ATTR)).toBe(false);
+
+  await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "\\", code: "Backslash", ctrlKey: true, bubbles: true })));
+  await frames();
+  expect(html.style.paddingRight).toBe(`${SIDEBAR_WIDTH}px`);
+  expect(html.hasAttribute(SIDEBAR_OPEN_ATTR)).toBe(true);
+  expect(toolbar().hidden).toBe(false);
+});
