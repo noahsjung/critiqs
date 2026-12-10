@@ -1,4 +1,4 @@
-import { type AddressCheck, availableWays, isLocalAddress, type OrganizationSummary, type StackId, type Way } from "@critiqs/core";
+import { type AddressCheck, availableWays, isLocalAddress, type OrganizationSummary, type StackId } from "@critiqs/core";
 import { type Dispatch, useCallback, useEffect, useId, useReducer, useRef, useState } from "react";
 import { type Backend, failureCode, failureMessage, type NewProject, useAcceptInvites, useAuth, useBackend } from "../backend.ts";
 import { copy } from "../copy.ts";

@@ -86,7 +86,7 @@ async function project() {
 }
 
 test("a reviewer connects Linear, picks a team, edits the draft, and creates the issue with the capture; everyone sees it on the thread", async () => {
-  const { t, lee, sam, projectId, threadId } = await project();
+  const { lee, sam, projectId, threadId } = await project();
   const storageId = await upload(lee, projectId, new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2]));
   await lee.mutation(api.threads.attachScreenshot, { threadId, storageId });
 

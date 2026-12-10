@@ -1,12 +1,11 @@
 import { type TicketDestination, type TicketField, type TicketFieldValue, type TicketStatus, type TicketStatusCategory, TRACKER_LIMITS, webAddress } from "@critiqs/core";
 import { CritiqsError, fail } from "../../errors.ts";
-import { type AdfDocument, markdownToAdf, plainAdf } from "./adf.ts";
+import { markdownToAdf, plainAdf } from "./adf.ts";
 import {
   checkedAdapter,
   type CreatedTicket,
   type CreateOutcome,
   type SignInTokens,
-  type TicketImage,
   type TrackerAdapter,
   type TrackerEndpoint,
   type TrackerEndpointOptions,
@@ -485,7 +484,7 @@ export function jiraAdapter(endpoint: TrackerEndpointOptions = {}): TrackerAdapt
     },
     get: async (token, externalId) => await issue(token, localId(token, externalId)),
     create: async (token, input): Promise<CreateOutcome> => {
-      const site = siteOf(token);
+      siteOf(token);
       let fields: Record<string, unknown>;
       try {
         const { projectId, issueTypeId } = destinationOf(input.destinationId);

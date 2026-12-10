@@ -17,7 +17,7 @@ import { internalAction, internalMutation } from "./_generated/server";
 import { convexStore } from "./lib/store";
 import { siteUrl, ticketsDeployment, trackerRemoval, trackerToken } from "./lib/tickets";
 import { randomSecret } from "./lib/tokens";
-import { ticketStatusValidator, trackerValidator } from "./lib/validators";
+import { trackerValidator } from "./lib/validators";
 
 // Status webhooks that people's sign-ins register with Jira, which sends
 // webhooks only to those its users register and expires them after 30 days

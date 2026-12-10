@@ -5,7 +5,7 @@ import {act} from "react";
 import {ConvexProvider} from "convex/react";
 import {convexBackend} from "../src/backend.ts";
 import {ProjectPage} from "../src/ui/ProjectPage.tsx";
-import {fakeBackend,render,rerender} from "./render.tsx";
+import {fakeBackend,render} from "./render.tsx";
 import {anchor} from "../../../packages/backend/test/harness.ts";
 const features={sites:true,mockups:true,insights:true,project:{_id:"p",name:"Sample",isOwner:true,reviewUrl:null,tags:[]},projectSites:{p:[]}};
 const backendFor=(client: any,features: any)=>{

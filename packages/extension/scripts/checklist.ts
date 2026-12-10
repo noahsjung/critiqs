@@ -71,7 +71,7 @@ const acme = await createProject(erin, "Acme prototype", [site("proto"), site("s
 // Erin's first project makes her organization.
 const organization = ((await erin.convex.query(api.organizations.mine, {})) as { id: string; name: string }[])[0]!;
 await erin.convex.mutation(api.organizations.invite, { organizationId: organization.id as never, email: DANA.email, role: "admin" } as never);
-const storefront = await createProject(erin, "Erin's storefront", []);
+await createProject(erin, "Erin's storefront", []);
 await createProject(erin, "Checkout (web)", [site("several")]);
 await createProject(erin, "Checkout (mobile web)", [site("several")]);
 await createProject(erin, "Local app", [sites.local]);

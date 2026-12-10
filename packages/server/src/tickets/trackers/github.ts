@@ -1,11 +1,10 @@
-import { markdownCodeBlock, markdownLink, markdownText, type TicketDestination, type TicketMarkdown, type TicketRef, type TicketStatus, ticketLinkComment, type TrackerTemplateGroup, webAddress } from "@critiqs/core";
+import { markdownCodeBlock, markdownLink, markdownText, type TicketDestination, type TicketMarkdown, type TicketStatus, ticketLinkComment, type TrackerTemplateGroup, webAddress } from "@critiqs/core";
 import { parse as parseYaml } from "yaml";
 import { CritiqsError, fail } from "../../errors.ts";
 import {
   checkedAdapter,
   type CreatedTicket,
   type CreateOutcome,
-  type HeldTicket,
   type SignInTokens,
   type TicketStatusUpdate,
   type TrackerAdapter,

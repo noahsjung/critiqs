@@ -1,7 +1,7 @@
-import { MOCKUP_LIMITS, type MockupSnapshotInfo, type MockupSource, type MockupSummary } from "@critiqs/core";
+import { MOCKUP_LIMITS, type MockupSnapshotInfo, type MockupSource } from "@critiqs/core";
 import { Component, type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { TurnStatus } from "../../mockup/ai-turn.ts";
-import { groupThreads, type PendingVisit, type ThreadGroup, type ThreadRow } from "../../mockup/state.ts";
+import { groupThreads, type PendingVisit, type ThreadRow } from "../../mockup/state.ts";
 import type { LiveThread } from "../../model.ts";
 import type { MockupTransport, PagedList } from "../../transport.ts";
 import { Avatar, Dialog } from "../common.tsx";

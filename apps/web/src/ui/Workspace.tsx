@@ -18,7 +18,6 @@ import {
   ownPage,
   PASTE_IDLE,
   type PasteAction,
-  type PasteProject,
   type PasteState,
   parseReviewTarget,
   pasteReducer,
