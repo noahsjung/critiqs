@@ -219,14 +219,21 @@ test("interactive hosting picker clearly explains Cloud vs. Self-hosted and rout
     if (url.endsWith("/api/mutation")) return Response.json({ status: "success", value: body.path === "projects:create" ? "js71q5kzssedhq0rp6myv7zdf58gbb1t" : "Dana" });
     return new Response(null, { status: 204 });
   }) as unknown as typeof fetch;
-  const cloudCode = await runCli(["init", "--remote"], {
+  const cloudPrompts: string[] = [];
+  const cloudCode = await runCli(["init"], {
     cwd: cloudApp,
     print: (line) => cloudOut.push(line),
+    env: { SSH_CONNECTION: "1" },
     fetchFn: cloudFetch,
     sleep: async () => {},
-    ask: async () => "",
+    ask: async (question) => {
+      cloudPrompts.push(question);
+      return "";
+    },
   });
   expect(cloudCode).toBe(0);
+  expect(cloudPrompts).toHaveLength(1);
+  expect(cloudPrompts[0]).toContain("Critiqs Cloud (default)");
   expect(cloudOut.join("\n")).toContain(CLOUD_PROJECTS_NOTE);
 });
 
@@ -348,6 +355,11 @@ test("custom --project validation and existing manual / doctor / sign-in guardra
   // Standalone --project connects an existing project ID without sign-in.
   expect(await runCli(["init", "--project", "p_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"], { cwd: root, print: () => {} })).toBe(0);
   expect(readFileSync(join(root, ".env.local"), "utf8")).toContain("NEXT_PUBLIC_CRITIQS_PROJECT_ID=p_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+
+  // --org is rejected for self-hosted backends (which do not have organizations).
+  const orgOut: string[] = [];
+  expect(await runCli(["init", "--self-hosted", "--org", "Acme"], { cwd: root, print: (l) => orgOut.push(l) })).toBe(1);
+  expect(orgOut.join("\n")).toContain("do not use organizations");
 
   // doctor and sign-in reject --self-hosted with usage code 2.
   expect(await runCli(["doctor", "--self-hosted"], { cwd: root, print: () => {} })).toBe(2);

@@ -657,7 +657,7 @@ export async function maybeRunSelfHostedSetup(options, { root, cwd, io, print, s
     const usage = readUsage(root).usage ?? null;
     if (usage?.backend?.kind === "literal") configuredBackend = usage.backend.value.replace(/\/$/, "");
   } catch {}
-  if (io !== null && chosenTarget === null && existingProject === null && configuredBackend === null) {
+  if (io !== null && chosenTarget === null && existingProject === null && configuredBackend === null && options.org === null && options.signIn === null) {
     chosenTarget = await chooseHosting(io);
   }
   let selfHostedDatabase = parseSelfHostedTarget(chosenTarget);
@@ -674,6 +674,9 @@ export async function maybeRunSelfHostedSetup(options, { root, cwd, io, print, s
       throw new SetupError("--project is for connecting an existing project ID or configuring a self-hosted project (--self-hosted, --sqlite, or --postgres).");
     }
     return { handled: false, target: chosenTarget };
+  }
+  if (options.org !== null) {
+    throw new SetupError("--org is for Critiqs Cloud or Convex backends; self-hosted (SQLite / Postgres) projects do not use organizations.");
   }
   const result = await setupSelfHosted({
     root,
