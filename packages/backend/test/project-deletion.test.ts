@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
-import { PROJECT_RESTORE_WINDOW_DAYS, PROJECT_RESTORE_WINDOW_MS } from "@critiqs/core";
+import { PROJECT_RESTORE_WINDOW_MS } from "@critiqs/core";
 import { frameHostHash } from "@critiqs/server/review-links";
 import { sha256Hex } from "@critiqs/server";
 import { api, internal } from "../convex/_generated/api";

@@ -352,7 +352,7 @@ test("once a project is limited to its organization, someone outside it can't dr
 });
 
 test("a GitHub issue whose repository is renamed or which is transferred stays linked by its node ID: deliveries and checks follow it, and an issue that only shares its old name and number is another", async () => {
-  const { t, lee, sam, projectId, threadId } = await project();
+  const { t, lee, sam, threadId } = await project();
   const existing = addGithubIssue(github, "acme/web", { number: 12, title: "Department label is unclear" });
   await lee.action(api.trackers.connectWithToken, { tracker: "github", token: "github_pat_lee" });
   const view = await lee.action(api.tickets.link, { threadId, tracker: "github", externalId: existing.nodeId, comment: false });

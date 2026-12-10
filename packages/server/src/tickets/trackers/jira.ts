@@ -1,12 +1,11 @@
-import { type TicketDestination, type TicketField, type TicketFieldValue, type TicketStatus, type TicketStatusCategory, TRACKER_LIMITS, webAddress } from "@critiqs/core";
+import { decodeBase64Url, decodeBase64UrlText, type TicketDestination, type TicketField, type TicketFieldValue, type TicketStatus, type TicketStatusCategory, TRACKER_LIMITS, webAddress } from "@critiqs/core";
 import { CritiqsError, fail } from "../../errors.ts";
-import { type AdfDocument, markdownToAdf, plainAdf } from "./adf.ts";
+import { markdownToAdf, plainAdf } from "./adf.ts";
 import {
   checkedAdapter,
   type CreatedTicket,
   type CreateOutcome,
   type SignInTokens,
-  type TicketImage,
   type TrackerAdapter,
   type TrackerEndpoint,
   type TrackerEndpointOptions,
@@ -34,8 +33,6 @@ import {
 export const JIRA_API_URL = "https://api.atlassian.com";
 /** Where people sign in to Atlassian and allow Critiqs, and where sign-in's tokens come from. */
 export const JIRA_AUTH_URL = "https://auth.atlassian.com";
-/** Where a person creates an Atlassian API token. */
-export const JIRA_API_TOKEN_PAGE = "https://id.atlassian.com/manage-profile/security/api-tokens";
 
 /** An operator's Atlassian OAuth 2.0 (3LO) app. Its client secret also signs the webhooks Jira sends it. */
 export interface JiraApp {
@@ -487,7 +484,7 @@ export function jiraAdapter(endpoint: TrackerEndpointOptions = {}): TrackerAdapt
     },
     get: async (token, externalId) => await issue(token, localId(token, externalId)),
     create: async (token, input): Promise<CreateOutcome> => {
-      const site = siteOf(token);
+      siteOf(token);
       let fields: Record<string, unknown>;
       try {
         const { projectId, issueTypeId } = destinationOf(input.destinationId);
@@ -764,8 +761,6 @@ export async function jiraSignInSite(endpoint: TrackerEndpointOptions, accessTok
 export const JIRA_WEBHOOK_LEEWAY_MS = 5 * 60_000;
 /** The longest a webhook token may be good for: Atlassian's tokens last minutes, so one good for longer isn't a delivery's. */
 export const JIRA_WEBHOOK_TOKEN_MAX_MS = 60 * 60_000;
-/** The status Critiqs records for an issue Jira deleted: the work is closed there. */
-export const JIRA_DELETED_STATUS = { label: "Deleted", category: "canceled" } as const;
 
 /** A Jira site as a delivery's issue address names it: by its cloud ID through Atlassian's gateway, or by its own host. */
 export type JiraDeliverySite = { id: string } | { name: string };
@@ -786,23 +781,11 @@ export type JiraWebhook =
    */
   | { status: "notice"; webhookIds: string[]; site: JiraDeliverySite; issueId: string; deleted: boolean };
 
-function base64UrlBytes(value: string): Uint8Array<ArrayBuffer> | null {
-  if (!/^[A-Za-z0-9_-]*$/.test(value)) return null;
-  try {
-    const binary = atob(value.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(value.length / 4) * 4, "="));
-    const bytes = new Uint8Array(binary.length);
-    for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
-    return bytes;
-  } catch {
-    return null;
-  }
-}
-
 function base64UrlJson(value: string): unknown {
-  const bytes = base64UrlBytes(value);
-  if (bytes === null) return null;
+  const decoded = decodeBase64UrlText(value);
+  if (decoded === null) return null;
   try {
-    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    return JSON.parse(decoded);
   } catch {
     return null;
   }
@@ -818,7 +801,7 @@ export async function checkJiraWebhookToken(secret: string, authorization: strin
   const match = /^Bearer ([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)$/.exec(authorization?.trim() ?? "");
   if (match === null) return "missing or malformed token";
   const [, head, payload, signature] = match as unknown as [string, string, string, string];
-  const given = base64UrlBytes(signature);
+  const given = decodeBase64Url(signature);
   if (given === null) return "malformed signature";
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
   if (!(await crypto.subtle.verify("HMAC", key, given, new TextEncoder().encode(`${head}.${payload}`)))) return "wrong signature";

@@ -1,3 +1,5 @@
+import { encodeBase64Url } from "@critiqs/core";
+
 // Email-code sign-in rules shared by Critiqs Cloud's sign-in service and a
 // self-hosted server. Reviewers prove they control an email address by typing
 // a one-time code sent to it; there are no passwords.
@@ -58,7 +60,7 @@ export async function codeDigest(
   const key = await crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const message = JSON.stringify([parts.attempt, parts.email, parts.generation, parts.code]);
   const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(message)));
-  return btoa(String.fromCharCode(...signature)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return encodeBase64Url(signature);
 }
 
 /** Compares two digests in time independent of where they differ. */

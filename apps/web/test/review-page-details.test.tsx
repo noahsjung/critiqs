@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { PanelSignIn } from "@critiqs/core";
 import { act, type ReactNode } from "react";
-import type { Auth, ReviewLinkSummary, ReviewOpen } from "../src/backend.ts";
+import type { Auth, ReviewOpen } from "../src/backend.ts";
 import type { PanelOptions } from "../src/shared.ts";
 import { Account } from "../src/ui/parts.tsx";
 import { SitesPage } from "../src/ui/Sites.tsx";

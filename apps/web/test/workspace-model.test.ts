@@ -17,7 +17,6 @@ import {
   reviewUrlFor,
   rowSites,
   siteAddress,
-  siteReviewUrl,
 } from "../src/workspace.ts";
 
 // The workspace page's domain without the page: what a pasted link is, which

@@ -1,5 +1,5 @@
 import { afterEach, expect, setSystemTime, test } from "bun:test";
-import { PROJECT_RESTORE_WINDOW_DAYS, PROJECT_RESTORE_WINDOW_MS } from "@critiqs/core";
+import { PROJECT_RESTORE_WINDOW_MS } from "@critiqs/core";
 import { reserveCredits, settleCredits } from "../src/ai/credits.ts";
 import { getDeveloperSetup, getProjectSetup, reserveDeveloperSends } from "../src/developer-setup.ts";
 import { DEFAULT_PLANS, usageKey, utcDay } from "../src/limits.ts";

@@ -1,7 +1,7 @@
 import { Resolver } from "node:dns/promises";
 import http from "node:http";
 import https from "node:https";
-import type { AiModelListDraft, AiSettingsInput, PageRequest, PersonalAiSettingsInput, ReactionRow, SearchScope, ThreadDetail, ThreadDetailPage, ThreadPageView } from "@critiqs/core";
+import { encodeBase64Url, type AiModelListDraft, type AiSettingsInput, type PageRequest, type PersonalAiSettingsInput, type ReactionRow, type SearchScope, type ThreadDetail, type ThreadDetailPage, type ThreadPageView } from "@critiqs/core";
 import {
   applyAiSettings,
   applyPersonalAiSettings,
@@ -266,14 +266,11 @@ export const isLoopbackAddress = (address: string | undefined) =>
 
 async function sha256(text: string): Promise<string> {
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
-  return btoa(String.fromCharCode(...digest)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return encodeBase64Url(digest);
 }
 
 function randomToken(bytes = 32): string {
-  return btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(bytes))))
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
+  return encodeBase64Url(crypto.getRandomValues(new Uint8Array(bytes)));
 }
 
 function cookieValue(request: Request, name: string): string | null {

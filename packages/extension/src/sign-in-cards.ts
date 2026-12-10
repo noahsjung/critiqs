@@ -1,3 +1,4 @@
+import { encodeBase64Url } from "@critiqs/core";
 import { type CardNonce, type CardNote, parseFrameNote, type WorkerToFrame } from "./card-protocol.ts";
 import type { ChromeApi, MessageSender, Port, Tab } from "./chrome.ts";
 
@@ -208,6 +209,5 @@ export type SignInCards = ReturnType<typeof signInCards>;
 
 /** 32 random bytes, base64url: a frame's one-time nonce. */
 function newNonce(): CardNonce {
-  const bytes = crypto.getRandomValues(new Uint8Array(32));
-  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") as CardNonce;
+  return encodeBase64Url(crypto.getRandomValues(new Uint8Array(32))) as CardNonce;
 }

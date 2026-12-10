@@ -1,11 +1,10 @@
-import { markdownCodeBlock, markdownLink, markdownText, type TicketDestination, type TicketMarkdown, type TicketRef, type TicketStatus, ticketLinkComment, type TrackerTemplateGroup, webAddress } from "@critiqs/core";
+import { markdownCodeBlock, markdownLink, markdownText, type TicketDestination, type TicketMarkdown, type TicketStatus, ticketLinkComment, type TrackerTemplateGroup, webAddress } from "@critiqs/core";
 import { parse as parseYaml } from "yaml";
 import { CritiqsError, fail } from "../../errors.ts";
 import {
   checkedAdapter,
   type CreatedTicket,
   type CreateOutcome,
-  type HeldTicket,
   type SignInTokens,
   type TicketStatusUpdate,
   type TrackerAdapter,
@@ -40,8 +39,6 @@ import {
 export const GITHUB_API_URL = "https://api.github.com";
 /** Where people sign in to GitHub and install apps; also where sign-in tokens are issued. */
 export const GITHUB_APP_URL = "https://github.com";
-/** Where a person creates a fine-grained personal access token. */
-export const GITHUB_TOKEN_PAGE = "https://github.com/settings/personal-access-tokens/new";
 
 /** An operator's GitHub App: its client ID and secret, and its public name (slug), for the install link. */
 export interface GithubApp {

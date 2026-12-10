@@ -1,3 +1,4 @@
+import { decodeBase64UrlText, encodeBase64Url } from "@critiqs/core";
 import { withSessionLock } from "./session-lock.ts";
 /**
  * The reviewer's sign-in for this site. Tokens come from Critiqs's sign-in
@@ -316,10 +317,8 @@ export class Session implements TokenSession {
 function reviewerOf(session: StoredSession | null): Reviewer | null {
   if (session === null) return null;
   try {
-    const payload = session.accessToken.split(".")[1] ?? "";
-    const json = decodeURIComponent(
-      Array.from(atob(payload.replace(/-/g, "+").replace(/_/g, "/")), (char) => `%${char.charCodeAt(0).toString(16).padStart(2, "0")}`).join(""),
-    );
+    const json = decodeBase64UrlText(session.accessToken.split(".")[1] ?? "");
+    if (json === null) return null;
     const claims = JSON.parse(json) as { sub?: string; name?: string; email?: string; picture?: string };
     return { id: claims.sub ?? "", name: claims.name ?? "Reviewer", email: claims.email ?? "", pictureUrl: claims.picture ?? null };
   } catch {
@@ -329,8 +328,7 @@ function reviewerOf(session: StoredSession | null): Reviewer | null {
 
 /** 32 random bytes, base64url: the form the sign-in service accepts for a refresh token a site chooses. */
 function randomRefreshToken(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(32));
-  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return encodeBase64Url(crypto.getRandomValues(new Uint8Array(32)));
 }
 
 function randomState(): string {

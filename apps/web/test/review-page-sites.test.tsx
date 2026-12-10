@@ -4,7 +4,7 @@ import { act } from "react";
 import type { ReviewLinkSummary, ReviewOpen, ReviewReady } from "../src/backend.ts";
 import type { PanelOptions } from "../src/shared.ts";
 import { type ReviewHost, ReviewHostContext, ReviewPage } from "../src/ui/ReviewPage.tsx";
-import { button, click, fakeAuth, fakeBackend, render, settle, text } from "./render.tsx";
+import { click, fakeAuth, fakeBackend, render, settle, text } from "./render.tsx";
 
 // The review page's site control: a project open on several sites (QA,
 // production, an admin app) switches between them from the bar, keeping the
