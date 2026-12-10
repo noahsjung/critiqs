@@ -3,14 +3,16 @@ import type { Anchor, ThreadDetail, ThreadSummary } from "@critiqs/core";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { App } from "../src/App.tsx";
-import { isHideShortcut } from "../src/hooks.ts";
+import { isHideShortcut, isSidePanelShortcut } from "../src/hooks.ts";
 import { Session } from "../src/session.ts";
 import { TransportContext } from "../src/transport.ts";
 import { commentField, fieldText, typeInto } from "./comment-field.ts";
 import { type FakeBackend, fakeTransport } from "./fake-transport.tsx";
 
 // Keyboard shortcuts: C and V switch modes, keeping a comment draft; Ctrl or
-// Cmd + \ hides all of Critiqs and gives the host page back its input.
+// Cmd + \ hides or shows all of Critiqs and gives the host page back its input;
+// Ctrl or Cmd + Shift + \ hides or shows only the side panel while keeping the
+// floating toolbar's state.
 
 const originalUrl = window.location.href;
 const SIGN_IN = "https://auth.example";
@@ -175,16 +177,37 @@ async function openFromList(shadow: ShadowRoot) {
   await act(async () => mode("Browse mode").click());
 }
 
-test("the hide shortcut is Ctrl or Cmd with backslash or pipe, ignoring repeats and composition", () => {
-  const key = (init: KeyboardEventInit) => isHideShortcut(new KeyboardEvent("keydown", init));
-  expect(key({ key: "\\", code: "Backslash", ctrlKey: true })).toBe(true);
-  expect(key({ key: "|", code: "Backslash", metaKey: true, shiftKey: true })).toBe(true);
+test("the hide-all and side-panel shortcuts match backslash across layouts without colliding and ignore repeats, alt, and composition", () => {
+  const hideKey = (init: KeyboardEventInit) => isHideShortcut(new KeyboardEvent("keydown", init));
+  const panelKey = (init: KeyboardEventInit) => isSidePanelShortcut(new KeyboardEvent("keydown", init));
+
+  // Ctrl or Cmd + \ (without Shift) hides or shows everything.
+  expect(hideKey({ key: "\\", code: "Backslash", ctrlKey: true })).toBe(true);
+  expect(hideKey({ key: "\\", code: "Backslash", metaKey: true })).toBe(true);
   // Other layouts put backslash elsewhere: the physical key still works.
-  expect(key({ key: "#", code: "Backslash", ctrlKey: true })).toBe(true);
-  expect(key({ key: "\\", code: "Backslash" })).toBe(false);
-  expect(key({ key: "\\", code: "Backslash", ctrlKey: true, altKey: true })).toBe(false);
-  expect(key({ key: "\\", code: "Backslash", ctrlKey: true, repeat: true })).toBe(false);
-  expect(key({ key: "\\", code: "Backslash", ctrlKey: true, isComposing: true })).toBe(false);
+  expect(hideKey({ key: "#", code: "Backslash", ctrlKey: true })).toBe(true);
+  expect(hideKey({ key: "\\", code: "IntlBackslash", metaKey: true })).toBe(true);
+  // Must not collide when Shift is held.
+  expect(hideKey({ key: "|", code: "Backslash", metaKey: true, shiftKey: true })).toBe(false);
+  expect(hideKey({ key: "\\", code: "Backslash", ctrlKey: true, shiftKey: true })).toBe(false);
+  expect(hideKey({ key: "\\", code: "Backslash" })).toBe(false);
+  expect(hideKey({ key: "\\", code: "Backslash", ctrlKey: true, altKey: true })).toBe(false);
+  expect(hideKey({ key: "\\", code: "Backslash", ctrlKey: true, repeat: true })).toBe(false);
+  expect(hideKey({ key: "\\", code: "Backslash", ctrlKey: true, isComposing: true })).toBe(false);
+
+  // Ctrl or Cmd + Shift + \ (or |) toggles only the side panel.
+  expect(panelKey({ key: "|", code: "Backslash", metaKey: true, shiftKey: true })).toBe(true);
+  expect(panelKey({ key: "|", code: "Backslash", ctrlKey: true, shiftKey: true })).toBe(true);
+  expect(panelKey({ key: "\\", code: "Backslash", ctrlKey: true, shiftKey: true })).toBe(true);
+  expect(panelKey({ key: "~", code: "Backslash", metaKey: true, shiftKey: true })).toBe(true);
+  expect(panelKey({ key: "|", code: "IntlBackslash", ctrlKey: true, shiftKey: true })).toBe(true);
+  // Must not fire without Shift or without Ctrl/Cmd.
+  expect(panelKey({ key: "\\", code: "Backslash", ctrlKey: true })).toBe(false);
+  expect(panelKey({ key: "\\", code: "Backslash", metaKey: true })).toBe(false);
+  expect(panelKey({ key: "|", code: "Backslash", shiftKey: true })).toBe(false);
+  expect(panelKey({ key: "|", code: "Backslash", ctrlKey: true, shiftKey: true, altKey: true })).toBe(false);
+  expect(panelKey({ key: "|", code: "Backslash", ctrlKey: true, shiftKey: true, repeat: true })).toBe(false);
+  expect(panelKey({ key: "|", code: "Backslash", ctrlKey: true, shiftKey: true, isComposing: true })).toBe(false);
 });
 
 test("V returns to Browse mode and keeps a comment draft; C brings it back; Escape discards it", async () => {
@@ -237,7 +260,7 @@ test("an empty new comment is discarded when V leaves Comment mode", async () =>
   expect(composer(shadow)).toBeNull();
 });
 
-test("Ctrl+\\ hides everything and gives the host page its input; Cmd+| restores the open thread, its draft, and focus", async () => {
+test("Ctrl+\\ hides everything and gives the host page its input; Cmd+\\ restores the open thread, its draft, and focus", async () => {
   const { button, field } = prototypePage();
   const shadow = await mount({ sidebarOpen: true });
   await openFromList(shadow);
@@ -260,7 +283,7 @@ test("Ctrl+\\ hides everything and gives the host page its input; Cmd+| restores
   expect(await press(document.body, { key: "\\", code: "Backslash", ctrlKey: true, repeat: true })).toBe(false);
   expect(host!.style.getPropertyValue("display")).toBe("none");
 
-  expect(await press(field, { key: "|", code: "Backslash", metaKey: true, shiftKey: true })).toBe(true);
+  expect(await press(field, { key: "\\", code: "Backslash", metaKey: true })).toBe(true);
   expect(host!.style.getPropertyValue("display")).toBe("");
   const restored = commentField(shadow, "Reply");
   expect(restored).toBe(reply);
@@ -384,7 +407,7 @@ test("each placement choice has its own help, which never changes the choice; Es
   await act(async () => thisInfo!.click());
   expect(await press(document.body, { key: "\\", code: "Backslash", ctrlKey: true })).toBe(true);
   expect(await press(field, { key: "Escape" })).toBe(false);
-  expect(await press(field, { key: "|", code: "Backslash", metaKey: true, shiftKey: true })).toBe(true);
+  expect(await press(field, { key: "\\", code: "Backslash", metaKey: true })).toBe(true);
   expect(composer(shadow)).not.toBeNull();
 
   await act(async () => options[1]!.click());
@@ -396,4 +419,164 @@ test("each placement choice has its own help, which never changes the choice; Es
   await act(async () => commentField(form)!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true })));
   expect(tooltip()).toBeNull();
   expect(fieldText(commentField(composer(shadow)!)!)).toBe("Keep this draft #wording");
+});
+
+const toolbarEl = (shadow: ShadowRoot) => shadow.querySelector<HTMLElement>('[role="toolbar"]')!;
+const toolbarShown = (shadow: ShadowRoot) => host!.style.getPropertyValue("display") !== "none" && !toolbarEl(shadow).hidden && toolbarEl(shadow).style.display !== "none";
+const sidebarShown = (shadow: ShadowRoot) => host!.style.getPropertyValue("display") !== "none" && shadow.querySelector(".sidebar") !== null;
+
+test("Cmd/Ctrl+Shift+\\ toggles only the side panel while keeping the floating toolbar visible and retaining its state", async () => {
+  const { field } = prototypePage();
+  const shadow = await mount({ sidebarOpen: true });
+  await act(async () => shadow.querySelector<HTMLButtonElement>('button[aria-label="Comment mode"]')!.click());
+  await frames();
+  expect(toolbarShown(shadow)).toBe(true);
+  expect(sidebarShown(shadow)).toBe(true);
+  expect(pressed(shadow, "Comment mode")).toBe("true");
+
+  // Mac Cmd+Shift+\ (producing "|") hides only the side panel while toolbar stays visible in Comment mode.
+  expect(await press(document.body, { key: "|", code: "Backslash", metaKey: true, shiftKey: true })).toBe(true);
+  expect(toolbarShown(shadow)).toBe(true);
+  expect(sidebarShown(shadow)).toBe(false);
+  expect(pressed(shadow, "Comment mode")).toBe("true");
+
+  // Win/Linux Ctrl+Shift+\ (even while focused in a host input) brings only the side panel back.
+  await act(async () => field.focus());
+  expect(await press(field, { key: "\\", code: "Backslash", ctrlKey: true, shiftKey: true })).toBe(true);
+  expect(toolbarShown(shadow)).toBe(true);
+  expect(sidebarShown(shadow)).toBe(true);
+  expect(pressed(shadow, "Comment mode")).toBe("true");
+
+  // Works while focused inside the sidebar search input too, and ignores repeat/composition/alt.
+  const search = shadow.querySelector<HTMLInputElement>('input[type="search"]')!;
+  await act(async () => search.focus());
+  expect(await press(search, { key: "|", code: "Backslash", ctrlKey: true, shiftKey: true, repeat: true })).toBe(false);
+  expect(await press(search, { key: "|", code: "Backslash", ctrlKey: true, shiftKey: true, isComposing: true })).toBe(false);
+  expect(await press(search, { key: "|", code: "Backslash", ctrlKey: true, shiftKey: true, altKey: true })).toBe(false);
+  expect(sidebarShown(shadow)).toBe(true);
+
+  expect(await press(search, { key: "|", code: "Backslash", ctrlKey: true, shiftKey: true })).toBe(true);
+  expect(toolbarShown(shadow)).toBe(true);
+  expect(sidebarShown(shadow)).toBe(false);
+
+  // Collapsed toolbar retains its collapsed state across side-panel toggles.
+  await act(async () => shadow.querySelector<HTMLButtonElement>('button[aria-label="Collapse toolbar"]')!.click());
+  await frames();
+  expect(toolbarEl(shadow).classList.contains("collapsed")).toBe(true);
+  expect(await press(document.body, { key: "|", code: "Backslash", metaKey: true, shiftKey: true })).toBe(true);
+  expect(toolbarShown(shadow)).toBe(true);
+  expect(toolbarEl(shadow).classList.contains("collapsed")).toBe(true);
+  expect(sidebarShown(shadow)).toBe(true);
+  expect(await press(document.body, { key: "|", code: "Backslash", metaKey: true, shiftKey: true })).toBe(true);
+  expect(toolbarShown(shadow)).toBe(true);
+  expect(toolbarEl(shadow).classList.contains("collapsed")).toBe(true);
+  expect(sidebarShown(shadow)).toBe(false);
+});
+
+test("Cmd/Ctrl+Shift+\\ keeps the floating toolbar hidden when everything is hidden, and Cmd/Ctrl+\\ toggles all combinations cleanly", async () => {
+  prototypePage();
+  const shadow = await mount({ sidebarOpen: true });
+  expect(toolbarShown(shadow)).toBe(true);
+  expect(sidebarShown(shadow)).toBe(true);
+
+  // 1. Both shown -> Cmd/Ctrl+\ hides everything.
+  expect(await press(document.body, { key: "\\", code: "Backslash", ctrlKey: true })).toBe(true);
+  expect(toolbarShown(shadow)).toBe(false);
+  expect(sidebarShown(shadow)).toBe(false);
+  expect(host!.style.getPropertyValue("display")).toBe("none");
+
+  // 2. Both hidden -> Cmd/Ctrl+Shift+\ shows only the side panel; floating toolbar stays hidden.
+  expect(await press(document.body, { key: "|", code: "Backslash", metaKey: true, shiftKey: true })).toBe(true);
+  expect(host!.style.getPropertyValue("display")).toBe("");
+  expect(toolbarShown(shadow)).toBe(false);
+  expect(sidebarShown(shadow)).toBe(true);
+
+  // 3. Only side panel shown -> Cmd/Ctrl+Shift+\ hides the side panel again; toolbar stays hidden (all hidden).
+  expect(await press(document.body, { key: "|", code: "Backslash", ctrlKey: true, shiftKey: true })).toBe(true);
+  expect(toolbarShown(shadow)).toBe(false);
+  expect(sidebarShown(shadow)).toBe(false);
+  expect(host!.style.getPropertyValue("display")).toBe("none");
+
+  // 4. Only side panel shown -> Escape closes the panel and returns to all hidden.
+  expect(await press(document.body, { key: "|", code: "Backslash", metaKey: true, shiftKey: true })).toBe(true);
+  expect(toolbarShown(shadow)).toBe(false);
+  expect(sidebarShown(shadow)).toBe(true);
+  expect(await press(document.body, { key: "Escape" })).toBe(false);
+  expect(toolbarShown(shadow)).toBe(false);
+  expect(sidebarShown(shadow)).toBe(false);
+  expect(host!.style.getPropertyValue("display")).toBe("none");
+
+  // 5. Only side panel shown -> Cmd/Ctrl+\ hides everything; next Cmd/Ctrl+\ shows both toolbar and side panel.
+  expect(await press(document.body, { key: "|", code: "Backslash", metaKey: true, shiftKey: true })).toBe(true);
+  expect(toolbarShown(shadow)).toBe(false);
+  expect(sidebarShown(shadow)).toBe(true);
+  expect(await press(document.body, { key: "\\", code: "Backslash", metaKey: true })).toBe(true);
+  expect(toolbarShown(shadow)).toBe(false);
+  expect(sidebarShown(shadow)).toBe(false);
+  expect(host!.style.getPropertyValue("display")).toBe("none");
+  expect(await press(document.body, { key: "\\", code: "Backslash", metaKey: true })).toBe(true);
+  expect(toolbarShown(shadow)).toBe(true);
+  expect(sidebarShown(shadow)).toBe(true);
+
+  // 6. Only toolbar shown -> Cmd/Ctrl+\ hides everything; next Cmd/Ctrl+\ shows both toolbar and side panel.
+  expect(await press(document.body, { key: "|", code: "Backslash", ctrlKey: true, shiftKey: true })).toBe(true);
+  expect(toolbarShown(shadow)).toBe(true);
+  expect(sidebarShown(shadow)).toBe(false);
+  expect(await press(document.body, { key: "\\", code: "Backslash", ctrlKey: true })).toBe(true);
+  expect(toolbarShown(shadow)).toBe(false);
+  expect(sidebarShown(shadow)).toBe(false);
+  expect(await press(document.body, { key: "\\", code: "Backslash", ctrlKey: true })).toBe(true);
+  expect(toolbarShown(shadow)).toBe(true);
+  expect(sidebarShown(shadow)).toBe(true);
+});
+
+test("toolbar tooltip and account menu shortcuts document both Cmd/Ctrl+Shift+\\ and Cmd/Ctrl+\\", async () => {
+  prototypePage();
+  const shadow = await mount({ sidebarOpen: false });
+  const sidebarBtn = shadow.querySelector<HTMLButtonElement>('button[aria-label="Project"]')!;
+  expect(sidebarBtn.getAttribute("title")).toMatch(/Project \((?:⌘⇧\\|Ctrl\+Shift\+\\)\)/);
+  expect(sidebarBtn.getAttribute("aria-keyshortcuts")).toMatch(/^(?:Meta|Control)\+Shift\+\\$/);
+
+  await act(async () => shadow.querySelector<HTMLButtonElement>("button.who")!.click());
+  const shortcuts = shadow.querySelector('.shortcuts[aria-label="Keyboard shortcuts"]')!;
+  expect(shortcuts.textContent).toContain("Hide or show side panel");
+  expect(shortcuts.textContent).toContain("Hide or show Critiqs");
+});
+
+test("in Mockup mode, Cmd/Ctrl+Shift+\\ toggles the Mockup side panel while keeping the toolbar visible", async () => {
+  prototypePage();
+  const data: FakeBackend = { ...backend, mockups: { list: [] } };
+  (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL("https://prototype.example/pilot");
+  const payload = btoa(JSON.stringify({ sub: "dana", name: "Dana", email: "dana@example.com" }));
+  localStorage.setItem(`critiqs:session:${SIGN_IN}`, JSON.stringify({ accessToken: `header.${payload}.signature`, refreshToken: "fixture", expiresAt: Date.now() + 900_000 }));
+  host = document.createElement("critiqs-root");
+  document.body.append(host);
+  const shadow = host.attachShadow({ mode: "open" });
+  const container = document.createElement("div");
+  shadow.append(container);
+  root = createRoot(container);
+  const session = new Session(SIGN_IN, localStorage, async () => new Response(null, { status: 204 }));
+  const transport = fakeTransport(data);
+  const deployment = { backendUrl: "https://backend.convex.cloud", siteUrl: "https://backend.convex.site", signInUrl: SIGN_IN, transport: "convex", signIn: null, mockups: true } as const;
+  await act(async () =>
+    root!.render(
+      <TransportContext.Provider value={transport}>
+        <App props={{ projectId: "project", getContext: () => ({ screen: "pilot" }) }} deployment={deployment} session={session} host={host!} shadow={shadow} />
+      </TransportContext.Provider>,
+    ),
+  );
+  await frames();
+
+  await act(async () => shadow.querySelector<HTMLButtonElement>('button[aria-label="Mockup mode"]')!.click());
+  await frames();
+  expect(shadow.querySelector("aside.mockup-panel")).not.toBeNull();
+  expect(toolbarShown(shadow)).toBe(true);
+
+  expect(await press(document.body, { key: "|", code: "Backslash", metaKey: true, shiftKey: true })).toBe(true);
+  expect(shadow.querySelector("aside.mockup-panel")).toBeNull();
+  expect(toolbarShown(shadow)).toBe(true);
+
+  expect(await press(document.body, { key: "|", code: "Backslash", ctrlKey: true, shiftKey: true })).toBe(true);
+  expect(shadow.querySelector("aside.mockup-panel")).not.toBeNull();
+  expect(toolbarShown(shadow)).toBe(true);
 });

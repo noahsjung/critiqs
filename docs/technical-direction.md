@@ -1666,8 +1666,10 @@ word, with the path below it.
   logo, a link to `/projects` in the same tab; below 960 pixels it is the
   arrow alone, named Projects. Signed out there is no Projects page to go
   back to, so it isn't shown.
-- **Hiding Critiqs.** Ctrl or Cmd with `\` hides the panel and its toolbar as
-  anywhere else; the panel says so (`ReviewSurface.onHiddenChange`) and the
+- **Hiding Critiqs.** Ctrl or Cmd with `\` hides or shows all of Critiqs (the
+  panel and its toolbar) as anywhere else; Ctrl or Cmd + Shift + `\` hides or
+  shows only the side panel while keeping the floating toolbar's state. When
+  Critiqs is hidden, the panel says so (`ReviewSurface.onHiddenChange`) and the
   frame takes the sidebar's width until it is shown again. On a narrow
   screen the sheet goes down. The bar stays, with the account.
 
@@ -3638,8 +3640,10 @@ The pilot implements a proposal for each of these; each still needs agreement:
 - **Toolbar:** draggable sideways and collapsible. It moves to the top when it
   would cover the target. `C` toggles Comment mode; `V` returns to Browse mode,
   cancelling reattachment and keeping a new comment's text for `C`; Escape
-  closes what is innermost. Ctrl or Cmd with `\` (or `|`) hides all of Critiqs,
-  even while typing, and shows it again; hidden, Critiqs stays mounted but
+  closes what is innermost. Ctrl or Cmd + Shift + `\` toggles only the side
+  panel while keeping the floating toolbar's visibility state. Ctrl or Cmd with
+  `\` (without Shift) hides or shows all of Critiqs (toolbar and side panel),
+  even while typing; hidden, Critiqs stays mounted but
   handles no page input, takes no focus, and marks nothing read, and the hidden
   state isn't kept across reloads. The account menu lists these shortcuts.
 - **Storage limits:** images up to 10 MB, 500 messages per thread, and 200

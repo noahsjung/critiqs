@@ -312,7 +312,9 @@ who can comment from Who has access. In Comment mode it shows the threads.
 
 Keyboard shortcuts: **C** Comment mode, **V** Browse mode, **M** Mockup mode,
 **Escape** closes what is innermost, ending with the side panel, without
-changing the mode, and **Ctrl or Cmd + `\`** hides or shows all of Critiqs.
+changing the mode, **Ctrl or Cmd + Shift + `\`** hides or shows the side panel
+while keeping the floating toolbar's state, and **Ctrl or Cmd + `\`** hides or
+shows all of Critiqs (toolbar and side panel).
 
 ### For a deployment's operator: Critiqs-managed AI
 

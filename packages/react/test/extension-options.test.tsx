@@ -113,6 +113,14 @@ test("with trustedEventsOnly, made-up C, M, V, Escape and the hide shortcut chan
   await send(document.body, real(keydown(hide)));
   expect(host!.style.getPropertyValue("display")).toBe("");
 
+  // Side-panel shortcut also ignores made-up keys under trustedEventsOnly.
+  const sidePanel = { key: "|", code: "Backslash", ctrlKey: true, shiftKey: true };
+  expect(shadow.querySelector(".sidebar")).not.toBeNull();
+  await send(document.body, madeUp(keydown(sidePanel)));
+  expect(shadow.querySelector(".sidebar")).not.toBeNull();
+  await send(document.body, real(keydown(sidePanel)));
+  expect(shadow.querySelector(".sidebar")).toBeNull();
+
   // A menu's and a dialog's Escape.
   await act(async () => shadow.querySelector<HTMLButtonElement>("button.who")!.click());
   await send(document.body, madeUp(keydown({ key: "Escape" })));
@@ -195,6 +203,16 @@ test("the surface hides and shows Critiqs as the shortcut does, and hears of eve
   await send(document.body, real(keydown(hide)));
   expect(host!.style.getPropertyValue("display")).toBe("none");
   expect(told).toEqual([false, true, false, true]);
+
+  // Opening only the side panel from surface-hidden tells the surface Critiqs is shown and keeps the toolbar hidden when the surface echoes hidden=false.
+  const sidePanel = { key: "|", code: "Backslash", metaKey: true, shiftKey: true };
+  await send(document.body, real(keydown(sidePanel)));
+  expect(host!.style.getPropertyValue("display")).toBe("");
+  expect(shadow.querySelector(".sidebar")).not.toBeNull();
+  expect(shadow.querySelector<HTMLElement>('[role="toolbar"]')!.hidden).toBe(true);
+  expect(told).toEqual([false, true, false, true, false]);
+  await rerender({ trustedEventsOnly: true, hidden: false, onHiddenChange });
+  expect(shadow.querySelector<HTMLElement>('[role="toolbar"]')!.hidden).toBe(true);
 });
 
 test("without the surface's hidden, Critiqs starts shown, as installed", async () => {

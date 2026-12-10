@@ -33,11 +33,11 @@ export const DOCS: DocTopic[] = [
       "Browse mode (V): use the prototype normally. Its side panel shows the project.",
       "Comment mode (C): select an element to comment on it. Its side panel lists the comments.",
       "Mockup mode (M): freeze the page into a copy and ask Critiqs AI to change it. Offered only where the Critiqs backend stores mockups.",
-      "The panel button opens or closes the current mode's side panel. Its badge counts unread comments.",
+      "The panel button (or Ctrl or Cmd + Shift + \\) opens or closes the current mode's side panel while keeping the floating toolbar as it is. Its badge counts unread comments.",
       "Drag a side panel's left edge to make it wider or narrower, or focus the edge and use the arrow keys. Double-click the edge to reset it. Every panel keeps the width you choose.",
       "Escape closes what is open, innermost first, ending with the side panel. It never changes the mode.",
       "Drag the grip to move the toolbar sideways, or collapse it with the arrow. It moves to the top when it would cover what you are commenting on.",
-      "Ctrl or Cmd + \\ hides all of Critiqs, even while typing, and shows it again. Drafts and open windows are kept.",
+      "Ctrl or Cmd + \\ hides or shows all of Critiqs (toolbar and side panel), even while typing. Drafts and open windows are kept.",
     ],
   },
   {
@@ -265,7 +265,8 @@ export const DOCS: DocTopic[] = [
       "O, held: compare with the live page, in a Mockup thread on the page shown.",
       "Escape: close what is open, ending with the side panel.",
       "Ctrl or Cmd + Enter: send a comment, reply, or request.",
-      "Ctrl or Cmd + \\: hide or show Critiqs.",
+      "Ctrl or Cmd + Shift + \\: hide or show the side panel while keeping the floating toolbar's state.",
+      "Ctrl or Cmd + \\: hide or show all of Critiqs (toolbar and side panel).",
     ],
   },
 ];

@@ -59,6 +59,8 @@ interface ToolbarProps {
   accountItems?: AccountItem[];
   /** A review link's sheet is open over the window's lower part: the toolbar sits just above it. */
   aboveSheet?: boolean;
+  /** Hide the floating toolbar while keeping its state intact (e.g. side panel shown alone). */
+  hidden?: boolean;
 }
 
 const MARGIN = 16;
@@ -85,7 +87,7 @@ export function Toolbar(props: ToolbarProps) {
   const windowHeight = useWindowHeight();
   useLayoutEffect(() => {
     const element = ref.current;
-    if (element === null) return;
+    if (element === null || props.hidden) return;
     const measure = () => {
       setBarWidth(element.offsetWidth);
       setBarHeight(element.offsetHeight);
@@ -94,7 +96,7 @@ export function Toolbar(props: ToolbarProps) {
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [collapsed]);
+  }, [collapsed, props.hidden]);
   const area = props.sidebarLeft !== undefined && barWidth > 0 && props.sidebarLeft >= barWidth + 2 * MARGIN ? props.sidebarLeft : windowWidth;
   const clampOffset = (value: number) => {
     const limit = Math.max(0, area / 2 - barWidth / 2 - MARGIN);
@@ -119,7 +121,7 @@ export function Toolbar(props: ToolbarProps) {
   const placedAtTop = useRef(atTop);
   useEffect(() => {
     let next = false;
-    if (avoidX !== null && avoidY !== null && avoidWidth !== null && avoidHeight !== null && ref.current !== null) {
+    if (!props.hidden && avoidX !== null && avoidY !== null && avoidWidth !== null && avoidHeight !== null && ref.current !== null) {
       const bar = ref.current.getBoundingClientRect();
       const bottomBar = { top: windowHeight - MARGIN - bar.height, bottom: windowHeight - MARGIN };
       const overlapsX = avoidX < bar.right && avoidX + avoidWidth > bar.left;
@@ -129,12 +131,13 @@ export function Toolbar(props: ToolbarProps) {
     if (next === placedAtTop.current) return;
     placedAtTop.current = next;
     setAtTop(next);
-  }, [avoidX, avoidY, avoidWidth, avoidHeight, windowHeight, windowWidth, left, barWidth, barHeight, collapsed]);
+  }, [props.hidden, avoidX, avoidY, avoidWidth, avoidHeight, windowHeight, windowWidth, left, barWidth, barHeight, collapsed]);
 
   const style = {
     left: `${left}px`,
     transform: "translateX(-50%)",
     ...(atTop ? { top: MARGIN } : { bottom: props.aboveSheet ? `calc(var(--sheet-height) + ${MARGIN}px)` : MARGIN }),
+    ...(props.hidden ? { display: "none" } : {}),
   };
 
   // Non-text toolbar controls keep focus on the host page on mouse press so
@@ -156,7 +159,15 @@ export function Toolbar(props: ToolbarProps) {
 
   if (collapsed) {
     return (
-      <div ref={ref} className="toolbar collapsed" style={style} role="toolbar" aria-label="Critiqs">
+      <div
+        ref={ref}
+        className="toolbar collapsed"
+        style={style}
+        role="toolbar"
+        aria-label="Critiqs"
+        hidden={props.hidden || undefined}
+        aria-hidden={props.hidden || undefined}
+      >
         <button type="button" className="icon-btn" title="Show Critiqs toolbar" aria-label="Show Critiqs toolbar" onMouseDown={keepFocus} onClick={() => setCollapsed(false)}>
           <LogoIcon />
           {props.unreadCount > 0 && <span className="badge">{props.unreadCount}</span>}
@@ -169,9 +180,20 @@ export function Toolbar(props: ToolbarProps) {
   /** The side panel follows the mode: the project in Browse mode, its comments in Comment mode. */
   const panelName = props.mode === "browse" ? "Project" : props.mode === "mockup" ? "Mockup" : "Comments";
   const unread = props.unreadCount === 1 ? "1 unread comment" : `${props.unreadCount} unread comments`;
+  const apple = isApple();
+  const sidePanelKey = apple ? "⌘⇧\\" : "Ctrl+Shift+\\";
+  const sidePanelAriaKey = apple ? "Meta+Shift+\\" : "Control+Shift+\\";
   return (
     <>
-      <div ref={ref} className="toolbar" style={style} role="toolbar" aria-label="Critiqs">
+      <div
+        ref={ref}
+        className="toolbar"
+        style={style}
+        role="toolbar"
+        aria-label="Critiqs"
+        hidden={props.hidden || undefined}
+        aria-hidden={props.hidden || undefined}
+      >
         <span className="handle" title="Drag to move" {...dragHandlers}>
           <GripIcon />
         </span>
@@ -222,8 +244,9 @@ export function Toolbar(props: ToolbarProps) {
               type="button"
               className="icon-btn"
               aria-pressed={props.sidebarOpen}
-              title={props.unreadCount > 0 ? `${panelName} (${unread})` : panelName}
+              title={props.unreadCount > 0 ? `${panelName}, ${unread} (${sidePanelKey})` : `${panelName} (${sidePanelKey})`}
               aria-label={props.unreadCount > 0 ? `${panelName}, ${unread}` : panelName}
+              aria-keyshortcuts={sidePanelAriaKey}
               onMouseDown={keepFocus}
               onClick={props.onToggleSidebar}
             >
@@ -253,7 +276,7 @@ export function Toolbar(props: ToolbarProps) {
           <CollapseIcon />
         </button>
       </div>
-        {account.open && props.reviewer !== null && (
+        {!props.hidden && account.open && props.reviewer !== null && (
           <Menu anchor={account.anchor!} onClose={account.close} placement={atTop ? "below" : "above"}>
             <div className="identity">
               <div className="name">{props.reviewer.name}</div>
@@ -376,7 +399,9 @@ export function Toolbar(props: ToolbarProps) {
                 )}
                 <dt><kbd>Esc</kbd></dt>
                 <dd>Close or cancel</dd>
-                <dt><kbd>{isApple() ? "⌘" : "Ctrl"}</kbd> <kbd>\</kbd></dt>
+                <dt><kbd>{apple ? "⌘" : "Ctrl"}</kbd> <kbd>{apple ? "⇧" : "Shift"}</kbd> <kbd>\</kbd></dt>
+                <dd>Hide or show side panel</dd>
+                <dt><kbd>{apple ? "⌘" : "Ctrl"}</kbd> <kbd>\</kbd></dt>
                 <dd>Hide or show Critiqs</dd>
               </dl>
             </div>
