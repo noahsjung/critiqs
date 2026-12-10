@@ -579,4 +579,38 @@ test("in Mockup mode, Cmd/Ctrl+Shift+\\ toggles the Mockup side panel while keep
   expect(await press(document.body, { key: "|", code: "Backslash", ctrlKey: true, shiftKey: true })).toBe(true);
   expect(shadow.querySelector("aside.mockup-panel")).not.toBeNull();
   expect(toolbarShown(shadow)).toBe(true);
+
+  // Leaving Mockup mode (V) while in panel-only with the Browse sidebar closed transitions immediately to hidden, and the very next Cmd/Ctrl+Shift+\ opens the Browse side panel.
+  expect(await press(document.body, { key: "\\", code: "Backslash", ctrlKey: true })).toBe(true);
+  expect(host!.style.getPropertyValue("display")).toBe("none");
+  expect(await press(document.body, { key: "|", code: "Backslash", ctrlKey: true, shiftKey: true })).toBe(true);
+  expect(host!.style.getPropertyValue("display")).toBe("");
+  expect(toolbarShown(shadow)).toBe(false);
+  expect(shadow.querySelector("aside.mockup-panel")).not.toBeNull();
+
+  await press(document.body, { key: "v" });
+  expect(host!.style.getPropertyValue("display")).toBe("none");
+  expect(toolbarShown(shadow)).toBe(false);
+  expect(sidebarShown(shadow)).toBe(false);
+
+  expect(await press(document.body, { key: "|", code: "Backslash", ctrlKey: true, shiftKey: true })).toBe(true);
+  expect(host!.style.getPropertyValue("display")).toBe("");
+  expect(toolbarShown(shadow)).toBe(false);
+  expect(sidebarShown(shadow)).toBe(true);
+});
+
+test("opening only the side panel from hidden does not restore focus into the hidden toolbar", async () => {
+  prototypePage();
+  const shadow = await mount({ sidebarOpen: true });
+  const commentBtn = shadow.querySelector<HTMLButtonElement>('button[aria-label="Comment mode"]')!;
+  await act(async () => commentBtn.focus());
+  expect(shadow.activeElement).toBe(commentBtn);
+
+  expect(await press(commentBtn, { key: "\\", code: "Backslash", ctrlKey: true })).toBe(true);
+  expect(shadow.activeElement).toBeNull();
+
+  expect(await press(document.body, { key: "|", code: "Backslash", metaKey: true, shiftKey: true })).toBe(true);
+  expect(toolbarShown(shadow)).toBe(false);
+  expect(sidebarShown(shadow)).toBe(true);
+  expect(shadow.activeElement).not.toBe(commentBtn);
 });
