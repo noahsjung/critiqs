@@ -72,6 +72,7 @@ const realMatchMedia = window.matchMedia;
 const realClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
 afterEach(() => {
   window.history.replaceState = realReplace;
+  window.history.replaceState(null, "", "/");
   window.matchMedia = realMatchMedia;
   if (realClipboard !== undefined) Object.defineProperty(navigator, "clipboard", realClipboard);
   else delete (navigator as { clipboard?: unknown }).clipboard;

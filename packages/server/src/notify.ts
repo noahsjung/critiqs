@@ -1,4 +1,4 @@
-import { isPrivateReviewAddress, type LinkTarget, MAX_REVIEW_URL_LENGTH, reviewLink, threadPageLink, type NotificationSettings, type ParticipantInfo } from "@critiqs/core";
+import { decodeBase64UrlText, encodeBase64Url, isPrivateReviewAddress, type LinkTarget, MAX_REVIEW_URL_LENGTH, reviewLink, threadPageLink, type NotificationSettings, type ParticipantInfo } from "@critiqs/core";
 import { fail } from "./errors.ts";
 import { countWithinAll, useQuota, utcDay } from "./limits.ts";
 import { canOpenThreadPage, canReview, isProjectDeleted, projectQuota, projectTeam } from "./organizations.ts";
@@ -182,8 +182,7 @@ export async function queueFollowerScan(store: Store, thread: ThreadRecord, now:
 
 /** A new page key: 128 random bits, as 22 base64url characters. */
 export function newThreadPageKey(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return encodeBase64Url(crypto.getRandomValues(new Uint8Array(16)));
 }
 
 /**
@@ -932,7 +931,7 @@ export type LinkScope = { userId: string; projectId: string | null };
 
 /** A link token that authorizes only that one change, for that one reviewer. */
 export async function preferenceToken(secret: string, scope: LinkScope): Promise<string> {
-  const payload = base64url(new TextEncoder().encode(JSON.stringify([scope.userId, scope.projectId])));
+  const payload = encodeBase64Url(new TextEncoder().encode(JSON.stringify([scope.userId, scope.projectId])));
   return `${payload}.${await sign(secret, payload)}`;
 }
 
@@ -944,8 +943,10 @@ export async function readPreferenceToken(secret: string, token: string): Promis
   let difference = 0;
   for (let i = 0; i < expected.length; i++) difference |= expected.charCodeAt(i) ^ signature.charCodeAt(i);
   if (difference !== 0) return null;
+  const decoded = decodeBase64UrlText(payload);
+  if (decoded === null) return null;
   try {
-    const [userId, projectId] = JSON.parse(new TextDecoder().decode(fromBase64url(payload))) as [string, string | null];
+    const [userId, projectId] = JSON.parse(decoded) as [string, string | null];
     return typeof userId === "string" && (projectId === null || typeof projectId === "string") ? { userId, projectId } : null;
   } catch {
     return null;
@@ -963,14 +964,5 @@ export async function applyPreferenceLink(store: Store, scope: LinkScope): Promi
 async function sign(secret: string, payload: string): Promise<string> {
   const encoder = new TextEncoder();
   const key = await crypto.subtle.importKey("raw", encoder.encode(`critiqs-preferences:${secret}`), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  return base64url(new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(payload))));
-}
-
-function base64url(bytes: Uint8Array): string {
-  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-function fromBase64url(text: string): Uint8Array {
-  const padded = text.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((text.length + 3) % 4);
-  return Uint8Array.from(atob(padded), (char) => char.charCodeAt(0));
+  return encodeBase64Url(new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(payload))));
 }
