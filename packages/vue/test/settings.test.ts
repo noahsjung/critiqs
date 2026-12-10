@@ -34,8 +34,9 @@ test("passes every setting through, updates on any change, and destroys on unmou
 
   state.version = "v2";
   state.requireProjectId = true;
+  state.sidebarLayout = "overlay";
   await settle();
-  expect(calls.at(-1)?.[1]).toMatchObject({ version: "v2", requireProjectId: true, getContext: second });
+  expect(calls.at(-1)?.[1]).toMatchObject({ version: "v2", requireProjectId: true, sidebarLayout: "overlay", getContext: second });
 
   app.unmount();
   expect(calls.at(-1)).toEqual(["destroy"]);

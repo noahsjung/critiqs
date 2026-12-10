@@ -29,7 +29,7 @@ import { Critiqs } from "critiqs-react";
 
 When the variable is unset, Critiqs renders nothing on the page and makes zero network requests.
 
-To run a client or stakeholder review, share your staging or preview URL. Reviewers need no browser extension, repository access, or organization invite: they open the link and sign in with an email code. Because anyone who signs in with a project's ID can read its feedback, guard access to your staging or preview environment itself, or keep the feedback inside your team: set the project's **Who can review** to **Your organization only** in Project setup and invite each reviewer to your organization. See [Projects](/docs/projects#access-and-what-the-project-id-protects).
+New projects default to **Your organization only**: invite reviewers to your organization as members, and they join when they sign in with an email code. To run an external client or stakeholder review without inviting them to your organization, set **Who can review** to **Anyone signed in with the link** in Project setup and share your staging or preview URL. When a project is open to anyone with the link, anyone who signs in with the project ID can read its feedback, so guard access to your staging or preview environment itself. See [Projects](/docs/projects#access-and-what-the-project-id-protects).
 
 ## 3. Name builds clearly and pass view context
 
@@ -46,6 +46,8 @@ Pass the `version` prop so every comment records the build or commit it came fro
 ```
 
 Good `version` labels include a branch name plus short commit SHA (such as `pr-482-a1b2c3d`) or a staging build tag (`staging-2026.11.24`). Avoid generic labels like `dev` that hide whether feedback predates a fix.
+
+On desktop viewports (`>= 1024px` with at least `640px` left for your app), opening the Critiqs sidebar pushes the page aside smoothly by default (`sidebarLayout="push"`) and falls back to an overlay on narrower screens. While pushing, Critiqs exposes `--critiqs-sidebar-width` (`<width>px`, or `0px` otherwise) and `data-critiqs-sidebar-open` on `<html>` so full-width `position: fixed` headers or drawers can offset themselves (`right: var(--critiqs-sidebar-width, 0px)`). If your app uses a heavy fixed-position shell that should not shift, pass `sidebarLayout="overlay"`.
 
 ## 4. Use `#tags` for triage
 

@@ -8,7 +8,7 @@ A Critiqs project is the shared feedback space for one application. Its project 
 
 Give your staging, pull request preview, and QA builds the same project ID. Every comment left on any of those builds lands in one list, along with the page address, screen, and prototype build version where it was left.
 
-A developer working locally can also use the same project ID in `.env.local` to see open threads while fixing them, and then verify the fix on staging without losing the discussion history.
+A developer working locally can also use the same project ID in `.env.local` to see open threads while fixing them, and then verify the fix on staging without losing the discussion history. By default, comments from other hosts wait under **Other sites**; turning on **Show pins from other sites** in the Comments sidebar pins matching QA or staging comments directly onto `localhost` elements with their host badge and persists that choice per project.
 
 | Environment | Setting | Result |
 | --- | --- | --- |
@@ -72,17 +72,17 @@ A project ID is public configuration, not a secret: it ships in your app's JavaS
 
 | Who can review | What someone who signs in with the project ID can do |
 | --- | --- |
-| **Anyone signed in with the link** (default) | Everything a reviewer does: read and export threads, search, download captures and page copies, use Mockup mode, see who has commented, comment, reply, react, and resolve threads. They don't need to open your build to do this. |
-| **Your organization only** | Nothing, unless they are a member of the project's organization. Everyone else is refused with "This project is limited to members of its organization." |
+| **Your organization only** (default for new projects) | Nothing, unless they are a member of the project's organization. Everyone else is refused with "This project is limited to members of its organization." |
+| **Anyone signed in with the link** | Everything a reviewer does: read and export threads, search, download captures and page copies, use Mockup mode, see who has commented, comment, reply, react, and resolve threads. They don't need to open your build to do this. |
 
-With **Anyone signed in with the link**, there is no invitation list or member roster, so sharing a staging link with a client just works. Control who can review by controlling who can reach your staging, preview, or QA build (for example, through your hosting provider's preview authentication, VPN, or app login), and remember that the project ID alone is enough to read the feedback.
+With **Your organization only**, only people in the project's organization can review. To add a reviewer, [invite them to the organization](/docs/organizations) as a member; they join the next time they sign in with that email address. People outside the organization are not suggested for mentions and get no emails about the project.
 
-With **Your organization only**, only people in the project's organization can review. To add a reviewer, [invite them to the organization](/docs/organizations) as a member; they join the next time they sign in with that email address. People outside the organization are no longer suggested for mentions and get no more emails about the project.
+With **Anyone signed in with the link**, there is no invitation list or member roster, so sharing a staging link with a client works without inviting them. Control who can review by controlling who can reach your staging, preview, or QA build (for example, through your hosting provider's preview authentication, VPN, or app login), and remember that the project ID alone is enough to read the feedback. Existing projects created before the default changed keep their existing setting.
 
 ### Change who can review
 
 1. Open the **Project** panel in **Browse mode** and click **Project setup**.
-2. Under **Who can review**, choose **Anyone signed in with the link** or **Your organization only**. The change applies at once.
+2. Under **Who can review**, choose **Your organization only** or **Anyone signed in with the link**. The change applies at once.
 
 Only the project's owners (organization admins, and the person who created the project while they remain a member) can change it; everyone else sees the current setting. Project settings, the review address and **Manage sites**, **Tags and AI**, and the **\<plan name\> plan** usage block are restricted to the same people.
 

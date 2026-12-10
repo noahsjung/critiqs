@@ -38,9 +38,12 @@ Where the framework has a project ID variable, `init` reads the ID from it with 
 
 In a monorepo workspace, run `init` once per app with `--dir apps/<app>`. At the workspace root, interactive terminals ask which app to set up; non-interactive runs list each app's `--dir` command and change nothing.
 
+If your account belongs to one organization, `init` creates the project there immediately and prints the organization name. If you belong to multiple organizations, interactive terminals show an organization picker with each organization's plan and project slot status; non-interactive runs (including `--json` and scripts) require `--org <name-or-id>` and list available organizations if omitted. If the chosen organization is at its plan's project limit, interactive runs offer to switch to another organization with open slots, and non-interactive runs list open-slot organizations with a concrete `--org` command plus a link to manage projects.
+
 | Flag | Description |
 | --- | --- |
 | `--name <name>` | Project name (defaults to the app's package name, or `<workspace>/<app>` in a monorepo). |
+| `--org <name-or-id>` | Organization to create the project in, matched by ID or case-insensitive name. Required in non-interactive mode when you belong to multiple organizations. |
 | `--review-url <url>` | Deployed address where mention and reply emails link, including any base path. |
 | `--entry <file>` | Source file where your app renders, relative to `--dir`. |
 | `--mount <Element>` | Element inside `--entry` to place `<Critiqs />` beside, such as `App` or `Outlet`. |
@@ -77,7 +80,7 @@ npx critiqs init <projectId> [--dir <path>] [--entry <file>] [--mount <Element>]
 | `--mount <Element>` | Element to place `<Critiqs />` beside. |
 | `--project-env-file <file>` | File where `init` sets the project ID, relative to `--dir`, instead of the framework's own. See `--project-env-file` under `critiqs init` above. |
 
-> **Note:** Flags for creating projects (`--cloud`, `--own-convex`, `--backend`, `--name`, `--review-url`, `--remote`, `--browser`, `--new-project`, `--json`) cannot be combined with a `<projectId>` argument.
+> **Note:** Flags for creating projects (`--cloud`, `--own-convex`, `--backend`, `--name`, `--org`, `--review-url`, `--remote`, `--browser`, `--new-project`, `--json`) cannot be combined with a `<projectId>` argument.
 
 ### `critiqs doctor`
 

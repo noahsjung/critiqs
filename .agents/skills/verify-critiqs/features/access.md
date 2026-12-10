@@ -10,8 +10,8 @@ withdraw invites, and choose who can comment; members see the people and whom to
 - `add`: "Add people" field, Enter or "Add"; the row shows "· Invited" and a message under the field in the
   backend's words (locally: "… is invited and joins by signing in to Critiqs with that address").
 - `remove`: "Remove <name>" asks "Remove <name> from <organization>?" with "Keep <name>" and "Remove".
-- `who-can-comment`: the "Who can comment" select, "Anyone who can reach the prototype" or "Only people added
-  here", saved as the project's `reviewAccess`.
+- `who-can-comment`: the "Who can comment" select, "Only people added here" or "Anyone who can reach the
+  prototype", saved as the project's `reviewAccess`.
 - `member-view`: a member who isn't an admin sees "Ask an admin of <organization> to add or remove people."
 
 ## How to get to it (user POV)
@@ -29,7 +29,8 @@ button open the side panel. The card is the second section.
   owner's list shows them as a member without a reload.
 - **access-owner-sees-member**, **access-narrowest-sidebar**: the owner's list; then the sidebar at 300 px
   with nothing wider than the card.
-- **access-owner-only-people-added**: the project's `reviewAccess` is `organization` and the sentence changes.
+- **access-owner-only-people-added**: verifies the new project defaults to `organization`, switches to `anyone`
+  and back to `organization`, and confirms the sentence updates each time.
 - **access-third-refused**, **access-second-refused**: "No access to this project" for a third person, and
   for the second person after the owner removed them (**access-owner-confirms-removal**,
   **access-owner-removed-second**).

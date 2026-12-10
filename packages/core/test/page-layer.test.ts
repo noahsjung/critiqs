@@ -98,6 +98,15 @@ describe("checking messages", () => {
     expect(odd({ tracker: "linear", key: "ENG-10", status: null, url: "javascript:alert(1)" })).toMatchObject({ ok: false, code: "bad-request" });
   });
 
+  test("a pin accepts an optional site label and rejects invalid ones", () => {
+    const pin = { threadId: "t1", authorName: "Dana", unread: false, resolved: false, tickets: [], site: "qa.acme.com" };
+    const parsed = parsePageMessage(request("display", { ...DISPLAY, pins: [pin] }), CHANNEL);
+    expect(parsed.ok && parsed.message.kind === "request" ? parsed.message.params : null).toMatchObject({ pins: [pin] });
+    expect(parsePageMessage(request("display", { ...DISPLAY, pins: [{ ...pin, site: 123 }] }), CHANNEL)).toMatchObject({ ok: false, code: "bad-request" });
+    expect(parsePageMessage(request("display", { ...DISPLAY, pins: [{ ...pin, site: null }] }), CHANNEL)).toMatchObject({ ok: false, code: "bad-request" });
+    expect(parsePageMessage(request("display", { ...DISPLAY, pins: [{ ...pin, extra: "no" }] }), CHANNEL)).toMatchObject({ ok: false, code: "bad-request" });
+  });
+
   test("refuses another protocol version", () => {
     const parsed = parsePageMessage(request("display", DISPLAY, { v: 2 }), CHANNEL);
     expect(parsed).toMatchObject({ ok: false, ignore: false, reply: "request", id: 7, code: "unsupported-version" });

@@ -16,7 +16,7 @@ const NOTHING = "This thread doesn't exist, or you can't open it.";
 async function pagedThread() {
   const t = setup();
   const [dana, lee, riley, sam] = ["Dana", "Lee", "Riley", "Sam"].map((name) => t.withIdentity(reviewer(name)));
-  const projectId = await dana!.mutation(api.projects.create, { name: "Pilot", reviewUrl: "https://proto.example/app" });
+  const projectId = await dana!.mutation(api.projects.create, { name: "Pilot", reviewUrl: "https://proto.example/app", reviewAccess: "anyone" });
   const threadId = await dana!.mutation(api.threads.create, {
     projectId,
     anchor,
@@ -93,7 +93,7 @@ test("replies from a thread page go through threads:reply with threadPage and fo
 test("a large thread from before people in threads were recorded answers within Convex's limits: the same refusal for outsiders, and its people once recorded", async () => {
   const t = setup({ limits: true });
   const [dana, lee, sam] = ["Dana", "Lee", "Sam"].map((name) => t.withIdentity(reviewer(name)));
-  const projectId = await dana!.mutation(api.projects.create, { name: "Pilot" });
+  const projectId = await dana!.mutation(api.projects.create, { name: "Pilot", reviewAccess: "anyone" });
   for (const who of [lee!, sam!]) await who.mutation(api.users.sync, {});
   const users = await t.run((ctx) => ctx.db.query("users").collect());
   const idOf = (name: string) => users.find((user) => user.name === name)!._id;

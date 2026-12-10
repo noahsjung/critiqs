@@ -35,7 +35,7 @@ import { installedOn, siteLoads } from "./installs.ts";
 import { siteOf } from "./site-key.ts";
 import { planFor, requireRoom, usageDay, usageSummary, useQuota } from "./limits.ts";
 import { checkThreadMockup } from "./mockups.ts";
-import { acceptInvites, canOpenThreadPage, canReview, homeOrganization, ORGANIZATION_ONLY, projectAccess, projectQuota, projectRole } from "./organizations.ts";
+import { acceptInvites, canOpenThreadPage, canReview, homeOrganization, isProjectDeleted, ORGANIZATION_ONLY, projectAccess, projectQuota, projectRole } from "./organizations.ts";
 import {
   changePreferences,
   enqueueMentions,
@@ -163,17 +163,17 @@ export async function syncReviewer(store: Store, identity: Identity | null): Pro
 export type Viewer = { _id: string } | null;
 
 /**
- * A project the viewer may review (`canReview`): with the default
- * `reviewAccess`, any signed-in reviewer who has the project's ID (F12), and
- * the company guards access to the prototype that carries the ID; limited to
- * its organization, only that organization's members. Every operation on a
+ * A project the viewer may review (`canReview`): new projects default to
+ * `reviewAccess: "organization"` (only members of the project's organization);
+ * legacy projects without the field and projects opened to `"anyone"` allow
+ * any signed-in reviewer who has the project's ID (F12). Every operation on a
  * project, or on anything in one, comes through here. Callers check sign-in
  * first.
  */
 export async function requireProject(store: Store, viewer: Viewer, projectId: string): Promise<ProjectRecord> {
   const id = store.normalizeId("projects", projectId);
   const project = id === null ? null : await store.projects.get(id);
-  if (project === null) fail("not-found", "This project does not exist.");
+  if (project === null || isProjectDeleted(project)) fail("not-found", "This project does not exist.");
   if (!(await canReview(store, project, viewer?._id ?? null))) fail("forbidden", ORGANIZATION_ONLY);
   return project;
 }
@@ -242,7 +242,7 @@ const CREATE_KEY = /^[A-Za-z0-9_-]{8,100}$/;
 export async function createProject(
   store: Store,
   identity: Identity | null,
-  args: { name: string; reviewUrl?: string | null; organizationId?: string; onboarding?: ProjectAnswersInput; stack?: string; idempotencyKey?: string },
+  args: { name: string; reviewUrl?: string | null; organizationId?: string; onboarding?: ProjectAnswersInput; stack?: string; idempotencyKey?: string; reviewAccess?: ReviewAccess },
 ): Promise<string> {
   const user = await requireUser(store, identity);
   const key = args.idempotencyKey;
@@ -250,11 +250,14 @@ export async function createProject(
   const now = Date.now();
   if (key !== undefined) {
     const earlier = await store.projectCreations.find(user._id, key);
-    if (earlier !== null && now - earlier.createdAt < CREATE_KEY_MS && (await store.projects.get(earlier.projectId)) !== null) return earlier.projectId;
+    const existing = earlier === null ? null : await store.projects.get(earlier.projectId);
+    if (earlier !== null && now - earlier.createdAt < CREATE_KEY_MS && existing !== null && !isProjectDeleted(existing)) return earlier.projectId;
   }
   const name = args.name.trim();
   if (name === "") fail("invalid", "A project needs a name.");
   if (name.length > MAX_PROJECT_NAME_LENGTH) fail("invalid", `A project's name can have at most ${MAX_PROJECT_NAME_LENGTH} characters.`);
+  const reviewAccess = args.reviewAccess ?? "organization";
+  if (!REVIEW_ACCESS.includes(reviewAccess)) fail("invalid", "Choose anyone who signs in, or members of the organization.");
   const reviewUrl = args.reviewUrl == null ? null : validReviewUrl(args.reviewUrl.trim());
   const onboarding = projectOnboarding(args.onboarding, args.stack);
   const organization = args.organizationId === undefined ? await homeOrganization(store, user, now) : await chosenOrganization(store, user, args.organizationId);
@@ -265,6 +268,7 @@ export async function createProject(
     createdBy: user._id,
     createdAt: now,
     organizationId: organization._id,
+    reviewAccess,
     ...(reviewUrl === null ? {} : { reviewUrl }),
     ...(onboarding === null ? {} : { onboarding }),
   });
@@ -897,7 +901,7 @@ const NO_THREAD_PAGE = "This thread doesn't exist, or you can't open it.";
  */
 async function openThreadPage(store: Store, user: UserRecord | null, thread: ThreadRecord | null): Promise<{ thread: ThreadRecord; project: ProjectRecord }> {
   const project = thread === null ? null : await store.projects.get(thread.projectId);
-  if (thread === null || project === null || !(await canOpenThreadPage(store, project, thread, user?._id ?? null))) fail("not-found", NO_THREAD_PAGE);
+  if (thread === null || project === null || isProjectDeleted(project) || !(await canOpenThreadPage(store, project, thread, user?._id ?? null))) fail("not-found", NO_THREAD_PAGE);
   if (thread.status === "deleted") fail("unavailable", "This thread was deleted.");
   return { thread, project };
 }

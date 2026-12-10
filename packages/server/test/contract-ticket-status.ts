@@ -83,7 +83,7 @@ export function defineTicketStatusContract(name: string, fresh: () => ContractBa
 
   /** Dana's project, a thread of Lee's, and a stand-in Linear with issues ENG-1 and ENG-2 in progress, last changed at 1,000. */
   async function setup(backend: ContractBackend) {
-    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype" }));
+    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype", reviewAccess: "anyone" }));
     const threadId = await backend.run((store) => ops.createThread(store, lee, { projectId, anchor, body: "Department is wrong", tags: [], capture: failed }));
     const linear = linearStandIn("https://linear.test", [
       { id: "issue-1", identifier: "ENG-1", title: "One", teamId: "team-eng", state: { name: "In Progress", type: "started" }, updatedAt: AT_1000 },

@@ -81,7 +81,12 @@ Then init signs the person in and creates the project:
   backend, as for `sign-in` below.
 
 With `--json`, standard output is one JSON object; progress, including the
-address and code, goes to standard error. The result's `stages` say where
+address and code, goes to standard error. If the person belongs to more than
+one organization, non-interactive runs (`--json` or piped stdin) refuse instead
+of silently defaulting to their home organization, and list every organization
+with its ID, plan, and remaining project slots; ask which one to use and rerun
+with `--org <name-or-id>`. The result's `organization` names the chosen
+organization, and `stages` say where
 setup stands: `Code`, `Project`, `Finish setup` (when the framework's package
 still needs installing, or the framework has another step), `Try it locally`,
 and `Reviewers elsewhere`, each `pass`, `warn`, `fail`, or `next`. Report them
@@ -161,6 +166,9 @@ the person to open the deployed prototype and leave a comment.
 | `doesn't confirm its approval page names the backend`, `on its approval page, not`, `didn't say clearly which addresses`, or `didn't confirm it with the approval` | The sign-in service can't show, or didn't confirm, the backend the person would approve, so nothing was created. Tell the person; its operator deploys the current Critiqs backend. Don't retry with another backend without asking. |
 | Source became unreadable or unwritable after approval | Keep the returned project ID and backend. Restore access, then apply the complete instructions it printed, at the file it names, and the `.env` line. Update an existing Critiqs setup; do not use an ID-only command that would lose the selected backend. |
 | `The code already uses project …` | Nothing changed. Use `--review-url` to set its address, or `--new-project` only if asked. |
+| `You belong to … organizations. Pass --org` | Ask the person which listed organization should own the project (pay attention to plan and open slots), then rerun with `--org <id>`. |
+| `No organization matches` or `matches … organizations` | Check the listed organization names and IDs and rerun with `--org <id>`. |
+| `has reached its … plan project limit` | If other organizations with open project slots are listed, ask whether to rerun with `--org <id>` for one of them; otherwise direct the person to manage or delete an unused project at the printed Projects page link. |
 | `Critiqs Cloud isn't ready for this version` | The hosted backend is older than the package; tell the person. Don't switch backends without asking. |
 
 ## 5. Optional: the MCP server
@@ -180,7 +188,7 @@ A configuration with `"args": ["critiqs-react", "mcp"]` keeps working: it runs
 the same server.
 
 - `critiqs_setup_start` (`signIn`: `"auto"`, `"browser"`, or `"remote"`;
-  `entry`, `mount`, `name`, `reviewUrl`, `newProject`, `dir`, `envFile`; `target`:
+  `entry`, `mount`, `name`, `org`, `reviewUrl`, `newProject`, `dir`, `envFile`; `target`:
   `"cloud"` by default, `"own-convex"`, or an existing backend's URL). Returns
   the address, and for remote approval the code, to give the person.
 - `critiqs_setup_finish`: waits for sign-in or approval, then reuses or

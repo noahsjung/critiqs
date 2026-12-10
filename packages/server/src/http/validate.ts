@@ -147,6 +147,7 @@ export const ARGUMENTS: Record<string, Check> = {
     "onboarding?": object({ "codeAccess?": string, "feedbackFrom?": array(string, 10), "purpose?": string }),
     "stack?": string,
     "idempotencyKey?": string,
+    "reviewAccess?": literal("anyone", "organization"),
   }),
   saveAboutYou: object({ "role?": string, "teamSize?": string }),
   sendDeveloperSetup: object({ projectId: string, emails: array(string, MAX_DEVELOPER_INVITES_PER_PROJECT), "resend?": boolean }),
@@ -167,6 +168,9 @@ export const ARGUMENTS: Record<string, Check> = {
   updateProjectAddress: object({ projectId: string, address: string, name: nullable(string), hidden: boolean }),
   projectAddressEntries: object({ projectId: string }),
   projectSites: object({ projectId: string }),
+  deleteProject: object({ projectId: string }),
+  restoreProject: object({ projectId: string }),
+  deletedProjects: object({}),
   setOverageCap: object({ organizationId: string, cap: union(nullable(number), literal("default")) }),
   createThread: object({
     projectId: string,

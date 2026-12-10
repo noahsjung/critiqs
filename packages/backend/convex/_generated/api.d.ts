@@ -40,6 +40,7 @@ import type * as organizationEmails from "../organizationEmails.js";
 import type * as organizations from "../organizations.js";
 import type * as planAlerts from "../planAlerts.js";
 import type * as plans from "../plans.js";
+import type * as projectPurge from "../projectPurge.js";
 import type * as projects from "../projects.js";
 import type * as reviewAllow from "../reviewAllow.js";
 import type * as reviewBuilds from "../reviewBuilds.js";
@@ -97,6 +98,7 @@ declare const fullApi: ApiFromModules<{
   organizations: typeof organizations;
   planAlerts: typeof planAlerts;
   plans: typeof plans;
+  projectPurge: typeof projectPurge;
   projects: typeof projects;
   reviewAllow: typeof reviewAllow;
   reviewBuilds: typeof reviewBuilds;

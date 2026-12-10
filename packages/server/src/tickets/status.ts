@@ -1,7 +1,7 @@
 import { type TicketSettingsView, type TicketStatus, ticketFinished, type TrackerId } from "@critiqs/core";
 import { CritiqsError, fail } from "../errors.ts";
 import { currentReviewer, MAX_THREAD_TICKET_ROWS, requireProject, requireThread, requireUser } from "../operations.ts";
-import { projectAccess } from "../organizations.ts";
+import { isProjectDeleted, projectAccess } from "../organizations.ts";
 import type { Identity, Store, TicketLinkChanges, TicketLinkRecord } from "../store.ts";
 import { type TicketsDeployment, ticketStore, type TokenRead, trackerAdapter } from "./accounts.ts";
 import { lastKnownStatus, linkerAccount } from "./current.ts";
@@ -113,9 +113,10 @@ export async function applyTicketStatus(store: Store, update: TicketStatusUpdate
   // A site Critiqs can't keep is still a site: never "none", which would reach links without one.
   if (update.site !== null && site === null) return { updated: 0, resolved: [] };
   // A ticket whose ID is the same across sites is the same ticket in any of them: it moved, and its links follow it.
-  const links = (await ticketStore(store).links.findByExternal(update.tracker, externalId, MAX_TICKET_LINK_ROWS)).filter(
+  const matched = (await ticketStore(store).links.findByExternal(update.tracker, externalId, MAX_TICKET_LINK_ROWS)).filter(
     (link) => (link.site ?? null) === site || (update.idAcrossSites === true && site !== null && link.site != null),
   );
+  const links = await activeLinks(store, matched);
   if (links.length === 0) return { updated: 0, resolved: [] };
   if (!(await webhookRoom(store, update.tracker, site, now))) return { updated: 0, resolved: [], limited: true };
   const reading: StatusReading = { source: "webhook", asOf: update.asOf ?? now, status: checkedStatus(update.status), deleted: update.deleted };
@@ -143,7 +144,8 @@ export async function applyCheckedStatus(
 ): Promise<{ updated: number; resolved: string[]; rescoped?: { userId: string; accountId: string; tracker: TrackerId } }> {
   const link = await ticketStore(store).links.get(args.linkId);
   const reading: StatusReading = { source: "check", asOf: args.reading.asOf ?? now, status: args.reading.status, deleted: false };
-  const linked = link === null || link.state !== "linked" ? null : link;
+  const candidate = link === null || link.state !== "linked" ? null : link;
+  const linked = candidate !== null && (await projectIsActive(store, candidate.projectId)) ? candidate : null;
   // The ticket moved, or was renamed, at the tracker: the same ticket by its permanent ID, so the link follows it.
   const place = args.reading.place;
   const rescoped = linked !== null && place?.webhookScope !== undefined && place.webhookScope !== linked.webhookScope;
@@ -226,10 +228,30 @@ export function linkedReading(pending: TicketLinkRecord, read: TicketStatusReadi
  * With `current`, only on statuses Critiqs can still check (`lastKnownStatus`),
  * for a catch-up, which acts on statuses read who knows when.
  */
+async function projectIsActive(store: Store, projectId: string): Promise<boolean> {
+  const project = await store.projects.get(projectId);
+  return project !== null && !isProjectDeleted(project);
+}
+
+async function activeLinks(store: Store, links: TicketLinkRecord[]): Promise<TicketLinkRecord[]> {
+  const active = new Map<string, boolean>();
+  const kept: TicketLinkRecord[] = [];
+  for (const link of links) {
+    let ok = active.get(link.projectId);
+    if (ok === undefined) {
+      ok = await projectIsActive(store, link.projectId);
+      active.set(link.projectId, ok);
+    }
+    if (ok) kept.push(link);
+  }
+  return kept;
+}
+
 export async function resolveWhenDone(store: Store, threadId: string, now: number, current = false): Promise<boolean> {
   const tickets = ticketStore(store);
   const thread = await store.threads.get(threadId);
   if (thread === null || thread.status !== "open") return false;
+  if (!(await projectIsActive(store, thread.projectId))) return false;
   if ((await tickets.settings.find(thread.projectId))?.resolveWhenDone !== true) return false;
   const linked = await tickets.links.listForThread(threadId, "linked", MAX_THREAD_TICKET_ROWS);
   if (linked.length === 0 || !linked.every((link) => ticketFinished(link.status))) return false;

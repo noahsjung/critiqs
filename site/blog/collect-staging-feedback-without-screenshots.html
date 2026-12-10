@@ -38,6 +38,8 @@
   <script>document.documentElement.classList.add("js")</script>
   <script src="/main.js" defer></script>
   <script src="/docs.js" defer></script>
+  <script src="/analytics.js"></script>
+  <script src="/_vercel/insights/script.js" defer></script>
 
 <script type="application/ld+json">
 {
@@ -147,7 +149,7 @@
 <p>Replacing screenshots takes four concrete decisions before you send out the next staging link.</p>
 <h3 id="1-decide-how-reviewers-reach-staging">1. Decide how reviewers reach staging<a class="anchor" href="#1-decide-how-reviewers-reach-staging"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h3>
 <p>Keep staging behind your normal access boundary (VPN, basic auth, preview protection, or staging login) and avoid adding extra friction on top of it. Non-developers should not need Git, Node.js, a Jira seat, or a browser extension just to leave a comment on a button.</p>
-<p>With <a href="/docs/install">Critiqs</a>, reviewers open the staging URL in any browser and sign in with their email address and a one-time code. Their first sign-in creates their account, and there is nothing to install. Because the company already controls who can reach the staging site, you do not have to maintain a second invitation list inside the feedback tool.</p>
+<p>With <a href="/docs/install">Critiqs</a>, reviewers open the staging URL in any browser and sign in with their email address and a one-time code. Their first sign-in creates their account, and there is nothing to install. New projects default to <strong>Your organization only</strong>: invite reviewers to your organization by email and they join when they sign in. If you want external stakeholders to comment without inviting them to your organization, switch <strong>Who can review</strong> to <strong>Anyone signed in with the link</strong> in Project setup.</p>
 <h3 id="2-turn-comments-on-for-staging-and-off-for-production">2. Turn comments on for staging and off for production<a class="anchor" href="#2-turn-comments-on-for-staging-and-off-for-production"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h3>
 <p>Never ship a review widget to real customers by accident. Tie activation to your deployment environment rather than <code>NODE_ENV</code>, because staging and preview builds usually run in production mode for realistic bundle and performance testing.</p>
 <p>In a React app using Critiqs, running <code>npx critiqs-react init</code> wires <code>&lt;Critiqs /&gt;</code> to a public environment variable (<code>VITE_CRITIQS_PROJECT_ID</code> in Vite or <code>NEXT_PUBLIC_CRITIQS_PROJECT_ID</code> in Next.js) with the <code>requireProjectId</code> prop:</p>

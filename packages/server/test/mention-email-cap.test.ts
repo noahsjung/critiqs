@@ -14,7 +14,7 @@ test("paid plans stop queuing mention emails once a project reaches the daily sa
   const db = new Database(":memory:");
   const backend = new SqliteStore(bunDriver(db), { plans: DEFAULT_PLANS });
   try {
-    const projectId = await backend.transaction((store) => ops.createProject(store, dana, { name: "Demo" }));
+    const projectId = await backend.transaction((store) => ops.createProject(store, dana, { name: "Demo", reviewAccess: "anyone" }));
     await backend.transaction(async (store) => {
       const project = (await store.projects.get(projectId))!;
       await store.organizations.patch(project.organizationId!, { plan: "pro" });

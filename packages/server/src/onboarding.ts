@@ -4,6 +4,7 @@ import { countWithinAll } from "./limits.ts";
 import { requireProject, requireUser } from "./operations.ts";
 import { projectAccess } from "./organizations.ts";
 import { installsOf } from "./installs.ts";
+import { isProjectDeleted } from "./organizations.ts";
 import { isProjectAddress } from "./project-addresses.ts";
 import { formsOfSite, siteOf } from "./site-key.ts";
 import { projectSiteOrigins } from "./sites.ts";
@@ -100,7 +101,7 @@ export async function reportConnected(store: Store, args: { projectId: string; o
   const id = report === null ? null : store.normalizeId("projects", report.projectId);
   if (report === null || id === null) return;
   const project = await store.projects.get(id);
-  if (project === null) return;
+  if (project === null || isProjectDeleted(project)) return;
   const changes: ProjectChanges = {};
   if ((project.connectedAt === undefined || now >= project.connectedAt + CONNECTION_WRITE_MS) && (await isProjectAddress(store, project, report.origin))) {
     changes.connection = { at: now, origin: report.origin };

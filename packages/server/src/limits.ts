@@ -259,6 +259,36 @@ export async function addUsage(store: Store, key: string, amount: number): Promi
 }
 
 /**
+ * Releases `amount` from an organization's `total` usage counter (such as
+ * active projects on soft delete), clamping at 0 so it can never go negative.
+ */
+export async function releaseTotalUsage(store: Store, args: { metric: Metric; accountId: string; amount?: number }): Promise<void> {
+  const key = usageKey(args.metric, "total", args.accountId, "");
+  const counter = await store.usage.find(key);
+  if (counter === null || counter.count <= 0) return;
+  await store.usage.patch(counter._id, { count: Math.max(0, counter.count - (args.amount ?? 1)) });
+}
+
+/**
+ * Counts `amount` against only the `total` counter for `metric` (such as
+ * restoring a soft-deleted project), enforcing any `total` limit on the plan.
+ */
+export async function useTotalQuota(store: Store, args: { plan: OrganizationPlan | null; metric: Metric; accountId: string; amount?: number }): Promise<void> {
+  if (args.plan === null) return;
+  const amount = args.amount ?? 1;
+  const key = usageKey(args.metric, "total", args.accountId, "");
+  const counter = await store.usage.find(key);
+  const next = (counter?.count ?? 0) + amount;
+  for (const limit of args.plan.limits) {
+    if (limit.metric !== args.metric || limit.period !== "total") continue;
+    if (amount > 0 && next > ceilingOf(limit)) fail("limit", limitMessage(args.plan, limit));
+  }
+  if (amount === 0) return;
+  if (counter === null) await store.usage.insert({ key, count: next });
+  else await store.usage.patch(counter._id, { count: next });
+}
+
+/**
  * Counts one use under every key, in the current transaction, when each is
  * below its maximum; otherwise counts nothing and returns false. For limits
  * every deployment has, plans or not, such as emails per hour.

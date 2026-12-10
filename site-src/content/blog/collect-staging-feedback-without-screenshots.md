@@ -27,7 +27,7 @@ Replacing screenshots takes four concrete decisions before you send out the next
 
 Keep staging behind your normal access boundary (VPN, basic auth, preview protection, or staging login) and avoid adding extra friction on top of it. Non-developers should not need Git, Node.js, a Jira seat, or a browser extension just to leave a comment on a button.
 
-With [Critiqs](/docs/install), reviewers open the staging URL in any browser and sign in with their email address and a one-time code. Their first sign-in creates their account, and there is nothing to install. Because the company already controls who can reach the staging site, you do not have to maintain a second invitation list inside the feedback tool.
+With [Critiqs](/docs/install), reviewers open the staging URL in any browser and sign in with their email address and a one-time code. Their first sign-in creates their account, and there is nothing to install. New projects default to **Your organization only**: invite reviewers to your organization by email and they join when they sign in. If you want external stakeholders to comment without inviting them to your organization, switch **Who can review** to **Anyone signed in with the link** in Project setup.
 
 ### 2. Turn comments on for staging and off for production
 

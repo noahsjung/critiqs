@@ -4,7 +4,7 @@
 // from their components; `critiqs/element` defines <critiqs-app> for pages
 // without a JavaScript build.
 export { type CritiqsInstance, mountCritiqs } from "../../react/src/mount.tsx";
-export type { CritiqsProps as CritiqsOptions, HostContext, RestoreRequest } from "../../react/src/host.ts";
+export type { CritiqsProps as CritiqsOptions, HostContext, RestoreRequest, SidebarLayout } from "../../react/src/host.ts";
 export { MASK_ATTRIBUTE } from "../../react/src/constants.ts";
 export type { Scope, ViewState } from "@critiqs/core";
 export { ROUTE_PARAM_PREFIX, type RouteParam, routeContext, routePath } from "./router.ts";

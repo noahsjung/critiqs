@@ -5,8 +5,11 @@ import {
   buildLink,
   DEFAULT_FILTERS,
   isOtherSite,
+  sameScreen,
   siteKeyIn,
+  siteLabel,
   type Occurrence,
+  type PageContext,
   type PageDisplay,
   type PageEvents,
   parseLink,
@@ -19,13 +22,13 @@ import {
   type TargetLocation,
   type TicketBadge,
 } from "@critiqs/core";
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { reportConnected } from "./connected.ts";
 import type { Deployment, PanelSurface } from "./deployment.ts";
-import { CritiqsRootContext, madeUp } from "./root.ts";
+import { CritiqsRootContext, eventPath, madeUp } from "./root.ts";
 import type { CritiqsProps } from "./host.ts";
 import { errorMessage, useTransport } from "./transport.ts";
-import { isHideShortcut, isTyping, useStoredState } from "./hooks.ts";
+import { isHideShortcut, isTyping, useStoredFlag, useStoredState } from "./hooks.ts";
 import { type LiveThread, locationOf, type ThreadSummary } from "./model.ts";
 import { inDocumentPage } from "./page-layer/in-document.ts";
 import type { PageLink } from "./page-layer/link.ts";
@@ -56,7 +59,8 @@ import { BulkCreateTicketsDialog } from "./ui/BulkTickets.tsx";
 import { connectedTrackers } from "./ui/Tickets.tsx";
 import { type ReplyState, type RevealState, ThreadView } from "./ui/ThreadView.tsx";
 import { ThreadWindow } from "./ui/ThreadWindow.tsx";
-import { SidebarResizer, sidebarWidth, useSidebarWidth, useWindowWidth } from "./ui/sidebar-width.tsx";
+import { SidebarResizer, sidebarWidth, useSidebarDragging, useSidebarWidth, useWindowWidth } from "./ui/sidebar-width.tsx";
+import { prefersReducedMotion, runningTransitions, shouldPushViewport, SIDEBAR_MOTION_MS, useViewportPush } from "./ui/viewport-push.ts";
 import { type Mode, Toolbar } from "./ui/Toolbar.tsx";
 import { type MockupRequest, MockupMode, type ShowPage } from "./ui/mockup/MockupMode.tsx";
 import { InReviewPage, type ReviewPanel } from "./ui/review-panel.ts";
@@ -80,8 +84,36 @@ type Panel = "comments" | "setup" | "docs";
 
 /** The element a new comment is about, as the page layer reported it. */
 interface Picked {
+  /** Distinguishes each pick so an earlier pick's capture never attaches to a later draft. */
+  id: number;
   occurrence: Occurrence;
   target: Target;
+}
+
+/** Anchor evidence and screenshot captured at pick time, before Composer focus can dismiss a host popover. */
+interface CapturedDraft {
+  measured: {
+    context: PageContext;
+    url: string;
+    viewport: { width: number; height: number };
+    marker: Rect | null;
+    userAgent: string;
+    capturedAt: number;
+  };
+  captured: CaptureOutcome;
+}
+
+type PickCaptureOutcome =
+  | { status: "ready"; draft: CapturedDraft }
+  | { status: "measure-failed"; error: unknown };
+
+interface PickCapture {
+  id: number;
+  discarded: boolean;
+  settled: boolean;
+  /** True once a failed pick-time measurement was reported to submitComment, so a retry measures fresh. */
+  retried: boolean;
+  promise: Promise<PickCaptureOutcome | null>;
 }
 
 /** A comment kept while the panel was drawn anew (`keptDrafts`): the element it is on, which gets a new handle. */
@@ -321,6 +353,7 @@ function PanelApp({
   const sidebarBeside = sidebarOpen && !sheet;
   // Pins and the composer stay left of the sidebar, as wide as it is now.
   const sideWidth = useSidebarWidth();
+  const sidebarDragging = useSidebarDragging();
   // Placing beside the sidebar follows the window as it resizes, even when the sidebar's width doesn't change.
   const windowWidth = useWindowWidth();
   // For revealing a thread, which reads the sidebar as of the latest render.
@@ -328,6 +361,10 @@ function PanelApp({
   sidebarState.current = { open: sidebarOpen, setOpen: setSidebarOpen };
   const [panel, setPanel] = useState<Panel>("comments");
   const [filters, setFilters] = useState<SidebarFilters>(DEFAULT_FILTERS);
+  const [showOtherSitePins, setShowOtherSitePins] = useStoredFlag(
+    projectId === null ? null : `critiqs:other-site-pins:${projectId}`,
+    false,
+  );
   /** A thread just saved with **Also create a ticket**, whose thread window opens Create ticket. */
   const [ticketFor, setTicketFor] = useState<string | null>(null);
   const [selected, setSelected] = useState<Selected | null>(null);
@@ -340,6 +377,10 @@ function PanelApp({
   const repliesRef = useRef(replies);
   repliesRef.current = replies;
   const [picked, setPicked] = useState<Picked | null>(null);
+  const pickCounter = useRef(0);
+  const pickCaptureRef = useRef<PickCapture | null>(null);
+  /** Held false while pick-time capture runs so MentionInput does not steal focus and blur-dismiss a host popover mid-capture. */
+  const [pickCaptureSettled, setPickCaptureSettled] = useState(true);
   const [comment, setComment] = useState<NewComment | null>(null);
   const [saving, setSaving] = useState(false);
   /** A review link's comment waiting for its reviewer to sign in. */
@@ -430,12 +471,22 @@ function PanelApp({
 
   // Mockup threads belong to Mockup mode's panel only; backends leave them out of the list too.
   const pageSummaries = useMemo(() => summaries.filter((summary) => summary.mockup === undefined), [summaries]);
+  const hasOtherSiteThreads = useMemo(() => {
+    let any = false;
+    for (const summary of pageSummaries) {
+      if (!isOtherSite(siteOf(summary.anchor.evidence.url), currentSite)) continue;
+      any = true;
+      if (filters.status === "all" || summary.status === filters.status) return true;
+    }
+    // Keep the toggle reachable while on so a reviewer can turn it off even if only resolved threads remain.
+    return any && showOtherSitePins;
+  }, [pageSummaries, siteOf, currentSite, filters.status, showOtherSitePins]);
   // Where every thread's target is now, as the page layer last located it.
   const threads: LiveThread[] = useMemo(
     () =>
       pageSummaries.map((summary) => {
         const location = locationOf(summary);
-        const located = location.screen === context.screen ? (pageState.located[summary._id] ?? null) : null;
+        const located = sameScreen(location.screen, context.screen) ? (pageState.located[summary._id] ?? null) : null;
         const sameView = sameViewState(location.viewState, context.viewState);
         return { summary, location, located, sameView };
       }),
@@ -457,6 +508,35 @@ function PanelApp({
   const inMockup = mode === "mockup" && mockupsAvailable;
   // Whether a panel shows now, Mockup mode's or the sidebar: the toolbar keeps beside it, or above a sheet.
   const panelShown = inMockup ? mockupOpen : sidebarOpen;
+  // Desktop viewport push: only for an active in-page mount (never review links, extension side panel, Mockup, hidden, or narrow viewports).
+  const unavailable = required && projectMissing;
+  const pushManaged = page.overPage && reviewPanel === null && !unavailable;
+  const pushActive =
+    pushManaged &&
+    props.sidebarLayout !== "overlay" &&
+    sidebarOpen &&
+    !inMockup &&
+    !hidden &&
+    shouldPushViewport(windowWidth, sideWidth);
+  useViewportPush({
+    managed: pushManaged,
+    active: pushActive,
+    width: sideWidth,
+    dragging: sidebarDragging,
+    immediate: hidden || inMockup,
+  });
+  const animateSidebar = pushManaged && !inMockup;
+  const wantSidebar = sidebarOpen && !inMockup;
+  const [sidebarRendered, setSidebarRendered] = useState(wantSidebar);
+  const [animateSidebarEnter, setAnimateSidebarEnter] = useState(false);
+  if (wantSidebar && !sidebarRendered) {
+    setSidebarRendered(true);
+    setAnimateSidebarEnter(animateSidebar && !hidden && !prefersReducedMotion());
+  } else if (!wantSidebar && sidebarRendered && (!animateSidebar || hidden || prefersReducedMotion())) {
+    setSidebarRendered(false);
+  }
+  const sidebarClosing = sidebarRendered && !wantSidebar;
+  const finishSidebarClose = useCallback(() => setSidebarRendered(false), []);
   // The review page shows the Mockup segment only while the panel offers it.
   useEffect(() => {
     reviewRef.current?.onMockupOffered?.(mockupsOffered);
@@ -551,6 +631,20 @@ function PanelApp({
   // The panel drawn anew when the sign-in ended keeps the comment from before.
   useEffect(() => () => keepDraft(shownReviewer.current), []);
 
+  const discardCapture = useCallback(() => {
+    if (pickCaptureRef.current !== null) {
+      pickCaptureRef.current.discarded = true;
+      pickCaptureRef.current = null;
+    }
+    setPickCaptureSettled(true);
+  }, []);
+  useEffect(() => () => {
+    if (pickCaptureRef.current !== null) {
+      pickCaptureRef.current.discarded = true;
+      pickCaptureRef.current = null;
+    }
+  }, []);
+
   // Auth changes can come from another tab or another component's Session.
   // Remove reviewer-only state whenever the reviewer changes, not only on a toolbar click.
   const shownReviewer = useRef(accessKey);
@@ -566,6 +660,7 @@ function PanelApp({
     draftState.current.signingOut = false;
     shownReviewer.current = accessKey;
     revealController.current?.abort();
+    discardCapture();
     setSelected(null);
     setReplies({});
     setExporting(false);
@@ -587,7 +682,7 @@ function PanelApp({
     setReveal({ status: "idle" });
     setHighlight(null);
     setMode("browse");
-  }, [accessKey]);
+  }, [accessKey, discardCapture]);
 
   // Another document's page layer took over, such as after the prototype's
   // frame loaded another page: a new comment, a replacement being chosen, and
@@ -608,6 +703,7 @@ function PanelApp({
     // A comment already being created is saved anyway; its save says so.
     if (creating.current) return;
     const draft = commentRef.current;
+    discardCapture();
     setAwaitingSignIn(false);
     setPicked(null);
     setSaveError(null);
@@ -621,7 +717,7 @@ function PanelApp({
     if (draft !== null && draft.body.text.trim() !== "") {
       notify("The prototype showed another page, so the new comment was discarded. Select the element again to comment on it.");
     }
-  }, [pageDocument, notify]);
+  }, [pageDocument, notify, discardCapture]);
 
   // Keep the backend's record of the reviewer's name in step with their sign-in,
   // so a changed name shows on their existing comments. The backend may still
@@ -686,7 +782,7 @@ function PanelApp({
     // The view needs restoring unless the target is already shown in its saved view.
     const now = page.getState();
     const located = now.located[thread._id];
-    const shown = located?.status === "found" && now.context.screen === location.screen && sameViewState(location.viewState, now.context.viewState);
+    const shown = located?.status === "found" && sameScreen(now.context.screen, location.screen) && sameViewState(location.viewState, now.context.viewState);
     if (!shown && now.restores) setReveal({ status: "restoring" });
     // Keep the occurrence the reviewer chose, such as a clicked pin, while it still matches.
     const chosen = selectedRef.current?.threadId === thread._id ? selectedRef.current.anchor : null;
@@ -831,43 +927,12 @@ function PanelApp({
     [transport, props.version, updateReply],
   );
 
-  const pick = useCallback(
-    (target: PageEvents["picked"]) => {
-      if (reattaching !== null) {
-        const access = accessEpoch.current;
-        const threadId = reattaching;
-        const current = target.context;
-        const scope = target.target.recordKey === null ? "shared" : (byId.get(threadId)?.location.scope ?? "record");
-        setReattaching(null);
-        setMode("browse");
-        transport
-          .reattach({
-          threadId,
-          location: { screen: current.screen, viewState: current.viewState, target: target.target, scope },
-        })
-          .then(() => {
-            if (accessEpoch.current !== access || access.reviewerId === null) return;
-            notify("Thread reattached. Its original capture and context are kept.");
-            select(threadId, { anchor: target.occurrence });
-          })
-          .catch((error) => notify(errorMessage(error)));
-        return;
-      }
-      closeThread();
-      setPicked({ occurrence: target.occurrence, target: target.target });
-      // In a review link's page, text kept from a page that went away stays with the new selection.
-      const kept = reviewRef.current !== undefined && commentRef.current !== null && commentRef.current.body.text.trim() !== "" ? commentRef.current.body : null;
-      setComment(kept === null ? emptyComment(target) : { ...emptyComment(target), body: kept });
-      setSaveError(null);
-    },
-    [reattaching, byId, transport, notify, select, closeThread],
-  );
-
   const cancelComment = useCallback(() => {
+    discardCapture();
     setPicked(null);
     setComment(null);
     setSaveError(null);
-  }, []);
+  }, [discardCapture]);
 
   // One capture at a time, in the order asked: the page layer checks a supplied screenshot against the view it kept
   // when the pins were hidden, and a comment names the view it measured, so a thumbnail's capture and a comment's
@@ -901,6 +966,119 @@ function PanelApp({
       return await page.request("capture", { marker, image }, { timeoutMs: PAGE_CAPTURE_MS });
     },
     [page, supplyCapture],
+  );
+
+  /**
+   * Measures the picked target and captures a full-screen screenshot for the
+   * active draft. Starts at pick time (before Composer focuses and risks
+   * dismissing a blur/focusout-driven host popover) and serializes via `inTurn`
+   * so thumbnail and comment captures never interleave.
+   */
+  const captureDraft = useCallback(
+    async (occurrence: Occurrence, stillValid: () => boolean): Promise<PickCaptureOutcome | null> => {
+      let sentOn: CapturedDraft["measured"];
+      try {
+        const measured = await page.request("measure", { ref: occurrence.ref }, { timeoutMs: PAGE_ANSWER_MS });
+        if (!stillValid()) return null;
+        sentOn = {
+          context: measured.context,
+          url: removeLink(measured.url),
+          viewport: measured.viewport,
+          marker: measured.marker,
+          userAgent: measured.userAgent,
+          capturedAt: Date.now(),
+        };
+      } catch (error) {
+        return stillValid() ? { status: "measure-failed", error } : null;
+      }
+      const sameView = (other: { url: string; context: PageContext }) =>
+        removeLink(other.url) === sentOn.url && other.context.screen === sentOn.context.screen && sameViewState(sentOn.context.viewState, other.context.viewState);
+      // Its capture waits its turn (a thumbnail's may be under way), then measures the target again, so the marker and
+      // the picture are of the same moment. A page or view that changed meanwhile gets no picture: it would mislead.
+      return await inTurn(async (): Promise<PickCaptureOutcome | null> => {
+        if (!stillValid()) return null;
+        try {
+          const now = await page.request("measure", { ref: occurrence.ref }, { timeoutMs: PAGE_ANSWER_MS });
+          if (!stillValid()) return null;
+          if (!sameView(now)) {
+            return { status: "ready", draft: { measured: sentOn, captured: { status: "failed", reason: "The view changed before it could be captured." } } };
+          }
+          const snapshot: CapturedDraft["measured"] = {
+            context: now.context,
+            url: removeLink(now.url),
+            viewport: now.viewport,
+            marker: now.marker,
+            userAgent: now.userAgent,
+            capturedAt: Date.now(),
+          };
+          let captured = await captureForComment(now.marker);
+          if (!stillValid()) return null;
+          // The page keeps running while it is copied; a capture of another view
+          // than the one the comment names, or with its target elsewhere than the
+          // marker says, would mislead, so it is not kept.
+          const after = await page.request("measure", { ref: occurrence.ref }, { timeoutMs: PAGE_ANSWER_MS });
+          if (!stillValid()) return null;
+          const moved = JSON.stringify(after.marker) !== JSON.stringify(now.marker);
+          if (moved || !sameView(after)) captured = { status: "failed", reason: "The view changed while it was being captured." };
+          return { status: "ready", draft: { measured: snapshot, captured } };
+        } catch {
+          // The comment's place is already known: a page that stops answering costs it only its picture.
+          return stillValid()
+            ? { status: "ready", draft: { measured: sentOn, captured: { status: "failed", reason: "The page didn't answer while it was being captured." } } }
+            : null;
+        }
+      });
+    },
+    [page, inTurn, captureForComment],
+  );
+
+  const pick = useCallback(
+    (target: PageEvents["picked"]) => {
+      if (reattaching !== null) {
+        const access = accessEpoch.current;
+        const threadId = reattaching;
+        const current = target.context;
+        const scope = target.target.recordKey === null ? "shared" : (byId.get(threadId)?.location.scope ?? "record");
+        setReattaching(null);
+        setMode("browse");
+        transport
+          .reattach({
+          threadId,
+          location: { screen: current.screen, viewState: current.viewState, target: target.target, scope },
+        })
+          .then(() => {
+            if (accessEpoch.current !== access || access.reviewerId === null) return;
+            notify("Thread reattached. Its original capture and context are kept.");
+            select(threadId, { anchor: target.occurrence });
+          })
+          .catch((error) => notify(errorMessage(error)));
+        return;
+      }
+      closeThread();
+      discardCapture();
+      const pickId = ++pickCounter.current;
+      const access = accessEpoch.current;
+      const doc = page.getState().document;
+      const entry: PickCapture = { id: pickId, discarded: false, settled: false, retried: false, promise: Promise.resolve(null) };
+      const stillValid = () =>
+        !entry.discarded &&
+        pickCaptureRef.current === entry &&
+        page.getState().document === doc &&
+        // Review links pick signed out and sign in on post; null -> reviewer keeps the draft and its capture.
+        (accessEpoch.current === access || (reviewRef.current !== undefined && access.reviewerId === null));
+      pickCaptureRef.current = entry;
+      setPickCaptureSettled(false);
+      entry.promise = captureDraft(target.occurrence, stillValid).finally(() => {
+        entry.settled = true;
+        if (!entry.discarded && pickCaptureRef.current === entry) setPickCaptureSettled(true);
+      });
+      setPicked({ id: pickId, occurrence: target.occurrence, target: target.target });
+      // In a review link's page, text kept from a page that went away stays with the new selection.
+      const kept = reviewRef.current !== undefined && commentRef.current !== null && commentRef.current.body.text.trim() !== "" ? commentRef.current.body : null;
+      setComment(kept === null ? emptyComment(target) : { ...emptyComment(target), body: kept });
+      setSaveError(null);
+    },
+    [reattaching, byId, transport, notify, select, closeThread, discardCapture, page, captureDraft],
   );
 
   // The project's thumbnail: a review link's page asks for it; on the live site the panel decides itself
@@ -941,52 +1119,45 @@ function PanelApp({
     setSaving(true);
     setSaveError(null);
     try {
-      // The comment names the page and view it was sent on, measured now.
-      const measured = await page.request("measure", { ref: picked.occurrence.ref }, { timeoutMs: PAGE_ANSWER_MS });
-      if (!stillCurrent()) return;
-      const current = measured.context;
-      const sentOn: Anchor = {
-        screen: current.screen,
-        viewState: current.viewState,
+      // Reuse the pick-time capture (awaiting it if still in flight) so host
+      // popovers that closed when Composer took focus are still in the image.
+      // Fall back to a fresh capture when none exists (e.g. restored draft) or
+      // when retrying after an earlier pick-time measurement failure.
+      const pending = pickCaptureRef.current;
+      let outcome: PickCaptureOutcome | null = null;
+      if (pending !== null && !pending.discarded && pending.id === picked.id && !pending.retried) {
+        const wasSettled = pending.settled;
+        outcome = await pending.promise;
+        if (!stillCurrent() || pending.discarded) return;
+        if (outcome?.status === "measure-failed") {
+          pending.retried = true;
+          // If the pick-time measurement already failed earlier, retry immediately on this submit;
+          // if it was still in flight and just timed out, report it without waiting a second deadline.
+          if (wasSettled) outcome = null;
+          else throw outcome.error;
+        }
+      }
+      if (outcome === null) {
+        outcome = await captureDraft(picked.occurrence, stillCurrent);
+        if (!stillCurrent() || outcome === null) return;
+        if (outcome.status === "measure-failed") throw outcome.error;
+      }
+      const { measured, captured } = outcome.draft;
+      const anchor: Anchor = {
+        screen: measured.context.screen,
+        viewState: measured.context.viewState,
         target: picked.target,
         scope: comment.scope,
         evidence: {
-          url: removeLink(measured.url),
+          url: measured.url,
           viewport: measured.viewport,
           marker: measured.marker,
-          capturedAt: Date.now(),
+          capturedAt: measured.capturedAt,
           revision: props.version ?? null,
-          persona: current.persona,
+          persona: measured.context.persona,
           userAgent: measured.userAgent,
         },
       };
-      const sameView = (other: { url: string; context: typeof current }) =>
-        removeLink(other.url) === removeLink(measured.url) && other.context.screen === current.screen && sameViewState(current.viewState, other.context.viewState);
-      // Its capture waits its turn (a thumbnail's may be under way), then measures the target again, so the marker and
-      // the picture are of the same moment. A page or view that changed meanwhile gets no picture: it would mislead.
-      const taken = await inTurn(async () => {
-        if (!stillCurrent()) return null;
-        try {
-          const now = await page.request("measure", { ref: picked.occurrence.ref }, { timeoutMs: PAGE_ANSWER_MS });
-          if (!stillCurrent()) return null;
-          if (!sameView(now)) return { anchor: sentOn, captured: { status: "failed", reason: "The view changed before it could be captured." } as CaptureOutcome };
-          const anchor: Anchor = { ...sentOn, evidence: { ...sentOn.evidence, viewport: now.viewport, marker: now.marker, capturedAt: Date.now() } };
-          let captured = await captureForComment(now.marker);
-          if (!stillCurrent()) return null;
-          // The page keeps running while it is copied; a capture of another view
-          // than the one the comment names, or with its target elsewhere than the
-          // marker says, would mislead, so it is not kept.
-          const after = await page.request("measure", { ref: picked.occurrence.ref }, { timeoutMs: PAGE_ANSWER_MS });
-          const moved = JSON.stringify(after.marker) !== JSON.stringify(now.marker);
-          if (moved || !sameView(after)) captured = { status: "failed", reason: "The view changed while it was being captured." };
-          return { anchor, captured };
-        } catch {
-          // The comment's place is already known: a page that stops answering costs it only its picture.
-          return stillCurrent() ? { anchor: sentOn, captured: { status: "failed", reason: "The page didn't answer while it was being captured." } as CaptureOutcome } : null;
-        }
-      });
-      if (taken === null) return;
-      const { anchor, captured } = taken;
       let capture: NewCapture;
       if (captured.status === "captured") {
         try {
@@ -1035,7 +1206,7 @@ function PanelApp({
     } finally {
       if (accessEpoch.current === access) setSaving(false);
     }
-  }, [review, signedIn, picked, comment, projectId, props.version, page, inTurn, captureForComment, transport, cancelComment, select, notify]);
+  }, [review, signedIn, picked, comment, projectId, props.version, page, captureDraft, transport, cancelComment, select, notify]);
 
   // The comment that waited for its reviewer to sign in, posted once the backend accepts them and the project is known.
   useEffect(() => {
@@ -1071,9 +1242,13 @@ function PanelApp({
         dismissScopeHelp.current();
         return;
       }
-      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || isTyping(event, shadow)) return;
       const current = keys.current;
       const picking = current.mode === "comment" || current.reattaching !== null;
+      // While picking in the same document, Picker already blocks keys from reaching the host page.
+      // Host text fields may keep focus to hold combobox popovers open, so only Critiqs's own inputs
+      // count as typing here; Escape, V, and C still work.
+      const typingInHostWhilePicking = picking && page.overPage && !eventPath(event, shadow).includes(host);
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || (isTyping(event, shadow) && !typingInHostWhilePicking)) return;
       const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
       // An open Critiqs menu, dialog, or confirmation handles its own Escape
       // first, as does one of a review page's own around the panel, such as
@@ -1150,10 +1325,11 @@ function PanelApp({
     if (kept === null) return;
     const occurrence = kept.element !== null && kept.element.isConnected ? (page.occurrence?.(kept.element) ?? null) : null;
     if (occurrence === null) return notify("The element your comment was on has left the page, so the comment wasn't kept.");
-    setPicked({ occurrence, target: kept.target });
+    discardCapture();
+    setPicked({ id: ++pickCounter.current, occurrence, target: kept.target });
     setComment(kept.comment);
     notify("Comment draft kept. Press C to go back to it.");
-  }, [accessKey, page, notify]);
+  }, [accessKey, page, notify, discardCapture]);
 
   // Hiding keeps everything mounted, so drafts, the open thread, and dialogs
   // return as they were. Focus leaves Critiqs while hidden and comes back after.
@@ -1232,11 +1408,23 @@ function PanelApp({
         // The open thread keeps its pin, such as a resolved thread opened from a link or search.
         const open = summary._id === selected?.threadId;
         if (filters.status !== "all" && summary.status !== filters.status && !open) return [];
-        // A comment left on another site was about that site's page, even where this page has the same element.
-        if (isOtherSite(siteOf(summary.anchor.evidence.url), currentSite) && !open) return [];
-        return [{ threadId: summary._id, authorName: summary.preview?.authorName ?? "Unknown", unread: summary.unread, resolved: summary.status === "resolved", tickets: pinTickets(summary.tickets) }];
+        const threadSite = siteOf(summary.anchor.evidence.url);
+        const otherSite = isOtherSite(threadSite, currentSite);
+        // A comment left on another site stays off this page unless cross-site pins are turned on or the thread is open.
+        if (otherSite && !showOtherSitePins && !open) return [];
+        const site = otherSite && threadSite !== null ? siteLabel(threadSite, siteNames) : undefined;
+        return [
+          {
+            threadId: summary._id,
+            authorName: summary.preview?.authorName ?? "Unknown",
+            unread: summary.unread,
+            resolved: summary.status === "resolved",
+            tickets: pinTickets(summary.tickets),
+            ...(site === undefined ? {} : { site }),
+          },
+        ];
       }),
-    [pageSummaries, filters.status, selected?.threadId, siteOf, currentSite],
+    [pageSummaries, filters.status, selected?.threadId, siteOf, currentSite, showOtherSitePins, siteNames],
   );
   const watch = useMemo(() => pageSummaries.map((summary) => ({ threadId: summary._id, location: locationOf(summary) })), [pageSummaries]);
 
@@ -1527,6 +1715,9 @@ function PanelApp({
             currentSite={currentSite}
             siteOf={siteOf}
             siteNames={siteNames}
+            hasOtherSiteThreads={hasOtherSiteThreads}
+            showOtherSitePins={showOtherSitePins}
+            onShowOtherSitePins={setShowOtherSitePins}
             filters={filters}
             defaultFilters={DEFAULT_FILTERS}
             onFilters={setFilters}
@@ -1580,7 +1771,16 @@ function PanelApp({
           notify={notify}
         />
       )}
-      {sidebarOpen && !inMockup && sidebar}
+      {sidebarRendered && !inMockup && (
+        <SidebarMotion
+          animate={animateSidebar}
+          animateEnter={animateSidebarEnter}
+          closing={sidebarClosing}
+          onCloseComplete={finishSidebarClose}
+        >
+          {sidebar}
+        </SidebarMotion>
+      )}
       {signedIn && !showSetup && !backendRejected && !inMockup && selected !== null && projectId !== null && projectQuery.status === "ready" && (
         <ThreadWindow
           key={selected.threadId}
@@ -1598,6 +1798,9 @@ function PanelApp({
               selectionId={selected.id}
               projectId={projectId}
               live={byId.get(selected.threadId)}
+              currentSite={currentSite}
+              siteOf={siteOf}
+              siteNames={siteNames}
               version={props.version ?? null}
               reveal={reveal}
               linkFor={(pageUrl, messageId) => linkFor(pageUrl, selected.threadId, messageId)}
@@ -1632,6 +1835,7 @@ function PanelApp({
       )}
       {(signedIn || review !== undefined) && composing && (
         <Composer
+          key={picked!.id}
           dismissHelpRef={dismissScopeHelp}
           picked={{ element: pickedElement, target: picked!.target }}
           comment={comment!}
@@ -1640,6 +1844,7 @@ function PanelApp({
           projectId={signedIn ? projectId : null}
           reviewer={signedIn ? reviewer : null}
           signInOnPost={review !== undefined && !signedIn}
+          autoFocus={pickCaptureSettled}
           saving={saving || awaitingSignIn}
           error={saveError}
           onSignIn={signIn}
@@ -1763,6 +1968,38 @@ const NO_ACCOUNT_ITEMS: AccountItem[] = [];
 
 const EMPTY_REPLY: ReplyState = { draft: EMPTY_MENTION_TEXT, sending: false, error: null };
 
+const SidebarMotionContext = createContext<{
+  animate: boolean;
+  animateEnter: boolean;
+  closing: boolean;
+  onCloseComplete: () => void;
+}>({
+  animate: false,
+  animateEnter: false,
+  closing: false,
+  onCloseComplete: () => undefined,
+});
+
+function SidebarMotion({
+  animate,
+  animateEnter,
+  closing,
+  onCloseComplete,
+  children,
+}: {
+  animate: boolean;
+  animateEnter: boolean;
+  closing: boolean;
+  onCloseComplete: () => void;
+  children: ReactNode;
+}) {
+  const value = useMemo(
+    () => ({ animate, animateEnter, closing, onCloseComplete }),
+    [animate, animateEnter, closing, onCloseComplete],
+  );
+  return <SidebarMotionContext.Provider value={value}>{children}</SidebarMotionContext.Provider>;
+}
+
 function SidebarFrame({
   title,
   label = "Critiqs comments",
@@ -1782,8 +2019,70 @@ function SidebarFrame({
   const width = useSidebarWidth();
   // A review link's page on a narrow screen shows the sidebar as a sheet over the frame's lower part, closing back to the frame.
   const sheet = useContext(InReviewPage)?.layout === "sheet";
+  const { animate, animateEnter, closing, onCloseComplete } = useContext(SidebarMotionContext);
+  const animated = animate && !sheet;
+  const ref = useRef<HTMLElement>(null);
+  const closeDone = useRef(onCloseComplete);
+  closeDone.current = onCloseComplete;
+
+  // Slide in cleanly from offscreen when opened interactively, leaving `transform: none` at rest
+  // so `position: fixed` menus inside the sidebar stay anchored to the viewport.
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!animated || !animateEnter || element === null || prefersReducedMotion()) return;
+    element.style.transition = "none";
+    element.style.transform = "translateX(100%)";
+    element.getBoundingClientRect();
+    element.style.transition = "";
+    element.style.transform = "";
+  }, [animated, animateEnter]);
+
+  // Slide out cleanly when closed; unmount immediately when reduced motion or no transition runs.
+  useLayoutEffect(() => {
+    if (!closing) return;
+    const element = ref.current;
+    if (!animated || element === null || prefersReducedMotion()) {
+      closeDone.current();
+      return;
+    }
+    element.getBoundingClientRect();
+    const running = runningTransitions(element, "transform");
+    if (running.length === 0) {
+      closeDone.current();
+      return;
+    }
+    let cancelled = false;
+    const finish = () => {
+      if (cancelled) return;
+      cancelled = true;
+      clearTimeout(timer);
+      closeDone.current();
+    };
+    const timer = setTimeout(finish, SIDEBAR_MOTION_MS + 60);
+    void Promise.allSettled(running.map((animation) => animation.finished)).then(finish);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [closing, animated]);
+
+  // Set `inert` imperatively so React 18 and 19 both block keyboard focus while closing without warnings.
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (element === null) return;
+    if (closing) element.setAttribute("inert", "");
+    else element.removeAttribute("inert");
+  }, [closing]);
+
+  const className = sheet ? "sidebar sheet" : animated ? (closing ? "sidebar animated offscreen" : "sidebar animated") : "sidebar";
   return (
-    <aside className={sheet ? "sidebar sheet" : "sidebar"} aria-label={label} style={sheet ? undefined : { width }}>
+    <aside
+      ref={ref}
+      className={className}
+      aria-label={label}
+      aria-hidden={closing || undefined}
+      style={sheet ? undefined : { width }}
+    >
       {!sheet && <SidebarResizer />}
       <div className="sidebar-header">
         <h2>{title}</h2>

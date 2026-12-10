@@ -56,7 +56,7 @@ Mockup mode saves a copy of the page's HTML as you see it, so you and Critiqs AI
 
 For plan limits, Critiqs Cloud counts, per project or organization: projects, threads, comments, people who commented this month, image storage, mention emails, and Critiqs AI credits. These are counts, not content. To count each person once a month, we record who has already been counted.
 
-The website has no analytics, advertising, or tracking cookies, and the Critiqs packages that sites install contain no analytics.
+The website has no advertising or tracking cookies. It counts visits with Vercel Web Analytics, which sets no cookies; see [Website analytics](#website-analytics). The Critiqs packages that sites install contain no analytics.
 
 ### Email
 
@@ -115,6 +115,28 @@ A review link shows a prototype on the website through Critiqs's review proxy, s
 
 critiqs.app is hosted on Vercel. Its pages load fonts from Google Fonts, so your browser asks Google's servers for them. When you sign in on the website, it keeps your sign-in in your browser's storage. The review page also remembers if you dismissed its notice about the extension.
 
+### Website analytics
+
+On every critiqs.app page, including the docs, the blog, and the pages where you sign in and open projects, threads, and review links, we use Vercel Web Analytics to count visits. For each page view it records the time, the page's address, the site that linked to it, an approximate location (such as country, region, and city), the device type (phone, tablet, or computer), the operating system and browser with their versions, and the analytics script's version.
+
+Before a page view is sent, the website removes from its address the key in a review link or thread page, setup and project IDs, and the address's query and fragment (the parts after `?` and `#`). A page view records only which kind of page was opened, such as `/r/[key]` for any review link. A page that isn't found is recorded as `/404`, not as the address someone typed or followed.
+
+If you arrive from another site, the full address of the page you came from may be recorded as the referrer.
+
+Web Analytics sets no cookies, doesn't follow you to other sites, and records no screens or sessions, only page views. Vercel tells visits apart with a hash made from the incoming request, and discards it after 24 hours. We look at the results only as totals, such as page views per page or per country, and don't use them to build a lasting profile of anyone.
+
+This covers critiqs.app only. The Critiqs packages that sites install, and the browser extension, don't include it.
+
+### Error reports
+
+When the critiqs.app web app hits an error, it sends a report to Sentry so we can find and fix it. The web app is the part of critiqs.app where you sign in, set up and open projects, and open threads and review links. The home page, docs, blog, and this policy don't send error reports.
+
+A report holds the error and where in the code it happened (a stack trace), your browser and operating system with their versions, the time, the page's address, and the addresses of the web app's recent page changes and requests. Addresses in a report have their query and fragment removed, and critiqs.app's own addresses also have their keys and IDs removed.
+
+The web app doesn't add your name, email address, or comments to reports, though an error's own message is sent as written, with its addresses removed. Like any request, a report reaches Sentry with your IP address, and the web app asks Sentry not to store it. Nothing is sent when no error happens, and the web app doesn't use Sentry's session replays or record your screen.
+
+This covers the critiqs.app web app only. The Critiqs packages that sites install, and the browser extension, don't send error reports to us.
+
 ## What the browser extension does and doesn't do
 
 The extension:
@@ -145,7 +167,8 @@ Other people in your projects see your display name, your comments, and their sc
 | Convex | Runs Critiqs Cloud's database and server code, and stores page copies, shared builds, and prepared emails | Everything in this policy that Critiqs Cloud stores (stored in the United States, AWS `us-east-1`) |
 | Cloudflare R2 | Stores screenshots | Screenshots |
 | Resend | Sends email | Each email's address and content, including the thread and its screenshot |
-| Vercel | Hosts the critiqs.app website | Your IP address and browser details with each request |
+| Vercel (Vercel, Inc.) | Hosts the critiqs.app website and counts its visits (Web Analytics) | Your IP address and browser details with each request, and the page-view details under [Website analytics](#website-analytics). Vercel's primary processing facilities are in the United States. |
+| Sentry (Functional Software, Inc.) | Receives the critiqs.app web app's error reports | Your IP address and browser details with each report, and what the section on [Error reports](#error-reports) lists, only when an error happens (stored in the United States, Iowa) |
 | Google Fonts | Serves the website's fonts | Your IP address and browser details |
 | Google Web Risk | Checks review links' addresses for malware, phishing, and unwanted software | The prototype's origin and path |
 | Cloudflare | Runs the review proxy (when review links are enabled) | Your IP address and the pages it fetches for you |
@@ -172,6 +195,7 @@ We may also disclose data if required by valid legal process (such as a subpoena
 | Addresses that reported our email as unwanted | Kept, so we don't email them again |
 | Usage counts | Kept |
 | Review links' daily traffic counts | Until the next day |
+| Error reports | 30 days |
 | Shared builds | 7 days by default (1 to 30), then their files are deleted |
 
 Convex maintains encrypted backups for disaster recovery for up to 30 days. Deleted data rolls out of backups as they expire.

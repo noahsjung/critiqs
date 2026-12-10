@@ -94,6 +94,7 @@ export function useCritiqs(props: CritiqsProps, routes?: Routes): null {
     requireProjectId: props.requireProjectId,
     backend: props.backend,
     version: props.version,
+    ...(props.sidebarLayout !== undefined ? { sidebarLayout: props.sidebarLayout } : {}),
     getContext: props.getContext,
     restoreContext: props.restoreContext ?? restore,
   });

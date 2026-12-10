@@ -56,6 +56,32 @@ export interface Workspace {
   complete: boolean;
 }
 
+/** Days a soft-deleted project remains restorable before permanent erasure. */
+export const PROJECT_RESTORE_WINDOW_DAYS = 30;
+/** Milliseconds a soft-deleted project remains restorable before permanent erasure. */
+export const PROJECT_RESTORE_WINDOW_MS = PROJECT_RESTORE_WINDOW_DAYS * 24 * 60 * 60 * 1000;
+
+/** A soft-deleted project still within its restore window (`projects:recentlyDeleted`), for its owners. */
+export interface DeletedProject {
+  _id: string;
+  name: string;
+  reviewUrl: string | null;
+  /** The project's organization, when the signed-in reviewer belongs to it. */
+  organization?: { id: string; name: string; role: OrganizationRole };
+  deletedAt: number;
+  deletedBy: string;
+  /** Display name of whoever deleted the project, or null when they are no longer in the organization. */
+  deletedByName: string | null;
+  /** When the project becomes eligible for permanent erasure; restoring is allowed before this time. */
+  purgeAfter: number;
+}
+
+/** Soft-deleted projects the signed-in person may restore, newest deleted first. */
+export interface DeletedProjects {
+  projects: DeletedProject[];
+  complete: boolean;
+}
+
 /**
  * A place the project can be opened in Critiqs's review page (`projects:sites`): its review address's origin, or an
  * exact public https origin on its address list. Local and private addresses, plain http, and patterns are never sites.
@@ -93,8 +119,9 @@ export interface ProjectActivity {
 
 /**
  * Who can review a project: read, add to, and download its feedback.
- * `anyone`: anyone who signs in, so the project ID alone grants access (the
- * default). `organization`: only members of the project's organization.
+ * `organization`: only members of the project's organization (the default for
+ * new projects). `anyone`: anyone who signs in, so the project ID alone grants
+ * access (opt-in, and the fallback for legacy projects without a stored value).
  */
 export type ReviewAccess = "anyone" | "organization";
 

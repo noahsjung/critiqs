@@ -10,7 +10,7 @@ const refusal = (error: { data?: unknown }) => error.data;
 test("projects:workspace and projects:activity answer the website, and a malformed project ID answers as a missing project", async () => {
   const t = setup();
   const dana = t.withIdentity(reviewer("Dana"));
-  const projectId = await dana.mutation(api.projects.create, { name: "Pilot" });
+  const projectId = await dana.mutation(api.projects.create, { name: "Pilot", reviewAccess: "anyone" });
   await dana.mutation(api.threads.create, { projectId, anchor, body: "Spacing", tags: [], capture: { status: "failed", failureReason: "x" } });
 
   expect(await t.query(api.projects.workspace, {})).toEqual({ projects: [], complete: true });

@@ -14,7 +14,7 @@ test("health reports how a deployment that trusts Critiqs Cloud's sign-in is set
   process.env.CRITIQS_AUTH_ISSUER = "https://cloud.convex.site";
   process.env.CONVEX_SITE_URL = "https://team.convex.site";
   const t = setup();
-  const projectId = await t.withIdentity(reviewer("Dana")).mutation(api.projects.create, { name: "Pilot" });
+  const projectId = await t.withIdentity(reviewer("Dana")).mutation(api.projects.create, { name: "Pilot", reviewAccess: "anyone" });
   const health = await (await t.fetch(`/critiqs/health?projectId=${projectId}`)).json();
   expect(health).toEqual({
     protocol: 5,
@@ -59,7 +59,7 @@ test("health notices mention emails that scheduled sending left waiting", async 
   // Without its signing key, a deployment with email still can't sign anyone in.
   expect((await (await t.fetch("/critiqs/health")).json()).signIn).toBe("unavailable");
   process.env.CRITIQS_AUTH_PRIVATE_KEY = "{}";
-  const projectId = await t.withIdentity(reviewer("Dana")).mutation(api.projects.create, { name: "Pilot" });
+  const projectId = await t.withIdentity(reviewer("Dana")).mutation(api.projects.create, { name: "Pilot", reviewAccess: "anyone" });
   const threadId = await t.withIdentity(reviewer("Dana")).mutation(api.threads.create, {
     projectId,
     anchor,
@@ -89,7 +89,7 @@ test("health notices mention emails that scheduled sending left waiting", async 
 test("health notices a send that stopped midway and was never picked up again", async () => {
   process.env.CRITIQS_AUTH_ISSUER = "https://cloud.convex.site";
   const t = setup();
-  const projectId = await t.withIdentity(reviewer("Dana")).mutation(api.projects.create, { name: "Pilot", reviewUrl: "https://proto.example/" });
+  const projectId = await t.withIdentity(reviewer("Dana")).mutation(api.projects.create, { name: "Pilot", reviewUrl: "https://proto.example/", reviewAccess: "anyone" });
   const threadId = await t.withIdentity(reviewer("Dana")).mutation(api.threads.create, {
     projectId,
     anchor,
@@ -121,9 +121,9 @@ test("health says when a project's review address only opens on one computer or 
   process.env.CONVEX_SITE_URL = "https://team.convex.site";
   const t = setup();
   const dana = t.withIdentity(reviewer("Dana"));
-  const local = await dana.mutation(api.projects.create, { name: "Local", reviewUrl: "http://localhost:5173/" });
-  const tailnet = await dana.mutation(api.projects.create, { name: "Tailnet", reviewUrl: "https://DevBox.tail1234.TS.NET./app/" });
-  const deployed = await dana.mutation(api.projects.create, { name: "Deployed", reviewUrl: "https://proto.example/" });
+  const local = await dana.mutation(api.projects.create, { name: "Local", reviewUrl: "http://localhost:5173/", reviewAccess: "anyone" });
+  const tailnet = await dana.mutation(api.projects.create, { name: "Tailnet", reviewUrl: "https://DevBox.tail1234.TS.NET./app/", reviewAccess: "anyone" });
+  const deployed = await dana.mutation(api.projects.create, { name: "Deployed", reviewUrl: "https://proto.example/", reviewAccess: "anyone" });
   const read = async (id: string) => await (await t.fetch(`/critiqs/health?projectId=${id}`)).json();
   expect(await read(local)).toMatchObject({ reviewAddress: true, reviewAddressLocal: true });
   expect(JSON.stringify(await read(local))).not.toContain("localhost");

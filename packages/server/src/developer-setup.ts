@@ -23,7 +23,7 @@ import {
 import { fail } from "./errors.ts";
 import { countOrRefuse, countWithinAll, utcDay } from "./limits.ts";
 import { currentReviewer, requireProject, requireUser } from "./operations.ts";
-import { hasMemberAt, inboxOf, inviteAddress, inviteEmailLimits, inviteLimit, projectAccess, projectRole, shorten } from "./organizations.ts";
+import { hasMemberAt, inboxOf, inviteAddress, inviteEmailLimits, inviteLimit, isProjectDeleted, projectAccess, projectRole, shorten } from "./organizations.ts";
 import { escapeHtml, MailError, type MailMessage, sameDigest } from "./signin.ts";
 import type { DeveloperAttempt, DeveloperSendRecord, Identity, ProjectRecord, StoredMail, Store } from "./store.ts";
 
@@ -384,15 +384,16 @@ export async function prepareDeveloperEmail(
     if (send.attempts.length === 0) await store.developerSends.patch(send._id, { attempts: [{ at: now, answer: "refused" }] });
     return null;
   }
+  const project = await store.projects.get(send.projectId);
+  if (project === null || isProjectDeleted(project)) return null;
   const attempts = [...send.attempts, { at: now, answer: null }];
   const attempt = attempts.length - 1;
   if (send.message !== undefined) {
     await store.developerSends.patch(send._id, { attempts });
     return { message: { ...send.message, idempotencyKey: args.idempotencyKey }, attempt };
   }
-  const project = await store.projects.get(send.projectId);
   const sender = await store.users.get(send.sentBy);
-  if (project === null || sender === null || sender.email === null) return null;
+  if (sender === null || sender.email === null) return null;
   const organization = project.organizationId === undefined ? null : await store.organizations.get(project.organizationId);
   const joining = organization !== null && (await joins(store, organization._id, send.email)) ? organization.name : null;
   // The sender or organization renamed to hold a web address since the email was queued (project names don't change):
@@ -605,7 +606,7 @@ export async function getDeveloperSetup(store: Store, identity: Identity | null,
   const id = store.normalizeId("developerSends", args.sendId);
   const send = id === null ? null : await store.developerSends.get(id);
   const project = send === null ? null : await store.projects.get(send.projectId);
-  if (send === null || project === null) fail("not-found", NO_SETUP);
+  if (send === null || project === null || isProjectDeleted(project)) fail("not-found", NO_SETUP);
   const theirs = sameAddress(signedIn.email!, send.email);
   if (!theirs && (await projectAccess(store, project, user?._id ?? null)) !== "manage") fail("not-found", NO_SETUP);
   const inviter = await store.users.get(send.sentBy);
@@ -625,7 +626,7 @@ export async function getProjectSetup(store: Store, identity: Identity | null, a
   const { user } = await currentReviewer(store, identity);
   const id = store.normalizeId("projects", args.projectId);
   const project = id === null ? null : await store.projects.get(id);
-  if (project === null) fail("not-found", "That setup link doesn't exist, or isn't for this account.");
+  if (project === null || isProjectDeleted(project)) fail("not-found", "That setup link doesn't exist, or isn't for this account.");
   const { access, organization } = await projectRole(store, project, user?._id ?? null);
   if (access !== "manage" && organization === null) fail("not-found", "That setup link doesn't exist, or isn't for this account.");
   const manages = access === "manage";

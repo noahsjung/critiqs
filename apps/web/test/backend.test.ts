@@ -62,7 +62,7 @@ test("the site lookup comes from the same read, and only a backend that reports 
 test("a pasted link's lookup asks for the whole site only of a backend with the site lookup", async () => {
   const asked: string[] = [];
   const client = { query: async (fn: unknown, args: unknown) => (asked.push(`${getFunctionName(fn as never)} ${JSON.stringify(args)}`), { status: "none" }) };
-  const features = { createKeys: false, addressEdits: false, developerResends: false, workspace: true, sites: true, siteLookup: false, thumbnails: false, customThumbnails: false, mockups: false, insights: false, reviewLinks: null };
+  const features = { createKeys: false, addressEdits: false, developerResends: false, workspace: true, sites: true, siteLookup: false, thumbnails: false, customThumbnails: false, mockups: false, insights: false, projectDeletion: false, reviewLinks: null };
   const captures = { siteUrl: "https://backend.convex.site", getToken: async () => null };
   await convexBackend(client as never, null, captures, { ...features, siteLookup: true }).findProjectsForOrigin("https://acme.com");
   await convexBackend(client as never, null, captures, { ...features, siteLookup: false }).findProjectsForOrigin("https://acme.com");
@@ -91,7 +91,7 @@ test("the insights page's reads come from the same read, and only a backend that
 });
 
 test("a comment's image and a mockup's page copy are read with the sign-in from the backend's own routes", async () => {
-  const features = { createKeys: false, addressEdits: false, developerResends: false, workspace: false, sites: false, siteLookup: false, thumbnails: false, customThumbnails: false, mockups: true, insights: true, reviewLinks: null };
+  const features = { createKeys: false, addressEdits: false, developerResends: false, workspace: false, sites: false, siteLookup: false, thumbnails: false, customThumbnails: false, mockups: true, insights: true, projectDeletion: false, reviewLinks: null };
   const backend = convexBackend({} as never, null, { siteUrl: "https://backend.convex.site", getToken: async () => "token" }, features);
   const sent: { url: string; authorization: string | null; redirect: string | undefined }[] = [];
   const nativeFetch = globalThis.fetch;
@@ -117,7 +117,7 @@ test("a comment's image and a mockup's page copy are read with the sign-in from 
 });
 
 test("a thumbnail is read with the sign-in only from the backend's own capture route", async () => {
-  const features = { createKeys: false, addressEdits: false, developerResends: false, workspace: false, sites: false, siteLookup: false, thumbnails: true, customThumbnails: false, mockups: false, insights: false, reviewLinks: null };
+  const features = { createKeys: false, addressEdits: false, developerResends: false, workspace: false, sites: false, siteLookup: false, thumbnails: true, customThumbnails: false, mockups: false, insights: false, projectDeletion: false, reviewLinks: null };
   const backend = convexBackend({} as never, null, { siteUrl: "https://backend.convex.site", getToken: async () => "token" }, features);
   const sent: { url: string; authorization: string | null }[] = [];
   const nativeFetch = globalThis.fetch;
@@ -149,7 +149,7 @@ test("custom thumbnails come from the same read, only with thumbnails", async ()
 });
 
 test("a custom thumbnail is scaled, uploaded to the backend's own route with the sign-in, and saved as custom; one the browser can't draw sends nothing", async () => {
-  const features = { createKeys: false, addressEdits: false, developerResends: false, workspace: false, sites: false, siteLookup: false, thumbnails: true, customThumbnails: true, mockups: false, insights: false, reviewLinks: null };
+  const features = { createKeys: false, addressEdits: false, developerResends: false, workspace: false, sites: false, siteLookup: false, thumbnails: true, customThumbnails: true, mockups: false, insights: false, projectDeletion: false, reviewLinks: null };
   const calls: [string, unknown][] = [];
   const client = {
     mutation: async (ref: unknown, args: unknown) => {
@@ -202,4 +202,26 @@ test("a custom thumbnail is scaled, uploaded to the backend's own route with the
     globals.document = saved.document;
     globalThis.fetch = saved.fetch;
   }
+});
+
+test("projectDeletion comes from /critiqs/config and wires remove, restore, and recentlyDeleted", async () => {
+  expect((await resolveBackend(BACKEND, configServer({ projectDeletion: true }).fetchFn)).projectDeletion).toBe(true);
+  for (const config of [{}, { projectDeletion: "yes" }, { projectDeletion: false }]) {
+    expect((await resolveBackend(BACKEND, configServer(config).fetchFn)).projectDeletion).toBe(false);
+  }
+  const calls: [string, unknown][] = [];
+  const client = {
+    mutation: async (ref: unknown, args: unknown) => {
+      calls.push([getFunctionName(ref as never), args]);
+      return { deletedAt: 1, purgeAfter: 2 };
+    },
+  };
+  const features = { createKeys: false, addressEdits: false, developerResends: false, workspace: true, sites: false, siteLookup: false, thumbnails: false, customThumbnails: false, mockups: false, insights: false, projectDeletion: true, reviewLinks: null };
+  const backend = convexBackend(client as never, null, { siteUrl: "https://backend.convex.site", getToken: async () => "token" }, features);
+  await backend.deleteProject("p1");
+  await backend.restoreProject("p1");
+  expect(calls).toEqual([
+    ["projects:remove", { projectId: "p1" }],
+    ["projects:restore", { projectId: "p1" }],
+  ]);
 });

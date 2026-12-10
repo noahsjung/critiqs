@@ -1,4 +1,4 @@
-import { REACTIONS } from "@critiqs/core";
+import { isOtherSite, originalSiteLink, REACTIONS, type SiteKey, siteLabel } from "@critiqs/core";
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { describeTargetState, type LiveThread, locationOf, type ThreadDetail, targetState } from "../model.ts";
 import { type CritiqsTransport, errorMessage, useTransport } from "../transport.ts";
@@ -31,6 +31,10 @@ export interface ThreadViewProps {
   selectionId: number;
   projectId: string;
   live: LiveThread | undefined;
+  /** The current page's site, used to show a subtle origin bar when viewing a thread from another site. */
+  currentSite?: SiteKey | null;
+  siteOf?: (pageUrl: string) => SiteKey | null;
+  siteNames?: ReadonlyMap<string, string>;
   version: string | null;
   reveal: RevealState;
   linkFor: (pageUrl: string, messageId: string | null) => string;
@@ -260,6 +264,11 @@ function Thread(props: ThreadViewProps & { thread: ThreadDetail }) {
   const firstRevision = thread.messages[0]?.revision ?? null;
   const newAfter = divider.current.after;
   const firstNewId = newAfter === null ? null : thread.messages.find((message) => message.createdAt > newAfter)?._id;
+  const threadSite = props.siteOf?.(thread.anchor.evidence.url) ?? null;
+  const otherSite =
+    threadSite !== null && props.currentSite !== undefined && isOtherSite(threadSite, props.currentSite)
+      ? { label: siteLabel(threadSite, props.siteNames), originalUrl: originalSiteLink(thread.anchor.evidence.url, thread._id) }
+      : null;
 
   return (
     <>
@@ -329,6 +338,28 @@ function Thread(props: ThreadViewProps & { thread: ThreadDetail }) {
         )}
       </Header>
       <div className="window-body" ref={body}>
+        {otherSite !== null && (
+          <div className="site-origin-bar">
+            <span className="site-origin-from">
+              From{" "}
+              <span className="site-badge" title={thread.anchor.evidence.url}>
+                {otherSite.label}
+              </span>
+            </span>
+            {otherSite.originalUrl !== null && (
+              <a
+                className="link-btn site-origin-link"
+                href={otherSite.originalUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={`Open original comment on ${otherSite.label}`}
+                title={otherSite.originalUrl}
+              >
+                Open original
+              </a>
+            )}
+          </div>
+        )}
         {thread.status === "resolved" && (
           <div className="status-banner">
             Resolved{thread.resolvedByTickets === true ? " when its tickets were done" : thread.statusChangedByName ? ` by ${thread.statusChangedByName}` : ""}
@@ -340,10 +371,10 @@ function Thread(props: ThreadViewProps & { thread: ThreadDetail }) {
         {props.targetShown ? (
           <details className="saved-context">
             <summary>Saved context</summary>
-            <Context {...props} thread={thread} />
+            <Context {...props} thread={thread} otherSiteLabel={otherSite?.label ?? null} />
           </details>
         ) : (
-          <Context {...props} thread={thread} />
+          <Context {...props} thread={thread} otherSiteLabel={otherSite?.label ?? null} />
         )}
         <div className="messages">
           {thread.messages.map((message) => (
@@ -472,7 +503,7 @@ function Thread(props: ThreadViewProps & { thread: ThreadDetail }) {
 }
 
 /** The thread's saved evidence and where its target is now. */
-function Context(props: ThreadViewProps & { thread: ThreadDetail }) {
+function Context(props: ThreadViewProps & { thread: ThreadDetail; otherSiteLabel: string | null }) {
   const { thread, live, reveal } = props;
   const { evidence } = thread.anchor;
   const location = locationOf(thread);
@@ -528,6 +559,12 @@ function Context(props: ThreadViewProps & { thread: ThreadDetail }) {
           )}
           <dt>Version</dt>
           <dd>{evidence.revision ?? "Unknown"}</dd>
+          {props.otherSiteLabel !== null && (
+            <>
+              <dt>Site</dt>
+              <dd>{props.otherSiteLabel}</dd>
+            </>
+          )}
           <dt>Page</dt>
           <dd>{page}</dd>
           <dt>Browser</dt>

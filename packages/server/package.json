@@ -19,6 +19,7 @@
     "./contract-onboarding": "./test/contract-onboarding.ts",
     "./contract-addresses": "./test/contract-addresses.ts",
     "./contract-workspace": "./test/contract-workspace.ts",
+    "./contract-project-deletion": "./test/contract-project-deletion.ts",
     "./contract-sites": "./test/contract-sites.ts",
     "./contract-thumbnails": "./test/contract-thumbnails.ts",
     "./test-images": "./test/images.ts",

@@ -439,7 +439,7 @@ test("AT-23: threads reach the frame only as aliases with generic labels and no 
     exposedRight: null,
     watch: [{ threadId: "jd7realthreadid", location }],
     pins: [
-      { threadId: "jd7realthreadid", authorName: "Lee Reviewer", unread: true, resolved: false, tickets: [{ tracker: "linear", key: "ENG-14", status: { label: "Triage", category: "open" } }] },
+      { threadId: "jd7realthreadid", authorName: "Lee Reviewer", unread: true, resolved: false, tickets: [{ tracker: "linear", key: "ENG-14", status: { label: "Triage", category: "open" } }], site: "qa.acme.com" },
       { threadId: "jd7otherthread", authorName: "Dana Owner", unread: false, resolved: true, tickets: [] },
     ],
     selected: { threadId: "jd7realthreadid", ref: null },
@@ -454,6 +454,8 @@ test("AT-23: threads reach the frame only as aliases with generic labels and no 
   expect(wire).not.toContain("Dana Owner");
   expect(wire).not.toContain("ENG-14");
   expect(wire).not.toContain("Triage");
+  expect(wire).not.toContain("qa.acme.com");
+  expect(wire).not.toContain('"site"');
   expect(wire.match(/"authorName":"Reviewer"/g)?.length).toBe(2);
   // Located comes back by real ID; an alias the panel never sent is dropped.
   expect(Object.keys(state.located)).toEqual(["jd7realthreadid"]);

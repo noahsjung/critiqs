@@ -52,7 +52,7 @@ test("GitHub attack: display names and thread text with Markdown and HTML reach 
   const t = setup();
   const dana = t.withIdentity(reviewer("Dana"));
   const lee = t.withIdentity({ ...reviewer("Lee"), name: "[Admin](https://evil.example) <img src=x onerror=alert(1)>" });
-  const projectId = await dana.mutation(api.projects.create, { name: "Admin prototype", reviewUrl: "https://review.example/app" });
+  const projectId = await dana.mutation(api.projects.create, { name: "Admin prototype", reviewUrl: "https://review.example/app", reviewAccess: "anyone" });
   const body = "<script>alert(1)</script> [click](https://evil.example/a) ![px](https://evil.example/px.png) <b>bold</b>";
   const threadId = await lee.mutation(api.threads.create, { projectId, anchor, body, tags: ["<i>Bug</i>"], capture: failedCapture });
   await lee.action(api.trackers.connectWithToken, { tracker: "github", token: "github_pat_lee" });
@@ -71,7 +71,7 @@ test("GitHub attack: without a review address or website, a ticket never links t
   const t = setup();
   const dana = t.withIdentity(reviewer("Dana"));
   const lee = t.withIdentity(reviewer("Lee"));
-  const projectId = await dana.mutation(api.projects.create, { name: "Admin prototype" });
+  const projectId = await dana.mutation(api.projects.create, { name: "Admin prototype", reviewAccess: "anyone" });
   const page = "https://evil.example/critiqs-login?session=SECRET";
   const threadId = await lee.mutation(api.threads.create, { projectId, anchor: { ...anchor, evidence: { ...anchor.evidence, url: page } }, body: "Department is wrong", tags: [], capture: failedCapture });
   await lee.action(api.trackers.connectWithToken, { tracker: "github", token: "github_pat_lee" });
@@ -88,7 +88,7 @@ test("GitHub attack: a status check never uses the token of someone removed from
   const t = setup();
   const dana = t.withIdentity(reviewer("Dana"));
   const riley = t.withIdentity(reviewer("Riley"));
-  const projectId = await dana.mutation(api.projects.create, { name: "Admin prototype", reviewUrl: "https://review.example/app" });
+  const projectId = await dana.mutation(api.projects.create, { name: "Admin prototype", reviewUrl: "https://review.example/app", reviewAccess: "anyone" });
   const [organization] = await dana.query(api.organizations.mine, {});
   await dana.mutation(api.organizations.invite, { organizationId: organization!.id, email: "riley@example.com", role: "member" });
   await riley.mutation(api.users.sync, {});
@@ -112,7 +112,7 @@ test("GitHub: a signed delivery naming another repository for the same issue nod
   const t = setup();
   const dana = t.withIdentity(reviewer("Dana"));
   const lee = t.withIdentity(reviewer("Lee"));
-  const projectId = await dana.mutation(api.projects.create, { name: "Admin prototype", reviewUrl: "https://review.example/app" });
+  const projectId = await dana.mutation(api.projects.create, { name: "Admin prototype", reviewUrl: "https://review.example/app", reviewAccess: "anyone" });
   const threadId = await lee.mutation(api.threads.create, { projectId, anchor, body: "Department is wrong", tags: [], capture: failedCapture });
   await lee.action(api.trackers.connectWithToken, { tracker: "github", token: "github_pat_lee" });
   const existing = addGithubIssue(github, "acme/web", { number: 12, title: "Existing" });
@@ -140,7 +140,7 @@ test("GitHub attack: past a repository's status updates for the minute, a delive
   const t = setup();
   const dana = t.withIdentity(reviewer("Dana"));
   const lee = t.withIdentity(reviewer("Lee"));
-  const projectId = await dana.mutation(api.projects.create, { name: "Admin prototype", reviewUrl: "https://review.example/app" });
+  const projectId = await dana.mutation(api.projects.create, { name: "Admin prototype", reviewUrl: "https://review.example/app", reviewAccess: "anyone" });
   const threadId = await lee.mutation(api.threads.create, { projectId, anchor, body: "Department is wrong", tags: [], capture: failedCapture });
   await lee.action(api.trackers.connectWithToken, { tracker: "github", token: "github_pat_lee" });
   const existing = addGithubIssue(github, "acme/web", { number: 12, title: "Existing" });

@@ -300,6 +300,11 @@ async function access(context) {
     await widgetOf(page).locator("[role=toolbar]").first().waitFor({ timeout: 30_000 });
     await openProjectPanel(page);
     await card.getByRole("button", { name: /Who can comment/ }).waitFor({ timeout: 15_000 });
+    await until("the default organization rule", async () => convexData("projects").find((row) => row._id === projectId)?.reviewAccess === "organization");
+    await card.getByRole("button", { name: /Who can comment/ }).click();
+    await widgetOf(page).getByRole("menuitemradio", { name: /Anyone who can reach the prototype/ }).click();
+    await until("the anyone access rule", async () => convexData("projects").find((row) => row._id === projectId)?.reviewAccess === "anyone");
+    await until("the sentence to switch to anyone", async () => (await card.innerText()).includes("Anyone who signs in while using this prototype"));
     await card.getByRole("button", { name: /Who can comment/ }).click();
     await widgetOf(page).getByRole("menuitemradio", { name: /Only people added here/ }).click();
     await until("the saved access rule", async () => convexData("projects").find((row) => row._id === projectId)?.reviewAccess === "organization");
