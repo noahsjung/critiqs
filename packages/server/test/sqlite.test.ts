@@ -13,9 +13,11 @@ import { anchor, type ContractBackend, defineContract, reviewer } from "./contra
 import { defineAddressContract } from "./contract-addresses.ts";
 import { defineAiContract } from "./contract-ai.ts";
 import { defineDeveloperEmailContract, defineOnboardingContract } from "./contract-onboarding.ts";
+import { defineProjectDeletionContract } from "./contract-project-deletion.ts";
 import { defineSitesContract } from "./contract-sites.ts";
 import { defineThumbnailsContract } from "./contract-thumbnails.ts";
 import { defineWorkspaceContract } from "./contract-workspace.ts";
+import { defineSqlProjectPurgeTests } from "./sql-project-purge.ts";
 
 function sqliteBackend(plans?: Record<string, Plan>): ContractBackend {
   const live = { ...plans };
@@ -42,6 +44,15 @@ defineOnboardingContract("SQLite", () => sqliteBackend());
 defineDeveloperEmailContract("SQLite", () => sqliteBackend());
 defineAddressContract("SQLite", () => sqliteBackend());
 defineWorkspaceContract("SQLite", () => sqliteBackend());
+defineProjectDeletionContract("SQLite", () => sqliteBackend());
+defineSqlProjectPurgeTests("SQLite", (plans) => {
+  const driver = bunDriver(new Database(":memory:"));
+  const store = new SqliteStore(driver, plans === undefined ? {} : { plans });
+  return {
+    store,
+    count: async (sql, params = []) => driver.get<{ count: number }>(sql, params)?.count ?? 0,
+  };
+});
 defineSitesContract("SQLite", () => sqliteBackend());
 defineThumbnailsContract("SQLite", () => sqliteBackend());
 
@@ -370,6 +381,14 @@ test("SQLite: upgrading a version 13 database keeps every project open to anyone
   await store.transaction((s) => operations.setReviewAccess(s, reviewer("Dana"), { projectId: ids.project, reviewAccess: "organization" }));
   expect(driver.get<{ review_access: string }>("SELECT review_access FROM projects WHERE id = ?", [ids.project])?.review_access).toBe("organization");
   await expect(store.transaction((s) => operations.getProject(s, lee, { projectId: ids.project }))).rejects.toThrow("limited to members of its organization");
+
+  // New projects created after the upgrade explicitly persist "organization" in SQLite.
+  const created = await store.transaction((s) => operations.createProject(s, reviewer("Dana"), { name: "Fresh" }));
+  expect(driver.get<{ review_access: string }>("SELECT review_access FROM projects WHERE id = ?", [created])?.review_access).toBe("organization");
+  await expect(store.transaction((s) => operations.getProject(s, lee, { projectId: created }))).rejects.toThrow("limited to members of its organization");
+  const open = await store.transaction((s) => operations.createProject(s, reviewer("Dana"), { name: "Open", reviewAccess: "anyone" }));
+  expect(driver.get<{ review_access: string }>("SELECT review_access FROM projects WHERE id = ?", [open])?.review_access).toBe("anyone");
+  expect((await store.transaction((s) => operations.getProject(s, lee, { projectId: open }))).reviewAccess).toBe("anyone");
 });
 
 test("SQLite: upgrading a version 10 database holds Critiqs AI credits against what its organizations already used", async () => {
@@ -700,4 +719,31 @@ test("SQLite: upgrading a version 21 database keeps each project's address list,
   ]);
   await store.transaction((s) => s.projectAddresses.patch(address, { name: "QA", hidden: true }));
   expect((await store.transaction((s) => s.projectAddresses.forProject(project, 20)))[0]).toMatchObject({ name: "QA", hidden: true });
+});
+
+test("SQLite: upgrading a version 25 database keeps existing projects active and enables soft delete and restore", async () => {
+  const driver = bunDriver(new Database(":memory:"));
+  for (const migration of MIGRATIONS.slice(0, 25)) {
+    if (typeof migration === "string") driver.exec(migration);
+    else migration(driver);
+  }
+  driver.exec("PRAGMA user_version = 25");
+  const dana = `u_${"1".repeat(32)}`;
+  const org = `o_${"2".repeat(32)}`;
+  const project = `p_${"3".repeat(32)}`;
+  driver.run("INSERT INTO users (id, token, name, email, home_organization_id) VALUES (?, 'https://auth.example|dana', 'Dana', 'dana@example.com', ?)", [dana, org]);
+  driver.run("INSERT INTO organizations (id, name, created_by, created_at) VALUES (?, 'Dana Org', ?, 1)", [org, dana]);
+  driver.run("INSERT INTO memberships (id, organization_id, user_id, role, created_at) VALUES (?, ?, ?, 'admin', 1)", [`b_${"4".repeat(32)}`, org, dana]);
+  driver.run("INSERT INTO projects (id, name, tags, created_by, created_at, organization_id) VALUES (?, 'Legacy App', '[]', ?, 1, ?)", [project, dana, org]);
+  const store = new SqliteStore(driver);
+  expect(driver.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(SCHEMA_VERSION);
+  const loaded = await store.transaction((s) => s.projects.get(project));
+  expect(loaded?.deletedAt).toBeUndefined();
+  expect(loaded?.deletedBy).toBeUndefined();
+  expect(loaded?.purgeAfter).toBeUndefined();
+  await store.transaction((s) => s.projects.patch(project, { deletion: { deletedAt: 100, deletedBy: dana, purgeAfter: 200 } }));
+  expect(await store.transaction((s) => s.projects.inOrganization(org, 10))).toEqual([]);
+  expect((await store.transaction((s) => s.projects.deletedInOrganization(org, 10))).map((p) => p._id)).toEqual([project]);
+  await store.transaction((s) => s.projects.patch(project, { deletion: null }));
+  expect((await store.transaction((s) => s.projects.inOrganization(org, 10))).map((p) => p._id)).toEqual([project]);
 });

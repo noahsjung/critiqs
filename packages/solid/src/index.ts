@@ -6,7 +6,7 @@
 import { type CritiqsProps, useCritiqs } from "./core.js";
 
 export type { CritiqsProps } from "./core.js";
-export type { HostContext, RestoreRequest } from "critiqs";
+export type { HostContext, RestoreRequest, SidebarLayout } from "critiqs";
 
 /**
  * Adds Critiqs to the page: its toolbar, sidebar, and pins. Put it once in the

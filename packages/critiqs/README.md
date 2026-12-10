@@ -73,7 +73,7 @@ yourself, copy `node_modules/critiqs/dist/critiqs.js`.
 With `data-project-id`, the script adds Critiqs to the page, but only when
 the value is a valid project ID: an empty or malformed one (such as a server
 variable left unset in a deployment) adds nothing and contacts no backend.
-`data-backend` and `data-version` set the settings below. Without
+`data-backend`, `data-version`, and `data-sidebar-layout` set the settings below. Without
 `data-project-id`, it adds nothing until you call `window.Critiqs.update({
 projectId })`.
 
@@ -114,6 +114,11 @@ Attributes:
 - `backend`: a team's own backend. Defaults to Critiqs Cloud.
 - `version`: the prototype's version, such as a release label or Git commit,
   recorded with each message.
+- `sidebar-layout`: `"push"` (default) smoothly shifts wide desktop viewports
+  beside the open sidebar and falls back to an overlay on narrow screens;
+  `"overlay"` always draws the sidebar over the page without shifting it. While
+  pushing, Critiqs sets `data-critiqs-sidebar-open` and
+  `--critiqs-sidebar-width` (`<width>px`, or `0px` otherwise) on `<html>`.
 
 `getContext` and `restoreContext` are functions, so set them as properties
 from a script:
@@ -142,8 +147,8 @@ new properties would.
 
 Settings:
 
-- `projectId`, `requireProjectId`, `backend`, `version`: as the attributes
-  above.
+- `projectId`, `requireProjectId`, `backend`, `version`, `sidebarLayout`: as
+  the attributes above.
 - `getContext()`: reports the current screen, view state, and demo persona,
   so each thread names the view it was left on.
 - `restoreContext(request)`: shows a thread's view again, such as by

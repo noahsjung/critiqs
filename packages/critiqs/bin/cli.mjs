@@ -12,7 +12,7 @@ import { beginSignIn, signInStatus, signOutComputer } from "./agent.mjs";
 import { workspaceApps } from "./app.mjs";
 import { runInit } from "./init.mjs";
 import { runShare } from "./share.mjs";
-import { beginSetup, checkProjectName, CLOUD_BACKEND_URL, DOCTOR_NOTE, doctor, doctorReport, isConvexCloudPair, openBrowser, readiness, SetupError } from "./setup.mjs";
+import { beginSetup, checkProjectName, CLOUD_BACKEND_URL, DOCTOR_NOTE, doctor, doctorReport, formatOrganizationChoice, isConvexCloudPair, openBrowser, readiness, SetupError } from "./setup.mjs";
 
 export const USAGE = `Usage:
   critiqs init                 Add Critiqs to the prototype and connect it to a new Critiqs Cloud project
@@ -36,6 +36,7 @@ init once per app with --dir.
 
 Options for init:
   --name <name>               Project name (default: the app's package name)
+  --org <name-or-id>          Organization to create the project in (name or ID)
   --review-url <url>          The prototype's deployed address, where mention emails link
   --entry <file>              The file where the app renders, relative to --dir
   --mount <Element>           The element in that file to add Critiqs beside, such as App
@@ -81,6 +82,7 @@ export function parseCommand(argv) {
     dryRun: false,
     target: null,
     name: null,
+    org: null,
     reviewUrl: null,
     help: false,
     entry: null,
@@ -105,7 +107,11 @@ export function parseCommand(argv) {
       else if (arg === "--own-convex") options.target = "own-convex";
       else if (arg === "--backend" || arg.startsWith("--backend=")) options.target = value("--backend");
       else if (arg === "--name" || arg.startsWith("--name=")) options.name = value("--name");
-      else if (arg === "--review-url" || arg.startsWith("--review-url=")) options.reviewUrl = value("--review-url");
+      else if (arg === "--org" || arg.startsWith("--org=")) {
+        const org = value("--org").trim();
+        if (org === "") throw new Error("--org needs an organization name or ID.");
+        options.org = org;
+      } else if (arg === "--review-url" || arg.startsWith("--review-url=")) options.reviewUrl = value("--review-url");
       else if (arg === "--dir" || arg.startsWith("--dir=")) options.dir = value("--dir");
       else if (arg === "--entry" || arg.startsWith("--entry=")) options.entry = value("--entry");
       else if (arg === "--mount" || arg.startsWith("--mount=")) options.mount = value("--mount");
@@ -143,19 +149,32 @@ export function parseCommand(argv) {
 function terminal() {
   const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: true });
   let muted = false;
+  let closed = false;
   const write = rl._writeToOutput?.bind(rl);
   rl._writeToOutput = (text) => {
     if (!muted || text.includes("\n")) write?.(muted ? "\n" : text);
   };
+  rl.on("close", () => {
+    closed = true;
+  });
   return {
-    ask: (question, { hidden = false } = {}) =>
-      new Promise((answer) => {
-        rl.question(question, (text) => {
+    ask: (question, { hidden = false } = {}) => {
+      if (closed) return Promise.resolve("");
+      return new Promise((answer) => {
+        let settled = false;
+        const done = (value) => {
+          if (settled) return;
+          settled = true;
           muted = false;
-          answer(text.trim());
-        });
+          rl.off("close", onClose);
+          answer(value);
+        };
+        const onClose = () => done("");
+        rl.once("close", onClose);
+        rl.question(question, (text) => done(text.trim()));
         muted = hidden;
-      }),
+      });
+    },
     close: () => rl.close(),
   };
 }
@@ -170,12 +189,37 @@ async function chooseApp(io, apps, cwd) {
   return Number.isInteger(index) && index >= 0 && index < apps.length ? apps[index] : null;
 }
 
-async function runSetup(options, { cwd, print }) {
+/** Asks which organization should own the project; null when cancelled. */
+async function chooseOrganization(io, { reason, organizations, limitMessage }) {
+  const counts = new Map();
+  for (const org of organizations) {
+    const key = org.name.trim().toLowerCase();
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  const lines = organizations.map((org, index) => {
+    const includeId = org.id !== null && (counts.get(org.name.trim().toLowerCase()) ?? 0) > 1;
+    return `  ${index + 1}. ${formatOrganizationChoice(org, { includeId })}`;
+  });
+  const header =
+    reason === "limit"
+      ? `\n${limitMessage}\nSwitch to an organization with open project slots?`
+      : "\nWhich organization should own this project?";
+  let prompt = `${header}\n${lines.join("\n")}\nNumber (or Enter to cancel): `;
+  for (;;) {
+    const answer = (await io.ask(prompt)).trim();
+    if (answer === "") return null;
+    const index = Number(answer) - 1;
+    if (Number.isInteger(index) && index >= 0 && index < organizations.length) return organizations[index];
+    prompt = `Enter a number from 1 to ${organizations.length} (or press Enter to cancel): `;
+  }
+}
+
+async function runSetup(options, { cwd, print, env = process.env, fetchFn = fetch, sleep, ask } = {}) {
   let root = resolve(cwd, options.dir);
   // JSON goes to standard output alone; progress goes to standard error.
   const say = options.json ? (message) => console.error(message) : print;
-  const interactive = process.stdin.isTTY === true && !options.json;
-  const io = interactive ? terminal() : null;
+  const interactive = !options.json && (typeof ask === "function" || (ask !== null && process.stdin.isTTY === true));
+  const io = !interactive ? null : typeof ask === "function" ? { ask, close: () => {} } : terminal();
   try {
     // A person at a terminal picks the app; otherwise setup refuses with the exact --dir for each.
     const apps = io === null ? null : workspaceApps(root);
@@ -189,15 +233,15 @@ async function runSetup(options, { cwd, print }) {
     if (target === "own-convex") {
       // A new deployment means a new project, so a name it can't take is refused before asking for keys.
       checkProjectName(options.name);
-      if (!process.env.CONVEX_DEPLOY_KEY && !process.env.CONVEX_SELF_HOSTED_ADMIN_KEY) {
+      if (!env.CONVEX_DEPLOY_KEY && !env.CONVEX_SELF_HOSTED_ADMIN_KEY) {
         if (io === null) throw new SetupError("Set CONVEX_DEPLOY_KEY to a production deploy key from your Convex project's settings.");
         keys.convexDeployKey = await io.ask("Convex production deploy key (from your Convex project's settings): ", { hidden: true });
       }
-      if (!process.env.RESEND_API_KEY && io !== null) {
+      if (!env.RESEND_API_KEY && io !== null) {
         const resendApiKey = await io.ask("Resend API key for mention emails (optional, Enter to skip): ", { hidden: true });
         if (resendApiKey !== "") {
           keys.resendApiKey = resendApiKey;
-          keys.emailFrom = process.env.CRITIQS_EMAIL_FROM ?? (await io.ask("Send mention emails from (such as Critiqs <critiqs@example.com>): "));
+          keys.emailFrom = env.CRITIQS_EMAIL_FROM ?? (await io.ask("Send mention emails from (such as Critiqs <critiqs@example.com>): "));
         }
       }
     }
@@ -207,21 +251,26 @@ async function runSetup(options, { cwd, print }) {
       // An explicit choice only; otherwise a project the code names is kept wherever it is.
       target: options.target,
       name: options.name ?? undefined,
+      org: options.org,
       reviewUrl: options.reviewUrl ?? undefined,
       keys,
+      env,
       log: say,
+      fetchFn,
       entry: options.entry,
       mount: options.mount,
       newProject: options.newProject,
       signIn: options.signIn ?? "auto",
       envFile: options.envFile,
+      ...(sleep ? { sleep } : {}),
+      chooseOrganization: io === null ? null : (context) => chooseOrganization(io, context),
     });
     if (setup.connected) {
       const where = setup.backendUrl === CLOUD_BACKEND_URL ? "Critiqs Cloud" : setup.backendUrl;
-      const { env } = setup.connected;
-      const from = env ? ` (${env.name} in ${env.file === null ? "this shell's environment" : relative(cwd, env.file) || env.file})` : "";
+      const { env: connectedEnv } = setup.connected;
+      const from = connectedEnv ? ` (${connectedEnv.name} in ${connectedEnv.file === null ? "this shell's environment" : relative(cwd, connectedEnv.file) || connectedEnv.file})` : "";
       say(`The code already uses project ${setup.connected.projectId}${from} on ${where}, so nothing was created. Checking it…`);
-      const report = doctorReport(await doctor({ root, cwd, envFile: options.envFile }));
+      const report = doctorReport(await doctor({ root, cwd, fetchFn, env, envFile: options.envFile }));
       if (options.json) print(JSON.stringify({ ok: report.ok, connected: setup.connected, ...report }, null, 2));
       else printChecks(report.checks, print);
       say("Pass --new-project to replace it with a new project, or --review-url to set where mention emails link.");
@@ -240,8 +289,23 @@ async function runSetup(options, { cwd, print }) {
     if (result.approvedBy) say(`Approved by ${result.approvedBy.name} (${result.approvedBy.email}).`);
     const stages = readiness(result);
     if (options.json) {
-      const env = result.written.env ? { name: result.written.env.name, file: result.written.env.file } : null;
-      print(JSON.stringify({ ok: result.written.ok, projectId: result.projectId, projectName: result.projectName, backendUrl: result.backendUrl, reused: result.reused, env, stages }, null, 2));
+      const envInfo = result.written.env ? { name: result.written.env.name, file: result.written.env.file } : null;
+      print(
+        JSON.stringify(
+          {
+            ok: result.written.ok,
+            projectId: result.projectId,
+            projectName: result.projectName,
+            organization: result.organization ?? null,
+            backendUrl: result.backendUrl,
+            reused: result.reused,
+            env: envInfo,
+            stages,
+          },
+          null,
+          2,
+        ),
+      );
     } else {
       print("");
       printChecks(stages, print);
@@ -338,7 +402,7 @@ async function runDoctor(options, { cwd, print }) {
  * Runs the CLI; resolves to its exit code: 0 done, 1 not done, 2 usage error.
  * `env`, `fetchFn`, and `sleep` stand in for the real ones in `sign-in` and `sign-out`.
  */
-export async function runCli(argv, { cwd = process.cwd(), print = console.log, env = process.env, fetchFn = fetch, sleep } = {}) {
+export async function runCli(argv, { cwd = process.cwd(), print = console.log, env = process.env, fetchFn = fetch, sleep, ask } = {}) {
   // `share` has its own options and subcommands.
   if (argv[0] === "share") return await runShare(argv.slice(1), { cwd, print, env, fetchFn });
   const options = parseCommand(argv);
@@ -365,8 +429,8 @@ export async function runCli(argv, { cwd = process.cwd(), print = console.log, e
     return options.command === "sign-in" ? await runSignIn({ ...options, backendUrl }, { print, env, fetchFn, sleep }) : await runSignOut({ backendUrl }, { print, env, fetchFn });
   }
   if (options.projectId !== null) {
-    if (options.target !== null || options.name !== null || options.reviewUrl !== null || options.signIn !== null || options.newProject || options.json) {
-      print(`An existing project's ID is written as it is; --cloud, --own-convex, --backend, --name, --review-url, --remote, --browser, --new-project, and --json are for creating or connecting a project.\n\n${USAGE}`);
+    if (options.target !== null || options.name !== null || options.org !== null || options.reviewUrl !== null || options.signIn !== null || options.newProject || options.json) {
+      print(`An existing project's ID is written as it is; --cloud, --own-convex, --backend, --name, --org, --review-url, --remote, --browser, --new-project, and --json are for creating or connecting a project.\n\n${USAGE}`);
       return 2;
     }
     return runInit(
@@ -383,5 +447,5 @@ export async function runCli(argv, { cwd = process.cwd(), print = console.log, e
       { cwd, print },
     );
   }
-  return await runSetup(options, { cwd, print });
+  return await runSetup(options, { cwd, print, env, fetchFn, sleep, ask });
 }

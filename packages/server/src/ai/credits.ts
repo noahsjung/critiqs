@@ -1,6 +1,6 @@
 import { CritiqsError, fail } from "../errors.ts";
 import { ceilingOf, type OrganizationPlan, requireRoom, usageKey, useQuota, utcDay } from "../limits.ts";
-import { type Coverage, personalQuota, projectQuota } from "../organizations.ts";
+import { type Coverage, isProjectDeleted, personalQuota, projectQuota } from "../organizations.ts";
 import { crossedLine, owePlanAlert } from "../plan-alerts.ts";
 import type { Store } from "../store.ts";
 import type { Generated, ModelUsage, StructuredModel, StructuredRequest } from "./model.ts";
@@ -78,10 +78,11 @@ export function includesPersonalAi(plan: OrganizationPlan | null): boolean {
 export const NO_PERSONAL_AI = "Your plan doesn't include Critiqs AI. Connect your own key in Your AI, or choose a plan that includes it.";
 
 /** Where a payer's credits count: the plan, the organization (or a stand-in's ID), the organization itself when there is one, and the project. */
-async function creditsQuota(store: Store, payer: CreditCharge["payer"], ownerId: string) {
+async function creditsQuota(store: Store, payer: CreditCharge["payer"], ownerId: string, allowDeleted = false) {
   if (payer === "project") {
     const project = await store.projects.get(ownerId);
     if (project === null) throw new Error("A project pays only for its own requests.");
+    if (!allowDeleted && isProjectDeleted(project)) fail("not-found", "This project does not exist.");
     return await projectQuota(store, project);
   }
   return { ...(await personalQuota(store, ownerId)), projectId: null };
@@ -153,7 +154,8 @@ export async function reserveCredits(store: Store, payer: Pick<ChosenConnection,
 export async function settleCredits(store: Store, hold: string | null, charge: CreditCharge | null, now: number): Promise<void> {
   if (hold !== null) await store.creditHolds.delete(hold);
   if (charge === null || charge.credits <= 0) return;
-  const quota = await creditsQuota(store, charge.payer, charge.ownerId);
+  // Work that already ran still settles against the project's organization even if the project was soft-deleted mid-request.
+  const quota = await creditsQuota(store, charge.payer, charge.ownerId, true);
   const before = await usedThisMonth(store, quota.accountId, now);
   await useQuota(store, { ...quota, metric: "aiCredits", now, amount: charge.credits, overrun: true });
   if (quota.plan !== null && quota.organizationId !== null) await store.billedCredits?.add({ organizationId: quota.organizationId, credits: charge.credits, now });

@@ -150,7 +150,7 @@
       ]
     },
     {
-      "source": "/(styles.css|main.js|icons.svg|docs.css|docs.js)",
+      "source": "/(styles.css|main.js|icons.svg|docs.css|docs.js|analytics.js)",
       "headers": [
         {
           "key": "Cache-Control",

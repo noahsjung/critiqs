@@ -14,9 +14,20 @@ export interface PinTarget {
   resolved: boolean;
   /** Linked tickets, shown as a small mark with their keys and status in the pin's name. */
   tickets?: TicketBadge[];
+  /** Shown on the pin when the comment came from another site (QA, staging, etc.). */
+  site?: string;
 }
 
 const PIN_SPACING = 22;
+/** Vertical step when stacking pills on the same element so host badges never overlap horizontally. */
+const CROSS_SITE_ROW_SPACING = 30;
+/** Matches `.pin.cross-site` max-width in styles.ts. */
+const CROSS_SITE_MAX_WIDTH = 176;
+
+/** Conservative rendered width of a cross-site pill pin, used to keep its left edge inside the viewport. */
+function crossSiteWidth(site: string): number {
+  return Math.min(CROSS_SITE_MAX_WIDTH, 38 + site.length * 7);
+}
 
 interface PlacedPin {
   key: string;
@@ -48,6 +59,12 @@ export function Pins({
 }) {
   const read = useCallback(() => {
     const placed: PlacedPin[] = [];
+    // Elements that carry any cross-site pill pin stack vertically so host badges stay readable.
+    const hasCrossSite = new Set<Element>();
+    for (const target of targets) {
+      if (target.site === undefined) continue;
+      for (const element of target.elements) hasCrossSite.add(element);
+    }
     // Several threads on one element are fanned out so each pin stays clickable.
     const stacked = new Map<Element, number>();
     for (const target of targets) {
@@ -56,13 +73,29 @@ export function Pins({
         if (rect === null) return;
         const position = stacked.get(element) ?? 0;
         stacked.set(element, position + 1);
-        // Leftwards along the top edge, wrapping into further rows before leaving the window.
-        const perRow = Math.max(1, Math.floor((rect.right - 16) / PIN_SPACING) + 1);
-        const x = rect.right - (position % perRow) * PIN_SPACING;
-        // Rows go downward while they fit, then continue upward above the target.
-        const row = Math.floor(position / perRow);
-        const rowsBelow = Math.max(0, Math.floor((window.innerHeight - 16 - rect.top) / PIN_SPACING));
-        const y = row <= rowsBelow ? rect.top + row * PIN_SPACING : rect.top - (row - rowsBelow) * PIN_SPACING;
+        let x: number;
+        let y: number;
+        if (hasCrossSite.has(element)) {
+          x = rect.right;
+          // Every pin on an element with a cross-site pill shares the same 26px band
+          // ([rowY - 28, rowY - 2]): cross-site pills use margin-top -28px, while round
+          // pins use margin-top -13px and are lifted 15px so stacked pins keep a 4px gap.
+          const baseTop = Math.max(rect.top, 30);
+          const rowsBelow = Math.max(0, Math.floor((window.innerHeight - 16 - baseTop) / CROSS_SITE_ROW_SPACING));
+          const rowY =
+            position <= rowsBelow
+              ? baseTop + position * CROSS_SITE_ROW_SPACING
+              : Math.max(30, baseTop - (position - rowsBelow) * CROSS_SITE_ROW_SPACING);
+          y = target.site === undefined ? rowY - 15 : rowY;
+        } else {
+          // Leftwards along the top edge, wrapping into further rows before leaving the window.
+          const perRow = Math.max(1, Math.floor((rect.right - 16) / PIN_SPACING) + 1);
+          x = rect.right - (position % perRow) * PIN_SPACING;
+          // Rows go downward while they fit, then continue upward above the target.
+          const row = Math.floor(position / perRow);
+          const rowsBelow = Math.max(0, Math.floor((window.innerHeight - 16 - rect.top) / PIN_SPACING));
+          y = row <= rowsBelow ? rect.top + row * PIN_SPACING : rect.top - (row - rowsBelow) * PIN_SPACING;
+        }
         placed.push({ key: `${target.threadId}:${index}`, threadId: target.threadId, element, x, y });
       });
     }
@@ -77,22 +110,44 @@ export function Pins({
         const target = byThread.get(pin.threadId);
         if (target === undefined) return null;
         const open = pin.threadId === selectedThreadId && pin.element === selectedElement;
-        const classes = ["pin", target.unread && "unread", target.resolved && "resolved", open && "selected"];
+        const site = target.site;
+        const crossSite = site !== undefined;
+        const classes = ["pin", crossSite && "cross-site", target.unread && "unread", target.resolved && "resolved", open && "selected"];
         const tickets = target.tickets ?? [];
         const ticketNames = tickets.map((ticket) => `${trackerLabel(ticket.tracker)} ${ticketText(ticket)}`).join(", ");
-        const name = `comment by ${target.authorName}${target.unread ? ", unread" : ""}${ticketNames === "" ? "" : `, ticket ${ticketNames}`}`;
+        const sitePart = crossSite ? `, from ${site}` : "";
+        const name = `comment by ${target.authorName}${sitePart}${target.unread ? ", unread" : ""}${ticketNames === "" ? "" : `, ticket ${ticketNames}`}`;
+        // Cross-site pills sit above the target's top edge (margin-top: -28px) and grow leftward
+        // from its top-right corner so neither the target's text nor neighbouring elements are covered.
+        const positionStyle = crossSite
+          ? (() => {
+              const maxRight = Math.max(26, exposedRight - 3);
+              const minRight = Math.min(maxRight, crossSiteWidth(site) + 8);
+              const rightEdge = Math.min(maxRight, Math.max(pin.x + 13, minRight));
+              return { right: Math.max(0, window.innerWidth - rightEdge), top: Math.max(pin.y, 30) };
+            })()
+          : { left: Math.min(pin.x, exposedRight - 16), top: Math.max(pin.y, 15) };
         return (
           <button
             key={pin.key}
             type="button"
             className={classes.filter(Boolean).join(" ")}
-            style={{ left: Math.min(pin.x, exposedRight - 16), top: Math.max(pin.y, 16) }}
-            title={`Comment by ${target.authorName}${target.unread ? " (unread)" : ""}${ticketNames === "" ? "" : `\n${tickets.map(ticketText).join("\n")}`}`}
+            style={positionStyle}
+            title={`Comment by ${target.authorName}${crossSite ? ` (${site})` : ""}${target.unread ? " (unread)" : ""}${ticketNames === "" ? "" : `\n${tickets.map(ticketText).join("\n")}`}`}
             aria-label={`Open ${name}`}
             aria-expanded={open}
             onClick={() => onSelect(pin.threadId, pin.element)}
           >
-            {initials(target.authorName)}
+            {crossSite ? (
+              <>
+                <span className="pin-avatar" aria-hidden="true">
+                  {initials(target.authorName)}
+                </span>
+                <span className="pin-site">{site}</span>
+              </>
+            ) : (
+              initials(target.authorName)
+            )}
             {tickets.length > 0 && (
               <span className="pin-ticket" aria-hidden="true">
                 <TicketIcon size={9} />

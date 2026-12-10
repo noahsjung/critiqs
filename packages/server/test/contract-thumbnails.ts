@@ -35,7 +35,7 @@ export function defineThumbnailsContract(name: string, fresh: () => ContractBack
   const listed = async (backend: ContractBackend, who: Identity, projectId: string, withThumbnails = true) =>
     (await backend.run((store) => listWorkspace(store, who, withThumbnails ? { thumbnailUrl } : {}))).projects.find((project) => project._id === projectId);
   async function project(backend: ContractBackend) {
-    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Acme" }));
+    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Acme", reviewAccess: "anyone" }));
     const organizationId = (await backend.run((store) => ops.getProject(store, dana, { projectId }))).organization!.id;
     await backend.run(async (store) => {
       const user = await ops.requireUser(store, lee);

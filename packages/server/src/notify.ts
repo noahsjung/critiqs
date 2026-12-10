@@ -1,7 +1,7 @@
 import { isPrivateReviewAddress, type LinkTarget, MAX_REVIEW_URL_LENGTH, reviewLink, threadPageLink, type NotificationSettings, type ParticipantInfo } from "@critiqs/core";
 import { fail } from "./errors.ts";
 import { countWithinAll, useQuota, utcDay } from "./limits.ts";
-import { canOpenThreadPage, canReview, projectQuota, projectTeam } from "./organizations.ts";
+import { canOpenThreadPage, canReview, isProjectDeleted, projectQuota, projectTeam } from "./organizations.ts";
 import { type EmailEntry, type EmailHeader, type EmailImage, emailImage, MentionEmail } from "./mention-email.ts";
 import { threadTickets } from "./operations.ts";
 import { MailError, type MailMessage } from "./signin.ts";
@@ -247,7 +247,7 @@ export async function advanceReplyEmails(store: Store, now: number): Promise<boo
   if (job === null) return false;
   const thread = await store.threads.get(job.threadId);
   const project = await store.projects.get(job.projectId);
-  if (thread === null || project === null || thread.status === "deleted") {
+  if (thread === null || project === null || isProjectDeleted(project) || thread.status === "deleted") {
     await store.replyEmailJobs.delete(job._id);
     return true;
   }
@@ -549,7 +549,8 @@ export async function beginDelivery(
   const project = await store.projects.get(delivery.projectId);
   const thread = await store.threads.get(delivery.threadId);
   if (recipient === null || recipient.email === null) return { kind: "skip", reason: "The reviewer has no email address." };
-  if (project === null || thread === null || thread.status === "deleted") return { kind: "skip", reason: "The thread was deleted." };
+  if (project === null || isProjectDeleted(project)) return { kind: "skip", reason: "This project was deleted." };
+  if (thread === null || thread.status === "deleted") return { kind: "skip", reason: "The thread was deleted." };
   if (!(await canReview(store, project, recipient._id))) return { kind: "skip", reason: NO_LONGER_ALLOWED };
   const notices = await store.notifications.forDelivery(delivery._id, MAX_PER_DELIVERY);
   // Only the kinds the reviewer still wants count; a delivery of only unwanted kinds isn't sent.
@@ -628,7 +629,7 @@ export async function discussionPage(
   if (delivery === null || delivery.status !== "sending" || delivery.claimToken !== args.claimToken) return { kind: "changed" };
   const thread = await store.threads.get(delivery.threadId);
   const project = await store.projects.get(delivery.projectId);
-  if (thread === null || project === null || thread.status === "deleted" || threadVersion(thread) !== args.version) return { kind: "changed" };
+  if (thread === null || project === null || isProjectDeleted(project) || thread.status === "deleted" || threadVersion(thread) !== args.version) return { kind: "changed" };
   // Access can end while a long discussion is read; starting again finds the delivery is no longer wanted.
   if (!(await canReview(store, project, delivery.recipientId))) return { kind: "changed" };
   // Only the kinds the reviewer still wants count, as when the delivery began.
@@ -718,7 +719,7 @@ export async function deliveryAllowed(store: Store, args: { id: string; claimTok
   if (delivery === null || delivery.status !== "sending" || delivery.claimToken !== args.claimToken) return false;
   const project = await store.projects.get(delivery.projectId);
   const thread = await store.threads.get(delivery.threadId);
-  if (project === null || thread === null || thread.status === "deleted") return false;
+  if (project === null || isProjectDeleted(project) || thread === null || thread.status === "deleted") return false;
   return await canReview(store, project, delivery.recipientId);
 }
 

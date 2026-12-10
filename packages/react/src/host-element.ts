@@ -30,6 +30,25 @@ function adoptStyles(shadow: ShadowRoot) {
  * closed, as the browser extension draws it, so the page's code can't open it;
  * either way it is returned, for everything that draws into it.
  */
+// Composed UI events that must stay inside Critiqs's shadow root once Critiqs's
+// React roots have handled them: keys must not trigger prototype shortcuts, and
+// pointer, mouse, and focus transitions must not bubble out to host document or
+// window outside-click / focusout listeners and dismiss open host popovers.
+const CONTAINED_EVENTS = [
+  "keydown",
+  "keyup",
+  "keypress",
+  "pointerdown",
+  "pointerup",
+  "mousedown",
+  "mouseup",
+  "click",
+  "dblclick",
+  "contextmenu",
+  "focusin",
+  "focusout",
+] as const;
+
 export function attachHost(parent: Element, { mode = "open", plain = false }: { mode?: ShadowRootMode; plain?: boolean } = {}): { host: HTMLElement; shadow: ShadowRoot; container: HTMLElement } {
   // `plain`: a `div`, marked, rather than Critiqs's own element, which a page could define itself and so reach the root.
   const host = document.createElement(plain ? "div" : HOST_TAG);
@@ -47,9 +66,8 @@ export function attachHost(parent: Element, { mode = "open", plain = false }: { 
   const container = document.createElement("div");
   shadow.append(container);
   adoptStyles(shadow);
-  // Keys typed into Critiqs's fields must not trigger the prototype's own shortcuts.
   const contain = (event: Event) => event.stopPropagation();
-  for (const type of ["keydown", "keyup", "keypress"]) shadow.addEventListener(type, contain);
+  for (const type of CONTAINED_EVENTS) shadow.addEventListener(type, contain);
   return { host, shadow, container };
 }
 

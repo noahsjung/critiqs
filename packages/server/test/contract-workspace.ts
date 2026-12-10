@@ -21,8 +21,8 @@ export function defineWorkspaceContract(name: string, fresh: () => ContractBacke
 
   afterEach(() => setSystemTime());
 
-  const create = (backend: ContractBackend, who: Identity, projectName: string, organizationId?: string) =>
-    backend.run((store) => ops.createProject(store, who, { name: projectName, ...(organizationId === undefined ? {} : { organizationId }) }));
+  const create = (backend: ContractBackend, who: Identity, projectName: string, organizationId?: string, reviewAccess?: "anyone" | "organization") =>
+    backend.run((store) => ops.createProject(store, who, { name: projectName, ...(organizationId === undefined ? {} : { organizationId }), ...(reviewAccess === undefined ? {} : { reviewAccess }) }));
   const comment = (backend: ContractBackend, who: Identity, projectId: string, body = "Spacing") =>
     backend.run((store) => ops.createThread(store, who, { projectId, anchor, body, tags: [], capture: failed }));
   const workspace = (backend: ContractBackend, who: Identity | null) => backend.run((store) => listWorkspace(store, who));
@@ -106,7 +106,7 @@ export function defineWorkspaceContract(name: string, fresh: () => ContractBacke
     at(1);
     const busy = await create(backend, dana, "Busy");
     at(2);
-    const steady = await create(backend, dana, "Steady");
+    const steady = await create(backend, dana, "Steady", undefined, "anyone");
     at(3);
     await create(backend, dana, "Quiet, newer");
     at(10);
@@ -158,7 +158,7 @@ export function defineWorkspaceContract(name: string, fresh: () => ContractBacke
 
   test(`${name}: activity counts open threads, and unread ones per person until they read them`, async () => {
     const backend = fresh();
-    const projectId = await create(backend, dana, "Pilot");
+    const projectId = await create(backend, dana, "Pilot", undefined, "anyone");
     const first = await comment(backend, dana, projectId, "One");
     await comment(backend, dana, projectId, "Two");
     const resolved = await comment(backend, dana, projectId, "Three");
@@ -189,7 +189,7 @@ export function defineWorkspaceContract(name: string, fresh: () => ContractBacke
 
   test(`${name}: activity past ${MAX_ACTIVITY_THREADS} threads counts the most recent ones and says it is partial`, async () => {
     const backend = fresh();
-    const projectId = await create(backend, dana, "Busy");
+    const projectId = await create(backend, dana, "Busy", undefined, "anyone");
     for (let batch = 0; batch < MAX_ACTIVITY_THREADS; batch += 25) {
       await backend.run(async (store) => {
         for (let index = batch; index < Math.min(batch + 25, MAX_ACTIVITY_THREADS); index++) {

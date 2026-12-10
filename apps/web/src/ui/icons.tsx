@@ -34,3 +34,7 @@ export const ImageIcon = () => (
 export const CodeIcon = () => (
   <svg {...base} aria-hidden="true"><path d="M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5" /></svg>
 );
+/** Delete an item, such as a project. */
+export const TrashIcon = () => (
+  <svg {...base} aria-hidden="true"><path d="M3 4.5h10M6 4.5V3a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.5M4.5 4.5l.6 8.1a1 1 0 0 0 1 .9h3.8a1 1 0 0 0 1-.9l.6-8.1" /></svg>
+);

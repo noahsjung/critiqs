@@ -55,6 +55,9 @@ In **Comment mode**, the **Comments** sidebar groups threads by where their targ
 1. **In this view:** Elements currently visible on screen.
 2. **Other views on this screen:** Elements on the same screen, inside another tab, dialog, or record.
 3. **Other screens:** Threads left on different screens.
+4. **Other sites:** Threads left on another host (such as QA or staging while reviewing locally), collapsed behind one button by default so unrelated domains never clutter the page.
+
+When other-site threads exist, toggle **Show pins from other sites** in the sidebar to match them onto the current host's routes and elements (for example, pinning QA or staging comments directly on `localhost` while fixing bugs). Cross-site pins and sidebar entries display a host badge, clicking a thread scrolls to its element in place while keeping an **Open original** link to the source site, and missing targets dock cleanly beside the sidebar with **Saved context** open. The toggle is remembered per project.
 
 Drag the sidebar's left edge to resize it, or double-click the edge to reset its width.
 

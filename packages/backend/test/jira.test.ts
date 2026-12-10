@@ -64,7 +64,7 @@ async function project() {
   const dana = t.withIdentity(reviewer("Dana"));
   const lee = t.withIdentity(reviewer("Lee"));
   const sam = t.withIdentity(reviewer("Sam"));
-  const projectId = await dana.mutation(api.projects.create, { name: "Admin prototype", reviewUrl: "https://review.example/app" });
+  const projectId = await dana.mutation(api.projects.create, { name: "Admin prototype", reviewUrl: "https://review.example/app", reviewAccess: "anyone" });
   const threadId = await lee.mutation(api.threads.create, { projectId, anchor, body: "Department is wrong", tags: ["copy"], capture: failedCapture });
   await sam.query(api.trackers.mine, {});
   return { t, dana, lee, sam, projectId, threadId };

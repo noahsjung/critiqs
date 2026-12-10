@@ -71,6 +71,7 @@ test("new setup for an established reviewer creates exactly one project using re
   expect(calls.map((call) => call.path)).toEqual(["projects:listMine", "users:sync", "projects:create"]);
   const saved = await client.query(api.projects.get, { projectId: result.projectId as Id<"projects"> });
   expect(saved.name).toBe("Another app");
+  expect(saved.reviewAccess).toBe("organization");
 });
 
 test("CLI discovery completes more than five real backend pages", async () => {

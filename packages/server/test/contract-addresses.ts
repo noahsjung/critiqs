@@ -32,8 +32,8 @@ export function defineAddressContract(name: string, fresh: () => ContractBackend
 
   afterEach(() => setSystemTime());
 
-  const create = (backend: ContractBackend, who: Identity, projectName: string) =>
-    backend.run((store) => ops.createProject(store, who, { name: projectName }));
+  const create = (backend: ContractBackend, who: Identity, projectName: string, reviewAccess?: "anyone" | "organization") =>
+    backend.run((store) => ops.createProject(store, who, { name: projectName, ...(reviewAccess === undefined ? {} : { reviewAccess }) }));
   const setList = (backend: ContractBackend, who: Identity, projectId: string, addresses: string[]) =>
     backend.run((store) => setProjectAddresses(store, who, { projectId, addresses }));
   const lookup = (backend: ContractBackend, who: Identity | null, origin: string) =>
@@ -140,7 +140,7 @@ export function defineAddressContract(name: string, fresh: () => ContractBackend
 
   test(`${name}: a pattern listed before the rule hands out no project, counts for nothing, and its owner can still remove it`, async () => {
     const backend = fresh();
-    const projectId = await create(backend, dana, "Attacker");
+    const projectId = await create(backend, dana, "Attacker", "anyone");
     await setList(backend, dana, projectId, ["https://acme.example.com"]);
     // As saved by a version that accepted it.
     await backend.run(async (store) => {
@@ -182,7 +182,7 @@ export function defineAddressContract(name: string, fresh: () => ContractBackend
 
   test(`${name}: an owner's list says which patterns listed before the rule match nothing now, and what to do`, async () => {
     const backend = fresh();
-    const projectId = await create(backend, dana, "Acme");
+    const projectId = await create(backend, dana, "Acme", "anyone");
     await setList(backend, dana, projectId, ["https://acme.example.com", "https://*-acme.vercel.app"]);
     // As saved by versions that accepted them.
     await backend.run(async (store) => {
@@ -205,7 +205,7 @@ export function defineAddressContract(name: string, fresh: () => ContractBackend
 
   test(`${name}: outsiders never discover a project by origin even after calling recordProjectOpened`, async () => {
     const backend = fresh();
-    const projectId = await create(backend, dana, "Dana's");
+    const projectId = await create(backend, dana, "Dana's", "anyone");
     await setList(backend, dana, projectId, ["https://*-acme.vercel.app", "https://exact.acme.com"]);
     await opened(backend, lee, projectId);
     expect(await lookup(backend, lee, "https://pr-1-acme.vercel.app")).toEqual({ status: "none" });
@@ -312,8 +312,8 @@ export function defineAddressContract(name: string, fresh: () => ContractBackend
 
   test(`${name}: recordProjectOpened is a compatibility no-op; outsiders never discover a project by origin`, async () => {
     const backend = fresh();
-    const acme = await create(backend, dana, "Acme");
-    const rival = await create(backend, lee, "Rival");
+    const acme = await create(backend, dana, "Acme", "anyone");
+    const rival = await create(backend, lee, "Rival", "anyone");
     await setList(backend, dana, acme, ["https://acme.example.com"]);
     await setList(backend, lee, rival, ["https://rival.example.com"]);
     const threadId = await backend.run((store) =>
@@ -332,7 +332,7 @@ export function defineAddressContract(name: string, fresh: () => ContractBackend
 
   test(`${name}: a project limited to its organization refuses outsiders its address operations while members still find it`, async () => {
     const backend = fresh();
-    const acme = await create(backend, dana, "Acme");
+    const acme = await create(backend, dana, "Acme", "anyone");
     await setList(backend, dana, acme, ["https://acme.example.com"]);
     await join(backend, lee, acme, "member");
     await opened(backend, kim, acme);
@@ -355,7 +355,7 @@ export function defineAddressContract(name: string, fresh: () => ContractBackend
 
   test(`${name}: recordProjectOpened writes no openedProjects records`, async () => {
     const backend = fresh();
-    const acme = await create(backend, dana, "Acme");
+    const acme = await create(backend, dana, "Acme", "anyone");
     const start = Date.UTC(2026, 10, 1, 12);
     const records = () =>
       backend.run(async (store) => {
@@ -598,7 +598,8 @@ export function defineAddressContract(name: string, fresh: () => ContractBackend
     expect(lees).not.toBe(danas);
     expect(await createKeyed(backend, lee, "acme.com", key)).toBe(lees);
     expect((await backend.run((store) => ops.getProject(store, lee, { projectId: lees }))).isOwner).toBe(true);
-    expect((await backend.run((store) => ops.getProject(store, lee, { projectId: danas }))).isOwner).toBe(false);
+    expect((await backend.run((store) => ops.getProject(store, dana, { projectId: danas }))).isOwner).toBe(true);
+    await expect(backend.run((store) => ops.getProject(store, lee, { projectId: danas }))).rejects.toMatchObject({ code: "forbidden" });
   });
 
   test(`${name}: a retried create uses the plan's allowance once, and a key is kept for a day`, async () => {

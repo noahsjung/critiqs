@@ -15,22 +15,26 @@ const originalUrl = window.location.href;
 const SIGN_IN = "https://auth.example";
 const SCREEN = "patient-engagement";
 
-function anchorAt(url: string): Anchor {
+function anchorAt(url: string, options: { screen?: string; purposeId?: string } = {}): Anchor {
   return {
-    screen: SCREEN,
+    screen: options.screen ?? SCREEN,
     viewState: {},
     scope: "shared",
-    target: { purposeId: "review", recordKey: null, clues: { tagName: "button", role: null, label: "Review", path: "main:1/button:1" } },
+    target: {
+      purposeId: options.purposeId ?? "review",
+      recordKey: null,
+      clues: { tagName: "button", role: null, label: "Review", path: "main:1/button:1" },
+    },
     evidence: { url, capturedAt: 1, revision: "v1", persona: null, viewport: { width: 800, height: 600 }, marker: null, userAgent: null },
   };
 }
 
 /** A thread by `author`, left at `url`; `at` orders activity. */
-function summary(id: string, author: string, url: string, at: number): ThreadSummary {
+function summary(id: string, author: string, url: string, at: number, options: { screen?: string; purposeId?: string } = {}): ThreadSummary {
   return {
     _id: id,
     status: "open",
-    anchor: anchorAt(url),
+    anchor: anchorAt(url, options),
     location: null,
     tags: [],
     createdAt: at,
@@ -112,7 +116,10 @@ function renderTarget() {
   document.body.append(page);
 }
 
-async function mount(url: string, openThread?: string) {
+async function mount(url: string, options: { openThread?: string; projectId?: string; usePathScreen?: boolean } | string = {}) {
+  const opts = typeof options === "string" ? { openThread: options } : options;
+  const projectId = opts.projectId ?? "project";
+  backend.project = { ...backend.project!, _id: projectId };
   (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL(url);
   const payload = btoa(JSON.stringify({ sub: "dana", name: "Dana", email: "dana@example.com" }));
   localStorage.setItem(
@@ -132,11 +139,15 @@ async function mount(url: string, openThread?: string) {
     root!.render(
       <TransportContext.Provider value={fakeTransport(backend)}>
         <App
-          props={{ projectId: "project", getContext: () => ({ screen: SCREEN, viewState: {} }) }}
+          props={{
+            projectId,
+            ...(opts.usePathScreen === true ? {} : { getContext: () => ({ screen: SCREEN, viewState: {} }) }),
+          }}
           deployment={{ backendUrl: "https://backend.convex.cloud", siteUrl: "https://backend.convex.site", signInUrl: SIGN_IN, transport: "convex", signIn: null }}
           session={session}
-          host={host!} shadow={host!.shadowRoot!}
-          {...(openThread === undefined ? {} : { openThread })}
+          host={host!}
+          shadow={host!.shadowRoot!}
+          {...(opts.openThread === undefined ? {} : { openThread: opts.openThread })}
         />
       </TransportContext.Provider>,
     ),
@@ -147,6 +158,15 @@ async function mount(url: string, openThread?: string) {
   return shadow;
 }
 
+async function unmountApp() {
+  await act(async () => root?.unmount());
+  root = null;
+  host?.remove();
+  host = null;
+  page?.remove();
+  page = null;
+}
+
 async function frames(count = 3) {
   for (let i = 0; i < count; i++) await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
 }
@@ -155,6 +175,8 @@ const authors = (scope: ParentNode) => Array.from(scope.querySelectorAll(".entry
 const section = (scope: ParentNode, label: string) => scope.querySelector<HTMLElement>(`section[aria-label="${label}"]`);
 const pinned = (shadow: ShadowRoot) => Array.from(shadow.querySelectorAll<HTMLButtonElement>(".pin")).map((pin) => pin.getAttribute("aria-label"));
 const otherSitesButton = (shadow: ShadowRoot) => section(shadow, "Other sites")!.querySelector<HTMLButtonElement>("button")!;
+const crossSiteSwitch = (shadow: ShadowRoot) => shadow.querySelector<HTMLButtonElement>('.cross-site-toggle button[role="switch"]');
+const threadWindow = (shadow: ShadowRoot) => shadow.querySelector<HTMLElement>('section[aria-label="Comment thread"]');
 
 test("on QA, QA's comments show as before; other sites' wait behind one button and draw no pins", async () => {
   const shadow = await mount("https://qa.acme.com/x");
@@ -248,7 +270,7 @@ test("opening a comment left on another site still shows its pin here", async ()
   await act(async () => pat.click());
   await frames();
 
-  expect(pinned(shadow)).toContain("Open comment by Pat");
+  expect(pinned(shadow)).toContain("Open comment by Pat, from acme.com");
   expect(pinned(shadow)).not.toContain("Open comment by Lee");
 });
 
@@ -263,6 +285,202 @@ test("a panel that can't read its page's address lists and pins every comment as
   const shadow = await mount("about:blank");
 
   expect(section(shadow, "Other sites")).toBeNull();
+  expect(crossSiteSwitch(shadow)).toBeNull();
   expect(authors(section(shadow, "In this view")!)).toEqual(["Pat", "Lee", "Lou", "Bo", "Hana"]);
   expect(pinned(shadow)).toHaveLength(5);
+});
+
+test("when there are no cross-site threads, the cross-site pins toggle is hidden", async () => {
+  backend.threads = [summary("local-only", "Lee", "http://localhost:3000/pricing", 4, { screen: "/pricing" })];
+  const shadow = await mount("http://localhost:5173/pricing", { usePathScreen: true });
+
+  expect(crossSiteSwitch(shadow)).toBeNull();
+  expect(section(shadow, "Other sites")).toBeNull();
+  expect(authors(section(shadow, "In this view")!)).toEqual(["Lee"]);
+});
+
+test("toggling cross-site pins on localhost matches path routes across origins, renders host badges on pins and sidebar entries, and toggles cleanly back off", async () => {
+  backend.threads = [
+    summary("local-here", "Lee", "http://localhost:5173/pricing", 1, { screen: "/pricing" }),
+    summary("qa-here", "Maya", "https://qa.example.com/pricing/", 5, { screen: "/pricing/" }),
+    summary("staging-other-route", "Sam", "https://staging.example.com/settings", 4, { screen: "/settings" }),
+  ];
+  const shadow = await mount("http://localhost:5173/pricing", { usePathScreen: true });
+
+  // Default: OFF. Other sites stay collapsed and no cross-site pins appear on localhost.
+  const toggle = crossSiteSwitch(shadow)!;
+  expect(toggle).not.toBeNull();
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
+  expect(section(shadow, "Other sites")).not.toBeNull();
+  expect(pinned(shadow)).toEqual(["Open comment by Lee"]);
+  expect(shadow.querySelectorAll(".entry .site-badge")).toHaveLength(0);
+
+  // Turn ON: QA thread on /pricing/ matches localhost /pricing, pins on page with host badge, and gets sidebar host badge.
+  await act(async () => toggle.click());
+  await frames();
+
+  expect(crossSiteSwitch(shadow)!.getAttribute("aria-checked")).toBe("true");
+  expect(section(shadow, "Other sites")).toBeNull();
+  expect(authors(section(shadow, "In this view")!)).toEqual(["Maya", "Lee"]);
+  expect(authors(section(shadow, "Other screens")!)).toEqual(["Sam"]);
+
+  // Sidebar items: cross-site entries carry host badges; local entry does not.
+  const inViewEntries = Array.from(section(shadow, "In this view")!.querySelectorAll(".entry"));
+  expect(inViewEntries[0]!.querySelector(".site-badge")?.textContent).toBe("qa.example.com");
+  expect(inViewEntries[1]!.querySelector(".site-badge")).toBeNull();
+  expect(section(shadow, "Other screens")!.querySelector(".site-badge")?.textContent).toBe("staging.example.com");
+
+  // Pins on page: local pin has no host badge; QA pin has cross-site host badge; other-route staging has no pin here.
+  expect(pinned(shadow).sort()).toEqual(["Open comment by Lee", "Open comment by Maya, from qa.example.com"]);
+  const crossPin = shadow.querySelector<HTMLButtonElement>(".pin.cross-site")!;
+  expect(crossPin).not.toBeNull();
+  expect(crossPin.querySelector(".pin-site")?.textContent).toBe("qa.example.com");
+
+  // Turn back OFF: restores default Other sites grouping and removes cross-site pins.
+  await act(async () => crossSiteSwitch(shadow)!.click());
+  await frames();
+
+  expect(crossSiteSwitch(shadow)!.getAttribute("aria-checked")).toBe("false");
+  expect(section(shadow, "Other sites")).not.toBeNull();
+  expect(pinned(shadow)).toEqual(["Open comment by Lee"]);
+});
+
+test("missing-element cross-site threads fall back gracefully without crashing or rendering off-screen pins", async () => {
+  const missingQa = summary("qa-missing", "Maya", "https://qa.example.com/pricing", 5, { screen: "/pricing", purposeId: "deleted-banner" });
+  backend.threads = [missingQa];
+  backend.thread = detail(missingQa);
+  const shadow = await mount("http://localhost:5173/pricing", { usePathScreen: true });
+
+  await act(async () => crossSiteSwitch(shadow)!.click());
+  await frames();
+
+  expect(pinned(shadow)).toEqual([]);
+  expect(section(shadow, "In this view")).toBeNull();
+  const otherViews = section(shadow, "Other views on this screen")!;
+  expect(otherViews).not.toBeNull();
+  expect(authors(otherViews)).toEqual(["Maya"]);
+  expect(otherViews.querySelector(".site-badge")?.textContent).toBe("qa.example.com");
+  expect(otherViews.querySelector(".status-tag")?.textContent).toContain("Not shown in this view");
+
+  // Clicking the missing-anchor thread docks the thread window cleanly with Saved context and origin link.
+  await act(async () => otherViews.querySelector<HTMLButtonElement>(".entry")!.click());
+  await frames();
+
+  const win = threadWindow(shadow)!;
+  expect(win).not.toBeNull();
+  expect(win.classList.contains("docked")).toBe(true);
+  expect(win.querySelector(".site-origin-bar")?.textContent).toContain("qa.example.com");
+  const originalLink = win.querySelector<HTMLAnchorElement>(".site-origin-link")!;
+  expect(originalLink.getAttribute("href")).toBe("https://qa.example.com/pricing?critiqs=qa-missing");
+  expect(originalLink.getAttribute("target")).toBe("_blank");
+  expect(originalLink.getAttribute("rel")).toBe("noopener noreferrer");
+});
+
+test("clicking a cross-site thread while toggled on scrolls to and highlights its pin in-place while keeping Open original accessible", async () => {
+  const qaThread = summary("qa-live", "Maya", "https://qa.example.com/pricing?tier=pro", 5, { screen: "/pricing" });
+  backend.threads = [qaThread];
+  backend.thread = detail(qaThread);
+  const shadow = await mount("http://localhost:5173/pricing", { usePathScreen: true });
+
+  const scrolled: Element[] = [];
+  const targetButton = page!.querySelector("button")!;
+  targetButton.scrollIntoView = () => {
+    scrolled.push(targetButton);
+  };
+
+  await act(async () => crossSiteSwitch(shadow)!.click());
+  await frames();
+
+  const entry = section(shadow, "In this view")!.querySelector<HTMLButtonElement>(".entry")!;
+  await act(async () => entry.click());
+  await frames();
+
+  // Stayed on localhost (no external jump), scrolled target into view, highlighted, and opened thread beside pin.
+  expect(window.location.href).toBe("http://localhost:5173/pricing");
+  expect(scrolled.map((element) => element === targetButton)).toEqual([true]);
+  expect(shadow.querySelector(".highlight")).not.toBeNull();
+  const win = threadWindow(shadow)!;
+  expect(win).not.toBeNull();
+  expect(win.classList.contains("docked")).toBe(false);
+  expect(shadow.querySelector('.pin.cross-site[aria-expanded="true"]')).not.toBeNull();
+
+  // Subtle origin bar shows source host and deep link to original site URL.
+  expect(win.querySelector(".site-origin-bar .site-badge")?.textContent).toBe("qa.example.com");
+  const originalLink = win.querySelector<HTMLAnchorElement>(".site-origin-link")!;
+  expect(originalLink.getAttribute("href")).toBe("https://qa.example.com/pricing?tier=pro&critiqs=qa-live");
+});
+
+test("cross-site pins toggle persists across reloads per projectId and does not leak to another project", async () => {
+  backend.threads = [summary("qa-live", "Maya", "https://qa.example.com/pricing", 5, { screen: "/pricing" })];
+  let shadow = await mount("http://localhost:5173/pricing", { projectId: "project-a", usePathScreen: true });
+
+  await act(async () => crossSiteSwitch(shadow)!.click());
+  await frames();
+  expect(localStorage.getItem("critiqs:other-site-pins:project-a")).toBe("true");
+  expect(pinned(shadow)).toEqual(["Open comment by Maya, from qa.example.com"]);
+
+  // Reloading project-a keeps cross-site pins active immediately.
+  await unmountApp();
+  shadow = await mount("http://localhost:5173/pricing", { projectId: "project-a", usePathScreen: true });
+  expect(crossSiteSwitch(shadow)!.getAttribute("aria-checked")).toBe("true");
+  expect(pinned(shadow)).toEqual(["Open comment by Maya, from qa.example.com"]);
+
+  // Opening a different project starts OFF.
+  await unmountApp();
+  shadow = await mount("http://localhost:5173/pricing", { projectId: "project-b", usePathScreen: true });
+  expect(crossSiteSwitch(shadow)!.getAttribute("aria-checked")).toBe("false");
+  expect(pinned(shadow)).toEqual([]);
+});
+
+test("cross-site pins sit above the target's top edge and anchor their right edge at its corner so neither target text nor neighbours are covered", async () => {
+  backend.threads = [summary("qa-live", "Maya", "https://qa.example.com/pricing", 5, { screen: "/pricing" })];
+  const shadow = await mount("http://localhost:5173/pricing", { usePathScreen: true });
+
+  await act(async () => crossSiteSwitch(shadow)!.click());
+  await frames();
+
+  const pin = shadow.querySelector<HTMLButtonElement>(".pin.cross-site")!;
+  expect(pin).not.toBeNull();
+  expect(pin.style.left).toBe("");
+  expect(pin.style.right).not.toBe("");
+  // Target button rect is x=40..160, y=80..110 -> top-right corner at (160, 80).
+  const rightEdge = window.innerWidth - Number.parseFloat(pin.style.right);
+  expect(rightEdge).toBeGreaterThanOrEqual(160);
+  expect(rightEdge).toBeLessThanOrEqual(window.innerWidth - 360 - 3);
+  // Positioned at rect.top (80) with CSS margin-top: -28px so the 26px pill sits fully above the target (52..78 < 80).
+  expect(Number.parseFloat(pin.style.top)).toBe(80);
+  const { STYLES } = await import("../src/styles.ts");
+  expect(STYLES).toContain(".pin.cross-site {");
+  expect(STYLES).toContain("margin: -28px 0 0 0;");
+});
+
+test("when only resolved other-site threads exist under the default Open filter, the toggle stays hidden", async () => {
+  const resolvedQa: ThreadSummary = { ...summary("qa-resolved", "Maya", "https://qa.example.com/pricing", 5, { screen: "/pricing" }), status: "resolved" };
+  backend.threads = [summary("local-open", "Lee", "http://localhost:5173/pricing", 1, { screen: "/pricing" }), resolvedQa];
+  const shadow = await mount("http://localhost:5173/pricing", { usePathScreen: true });
+
+  expect(crossSiteSwitch(shadow)).toBeNull();
+});
+
+test("a local round pin and a cross-site pill on the same element stack with a clean gap and zero overlap", async () => {
+  backend.threads = [
+    summary("local-here", "Kai", "http://localhost:5173/pricing", 1, { screen: "/pricing" }),
+    summary("qa-here", "Maya", "https://qa.example.com/pricing", 5, { screen: "/pricing" }),
+  ];
+  const shadow = await mount("http://localhost:5173/pricing", { usePathScreen: true });
+
+  await act(async () => crossSiteSwitch(shadow)!.click());
+  await frames();
+
+  const localPin = shadow.querySelector<HTMLButtonElement>(".pin:not(.cross-site)")!;
+  const crossPin = shadow.querySelector<HTMLButtonElement>(".pin.cross-site")!;
+  expect(localPin).not.toBeNull();
+  expect(crossPin).not.toBeNull();
+  // Round pin visual band: [top - 13, top + 13]; cross-site pill visual band: [top - 28, top - 2].
+  const localTop = Number.parseFloat(localPin.style.top) - 13;
+  const localBottom = Number.parseFloat(localPin.style.top) + 13;
+  const crossTop = Number.parseFloat(crossPin.style.top) - 28;
+  const crossBottom = Number.parseFloat(crossPin.style.top) - 2;
+  const gap = Math.max(crossTop - localBottom, localTop - crossBottom);
+  expect(gap).toBe(4);
 });
