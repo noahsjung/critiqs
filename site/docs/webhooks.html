@@ -1,0 +1,349 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Outgoing agent webhooks · Critiqs docs</title>
+  <meta name="description" content="Send signed HTTP POST webhooks to your bots and coding agents when comments, replies, tags, or @agent mentions happen.">
+  <link rel="canonical" href="https://critiqs.app/docs/webhooks">
+  <meta name="theme-color" content="#fbfbfa">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="alternate" type="text/markdown" href="/docs/webhooks.md">
+
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://critiqs.app/docs/webhooks">
+  <meta property="og:site_name" content="Critiqs">
+  <meta property="og:title" content="Outgoing agent webhooks · Critiqs docs">
+  <meta property="og:description" content="Send signed HTTP POST webhooks to your bots and coding agents when comments, replies, tags, or @agent mentions happen.">
+  <meta property="og:image" content="https://critiqs.app/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Critiqs running in a customer accounts app, with comments from Priya, Mei and Daniel on the same page">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Outgoing agent webhooks · Critiqs docs">
+  <meta name="twitter:description" content="Send signed HTTP POST webhooks to your bots and coding agents when comments, replies, tags, or @agent mentions happen.">
+  <meta name="twitter:image" content="https://critiqs.app/og.png">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/docs.css">
+  <script>document.documentElement.classList.add("js")</script>
+  <script src="/main.js" defer></script>
+  <script src="/docs.js" defer></script>
+  <script src="/analytics.js"></script>
+  <script src="/_vercel/insights/script.js" defer></script>
+
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  "headline": "Outgoing agent webhooks",
+  "description": "Send signed HTTP POST webhooks to your bots and coding agents when comments, replies, tags, or @agent mentions happen.",
+  "url": "https://critiqs.app/docs/webhooks",
+  "mainEntityOfPage": "https://critiqs.app/docs/webhooks",
+  "articleSection": "Agents",
+  "inLanguage": "en",
+  "image": "https://critiqs.app/og.png",
+  "author": {
+    "@type": "Organization",
+    "name": "Critiqs",
+    "url": "https://critiqs.app/",
+    "logo": "https://critiqs.app/apple-touch-icon.png"
+  },
+  "publisher": {
+    "@type": "Organization",
+    "name": "Critiqs",
+    "url": "https://critiqs.app/",
+    "logo": "https://critiqs.app/apple-touch-icon.png"
+  }
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    {
+      "@type": "ListItem",
+      "position": 1,
+      "name": "Critiqs",
+      "item": "https://critiqs.app/"
+    },
+    {
+      "@type": "ListItem",
+      "position": 2,
+      "name": "Docs",
+      "item": "https://critiqs.app/docs"
+    },
+    {
+      "@type": "ListItem",
+      "position": 3,
+      "name": "Outgoing agent webhooks",
+      "item": "https://critiqs.app/docs/webhooks"
+    }
+  ]
+}
+</script>
+</head>
+<body class="docs-page">
+  <a class="skip-link button-sm" href="#main">Skip to content</a>
+
+  <header>
+    <nav class="nav" aria-label="Main">
+      <a class="brand title-3" href="/" aria-label="Critiqs home">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 1 0 20H4a2 2 0 0 1-2-2v-8A10 10 0 0 1 12 2Z" fill="#0d63f3"/><circle cx="12" cy="12" r="3.5" fill="#fff"/></svg>
+        Critiqs
+      </a>
+      <div class="nav-links body-5">
+      <a href="/#pricing">Pricing</a>
+      <a href="/docs" aria-current="true">Docs</a>
+      <a href="/blog">Blog</a>
+      </div>
+      <a class="btn btn-primary button-sm nav-cta" href="/start">Get started</a>
+      <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="mobile-menu" aria-label="Open menu">
+        <span class="bar"></span><span class="bar"></span>
+      </button>
+    </nav>
+    <div class="mobile-menu heading-5" id="mobile-menu" hidden>
+      <a href="/#pricing">Pricing</a>
+      <a href="/docs" aria-current="true">Docs</a>
+      <a href="/blog">Blog</a>
+      <a href="/start">Get started</a>
+    </div>
+  </header>
+
+  <div class="docs-layout">
+      <aside class="docs-sidebar">
+        <button class="docs-menu-button button-sm" type="button" aria-expanded="false" aria-controls="docs-nav">
+          <svg class="icon" aria-hidden="true"><use href="/icons.svg#list"></use></svg>Docs menu<span class="docs-menu-current body-6">Outgoing agent webhooks</span>
+        </button>
+        <nav class="docs-nav" id="docs-nav" aria-label="Docs">
+          <a class="docs-home body-5" href="/docs">Docs home</a>
+          <p class="docs-group title-4">Get started</p>
+          <ul class="body-6">
+            <li><a href="/docs/introduction">Introduction</a></li>
+            <li><a href="/docs/install">Install Critiqs</a></li>
+            <li><a href="/docs/projects">Projects and project IDs</a></li>
+            <li><a href="/docs/backends">Backends</a></li>
+          </ul>
+          <p class="docs-group title-4">Review</p>
+          <ul class="body-6">
+            <li><a href="/docs/comments">Leaving comments</a></li>
+            <li><a href="/docs/threads">Threads and the sidebar</a></li>
+            <li><a href="/docs/captures">Captures and saved context</a></li>
+            <li><a href="/docs/shortcuts">Keyboard shortcuts</a></li>
+          </ul>
+          <p class="docs-group title-4">Mockup mode</p>
+          <ul class="body-6">
+            <li><a href="/docs/mockup-mode">Mockup mode</a></li>
+            <li><a href="/docs/ai-models-and-credits">AI models and credits</a></li>
+            <li><a href="/docs/your-ai">Your AI and provider keys</a></li>
+          </ul>
+          <p class="docs-group title-4">Agents</p>
+          <ul class="body-6">
+            <li><a href="/docs/mcp">Connect a coding agent with MCP</a></li>
+            <li><a href="/docs/agent-skill">Add the Critiqs agent skill</a></li>
+            <li><a href="/docs/export">Export threads</a></li>
+            <li><a href="/docs/cli">Command line reference</a></li>
+            <li><a href="/docs/webhooks" aria-current="page">Outgoing agent webhooks</a></li>
+          </ul>
+          <p class="docs-group title-4">Teams and plans</p>
+          <ul class="body-6">
+            <li><a href="/docs/organizations">Organizations and roles</a></li>
+            <li><a href="/docs/plans-and-limits">Plans and limits</a></li>
+          </ul>
+          <p class="docs-group title-4">Guides</p>
+          <ul class="body-6">
+            <li><a href="/docs/best-practices">Best practices for build reviews</a></li>
+            <li><a href="/docs/self-hosting">Self-hosting on your own Convex</a></li>
+          </ul>
+          <p class="docs-group title-4">Reference</p>
+          <ul class="body-6">
+            <li><a href="/docs/troubleshooting">Troubleshooting</a></li>
+            <li><a href="/docs/faq">Frequently asked questions</a></li>
+          </ul>
+        </nav>
+      </aside>
+      <main id="main" class="docs-main">
+        <article class="prose">
+          <header class="doc-header">
+            <nav class="crumbs caption-4" aria-label="Breadcrumb"><ol><li><a href="/docs">Docs</a></li><li>Agents</li></ol></nav>
+            <h1 class="heading-3">Outgoing agent webhooks</h1>
+            <p class="doc-lede title-2">Send signed HTTP POST webhooks to your bots and coding agents when comments, replies, tags, or @agent mentions happen.</p>
+          </header>
+<p>Outgoing agent webhooks push Critiqs feedback to your own bots, automation pipelines, and coding agents as soon as reviewers post comments or replies. They work on both <strong>Critiqs Cloud</strong> and <strong>self-hosted servers</strong> (<code>critiqs-react/server</code> on SQLite or Postgres).</p>
+<h2 id="set-up-agent-handles-and-webhooks">Set up <code>@agent</code> handles and webhooks<a class="anchor" href="#set-up-agent-handles-and-webhooks"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
+<p>Only a project&#39;s owners (its creator or organization admins) can create, edit, rotate, test, or delete webhooks and <code>@agent</code> handles.</p>
+<ol>
+<li>Open your project&#39;s settings in Critiqs (<strong>Tags and AI</strong> -&gt; <strong>Webhooks</strong>, or <strong>Agent webhooks</strong> in the Browse-mode Project panel).</li>
+<li>Under <strong>Agents</strong>, add one or more <code>@agent</code> handles (for example <code>@claude</code> or <code>@design-bot</code>) with a display name.<ul>
+<li>Reviewers can type <code>@</code> in any comment or reply to pick a configured agent, clearly badged as <strong>Agent</strong>.</li>
+<li>Mentioning an <code>@agent</code> never sends mention or reply emails to bots and never alters human <code>@mentions</code>.</li>
+</ul>
+</li>
+<li>Under <strong>Webhooks</strong>, click <strong>Add webhook</strong>, enter a name and endpoint URL, and choose your trigger rules:<ul>
+<li><strong>Events:</strong> new comments (<code>comment.created</code>), replies (<code>reply.created</code>), or both.</li>
+<li><strong>Deliver for:</strong> all enabled comments and replies, or only events matching selected project tags and/or <code>@agent</code> mentions (specific handles or any <code>@agent</code>).</li>
+</ul>
+</li>
+<li>Copy the <code>whsec_...</code> signing secret shown once on creation. Use <strong>Send test event</strong> to verify your endpoint immediately and inspect the result under <strong>Recent deliveries</strong>.</li>
+</ol>
+<h2 id="verify-webhook-signatures">Verify webhook signatures<a class="anchor" href="#verify-webhook-signatures"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
+<p>Every outgoing webhook request includes these headers:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Header</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>X-Critiqs-Event</code></td>
+<td><code>comment.created</code>, <code>reply.created</code>, or <code>webhook.test</code></td>
+</tr>
+<tr>
+<td><code>X-Critiqs-Delivery</code></td>
+<td>Unique delivery ID, stable across retries (use as an idempotency key)</td>
+</tr>
+<tr>
+<td><code>X-Critiqs-Timestamp</code></td>
+<td>Unix timestamp in seconds when the payload was signed</td>
+</tr>
+<tr>
+<td><code>X-Critiqs-Signature</code></td>
+<td><code>v1=&lt;hex&gt;</code> HMAC-SHA256 of <code>${timestamp}.${rawBody}</code> using your signing secret</td>
+</tr>
+</tbody></table>
+</div>
+<p>Always verify the signature against the <strong>raw request body</strong> before parsing JSON, and reject stale timestamps (for example older than 5 minutes):</p>
+<div class="code-block"><div class="code-head"><span class="code-lang caption-4">ts</span><button class="code-copy caption-3" type="button"><svg class="icon i-copy" aria-hidden="true"><use href="/icons.svg#copy"></use></svg><svg class="icon i-check" aria-hidden="true"><use href="/icons.svg#check"></use></svg><span class="copy-label">Copy</span></button></div><pre><code class="hljs language-ts"><span class="hljs-keyword">import</span> crypto <span class="hljs-keyword">from</span> <span class="hljs-string">&quot;node:crypto&quot;</span>;
+
+<span class="hljs-keyword">export</span> <span class="hljs-keyword">function</span> <span class="hljs-title function_">verifyCritiqsWebhook</span>(<span class="hljs-params">
+  <span class="hljs-attr">secret</span>: <span class="hljs-built_in">string</span>,
+  <span class="hljs-attr">timestamp</span>: <span class="hljs-built_in">string</span>,
+  <span class="hljs-attr">rawBody</span>: <span class="hljs-built_in">string</span>,
+  <span class="hljs-attr">signatureHeader</span>: <span class="hljs-built_in">string</span>,
+  toleranceSeconds = <span class="hljs-number">300</span>,
+</span>): <span class="hljs-built_in">boolean</span> {
+  <span class="hljs-keyword">const</span> ts = <span class="hljs-title class_">Number</span>(timestamp);
+  <span class="hljs-keyword">if</span> (!<span class="hljs-title class_">Number</span>.<span class="hljs-title function_">isSafeInteger</span>(ts) || <span class="hljs-title class_">Math</span>.<span class="hljs-title function_">abs</span>(<span class="hljs-title class_">Math</span>.<span class="hljs-title function_">floor</span>(<span class="hljs-title class_">Date</span>.<span class="hljs-title function_">now</span>() / <span class="hljs-number">1000</span>) - ts) &gt; toleranceSeconds) {
+    <span class="hljs-keyword">return</span> <span class="hljs-literal">false</span>;
+  }
+  <span class="hljs-keyword">if</span> (!signatureHeader.<span class="hljs-title function_">startsWith</span>(<span class="hljs-string">&quot;v1=&quot;</span>)) <span class="hljs-keyword">return</span> <span class="hljs-literal">false</span>;
+  <span class="hljs-keyword">const</span> provided = <span class="hljs-title class_">Buffer</span>.<span class="hljs-title function_">from</span>(signatureHeader.<span class="hljs-title function_">slice</span>(<span class="hljs-number">3</span>), <span class="hljs-string">&quot;hex&quot;</span>);
+  <span class="hljs-keyword">const</span> expected = crypto.<span class="hljs-title function_">createHmac</span>(<span class="hljs-string">&quot;sha256&quot;</span>, secret).<span class="hljs-title function_">update</span>(<span class="hljs-string">`<span class="hljs-subst">${ts}</span>.<span class="hljs-subst">${rawBody}</span>`</span>).<span class="hljs-title function_">digest</span>();
+  <span class="hljs-keyword">return</span> provided.<span class="hljs-property">length</span> === expected.<span class="hljs-property">length</span> &amp;&amp; crypto.<span class="hljs-title function_">timingSafeEqual</span>(provided, expected);
+}</code></pre></div>
+<p>If you need to rotate a secret, open the webhook in settings and click <strong>Rotate secret</strong>. The previous secret stops working immediately and the new secret is displayed once.</p>
+<h2 id="event-payload-schema">Event payload schema<a class="anchor" href="#event-payload-schema"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
+<p>All webhook payloads use <code>version: 1</code>:</p>
+<div class="code-block"><div class="code-head"><span class="code-lang caption-4">json</span><button class="code-copy caption-3" type="button"><svg class="icon i-copy" aria-hidden="true"><use href="/icons.svg#copy"></use></svg><svg class="icon i-check" aria-hidden="true"><use href="/icons.svg#check"></use></svg><span class="copy-label">Copy</span></button></div><pre><code class="hljs language-json"><span class="hljs-punctuation">{</span>
+  <span class="hljs-attr">&quot;version&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-number">1</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;event&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;comment.created&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;deliveryId&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;D_...&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;timestamp&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;2026-12-10T15:00:00.000Z&quot;</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;project&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span>
+    <span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;...&quot;</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;Acme Checkout&quot;</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;slug&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;acme-checkout&quot;</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;reviewUrl&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;https://proto.example.com&quot;</span>
+  <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;thread&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span>
+    <span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;...&quot;</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;url&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;https://critiqs.app/t#...&quot;</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;status&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;open&quot;</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;pageUrl&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;https://proto.example.com/checkout&quot;</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;screen&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;/checkout&quot;</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;anchor&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span>
+      <span class="hljs-attr">&quot;purposeId&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;checkout.submit&quot;</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;tagName&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;button&quot;</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;role&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;button&quot;</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;label&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;Pay now&quot;</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;path&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;main:1/button:1&quot;</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;scope&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;shared&quot;</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;recordKey&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">null</span></span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;viewState&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span><span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;revision&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;v1.2.0&quot;</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;persona&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">null</span></span>
+    <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;tags&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-string">&quot;Bug&quot;</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;tickets&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;screenshotUrl&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;https://.../capture?threadId=...&quot;</span>
+  <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+  <span class="hljs-attr">&quot;comment&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span>
+    <span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;...&quot;</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;body&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;@claude fix the button spacing #bug&quot;</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;createdAt&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;2026-12-10T15:00:00.000Z&quot;</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;author&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">{</span>
+      <span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;...&quot;</span><span class="hljs-punctuation">,</span>
+      <span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;Dana&quot;</span>
+    <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;hashtags&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-string">&quot;bug&quot;</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;mentionedAgents&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span>
+      <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;handle&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;claude&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;Claude Code&quot;</span> <span class="hljs-punctuation">}</span>
+    <span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;mentionedPeople&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-punctuation">]</span>
+  <span class="hljs-punctuation">}</span>
+<span class="hljs-punctuation">}</span></code></pre></div>
+<p>For <code>webhook.test</code> deliveries, <code>thread</code> is <code>null</code> and <code>comment</code> contains a sample test message.</p>
+<h2 id="retries-and-security">Retries and security<a class="anchor" href="#retries-and-security"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
+<ul>
+<li><strong>Retries:</strong> Queued <code>comment.created</code> and <code>reply.created</code> deliveries retry up to 6 times with backoff (<code>30s</code>, <code>2m</code>, <code>10m</code>, <code>30m</code>, <code>2h</code>) on <code>429</code>, <code>5xx</code>, timeouts, or network errors. <code>4xx</code> responses (other than <code>429</code>) and <code>3xx</code> redirects fail immediately without retrying.</li>
+<li><strong>No redirects:</strong> Critiqs never follows <code>3xx</code> redirects on outgoing webhooks.</li>
+<li><strong>Critiqs Cloud:</strong> Requires public <code>https://</code> endpoints. Loopback, RFC 1918 private ranges, link-local and cloud metadata addresses (<code>169.254.169.254</code>), private IPv6 ranges, and DNS rebinding are blocked, with a 10-second timeout and 4 KiB response read cap. Signing secrets are encrypted at rest with AES-256-GCM.</li>
+<li><strong>Self-hosted servers:</strong> Allow <code>http://localhost</code>, <code>127.0.0.1</code>, and LAN/private addresses so local bots and agents can receive webhooks directly, while still signing every request with HMAC-SHA256, enforcing bounded timeouts and response limits, and encrypting signing secrets at rest.</li>
+</ul>
+        </article>
+        <nav class="pager" aria-label="Previous and next">
+          <a class="pager-link prev" href="/docs/cli"><span class="caption-4">Previous</span><span class="title-3">Command line reference</span></a>
+          <a class="pager-link next" href="/docs/organizations"><span class="caption-4">Next</span><span class="title-3">Organizations and roles</span></a>
+        </nav>
+      </main>
+      <div class="docs-aside">
+        <nav class="toc" aria-labelledby="toc-title">
+          <p class="toc-title title-4" id="toc-title">On this page</p>
+          <ul class="body-6">
+            <li class="toc-h2"><a href="#set-up-agent-handles-and-webhooks">Set up @agent handles and webhooks</a></li>
+            <li class="toc-h2"><a href="#verify-webhook-signatures">Verify webhook signatures</a></li>
+            <li class="toc-h2"><a href="#event-payload-schema">Event payload schema</a></li>
+            <li class="toc-h2"><a href="#retries-and-security">Retries and security</a></li>
+          </ul>
+        </nav>
+        <a class="md-link caption-4" href="/docs/webhooks.md">View as Markdown</a>
+      </div>
+    </div>
+
+  <footer>
+    <div class="wrap body-6">
+      <div class="foot-groups">
+        <nav aria-label="Product">
+          <p class="foot-title title-4">Product</p>
+          <a href="/#compare">Why Critiqs</a>
+          <a href="/#mockups">Mockup mode</a>
+          <a href="/#pricing">Pricing</a>
+          <a href="/#faq">FAQ</a>
+        </nav>
+        <nav aria-label="Resources">
+          <p class="foot-title title-4">Resources</p>
+          <a href="/docs">Docs</a>
+          <a href="/docs/install">Install guide</a>
+          <a href="/docs/agent-skill">Agent skill</a>
+          <a href="/blog">Blog</a>
+        </nav>
+        <nav aria-label="Elsewhere">
+          <p class="foot-title title-4">Elsewhere</p>
+          <a href="https://www.npmjs.com/package/critiqs-react">npm package</a>
+          <a href="/blog/feed.xml">RSS feed</a>
+          <a href="/llms.txt">llms.txt</a>
+        </nav>
+      </div>
+      <p class="foot-legal">© 2026 Critiqs · <a href="/privacy">Privacy policy</a></p>
+    </div>
+  </footer>
+
+  <p class="visually-hidden" role="status" aria-live="polite" id="copy-status"></p>
+</body>
+</html>

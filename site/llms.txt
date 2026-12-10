@@ -30,6 +30,7 @@ Critiqs is installed with the package for the app's framework (`critiqs-react` f
 - [Add the Critiqs agent skill](https://critiqs.app/docs/agent-skill.md): Install the Critiqs SKILL.md file so Claude Code, Codex, and Cursor know how to install Critiqs, read threads and mockups, and reply.
 - [Export threads](https://critiqs.app/docs/export.md): Select feedback threads in the Critiqs sidebar and export them as Markdown for teammates or structured JSON for scripts and agents.
 - [Command line reference](https://critiqs.app/docs/cli.md): Reference for every critiqs CLI command, flag, environment variable, and exit code.
+- [Outgoing agent webhooks](https://critiqs.app/docs/webhooks.md): Send signed HTTP POST webhooks to your bots and coding agents when comments, replies, tags, or @agent mentions happen.
 
 ## Teams and plans
 
