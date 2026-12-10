@@ -190,6 +190,7 @@ export interface WebhookPayload {
       id: string;
       name: string;
     };
+    via: "agent" | "ai" | null;
     hashtags: string[];
     mentionedAgents: Array<{
       handle: string;
@@ -228,12 +229,36 @@ export function cleanWebhookName(raw: string): string | null {
   return name;
 }
 
+const CLOUD_ALLOWED_PORTS = new Set(["", "443", "8443"]);
+
+function isLinkLocalMetadataHost(host: string): boolean {
+  const bare = host.replace(/^\[|\]$/g, "").toLowerCase();
+  if (/^169\.254\.\d{1,3}\.\d{1,3}$/.test(bare)) return true;
+  if (bare === "metadata.google.internal" || bare.endsWith(".metadata.google.internal")) return true;
+  if (/^fe[89ab][0-9a-f]:/.test(bare)) return true;
+  if (bare.startsWith("::ffff:169.254.") || bare.startsWith("::ffff:a9fe:")) return true;
+  return false;
+}
+
+function isDisallowedIpv6Literal(host: string): boolean {
+  const bare = host.replace(/^\[|\]$/g, "").toLowerCase();
+  if (!bare.includes(":")) return false;
+  // Reject IPv4-compatible (::x:y), NAT64 (64:ff9b::), 6to4 (2002::), Teredo (2001::), documentation (2001:db8::),
+  // and anything outside global unicast 2000::/3 (except 2002::/16 and 2001::/23 which are rejected above).
+  if (bare.startsWith("::") || bare.startsWith("64:ff9b:") || bare.startsWith("2002:") || bare.startsWith("2001:db8:")) return true;
+  const firstGroup = bare.split(":")[0] ?? "";
+  if (firstGroup === "") return true;
+  const parsed = Number.parseInt(firstGroup, 16);
+  if (Number.isNaN(parsed)) return true;
+  return (parsed & 0xe000) !== 0x2000;
+}
+
 /**
  * Validates a webhook destination URL at configuration time.
  *
- * - Cloud (`allowLocalUrls: false`): requires `https://`, forbids credentials, and rejects private/local hostnames.
+ * - Cloud (`allowLocalUrls: false`): requires `https://` on port 443 or 8443, forbids credentials, and rejects private/local hostnames.
  * - Self-hosted (`allowLocalUrls: true`): allows `http://` and `https://`, including localhost and LAN addresses,
- *   while still forbidding credentials and malformed URLs.
+ *   while still blocking cloud metadata link-local hosts (`169.254.0.0/16`, `fe80::/10`), credentials, and malformed URLs.
  */
 export function validateWebhookUrl(
   raw: string,
@@ -260,11 +285,17 @@ export function validateWebhookUrl(
   if (host === null) {
     return { ok: false, message: "Enter a valid webhook URL." };
   }
+  if (isLinkLocalMetadataHost(host)) {
+    return { ok: false, message: "Link-local and cloud metadata addresses are not allowed." };
+  }
   if (!options.allowLocalUrls) {
     if (parsed.protocol !== "https:") {
       return { ok: false, message: "Critiqs Cloud webhooks require an https:// URL." };
     }
-    if (isPrivateHost(host)) {
+    if (!CLOUD_ALLOWED_PORTS.has(parsed.port)) {
+      return { ok: false, message: "Critiqs Cloud webhooks only allow ports 443 and 8443." };
+    }
+    if (isPrivateHost(host) || isDisallowedIpv6Literal(host)) {
       return { ok: false, message: "Webhook URL must point to a public internet host." };
     }
   }
@@ -434,6 +465,7 @@ export function buildWebhookEventPayload(args: {
     body: string;
     createdAt: number;
     author: { id: string; name: string };
+    via?: "agent" | "ai" | null;
     hashtags: readonly string[];
     mentionedAgents: readonly Pick<AgentMentionView, "handle" | "name">[];
     mentionedPeople: readonly { id: string; name: string; label: string }[];
@@ -477,6 +509,7 @@ export function buildWebhookEventPayload(args: {
       body: args.comment.body,
       createdAt: new Date(args.comment.createdAt).toISOString(),
       author: { ...args.comment.author },
+      via: args.comment.via ?? null,
       hashtags: [...args.comment.hashtags],
       mentionedAgents: args.comment.mentionedAgents.map((agent) => ({ handle: agent.handle, name: agent.name })),
       mentionedPeople: args.comment.mentionedPeople.map((person) => ({ ...person })),
@@ -508,6 +541,7 @@ export function buildTestWebhookPayload(args: {
       body: "Test webhook event from Critiqs project settings.",
       createdAt: new Date(args.timestampMs).toISOString(),
       author: { ...args.actor },
+      via: null,
       hashtags: [],
       mentionedAgents: [],
       mentionedPeople: [],

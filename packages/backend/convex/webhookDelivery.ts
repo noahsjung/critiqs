@@ -4,6 +4,7 @@ import { Resolver } from "node:dns/promises";
 import http from "node:http";
 import https from "node:https";
 import {
+  WEBHOOK_BATCH_CONCURRENCY,
   decryptWebhookSecret,
   nodeNetwork,
   sendWebhookDelivery,
@@ -99,28 +100,42 @@ export const deliver = internalAction({
     if (ids.length === 0) return;
 
     const outcomes: Array<WebhookDeliveryOutcome & { deliveryId: Id<"webhookDeliveries"> }> = [];
-    for (const rawId of ids) {
-      const deliveryId = rawId as Id<"webhookDeliveries">;
-      const prepared = await ctx.runQuery(internal.webhooks.prepare, { deliveryId, claimToken });
-      if (prepared.kind === "lost") continue;
-      if (prepared.kind === "cancel") {
-        outcomes.push({
-          deliveryId,
-          result: { ok: false, retryable: false, httpStatus: null, responseSnippet: null, error: prepared.reason, durationMs: 0 },
-        });
-        continue;
+    for (let start = 0; start < ids.length; start += WEBHOOK_BATCH_CONCURRENCY) {
+      const chunk = ids.slice(start, start + WEBHOOK_BATCH_CONCURRENCY);
+      const chunkOutcomes = await Promise.all(
+        chunk.map(async (rawId) => {
+          const deliveryId = rawId as Id<"webhookDeliveries">;
+          const prepared = await ctx.runQuery(internal.webhooks.prepare, { deliveryId, claimToken });
+          if (prepared.kind === "lost") return null;
+          if (prepared.kind === "cancel") {
+            return {
+              deliveryId,
+              result: {
+                ok: false,
+                retryable: false,
+                httpStatus: null,
+                responseSnippet: null,
+                error: prepared.reason,
+                durationMs: 0,
+              },
+            };
+          }
+          const { delivery, webhook } = prepared;
+          const result = await deliverPrepared({
+            url: webhook.url,
+            event: delivery.event,
+            deliveryId: delivery._id,
+            payloadJson: delivery.payloadJson,
+            projectId: webhook.projectId,
+            secretId: webhook.secretId,
+            secret: webhook.secret,
+          });
+          return { deliveryId, result };
+        }),
+      );
+      for (const outcome of chunkOutcomes) {
+        if (outcome !== null) outcomes.push(outcome);
       }
-      const { delivery, webhook } = prepared;
-      const result = await deliverPrepared({
-        url: webhook.url,
-        event: delivery.event,
-        deliveryId: delivery._id,
-        payloadJson: delivery.payloadJson,
-        projectId: webhook.projectId,
-        secretId: webhook.secretId,
-        secret: webhook.secret,
-      });
-      outcomes.push({ deliveryId, result });
     }
     if (outcomes.length > 0) {
       await ctx.runMutation(internal.webhooks.complete, { claimToken, outcomes });

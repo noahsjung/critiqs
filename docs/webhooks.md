@@ -89,6 +89,7 @@ Use `verifyWebhookSignature` from `@critiqs/core` (constant-time byte comparison
       "id": "...",
       "name": "Dana"
     },
+    "via": null,
     "hashtags": ["bug"],
     "mentionedAgents": [
       { "handle": "claude", "name": "Claude Code" }
@@ -98,7 +99,7 @@ Use `verifyWebhookSignature` from `@critiqs/core` (constant-time byte comparison
 }
 ```
 
-For `webhook.test`, `thread` is `null` and `comment` contains a synthetic test message authored by the project owner who triggered the test.
+For `webhook.test`, `thread` is `null` and `comment` contains a synthetic test message authored by the project owner who triggered the test. For replies written by an agent (`via: "agent"`), bots can inspect `comment.via` to avoid self-trigger loops.
 
 ## Retries and delivery history
 
@@ -107,15 +108,15 @@ For `webhook.test`, `thread` is `null` and `comment` contains a synthetic test m
 - `429`, `5xx`, and network/timeout errors retry until `maxAttempts`.
 - `3xx` redirects are **never followed** and fail immediately.
 - Non-`429` `4xx` responses and SSRF policy blocks fail immediately.
-- Project owners can inspect recent deliveries (status, HTTP status code, attempts, duration, error snippet) per webhook and click **Send test event** to test synchronously (`maxAttempts: 1`).
+- Project owners can inspect recent deliveries (status, HTTP status code, attempts, duration, error snippet) per webhook and click **Send test event** to test synchronously (`maxAttempts: 1`, rate-limited to 10 test sends per project per minute).
 - Finished deliveries older than 30 days are cleaned up automatically.
 
 ## Hosting parity and security
 
 | Behavior | Critiqs Cloud (Convex) | Self-Hosted (`packages/server` SQLite & Postgres) |
 | --- | --- | --- |
-| Allowed URLs | Public `https://` only | `https://` and `http://`, including `localhost`, `127.0.0.1`, and LAN hosts |
-| SSRF / DNS rebinding | Pinned `node:https` sockets via `nodeNetwork` + `resolvePublicAddress` (blocks loopback, RFC1918, link-local, `169.254.169.254`, IPv6 ULA/loopback/link-local/mapped, mixed-private DNS) | Local/LAN allowed intentionally for local bots; credentials & non-HTTP(S) schemes rejected |
+| Allowed URLs | Public `https://` on port `443` or `8443` only | `https://` and `http://`, including `localhost`, `127.0.0.1`, and LAN hosts by default (`webhooks: { allowLocalUrls: false }` switches to Cloud public-HTTPS-only rules) |
+| SSRF / DNS rebinding | Pinned `node:https` sockets via `nodeNetwork` + `resolvePublicAddress` (blocks loopback, RFC1918, link-local, `169.254.169.254`, IPv6 ULA/loopback/link-local/mapped/NAT64/6to4, mixed-private DNS) | Local/LAN allowed intentionally for local bots; link-local cloud metadata (`169.254.0.0/16`, `fe80::/10`, `metadata.google.internal`), credentials, and non-HTTP(S) schemes remain blocked |
 | Redirects | Not followed (3xx fails) | Not followed (3xx fails) |
 | Timeouts & body caps | 10s timeout, 4 KiB max response read, 512-char sanitized snippet | 10s timeout, 4 KiB max response read, 512-char sanitized snippet |
 | Secret encryption at rest | AES-256-GCM under `CRITIQS_AI_ENCRYPTION_KEY` | AES-256-GCM under `ai.encryptionKey` or persisted server secret |

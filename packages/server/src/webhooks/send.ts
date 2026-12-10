@@ -1,5 +1,6 @@
 import {
   signWebhookPayload,
+  validateWebhookUrl,
   WEBHOOK_HEADER_DELIVERY,
   WEBHOOK_HEADER_EVENT,
   WEBHOOK_HEADER_SIGNATURE,
@@ -14,8 +15,10 @@ export const WEBHOOK_TIMEOUT_MS = 10_000;
 export const WEBHOOK_MAX_RESPONSE_BYTES = 4_096;
 /** Maximum characters stored for response snippets or error summaries. */
 export const WEBHOOK_SNIPPET_LIMIT = 512;
-/** Lease duration while a worker is attempting a delivery. */
-export const WEBHOOK_DELIVERY_LEASE_MS = 2 * 60_000;
+/** Lease duration while a worker is attempting a delivery (5 minutes, exceeding max batch window). */
+export const WEBHOOK_DELIVERY_LEASE_MS = 5 * 60_000;
+/** Maximum concurrent outbound webhook requests per worker batch. */
+export const WEBHOOK_BATCH_CONCURRENCY = 5;
 /** Maximum delivery attempts for queued events (initial + 5 retries). */
 export const WEBHOOK_MAX_ATTEMPTS = 6;
 /** Retry backoff intervals in seconds after attempt 1..5. */
@@ -52,13 +55,17 @@ function sanitizeSnippet(raw: string): string | null {
 async function readIterableCapped(body: AsyncIterable<Uint8Array>, maxBytes: number): Promise<string> {
   const chunks: Uint8Array[] = [];
   let total = 0;
-  for await (const chunk of body) {
-    if (total >= maxBytes) break;
-    const remaining = maxBytes - total;
-    const slice = chunk.byteLength > remaining ? chunk.subarray(0, remaining) : chunk;
-    chunks.push(slice);
-    total += slice.byteLength;
-    if (total >= maxBytes) break;
+  try {
+    for await (const chunk of body) {
+      if (total >= maxBytes) break;
+      const remaining = maxBytes - total;
+      const slice = chunk.byteLength > remaining ? chunk.subarray(0, remaining) : chunk;
+      chunks.push(slice);
+      total += slice.byteLength;
+      if (total >= maxBytes) break;
+    }
+  } catch {
+    // Keep whatever snippet was read before termination/abort once response headers arrived.
   }
   const combined = new Uint8Array(total);
   let offset = 0;
@@ -143,7 +150,18 @@ export async function sendWebhookDelivery(args: {
 }): Promise<WebhookSendResult> {
   const startedAt = Date.now();
   const elapsed = () => Math.max(0, Date.now() - startedAt);
-  const parsed = acceptableAddress(args.url);
+  const urlCheck = validateWebhookUrl(args.url, { allowLocalUrls: args.network.mode === "self-hosted" });
+  if (!urlCheck.ok) {
+    return {
+      ok: false,
+      retryable: false,
+      httpStatus: null,
+      responseSnippet: null,
+      error: urlCheck.message,
+      durationMs: elapsed(),
+    };
+  }
+  const parsed = acceptableAddress(urlCheck.url);
   if (parsed === "malformed" || parsed === "scheme" || parsed === "credentials") {
     return {
       ok: false,
@@ -151,16 +169,6 @@ export async function sendWebhookDelivery(args: {
       httpStatus: null,
       responseSnippet: null,
       error: "Webhook URL is invalid or includes credentials.",
-      durationMs: elapsed(),
-    };
-  }
-  if (args.network.mode === "cloud" && parsed.protocol !== "https:") {
-    return {
-      ok: false,
-      retryable: false,
-      httpStatus: null,
-      responseSnippet: null,
-      error: "Critiqs Cloud webhooks require an https:// URL.",
       durationMs: elapsed(),
     };
   }

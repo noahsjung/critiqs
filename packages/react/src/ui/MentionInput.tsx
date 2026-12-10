@@ -492,50 +492,72 @@ export function MessageBody({
   const agentByLower = new Map(agentMentions.map((agent) => [`@${agent.handle.toLowerCase()}`, agent]));
   const tokens = [...new Set([...humanByText.keys(), ...agentMentions.map((agent) => `@${agent.handle}`)])].sort((a, b) => b.length - a.length);
   const pattern = tokens.length === 0 ? null : new RegExp(`(${tokens.map((text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "gi");
-  const parts = pattern === null ? [body] : body.split(pattern);
+
+  const renderPlain = (text: string, nextKey: () => number): ReactNode => {
+    const pieces: ReactNode[] = [];
+    let from = 0;
+    for (const tag of parseHashtags(text)) {
+      if (tag.start > from) pieces.push(text.slice(from, tag.start));
+      const tagText = text.slice(tag.start, tag.end);
+      pieces.push(
+        onTag === undefined ? (
+          <span key={nextKey()} className="hashtag">
+            {tagText}
+          </span>
+        ) : (
+          <button key={nextKey()} type="button" className="hashtag" title={`Show threads tagged ${tagText}`} onClick={() => onTag(tag.label)}>
+            {tagText}
+          </button>
+        ),
+      );
+      from = tag.end;
+    }
+    if (from < text.length) pieces.push(text.slice(from));
+    return pieces.length === 1 && typeof pieces[0] === "string" ? pieces[0] : <span key={nextKey()}>{pieces}</span>;
+  };
+
   let key = 0;
-  return (
-    <>
-      {parts.map((part) => {
-        const mention = humanByText.get(part);
-        if (mention !== undefined) {
-          return (
-            <span key={key++} className="mention" title={mention.name === mention.label ? undefined : `Now ${mention.name}`}>
-              {part}
-            </span>
-          );
-        }
-        const agent = agentByLower.get(part.toLowerCase());
-        if (agent !== undefined) {
-          return (
-            <span key={key++} className="mention mention-agent" title={`${agent.name} (agent)`}>
-              {part}
-              <span className="mention-agent-badge">Agent</span>
-            </span>
-          );
-        }
-        // Hashtags in the plain text between mentions.
-        const pieces: ReactNode[] = [];
-        let from = 0;
-        for (const tag of parseHashtags(part)) {
-          if (tag.start > from) pieces.push(part.slice(from, tag.start));
-          const text = part.slice(tag.start, tag.end);
-          pieces.push(
-            onTag === undefined ? (
-              <span key={key++} className="hashtag">
-                {text}
-              </span>
-            ) : (
-              <button key={key++} type="button" className="hashtag" title={`Show threads tagged ${text}`} onClick={() => onTag(tag.label)}>
-                {text}
-              </button>
-            ),
-          );
-          from = tag.end;
-        }
-        if (from < part.length) pieces.push(part.slice(from));
-        return pieces.length === 1 && typeof pieces[0] === "string" ? pieces[0] : <span key={key++}>{pieces}</span>;
-      })}
-    </>
-  );
+  const nextKey = () => key++;
+  if (pattern === null) {
+    return <>{renderPlain(body, nextKey)}</>;
+  }
+
+  const nodes: ReactNode[] = [];
+  let cursor = 0;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(body)) !== null) {
+    const part = match[0];
+    const start = match.index;
+    const end = start + part.length;
+    const mention = humanByText.get(part);
+    if (mention !== undefined) {
+      if (start > cursor) nodes.push(renderPlain(body.slice(cursor, start), nextKey));
+      nodes.push(
+        <span key={nextKey()} className="mention" title={mention.name === mention.label ? undefined : `Now ${mention.name}`}>
+          {part}
+        </span>,
+      );
+      cursor = end;
+      continue;
+    }
+    const agent = agentByLower.get(part.toLowerCase());
+    if (agent !== undefined) {
+      const prevChar = start > 0 ? body[start - 1] ?? "" : "";
+      const nextChar = end < body.length ? body[end] ?? "" : "";
+      const boundaryBefore = prevChar === "" || !/[a-zA-Z0-9._-]/.test(prevChar);
+      const boundaryAfter = nextChar === "" || !/[a-zA-Z0-9_-]/.test(nextChar);
+      if (boundaryBefore && boundaryAfter) {
+        if (start > cursor) nodes.push(renderPlain(body.slice(cursor, start), nextKey));
+        nodes.push(
+          <span key={nextKey()} className="mention mention-agent" title={`${agent.name} (agent)`}>
+            {part}
+            <span className="mention-agent-badge">Agent</span>
+          </span>,
+        );
+        cursor = end;
+      }
+    }
+  }
+  if (cursor < body.length) nodes.push(renderPlain(body.slice(cursor), nextKey));
+  return <>{nodes}</>;
 }

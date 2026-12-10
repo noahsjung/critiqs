@@ -281,6 +281,7 @@
       <span class="hljs-attr">&quot;id&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;...&quot;</span><span class="hljs-punctuation">,</span>
       <span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;Dana&quot;</span>
     <span class="hljs-punctuation">}</span><span class="hljs-punctuation">,</span>
+    <span class="hljs-attr">&quot;via&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-literal"><span class="hljs-keyword">null</span></span><span class="hljs-punctuation">,</span>
     <span class="hljs-attr">&quot;hashtags&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-string">&quot;bug&quot;</span><span class="hljs-punctuation">]</span><span class="hljs-punctuation">,</span>
     <span class="hljs-attr">&quot;mentionedAgents&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span>
       <span class="hljs-punctuation">{</span> <span class="hljs-attr">&quot;handle&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;claude&quot;</span><span class="hljs-punctuation">,</span> <span class="hljs-attr">&quot;name&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;Claude Code&quot;</span> <span class="hljs-punctuation">}</span>
@@ -288,13 +289,13 @@
     <span class="hljs-attr">&quot;mentionedPeople&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-punctuation">[</span><span class="hljs-punctuation">]</span>
   <span class="hljs-punctuation">}</span>
 <span class="hljs-punctuation">}</span></code></pre></div>
-<p>For <code>webhook.test</code> deliveries, <code>thread</code> is <code>null</code> and <code>comment</code> contains a sample test message.</p>
+<p>For <code>webhook.test</code> deliveries, <code>thread</code> is <code>null</code> and <code>comment</code> contains a sample test message. Replies posted by an agent set <code>comment.via</code> to <code>&quot;agent&quot;</code>, so bots can ignore their own replies and avoid webhook loops.</p>
 <h2 id="retries-and-security">Retries and security<a class="anchor" href="#retries-and-security"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
 <ul>
 <li><strong>Retries:</strong> Queued <code>comment.created</code> and <code>reply.created</code> deliveries retry up to 6 times with backoff (<code>30s</code>, <code>2m</code>, <code>10m</code>, <code>30m</code>, <code>2h</code>) on <code>429</code>, <code>5xx</code>, timeouts, or network errors. <code>4xx</code> responses (other than <code>429</code>) and <code>3xx</code> redirects fail immediately without retrying.</li>
 <li><strong>No redirects:</strong> Critiqs never follows <code>3xx</code> redirects on outgoing webhooks.</li>
-<li><strong>Critiqs Cloud:</strong> Requires public <code>https://</code> endpoints. Loopback, RFC 1918 private ranges, link-local and cloud metadata addresses (<code>169.254.169.254</code>), private IPv6 ranges, and DNS rebinding are blocked, with a 10-second timeout and 4 KiB response read cap. Signing secrets are encrypted at rest with AES-256-GCM.</li>
-<li><strong>Self-hosted servers:</strong> Allow <code>http://localhost</code>, <code>127.0.0.1</code>, and LAN/private addresses so local bots and agents can receive webhooks directly, while still signing every request with HMAC-SHA256, enforcing bounded timeouts and response limits, and encrypting signing secrets at rest.</li>
+<li><strong>Critiqs Cloud:</strong> Requires public <code>https://</code> endpoints on port <code>443</code> or <code>8443</code>. Loopback, RFC 1918 private ranges, link-local and cloud metadata addresses (<code>169.254.169.254</code>), private/non-global IPv6 ranges, and DNS rebinding are blocked, with a 10-second timeout, 4 KiB response read cap, and a 10/minute per-project rate limit on test sends. Signing secrets are encrypted at rest with AES-256-GCM.</li>
+<li><strong>Self-hosted servers:</strong> Allow <code>http://localhost</code>, <code>127.0.0.1</code>, and LAN/private addresses by default so local bots and agents can receive webhooks directly (while still blocking cloud metadata link-local addresses, signing every request with HMAC-SHA256, enforcing bounded timeouts and response limits, and encrypting signing secrets at rest). Operators who want public-HTTPS-only rules on self-hosted can pass <code>webhooks: { allowLocalUrls: false }</code> to <code>createCritiqsHandler</code>.</li>
 </ul>
         </article>
         <nav class="pager" aria-label="Previous and next">

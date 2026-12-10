@@ -214,22 +214,26 @@ test("project owner creates @agent handle, creates webhook, sees secret once, se
   expect(dialog.textContent).toContain("whsec_rotated_");
 });
 
-test("MessageBody highlights human mentions and badges @agent mentions separately", async () => {
+test("MessageBody highlights human mentions and badges @agent mentions separately without matching lookalikes", async () => {
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
   await act(async () => {
     root!.render(
       <MessageBody
-        body="Looping @Dana and @claude on #bug"
+        body="Looping @Dana and @claude on #bug, not foo@claude.com or @claudette"
         mentions={[{ _id: "u_dana", name: "Dana", label: "Dana" }]}
         agentMentions={[{ _id: "ag_1", handle: "claude", name: "Claude Code" }]}
       />,
     );
   });
-  const human = host.querySelector(".mention:not(.mention-agent)");
-  const agent = host.querySelector(".mention.mention-agent");
-  expect(human?.textContent).toBe("@Dana");
-  expect(agent?.textContent).toContain("@claude");
-  expect(agent?.querySelector(".mention-agent-badge")?.textContent).toBe("Agent");
+  const human = host.querySelectorAll(".mention:not(.mention-agent)");
+  const agents = host.querySelectorAll(".mention.mention-agent");
+  expect(human).toHaveLength(1);
+  expect(human[0]?.textContent).toBe("@Dana");
+  expect(agents).toHaveLength(1);
+  expect(agents[0]?.textContent).toContain("@claude");
+  expect(agents[0]?.querySelector(".mention-agent-badge")?.textContent).toBe("Agent");
+  expect(host.textContent).toContain("foo@claude.com");
+  expect(host.textContent).toContain("@claudette");
 });

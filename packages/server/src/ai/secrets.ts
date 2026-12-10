@@ -1,15 +1,16 @@
 import type { TrackerId } from "@critiqs/core";
 import type { StoredToken } from "../store.ts";
 
-// Provider keys and tracker tokens entered in Critiqs are stored only
-// encrypted, with AES-256-GCM under a key the deployment's operator supplies
-// (`CRITIQS_AI_ENCRYPTION_KEY` on Convex, `ai.encryptionKey` for a server in
-// the host app). Provider keys and tracker tokens each derive their own AES key
-// from it, so one can't be read as the other. Each ciphertext is bound to what
-// owns it: a project or a person (`keyBinding`) for a provider key, a person
-// and tracker (`trackerTokenBinding`) for a tracker token, so it can't be
-// copied to another owner. Web Crypto runs in Convex's default runtime, Node,
-// and Bun alike.
+// Provider keys, tracker tokens, and webhook signing secrets entered or
+// generated in Critiqs are stored only encrypted, with AES-256-GCM under a
+// key the deployment's operator supplies (`CRITIQS_AI_ENCRYPTION_KEY` on
+// Convex, `ai.encryptionKey` for a server in the host app). Each secret type
+// derives its own AES key via HKDF, so one can't be read as another. Each
+// ciphertext is bound to what owns it: a project or a person (`keyBinding`)
+// for a provider key, a person and tracker (`trackerTokenBinding`) for a
+// tracker token, and a project and secret ID (`webhookSecretBinding`) for a
+// webhook signing secret, so it can't be copied to another owner. Web Crypto
+// runs in Convex's default runtime, Node, and Bun alike.
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();

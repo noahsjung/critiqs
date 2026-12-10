@@ -64,7 +64,7 @@ import {
   updateWebhook,
   type WebhookDeliveryOutcome,
 } from "../webhooks/operations.ts";
-import { sendWebhookDelivery } from "../webhooks/send.ts";
+import { sendWebhookDelivery, WEBHOOK_BATCH_CONCURRENCY, type WebhookNetwork } from "../webhooks/send.ts";
 import { CritiqsError, fail } from "../errors.ts";
 import {
   canReview,
@@ -250,6 +250,8 @@ export interface CritiqsHandlerOptions {
   aiFetch?: typeof fetch;
   /** For tests: what outgoing webhooks are delivered with, in place of the network. */
   webhookFetch?: typeof fetch;
+  /** Outgoing agent webhook policy. Self-hosted allows localhost and LAN URLs by default; set `allowLocalUrls: false` to restrict to public HTTPS. */
+  webhooks?: { allowLocalUrls?: boolean };
   /**
    * Onboarding's address check fetches addresses people type, refusing
    * private and local addresses. It can't see where the host's network routes
@@ -601,7 +603,21 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     webhooks: (args) => (s, id) => listWebhooks(s, id, args),
     webhookDeliveries: (args) => (s, id) => listWebhookDeliveries(s, id, args),
   };
+  const allowLocalWebhooks = options.webhooks?.allowLocalUrls ?? true;
   const webhookEncryptionKey = async () => deployment.encryptionKey ?? (await secret("webhook-secrets"));
+  const decryptStoredWebhookSecret = async (projectId: string, secretId: string, stored: { ciphertext: string; iv: string }) => {
+    const binding = webhookSecretBinding(projectId, secretId);
+    if (deployment.encryptionKey !== null) {
+      const decrypted = await decryptWebhookSecret(deployment.encryptionKey, binding, stored);
+      if (decrypted !== null) return decrypted;
+    }
+    const fallback = await secret("webhook-secrets");
+    return await decryptWebhookSecret(fallback, binding, stored);
+  };
+  const webhookNetwork = (): WebhookNetwork =>
+    allowLocalWebhooks
+      ? { mode: "self-hosted", fetch: options.webhookFetch }
+      : { mode: "cloud", publicWeb: nodeNetwork({ http, https, Resolver }) };
   const webhookUrlContext = () => ({ website: null, captureBaseUrl: publicOrigin === null ? null : `${publicOrigin}${base}` });
   const changes: Record<string, (args: any) => Run> = {
     sync: () => (s, id) => ops.syncReviewer(s, id),
@@ -646,7 +662,7 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     createProjectAgent: (args) => (s, id) => createProjectAgent(s, id, args, Date.now()),
     updateProjectAgent: (args) => (s, id) => updateProjectAgent(s, id, args, Date.now()),
     deleteProjectAgent: (args) => (s, id) => deleteProjectAgent(s, id, args),
-    updateWebhook: (args: WebhookUpdateInput) => (s, id) => updateWebhook(s, id, args, { allowLocalUrls: true, now: Date.now() }),
+    updateWebhook: (args: WebhookUpdateInput) => (s, id) => updateWebhook(s, id, args, { allowLocalUrls: allowLocalWebhooks, now: Date.now() }),
     deleteWebhook: (args) => (s, id) => deleteWebhook(s, id, args, Date.now()),
   };
   /** Calls that run in several transactions, with work between them such as a model request or an email. */
@@ -768,16 +784,15 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
         : checkPrototypeAddress({ claim: () => store.transaction((s) => claimAddressCheck(s, identity, Date.now())), deps: addressCheckDeps }, args),
     createWebhook: async (args: WebhookCreateInput, identity) => {
       const encryptionKey = await webhookEncryptionKey();
-      return await change((s) => createWebhook(s, identity, args, { allowLocalUrls: true, encryptionKey, now: Date.now() }));
+      return await change((s) => createWebhook(s, identity, args, { allowLocalUrls: allowLocalWebhooks, encryptionKey, now: Date.now() }));
     },
     rotateWebhookSecret: async (args: { projectId: string; webhookId: string }, identity) => {
       const encryptionKey = await webhookEncryptionKey();
       return await change((s) => rotateWebhookSecret(s, identity, args, { encryptionKey, now: Date.now() }));
     },
     sendTestWebhook: async (args: { projectId: string; webhookId: string }, identity) => {
-      const encryptionKey = await webhookEncryptionKey();
       const { delivery, webhook } = await change((s) => prepareTestWebhook(s, identity, { ...args, now: Date.now() }));
-      const plainSecret = await decryptWebhookSecret(encryptionKey, webhookSecretBinding(webhook.projectId, webhook.secretId), webhook.secret);
+      const plainSecret = await decryptStoredWebhookSecret(webhook.projectId, webhook.secretId, webhook.secret);
       const result =
         plainSecret === null
           ? { ok: false, retryable: false, httpStatus: null, responseSnippet: null, error: "Could not decrypt webhook signing secret.", durationMs: 0 }
@@ -787,7 +802,7 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
               deliveryId: delivery._id,
               rawBody: delivery.payloadJson,
               secret: plainSecret,
-              network: { mode: "self-hosted", fetch: options.webhookFetch },
+              network: webhookNetwork(),
             });
       return await change((s) => finishTestWebhook(s, { deliveryId: delivery._id, result, now: Date.now() }));
     },
@@ -1201,32 +1216,39 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
       const claimToken = crypto.randomUUID();
       const ids = await store.transaction((s) => claimWebhookDeliveries(s, { claimToken, limit: BATCH, now: Date.now() }));
       if (ids.length === 0) break;
-      const encryptionKey = await webhookEncryptionKey();
+      const network = webhookNetwork();
       const outcomes: WebhookDeliveryOutcome[] = [];
-      for (const deliveryId of ids) {
-        const prepared = await store.transaction((s) => prepareWebhookDelivery(s, { deliveryId, claimToken }));
-        if (prepared.kind === "lost") continue;
-        if (prepared.kind === "cancel") {
-          outcomes.push({
-            deliveryId,
-            result: { ok: false, retryable: false, httpStatus: null, responseSnippet: null, error: prepared.reason, durationMs: 0 },
-          });
-          continue;
+      for (let i = 0; i < ids.length; i += WEBHOOK_BATCH_CONCURRENCY) {
+        const chunk = ids.slice(i, i + WEBHOOK_BATCH_CONCURRENCY);
+        const chunkOutcomes = await Promise.all(
+          chunk.map(async (deliveryId): Promise<WebhookDeliveryOutcome | null> => {
+            const prepared = await store.transaction((s) => prepareWebhookDelivery(s, { deliveryId, claimToken }));
+            if (prepared.kind === "lost") return null;
+            if (prepared.kind === "cancel") {
+              return {
+                deliveryId,
+                result: { ok: false, retryable: false, httpStatus: null, responseSnippet: null, error: prepared.reason, durationMs: 0 },
+              };
+            }
+            const { delivery, webhook } = prepared;
+            const plainSecret = await decryptStoredWebhookSecret(webhook.projectId, webhook.secretId, webhook.secret);
+            const result =
+              plainSecret === null
+                ? { ok: false, retryable: false, httpStatus: null, responseSnippet: null, error: "Could not decrypt webhook signing secret.", durationMs: 0 }
+                : await sendWebhookDelivery({
+                    url: webhook.url,
+                    event: delivery.event,
+                    deliveryId: delivery._id,
+                    rawBody: delivery.payloadJson,
+                    secret: plainSecret,
+                    network,
+                  });
+            return { deliveryId, result };
+          }),
+        );
+        for (const outcome of chunkOutcomes) {
+          if (outcome !== null) outcomes.push(outcome);
         }
-        const { delivery, webhook } = prepared;
-        const plainSecret = await decryptWebhookSecret(encryptionKey, webhookSecretBinding(webhook.projectId, webhook.secretId), webhook.secret);
-        const result =
-          plainSecret === null
-            ? { ok: false, retryable: false, httpStatus: null, responseSnippet: null, error: "Could not decrypt webhook signing secret.", durationMs: 0 }
-            : await sendWebhookDelivery({
-                url: webhook.url,
-                event: delivery.event,
-                deliveryId: delivery._id,
-                rawBody: delivery.payloadJson,
-                secret: plainSecret,
-                network: { mode: "self-hosted", fetch: options.webhookFetch },
-              });
-        outcomes.push({ deliveryId, result });
       }
       if (outcomes.length > 0) {
         await store.transaction((s) => completeWebhookDeliveries(s, { claimToken, outcomes, now: Date.now() }));
@@ -1427,7 +1449,7 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
         threadMentions: true,
         sites: true,
         projectDeletion: true,
-        webhooks: { allowLocalUrls: true },
+        webhooks: { allowLocalUrls: allowLocalWebhooks },
       });
     }
     if (path === "/critiqs/connected" && request.method === "POST") return await connected(request);

@@ -3,6 +3,7 @@ import {
   buildWebhookEventPayload,
   cleanAgentName,
   cleanWebhookName,
+  encodeBase64Url,
   isPrivateReviewAddress,
   matchesWebhookTriggers,
   MAX_PROJECT_AGENTS,
@@ -57,17 +58,11 @@ export interface WebhookUrlContext {
   captureBaseUrl?: string | null;
 }
 
-function toBase64Url(bytes: Uint8Array): string {
-  let raw = "";
-  for (const byte of bytes) raw += String.fromCharCode(byte);
-  return btoa(raw).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
-}
-
 /** Generates a 256-bit random webhook signing secret with the `whsec_` prefix. */
 export function generateWebhookSecret(): string {
   const bytes = new Uint8Array(32);
   crypto.getRandomValues(bytes);
-  return `${WEBHOOK_SECRET_PREFIX}${toBase64Url(bytes)}`;
+  return `${WEBHOOK_SECRET_PREFIX}${encodeBase64Url(bytes)}`;
 }
 
 async function requireWebhookManager(store: Store, identity: Identity | null, projectId: string): Promise<{ user: UserRecord; project: ProjectRecord }> {
@@ -477,7 +472,7 @@ export async function enqueueWebhookEvents(
     event: "comment.created" | "reply.created";
     project: ProjectRecord;
     thread: ThreadRecord;
-    message: Pick<MessageRecord, "_id" | "body" | "createdAt" | "mentions" | "hashtags">;
+    message: Pick<MessageRecord, "_id" | "body" | "createdAt" | "mentions" | "hashtags" | "via">;
     author: Pick<UserRecord, "_id" | "name">;
     mentionedAgents: readonly AgentMentionView[];
     now: number;
@@ -543,6 +538,7 @@ export async function enqueueWebhookEvents(
         body: args.message.body,
         createdAt: args.message.createdAt,
         author: { id: args.author._id, name: args.author.name },
+        via: args.message.via ?? null,
         hashtags: args.message.hashtags ?? [],
         mentionedAgents: args.mentionedAgents,
         mentionedPeople,
@@ -678,6 +674,10 @@ export async function prepareTestWebhook(
     fail("not-found", "This webhook does not exist.");
   }
   const now = args.now ?? Date.now();
+  const allowed = await store.rateLimits.hit(`webhook-test:${project._id}`, 10, 60_000, now);
+  if (!allowed) {
+    fail("limit", "Too many test webhook events sent. Wait a minute and try again.");
+  }
   const id = await store.webhookDeliveries.insert({
     projectId: project._id,
     webhookId: webhook._id,

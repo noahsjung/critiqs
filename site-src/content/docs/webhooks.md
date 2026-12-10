@@ -102,6 +102,7 @@ All webhook payloads use `version: 1`:
       "id": "...",
       "name": "Dana"
     },
+    "via": null,
     "hashtags": ["bug"],
     "mentionedAgents": [
       { "handle": "claude", "name": "Claude Code" }
@@ -111,11 +112,11 @@ All webhook payloads use `version: 1`:
 }
 ```
 
-For `webhook.test` deliveries, `thread` is `null` and `comment` contains a sample test message.
+For `webhook.test` deliveries, `thread` is `null` and `comment` contains a sample test message. Replies posted by an agent set `comment.via` to `"agent"`, so bots can ignore their own replies and avoid webhook loops.
 
 ## Retries and security
 
 - **Retries:** Queued `comment.created` and `reply.created` deliveries retry up to 6 times with backoff (`30s`, `2m`, `10m`, `30m`, `2h`) on `429`, `5xx`, timeouts, or network errors. `4xx` responses (other than `429`) and `3xx` redirects fail immediately without retrying.
 - **No redirects:** Critiqs never follows `3xx` redirects on outgoing webhooks.
-- **Critiqs Cloud:** Requires public `https://` endpoints. Loopback, RFC 1918 private ranges, link-local and cloud metadata addresses (`169.254.169.254`), private IPv6 ranges, and DNS rebinding are blocked, with a 10-second timeout and 4 KiB response read cap. Signing secrets are encrypted at rest with AES-256-GCM.
-- **Self-hosted servers:** Allow `http://localhost`, `127.0.0.1`, and LAN/private addresses so local bots and agents can receive webhooks directly, while still signing every request with HMAC-SHA256, enforcing bounded timeouts and response limits, and encrypting signing secrets at rest.
+- **Critiqs Cloud:** Requires public `https://` endpoints on port `443` or `8443`. Loopback, RFC 1918 private ranges, link-local and cloud metadata addresses (`169.254.169.254`), private/non-global IPv6 ranges, and DNS rebinding are blocked, with a 10-second timeout, 4 KiB response read cap, and a 10/minute per-project rate limit on test sends. Signing secrets are encrypted at rest with AES-256-GCM.
+- **Self-hosted servers:** Allow `http://localhost`, `127.0.0.1`, and LAN/private addresses by default so local bots and agents can receive webhooks directly (while still blocking cloud metadata link-local addresses, signing every request with HMAC-SHA256, enforcing bounded timeouts and response limits, and encrypting signing secrets at rest). Operators who want public-HTTPS-only rules on self-hosted can pass `webhooks: { allowLocalUrls: false }` to `createCritiqsHandler`.

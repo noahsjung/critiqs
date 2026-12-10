@@ -44,16 +44,25 @@ describe("webhook URL validation", () => {
       ok: true,
       url: "https://hooks.example.com/critiqs",
     });
+    expect(validateWebhookUrl("https://hooks.example.com:8443/critiqs", { allowLocalUrls: false })).toEqual({
+      ok: true,
+      url: "https://hooks.example.com:8443/critiqs",
+    });
+    expect(validateWebhookUrl("https://hooks.example.com:22/critiqs", { allowLocalUrls: false }).ok).toBe(false);
+    expect(validateWebhookUrl("https://hooks.example.com:8080/critiqs", { allowLocalUrls: false }).ok).toBe(false);
     expect(validateWebhookUrl("http://hooks.example.com/critiqs", { allowLocalUrls: false }).ok).toBe(false);
     expect(validateWebhookUrl("https://localhost:3000/hook", { allowLocalUrls: false }).ok).toBe(false);
     expect(validateWebhookUrl("https://127.0.0.1/hook", { allowLocalUrls: false }).ok).toBe(false);
     expect(validateWebhookUrl("https://169.254.169.254/latest/meta-data", { allowLocalUrls: false }).ok).toBe(false);
     expect(validateWebhookUrl("https://10.0.0.5/hook", { allowLocalUrls: false }).ok).toBe(false);
     expect(validateWebhookUrl("https://[::1]/hook", { allowLocalUrls: false }).ok).toBe(false);
+    expect(validateWebhookUrl("https://[::7f00:1]/hook", { allowLocalUrls: false }).ok).toBe(false);
+    expect(validateWebhookUrl("https://[64:ff9b::7f00:1]/hook", { allowLocalUrls: false }).ok).toBe(false);
+    expect(validateWebhookUrl("https://[2002:7f00:1::]/hook", { allowLocalUrls: false }).ok).toBe(false);
     expect(validateWebhookUrl("https://user:pass@hooks.example.com/hook", { allowLocalUrls: false }).ok).toBe(false);
   });
 
-  test("self-hosted mode allows localhost, loopback, and LAN HTTP URLs", () => {
+  test("self-hosted mode allows localhost, loopback, and LAN HTTP URLs while blocking cloud metadata", () => {
     expect(validateWebhookUrl("http://localhost:3001/webhook", { allowLocalUrls: true })).toEqual({
       ok: true,
       url: "http://localhost:3001/webhook",
@@ -66,6 +75,9 @@ describe("webhook URL validation", () => {
       ok: true,
       url: "http://192.168.1.42:8080/bot",
     });
+    expect(validateWebhookUrl("http://169.254.169.254/latest/meta-data", { allowLocalUrls: true }).ok).toBe(false);
+    expect(validateWebhookUrl("http://[fe80::1]/hook", { allowLocalUrls: true }).ok).toBe(false);
+    expect(validateWebhookUrl("http://metadata.google.internal/computeMetadata/v1/", { allowLocalUrls: true }).ok).toBe(false);
     expect(validateWebhookUrl("ftp://127.0.0.1/hook", { allowLocalUrls: true }).ok).toBe(false);
     expect(validateWebhookUrl("http://user:pass@localhost:3001/hook", { allowLocalUrls: true }).ok).toBe(false);
   });
@@ -225,6 +237,7 @@ describe("payload building and HMAC-SHA256 signing", () => {
         body: "@claude fix #bug on save button",
         createdAt: 1_765_378_800_000,
         author: { id: "u_1", name: "Dana" },
+        via: "agent",
         hashtags: ["bug"],
         mentionedAgents: [{ handle: "claude", name: "Claude Code" }],
         mentionedPeople: [{ id: "u_2", name: "Alex", label: "Alex" }],
@@ -236,6 +249,7 @@ describe("payload building and HMAC-SHA256 signing", () => {
     expect(payload.thread?.anchor.label).toBe("Save");
     expect(payload.thread?.anchor.path).toBe("main>form>button:1");
     expect(payload.thread?.tickets[0]?.key).toBe("ENG-42");
+    expect(payload.comment?.via).toBe("agent");
     expect(payload.comment?.mentionedAgents).toEqual([{ handle: "claude", name: "Claude Code" }]);
 
     const testPayload = buildTestWebhookPayload({

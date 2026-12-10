@@ -1071,7 +1071,7 @@ export async function reply(
       event: "reply.created",
       project,
       thread: { ...thread, lastMessageAt: now, messageCount: thread.messageCount + 1, textTags },
-      message: { _id: messageId, body, createdAt: now, mentions, hashtags },
+      message: { _id: messageId, body, createdAt: now, mentions, hashtags, ...(args.via === undefined ? {} : { via: args.via }) },
       author: user,
       mentionedAgents: agentMentions,
       now,

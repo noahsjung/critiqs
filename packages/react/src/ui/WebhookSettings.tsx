@@ -16,7 +16,7 @@ import {
   type WebhookTriggers,
   type WebhookView,
 } from "@critiqs/core";
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { useCritiqsRoot } from "../root.ts";
 import { errorMessage, useTransport } from "../transport.ts";
 import { copyText } from "./common.tsx";
@@ -100,7 +100,12 @@ export function WebhooksTab({
   const hooksState = webhooksApi?.useWebhooks(projectId) ?? { status: "loading" as const };
   const tagsState = transport.useTags(projectId);
 
+  const scrollKey = `${page.kind}:${page.kind === "webhook-detail" ? `${page.webhookId}:${page.revealedSecret !== null}` : ""}`;
   usePageFocus(pageRef, `${page.kind}:${page.kind === "webhook-detail" ? page.webhookId : ""}`);
+  useEffect(() => {
+    const scroller = pageRef.current?.closest(".dialog-scroll");
+    if (scroller instanceof HTMLElement) scroller.scrollTop = 0;
+  }, [scrollKey]);
 
   if (webhooksApi === undefined) {
     return <p className="note">Outgoing webhooks are not available on this backend.</p>;
@@ -831,7 +836,9 @@ function WebhookDetailPage({
           <div className={lastTest.status === "delivered" ? "note webhook-test-result ok" : "error webhook-test-result"} role="status">
             {lastTest.status === "delivered"
               ? `Test event delivered · HTTP ${lastTest.httpStatus ?? 200}${lastTest.durationMs === null ? "" : ` · ${lastTest.durationMs} ms`}`
-              : `Test failed${lastTest.httpStatus === null ? "" : ` (HTTP ${lastTest.httpStatus})`}: ${lastTest.error ?? "Unknown error"}`}
+              : `Test failed${lastTest.httpStatus === null ? "" : ` (HTTP ${lastTest.httpStatus})`}: ${lastTest.error ?? "Unknown error"}${
+                  lastTest.responseSnippet !== null && lastTest.responseSnippet !== lastTest.error ? ` — ${lastTest.responseSnippet}` : ""
+                }`}
           </div>
         )}
       </div>
@@ -862,7 +869,9 @@ function WebhookDetailPage({
                   </div>
                   {(delivery.error !== null || (delivery.status !== "delivered" && delivery.responseSnippet !== null)) && (
                     <div className="webhook-delivery-error">
-                      {delivery.error ?? delivery.responseSnippet}
+                      {delivery.error !== null && delivery.responseSnippet !== null && delivery.status !== "delivered" && delivery.responseSnippet !== delivery.error
+                        ? `${delivery.error} — ${delivery.responseSnippet}`
+                        : (delivery.error ?? delivery.responseSnippet)}
                     </div>
                   )}
                 </li>

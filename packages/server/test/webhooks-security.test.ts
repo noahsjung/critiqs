@@ -168,6 +168,30 @@ describe("cloud SSRF, DNS-rebinding, redirect, and cap enforcement", () => {
     expect(redirectResult.retryable).toBe(false);
     expect(redirectResult.httpStatus).toBe(302);
     expect(redirectResult.error).toContain("redirect");
+
+    // A 200 response whose body stream drops mid-read still counts as delivered (no duplicate retry).
+    const droppedAfter200: PublicWeb = {
+      resolve: async () => [{ address: "93.184.216.34", family: 4 }],
+      fetchPinned: async () => ({
+        status: 200,
+        headers: { "content-type": "text/plain" },
+        body: (async function* () {
+          yield new TextEncoder().encode("ok");
+          throw new Error("socket hang up");
+        })(),
+      }),
+    };
+    const droppedResult = await sendWebhookDelivery({
+      url: "https://hooks.example.com/drop-after-200",
+      event: "webhook.test",
+      deliveryId: "D_drop",
+      rawBody: body,
+      secret,
+      network: { mode: "cloud", publicWeb: droppedAfter200 },
+    });
+    expect(droppedResult.ok).toBe(true);
+    expect(droppedResult.httpStatus).toBe(200);
+    expect(droppedResult.responseSnippet).toBe("ok");
   });
 });
 
@@ -292,6 +316,59 @@ describe("self-hosted HTTP server end-to-end localhost webhook delivery", () => 
       expect(redirResult.status).toBe("failed");
       expect(redirResult.httpStatus).toBe(302);
       expect(received).toHaveLength(2);
+
+      // Cloud metadata link-local addresses are blocked even on self-hosted servers.
+      const metaAttempt = await owner.api("createWebhook", {
+        projectId,
+        name: "Metadata",
+        url: "http://169.254.169.254/latest/meta-data",
+        triggers: { commentCreated: true, replyCreated: true, mode: "all", tags: [], anyAgent: false, agentHandles: [] },
+      });
+      expect(metaAttempt.status).toBe(400);
+
+      // Agent reply carries comment.via === "agent" so bots can avoid self-trigger loops.
+      expect((await owner.api("reply", { threadId, body: "@claude automated reply", revision: null, via: "agent" })).status).toBe(200);
+      await handler.deliverWebhooks();
+      expect(received).toHaveLength(3);
+      expect(received[2]!.event).toBe("reply.created");
+      expect(received[2]!.payload.comment?.via).toBe("agent");
+
+      // Test sends are rate-limited per project (already ran 2 tests above; 8 more succeed, 11th returns 429).
+      for (let i = 0; i < 8; i++) {
+        expect((await owner.api("sendTestWebhook", { projectId, webhookId: created.webhook._id })).status).toBe(200);
+      }
+      expect((await owner.api("sendTestWebhook", { projectId, webhookId: created.webhook._id })).status).toBe(429);
+    } finally {
+      handler.close();
+    }
+  });
+
+  test("operators can lock down self-hosted webhooks with allowLocalUrls: false", async () => {
+    const sent: MailMessage[] = [];
+    const handler = await createCritiqsHandler({
+      database: ":memory:",
+      mailer: {
+        send: async (message) => {
+          sent.push(message);
+        },
+      },
+      addressCheck: false,
+      webhooks: { allowLocalUrls: false },
+    });
+    try {
+      const configRes = await handler.fetch(new Request(`${SITE}/critiqs/critiqs/config`));
+      const config = (await configRes.json()) as { webhooks?: { allowLocalUrls: boolean } };
+      expect(config.webhooks).toEqual({ allowLocalUrls: false });
+
+      const owner = await signIn(handler, sent, "strict@example.com", "Strict Owner");
+      const projectId = (await owner.api("createProject", { name: "Strict Demo" })).body.value as string;
+      const localAttempt = await owner.api("createWebhook", {
+        projectId,
+        name: "Local",
+        url: `http://127.0.0.1:${receiver.port}/hook`,
+        triggers: { commentCreated: true, replyCreated: true, mode: "all", tags: [], anyAgent: false, agentHandles: [] },
+      });
+      expect(localAttempt.status).toBe(400);
     } finally {
       handler.close();
     }
