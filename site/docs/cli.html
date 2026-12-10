@@ -206,6 +206,7 @@
 <div class="code-block"><div class="code-head"><span class="code-lang caption-4">sh</span><button class="code-copy caption-3" type="button"><svg class="icon i-copy" aria-hidden="true"><use href="/icons.svg#copy"></use></svg><svg class="icon i-check" aria-hidden="true"><use href="/icons.svg#check"></use></svg><span class="copy-label">Copy</span></button></div><pre><code class="hljs language-sh">npx critiqs init [options]</code></pre></div>
 <p>Where the framework has a project ID variable, <code>init</code> reads the ID from it with <code>requireProjectId</code> and sets it for your computer: in <code>.env.local</code> or <code>.env</code> (with an empty entry in <code>.env.example</code>; for Flask, flask-critiqs reads only its own key from <code>.env</code>, under <code>flask run</code>), or for Rails and Django as a development-only default in <code>config/environments/development.rb</code> or <code>manage.py</code>. Otherwise, such as in Angular or a React app with no public variables, it writes the literal project ID into the code. Running <code>init</code> again keeps the existing project unless you pass <code>--new-project</code>.</p>
 <p>In a monorepo workspace, run <code>init</code> once per app with <code>--dir apps/&lt;app&gt;</code>. At the workspace root, interactive terminals ask which app to set up; non-interactive runs list each app&#39;s <code>--dir</code> command and change nothing.</p>
+<p>If your account belongs to one organization, <code>init</code> creates the project there immediately and prints the organization name. If you belong to multiple organizations, interactive terminals show an organization picker with each organization&#39;s plan and project slot status; non-interactive runs (including <code>--json</code> and scripts) require <code>--org &lt;name-or-id&gt;</code> and list available organizations if omitted. If the chosen organization is at its plan&#39;s project limit, interactive runs offer to switch to another organization with open slots, and non-interactive runs list open-slot organizations with a concrete <code>--org</code> command plus a link to manage projects.</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
@@ -216,6 +217,10 @@
 <tbody><tr>
 <td><code>--name &lt;name&gt;</code></td>
 <td>Project name (defaults to the app&#39;s package name, or <code>&lt;workspace&gt;/&lt;app&gt;</code> in a monorepo).</td>
+</tr>
+<tr>
+<td><code>--org &lt;name-or-id&gt;</code></td>
+<td>Organization to create the project in, matched by ID or case-insensitive name. Required in non-interactive mode when you belong to multiple organizations.</td>
 </tr>
 <tr>
 <td><code>--review-url &lt;url&gt;</code></td>
@@ -306,7 +311,7 @@
 </tr>
 </tbody></table>
 </div>
-<div class="callout callout-note" role="note"><p class="callout-label caption-3"><svg class="icon" aria-hidden="true"><use href="/icons.svg#chat"></use></svg>Note</p><p>Flags for creating projects (<code>--cloud</code>, <code>--own-convex</code>, <code>--backend</code>, <code>--name</code>, <code>--review-url</code>, <code>--remote</code>, <code>--browser</code>, <code>--new-project</code>, <code>--json</code>) cannot be combined with a <code>&lt;projectId&gt;</code> argument.</p>
+<div class="callout callout-note" role="note"><p class="callout-label caption-3"><svg class="icon" aria-hidden="true"><use href="/icons.svg#chat"></use></svg>Note</p><p>Flags for creating projects (<code>--cloud</code>, <code>--own-convex</code>, <code>--backend</code>, <code>--name</code>, <code>--org</code>, <code>--review-url</code>, <code>--remote</code>, <code>--browser</code>, <code>--new-project</code>, <code>--json</code>) cannot be combined with a <code>&lt;projectId&gt;</code> argument.</p>
 </div>
 <h3 id="critiqs-doctor"><code>critiqs doctor</code><a class="anchor" href="#critiqs-doctor"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h3>
 <p>Checks your local Critiqs setup: the component, backend reachability and protocol version, local project ID, deployment notes, review address, sign-in configuration, screenshot storage, optional AI status, and mention email status.</p>
