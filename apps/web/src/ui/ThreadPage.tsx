@@ -244,7 +244,7 @@ function Thread({ thread, pageKey }: { thread: ThreadPageData; pageKey: string }
                   )}
                 </div>
                 <div className="body">
-                  <MessageBody body={message.body} mentions={message.mentions} />
+                  <MessageBody body={message.body} mentions={message.mentions} agentMentions={message.agentMentions} />
                 </div>
               </div>
             </li>

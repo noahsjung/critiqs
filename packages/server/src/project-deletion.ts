@@ -67,6 +67,7 @@ export async function deleteProject(
   const { accountId } = await projectQuota(store, project);
   await releaseTotalUsage(store, { metric: "projects", accountId });
   await store.deliveries.cancelForProject(project._id, now, PROJECT_DELETED_DELIVERY_REASON);
+  await store.webhookDeliveries.cancelForProject(project._id, now, PROJECT_DELETED_DELIVERY_REASON);
   await store.replyEmailJobs.deleteForProject(project._id);
   return { status: "deleted", projectId: project._id, deletedAt, purgeAfter };
 }

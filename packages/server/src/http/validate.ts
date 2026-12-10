@@ -118,6 +118,14 @@ const aiSettingsInput = object({
 });
 const personalAiSettingsInput = object(connectionFields);
 const modelListDraft = object({ provider: literal("openai", "anthropic", "google", "openrouter", "gateway", "compatible"), "baseUrl?": nullable(string), "apiKey?": string });
+const webhookTriggers = object({
+  commentCreated: boolean,
+  replyCreated: boolean,
+  mode: literal("all", "filtered"),
+  tags: array(string, 100),
+  anyAgent: boolean,
+  agentHandles: array(string, 50),
+});
 
 /** Each API call's arguments. */
 export const ARGUMENTS: Record<string, Check> = {
@@ -216,4 +224,15 @@ export const ARGUMENTS: Record<string, Check> = {
   listPersonalAiModels: object({ "draft?": modelListDraft }),
   aiChoice: object({ projectId: string }),
   checkPrototypeAddress: object({ address: string }),
+  projectAgents: object({ projectId: string }),
+  createProjectAgent: object({ projectId: string, handle: string, name: string }),
+  updateProjectAgent: object({ projectId: string, agentId: string, "handle?": string, "name?": string }),
+  deleteProjectAgent: object({ projectId: string, agentId: string }),
+  webhooks: object({ projectId: string }),
+  webhookDeliveries: object({ projectId: string, webhookId: string, "limit?": number }),
+  createWebhook: object({ projectId: string, name: string, url: string, "enabled?": boolean, triggers: webhookTriggers }),
+  updateWebhook: object({ projectId: string, webhookId: string, "name?": string, "url?": string, "enabled?": boolean, "triggers?": webhookTriggers }),
+  rotateWebhookSecret: object({ projectId: string, webhookId: string }),
+  deleteWebhook: object({ projectId: string, webhookId: string }),
+  sendTestWebhook: object({ projectId: string, webhookId: string }),
 };

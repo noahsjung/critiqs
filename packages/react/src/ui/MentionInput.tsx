@@ -1,4 +1,14 @@
-import { MAX_MESSAGE_HASHTAGS, type MentionView, type NewMention, type ParticipantInfo, parseHashtags, tagKey, type TagInfo } from "@critiqs/core";
+import {
+  type AgentMentionView,
+  MAX_MESSAGE_HASHTAGS,
+  type MentionView,
+  type NewMention,
+  type ParticipantInfo,
+  parseHashtags,
+  type ProjectAgentInfo,
+  tagKey,
+  type TagInfo,
+} from "@critiqs/core";
 import { type HTMLAttributes, type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { fieldWritesGuarded, wroteField } from "../root.ts";
 import { useTransport } from "../transport.ts";
@@ -57,7 +67,10 @@ export function tagDisplay(label: string): string {
 
 const MAX_TAG_SUGGESTIONS = 8;
 
-type Suggestion = { kind: "person"; person: ParticipantInfo } | { kind: "tag"; tag: TagInfo };
+type Suggestion =
+  | { kind: "person"; person: ParticipantInfo }
+  | { kind: "agent"; agent: ProjectAgentInfo }
+  | { kind: "tag"; tag: TagInfo };
 
 /**
  * A text box where typing `@` suggests the people the reviewer may mention
@@ -103,11 +116,28 @@ export function MentionInput({
   const open = active !== null && dismissed !== active.start && projectId !== null;
   const transport = useTransport();
   const suggestions = transport.useParticipants(open && active!.kind === "person" ? projectId : null, active?.kind === "person" ? active.query : "", threadId);
+  const agentState = transport.webhooks?.useAgents(open && active!.kind === "person" ? projectId : null);
   const tagState = transport.useTags(open && active!.kind === "tag" ? projectId : null);
+  const mentionQuery = active?.kind === "person" ? active.query.trim().toLowerCase() : "";
+  const matchingAgents: Suggestion[] =
+    open && active.kind === "person" && agentState?.status === "ready"
+      ? agentState.data
+          .filter(
+            (agent) =>
+              mentionQuery === "" ||
+              agent.handle.toLowerCase().includes(mentionQuery) ||
+              agent.name.toLowerCase().includes(mentionQuery),
+          )
+          .slice(0, 8)
+          .map((agent) => ({ kind: "agent", agent }))
+      : [];
   const options: Suggestion[] = !open
     ? []
     : active.kind === "person"
-      ? (suggestions.status === "ready" ? suggestions.data : []).map((person) => ({ kind: "person", person }))
+      ? [
+          ...(suggestions.status === "ready" ? suggestions.data : []).map((person): Suggestion => ({ kind: "person", person })),
+          ...matchingAgents,
+        ]
       : (tagState.status === "ready" ? tagState.data.tags : [])
           .filter((tag) => {
             const query = tagKey(active.query);
@@ -277,7 +307,12 @@ export function MentionInput({
 
   const choose = (option: Suggestion) => {
     if (active === null) return;
-    const insert = option.kind === "person" ? `@${option.person.name} ` : `#${hashtagFor(option.tag.label)} `;
+    const insert =
+      option.kind === "person"
+        ? `@${option.person.name} `
+        : option.kind === "agent"
+          ? `@${option.agent.handle} `
+          : `#${hashtagFor(option.tag.label)} `;
     const person = option.kind === "person" ? option.person : null;
     const mentions =
       person === null || value.mentions.some((mention) => mention._id === person._id && mention.label === person.name)
@@ -391,12 +426,12 @@ export function MentionInput({
           className="mention-suggestions"
           role="listbox"
           id={listId}
-          aria-label={active!.kind === "person" ? "People to mention" : "Tags"}
+          aria-label={active!.kind === "person" ? "People and agents to mention" : "Tags"}
           style={place === null ? { visibility: "hidden" } : place}
         >
           {options.map((option, index) => (
             <li
-              key={option.kind === "person" ? option.person._id : option.tag.key}
+              key={option.kind === "person" ? option.person._id : option.kind === "agent" ? `agent:${option.agent._id}` : option.tag.key}
               id={`${listId}-${index}`}
               role="option"
               aria-selected={index === highlighted}
@@ -411,6 +446,17 @@ export function MentionInput({
                 <>
                   <Avatar name={option.person.name} imageUrl={option.person.imageUrl} />
                   <span>{option.person.name}</span>
+                </>
+              ) : option.kind === "agent" ? (
+                <>
+                  <span className="mention-agent-avatar" aria-hidden="true">
+                    @
+                  </span>
+                  <span className="mention-agent-option">
+                    <span>{option.agent.name}</span>
+                    <span className="note">@{option.agent.handle}</span>
+                  </span>
+                  <span className="mention-agent-badge">Agent</span>
                 </>
               ) : (
                 <>
@@ -428,48 +474,90 @@ export function MentionInput({
 
 /**
  * A message body with its mentions highlighted, showing each person's current
- * name on hover, and its hashtags as filled tag chips. With `onTag`, a
- * hashtag is a button that filters the sidebar by its tag.
+ * name on hover, `@agent` handles badged as agents, and hashtags as filled tag
+ * chips. With `onTag`, a hashtag is a button that filters the sidebar by its tag.
  */
-export function MessageBody({ body, mentions, onTag }: { body: string; mentions: MentionView[]; onTag?: (tag: string) => void }) {
-  const byText = new Map(mentions.map((mention) => [`@${mention.label}`, mention]));
-  const texts = [...byText.keys()].sort((a, b) => b.length - a.length);
-  const pattern = texts.length === 0 ? null : new RegExp(`(${texts.map((text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "g");
-  const parts = pattern === null ? [body] : body.split(pattern);
+export function MessageBody({
+  body,
+  mentions,
+  agentMentions = [],
+  onTag,
+}: {
+  body: string;
+  mentions: MentionView[];
+  agentMentions?: AgentMentionView[];
+  onTag?: (tag: string) => void;
+}) {
+  const humanByText = new Map(mentions.map((mention) => [`@${mention.label}`, mention]));
+  const agentByLower = new Map(agentMentions.map((agent) => [`@${agent.handle.toLowerCase()}`, agent]));
+  const tokens = [...new Set([...humanByText.keys(), ...agentMentions.map((agent) => `@${agent.handle}`)])].sort((a, b) => b.length - a.length);
+  const pattern = tokens.length === 0 ? null : new RegExp(`(${tokens.map((text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "gi");
+
+  const renderPlain = (text: string, nextKey: () => number): ReactNode => {
+    const pieces: ReactNode[] = [];
+    let from = 0;
+    for (const tag of parseHashtags(text)) {
+      if (tag.start > from) pieces.push(text.slice(from, tag.start));
+      const tagText = text.slice(tag.start, tag.end);
+      pieces.push(
+        onTag === undefined ? (
+          <span key={nextKey()} className="hashtag">
+            {tagText}
+          </span>
+        ) : (
+          <button key={nextKey()} type="button" className="hashtag" title={`Show threads tagged ${tagText}`} onClick={() => onTag(tag.label)}>
+            {tagText}
+          </button>
+        ),
+      );
+      from = tag.end;
+    }
+    if (from < text.length) pieces.push(text.slice(from));
+    return pieces.length === 1 && typeof pieces[0] === "string" ? pieces[0] : <span key={nextKey()}>{pieces}</span>;
+  };
+
   let key = 0;
-  return (
-    <>
-      {parts.map((part) => {
-        const mention = byText.get(part);
-        if (mention !== undefined) {
-          return (
-            <span key={key++} className="mention" title={mention.name === mention.label ? undefined : `Now ${mention.name}`}>
-              {part}
-            </span>
-          );
-        }
-        // Hashtags in the plain text between mentions.
-        const pieces: ReactNode[] = [];
-        let from = 0;
-        for (const tag of parseHashtags(part)) {
-          if (tag.start > from) pieces.push(part.slice(from, tag.start));
-          const text = part.slice(tag.start, tag.end);
-          pieces.push(
-            onTag === undefined ? (
-              <span key={key++} className="hashtag">
-                {text}
-              </span>
-            ) : (
-              <button key={key++} type="button" className="hashtag" title={`Show threads tagged ${text}`} onClick={() => onTag(tag.label)}>
-                {text}
-              </button>
-            ),
-          );
-          from = tag.end;
-        }
-        if (from < part.length) pieces.push(part.slice(from));
-        return pieces.length === 1 && typeof pieces[0] === "string" ? pieces[0] : <span key={key++}>{pieces}</span>;
-      })}
-    </>
-  );
+  const nextKey = () => key++;
+  if (pattern === null) {
+    return <>{renderPlain(body, nextKey)}</>;
+  }
+
+  const nodes: ReactNode[] = [];
+  let cursor = 0;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(body)) !== null) {
+    const part = match[0];
+    const start = match.index;
+    const end = start + part.length;
+    const mention = humanByText.get(part);
+    if (mention !== undefined) {
+      if (start > cursor) nodes.push(renderPlain(body.slice(cursor, start), nextKey));
+      nodes.push(
+        <span key={nextKey()} className="mention" title={mention.name === mention.label ? undefined : `Now ${mention.name}`}>
+          {part}
+        </span>,
+      );
+      cursor = end;
+      continue;
+    }
+    const agent = agentByLower.get(part.toLowerCase());
+    if (agent !== undefined) {
+      const prevChar = start > 0 ? body[start - 1] ?? "" : "";
+      const nextChar = end < body.length ? body[end] ?? "" : "";
+      const boundaryBefore = prevChar === "" || !/[a-zA-Z0-9._-]/.test(prevChar);
+      const boundaryAfter = nextChar === "" || !/[a-zA-Z0-9_-]/.test(nextChar);
+      if (boundaryBefore && boundaryAfter) {
+        if (start > cursor) nodes.push(renderPlain(body.slice(cursor, start), nextKey));
+        nodes.push(
+          <span key={nextKey()} className="mention mention-agent" title={`${agent.name} (agent)`}>
+            {part}
+            <span className="mention-agent-badge">Agent</span>
+          </span>,
+        );
+        cursor = end;
+      }
+    }
+  }
+  if (cursor < body.length) nodes.push(renderPlain(body.slice(cursor), nextKey));
+  return <>{nodes}</>;
 }

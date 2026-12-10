@@ -8,6 +8,7 @@ import { DialogHeader, NavRow, Select, SettingRow, Switch, usePageFocus } from "
 import { tagDisplay } from "./MentionInput.tsx";
 import { SecretScreenLine } from "./SecretScreenLine.tsx";
 import { TicketsTab } from "./TicketSettings.tsx";
+import { WebhooksTab } from "./WebhookSettings.tsx";
 
 const GROUPING: Record<TagGrouping, string> = {
   pending: "Waiting for automatic grouping",
@@ -30,11 +31,12 @@ export function TagsAiDialog({
   modelLists = false,
   presetTags = false,
   tickets,
+  webhooks,
   only,
   onDone,
 }: {
   projectId: string;
-  initialTab: "groups" | "ai" | "tickets";
+  initialTab: "groups" | "ai" | "tickets" | "webhooks";
   onClose: () => void;
   notify: (message: string) => void;
   /** The backend lists providers' models, so an own key's models are picked from its list. */
@@ -48,13 +50,18 @@ export function TagsAiDialog({
    * (`tickets.defaultDestinations`).
    */
   tickets?: { templates: boolean; resolveWhenDone: boolean; defaults?: boolean };
+  /** Outgoing agent webhooks and project `@agent` handles offered by the backend. */
+  webhooks?: { allowLocalUrls: boolean };
   /** Just the project's own-key steps, ending with `onDone`: the secret screen a surface draws elsewhere (`SecretScreens`). */
   only?: "key";
   onDone?: (outcome: "saved" | "closed") => void;
 }) {
   const ticketsTab = tickets !== undefined && (tickets.templates || tickets.resolveWhenDone || tickets.defaults === true);
-  const [tab, setTab] = useState(initialTab === "tickets" && !ticketsTab ? "groups" : initialTab);
-  const label = { groups: "Tags", ai: "AI", tickets: "Tickets" }[tab];
+  const webhooksTab = webhooks !== undefined;
+  const [tab, setTab] = useState(
+    initialTab === "tickets" && !ticketsTab ? "groups" : initialTab === "webhooks" && !webhooksTab ? "groups" : initialTab,
+  );
+  const label = { groups: "Tags", ai: "AI", tickets: "Tickets", webhooks: "Webhooks" }[tab];
   if (only === "key") {
     return (
       <Dialog label="Tags and AI" onClose={onClose}>
@@ -80,6 +87,11 @@ export function TagsAiDialog({
               Tickets
             </button>
           )}
+          {webhooksTab && (
+            <button type="button" role="tab" aria-selected={tab === "webhooks"} aria-pressed={tab === "webhooks"} onClick={() => setTab("webhooks")}>
+              Webhooks
+            </button>
+          )}
         </div>
       </div>
       <div className="dialog-scroll" role="tabpanel" aria-label={label}>
@@ -87,6 +99,8 @@ export function TagsAiDialog({
           <GroupsTab projectId={projectId} notify={notify} presetTags={presetTags} />
         ) : tab === "ai" ? (
           <AiTab projectId={projectId} notify={notify} modelLists={modelLists} />
+        ) : tab === "webhooks" && webhooks !== undefined ? (
+          <WebhooksTab projectId={projectId} allowLocalUrls={webhooks.allowLocalUrls} notify={notify} />
         ) : (
           <TicketsTab
             projectId={projectId}

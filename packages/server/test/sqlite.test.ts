@@ -16,6 +16,7 @@ import { defineDeveloperEmailContract, defineOnboardingContract } from "./contra
 import { defineProjectDeletionContract } from "./contract-project-deletion.ts";
 import { defineSitesContract } from "./contract-sites.ts";
 import { defineThumbnailsContract } from "./contract-thumbnails.ts";
+import { defineWebhooksContract } from "./contract-webhooks.ts";
 import { defineWorkspaceContract } from "./contract-workspace.ts";
 import { defineSqlProjectPurgeTests } from "./sql-project-purge.ts";
 
@@ -55,6 +56,7 @@ defineSqlProjectPurgeTests("SQLite", (plans) => {
 });
 defineSitesContract("SQLite", () => sqliteBackend());
 defineThumbnailsContract("SQLite", () => sqliteBackend());
+defineWebhooksContract("SQLite", () => sqliteBackend());
 
 test("SQLite: stores no tickets, so threads list and open without a tickets field", async () => {
   const backend = sqliteBackend();

@@ -235,12 +235,25 @@ export const DOCS: DocTopic[] = [
   {
     id: "agents",
     title: "Coding agents",
-    summary: "Coding agents read feedback and mockups through Critiqs's MCP tools, to fix what reviewers asked for.",
+    summary: "Coding agents read feedback and mockups through Critiqs's MCP tools, or receive events in real time through outgoing agent webhooks.",
     steps: [
       "critiqs_comments and critiqs_thread read threads with their context; critiqs_screenshot returns a thread's screenshot.",
       "critiqs_reply answers in a thread as you, marked via coding agent.",
       "critiqs_mockups lists mockups, and critiqs_mockup reads one version's changes to build it in code.",
       "critiqs_sign_in signs the computer in; critiqs_doctor checks the setup.",
+      "Project owners can also configure @agent handles and outgoing webhooks in Tags and AI -> Webhooks (or Agent webhooks in the Project panel).",
+    ],
+  },
+  {
+    id: "webhooks",
+    title: "Agent webhooks",
+    summary: "Send signed HTTP POST events to your bots or agents on comments, replies, tags, or @agent mentions.",
+    steps: [
+      "Open Tags and AI -> Webhooks (or Agent webhooks in the Project panel) as a project owner.",
+      "Under Agents, add named @agent handles such as @claude or @design-bot so reviewers can tag them in comments and replies without sending emails.",
+      "Under Webhooks, add an endpoint URL (public https:// on Critiqs Cloud; http://localhost and LAN URLs are supported on self-hosted servers) and choose whether to trigger on all comments/replies or specific tags and @agent handles.",
+      "Copy the whsec_ signing secret shown once on creation or rotation and verify the X-Critiqs-Signature header (v1=HMAC-SHA256 of timestamp.body).",
+      "Use Send test event and Recent deliveries to verify your endpoint and inspect delivery status, attempts, and errors.",
     ],
   },
   {

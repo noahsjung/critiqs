@@ -119,6 +119,16 @@ export interface CritiqsHandlerOptions {
    */
   addressCheck?: false;
   /**
+   * Outgoing agent webhook delivery settings. Self-hosted servers allow
+   * `http://localhost`, `127.0.0.1`, and LAN targets by default so local bots
+   * work out of the box (cloud metadata addresses remain blocked). Set
+   * `allowLocalUrls: false` to restrict outgoing webhooks to public HTTPS
+   * endpoints on ports 443 and 8443.
+   */
+  webhooks?: {
+    allowLocalUrls?: boolean;
+  };
+  /**
    * The Critiqs website that setup links in developer setup emails open, such
    * as `https://critiqs.app`: HTTPS, or HTTP on this computer. Without it,
    * `publicUrl`, or `email`, this server sends no setup emails.
@@ -166,6 +176,8 @@ export interface CritiqsHandler {
   fetch(request: Request, connection?: { remoteAddress?: string }): Promise<Response>;
   /** Sends due mention emails now; this also runs every minute. */
   deliverMentionEmails(): Promise<void>;
+  /** Sends due outgoing webhooks now; also runs after comments/replies and every minute. */
+  deliverWebhooks(): Promise<void>;
   /** Groups tags waiting for automatic grouping now; this also runs every minute. */
   groupTags(): Promise<void>;
   /** Permanently erases expired soft-deleted projects now; this also runs every minute. */

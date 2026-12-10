@@ -16,6 +16,8 @@ import {
   type ThreadDetailPage,
   type ThreadPageView,
   validReviewUrl,
+  type WebhookCreateInput,
+  type WebhookUpdateInput,
 } from "@critiqs/core";
 import {
   applyAiSettings,
@@ -42,7 +44,27 @@ import { applyGrouping, claimGrouping, failGrouping, groupDueTags } from "../ai/
 import type { StructuredModel } from "../ai/model.ts";
 import { authorizeSearch, finalizeSearch, prepareSearch, retrieveSearch, runSearch } from "../ai/search.ts";
 import { type AiDeployment, type AiConnectionConfig, prepareSettings, type ResolvedConnection, sealKey } from "../ai/settings.ts";
-import { keyBinding, validEncryptionKey } from "../ai/secrets.ts";
+import { decryptWebhookSecret, keyBinding, validEncryptionKey, webhookSecretBinding } from "../ai/secrets.ts";
+import {
+  claimWebhookDeliveries,
+  cleanUpWebhookDeliveries,
+  completeWebhookDeliveries,
+  createProjectAgent,
+  createWebhook,
+  deleteProjectAgent,
+  deleteWebhook,
+  finishTestWebhook,
+  listProjectAgents,
+  listWebhookDeliveries,
+  listWebhooks,
+  prepareTestWebhook,
+  prepareWebhookDelivery,
+  rotateWebhookSecret,
+  updateProjectAgent,
+  updateWebhook,
+  type WebhookDeliveryOutcome,
+} from "../webhooks/operations.ts";
+import { sendWebhookDelivery, WEBHOOK_BATCH_CONCURRENCY, type WebhookNetwork } from "../webhooks/send.ts";
 import { CritiqsError, fail } from "../errors.ts";
 import {
   canReview,
@@ -226,6 +248,10 @@ export interface CritiqsHandlerOptions {
   aiModel?: (connection: Extract<ResolvedConnection, { ready: true }>) => StructuredModel;
   /** For tests: what model lists are fetched with, in place of the network. */
   aiFetch?: typeof fetch;
+  /** For tests: what outgoing webhooks are delivered with, in place of the network. */
+  webhookFetch?: typeof fetch;
+  /** Outgoing agent webhook policy. Self-hosted allows localhost and LAN URLs by default; set `allowLocalUrls: false` to restrict to public HTTPS. */
+  webhooks?: { allowLocalUrls?: boolean };
   /**
    * Onboarding's address check fetches addresses people type, refusing
    * private and local addresses. It can't see where the host's network routes
@@ -281,6 +307,8 @@ export interface CritiqsHandler {
   fetch(request: Request, connection?: { remoteAddress?: string }): Promise<Response>;
   /** Sends due mention emails now; also runs every minute. */
   deliverMentionEmails(): Promise<void>;
+  /** Sends due outgoing webhooks now; also runs after comments/replies and every minute. */
+  deliverWebhooks(): Promise<void>;
   /** Groups tags waiting for automatic grouping now; also runs every minute. */
   groupTags(): Promise<void>;
   /** Permanently erases expired soft-deleted projects now; also runs every minute. */
@@ -571,7 +599,26 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     findProjectsForOrigin: (args) => (s, id) => findProjectsForOrigin(s, id, args),
     manageableProjects: () => (s, id) => listManageableProjects(s, id),
     deletedProjects: () => (s, id) => listDeletedProjects(s, id, Date.now()),
+    projectAgents: (args) => (s, id) => listProjectAgents(s, id, args),
+    webhooks: (args) => (s, id) => listWebhooks(s, id, args),
+    webhookDeliveries: (args) => (s, id) => listWebhookDeliveries(s, id, args),
   };
+  const allowLocalWebhooks = options.webhooks?.allowLocalUrls ?? true;
+  const webhookEncryptionKey = async () => deployment.encryptionKey ?? (await secret("webhook-secrets"));
+  const decryptStoredWebhookSecret = async (projectId: string, secretId: string, stored: { ciphertext: string; iv: string }) => {
+    const binding = webhookSecretBinding(projectId, secretId);
+    if (deployment.encryptionKey !== null) {
+      const decrypted = await decryptWebhookSecret(deployment.encryptionKey, binding, stored);
+      if (decrypted !== null) return decrypted;
+    }
+    const fallback = await secret("webhook-secrets");
+    return await decryptWebhookSecret(fallback, binding, stored);
+  };
+  const webhookNetwork = (): WebhookNetwork =>
+    allowLocalWebhooks
+      ? { mode: "self-hosted", fetch: options.webhookFetch }
+      : { mode: "cloud", publicWeb: nodeNetwork({ http, https, Resolver }) };
+  const webhookUrlContext = () => ({ website: null, captureBaseUrl: publicOrigin === null ? null : `${publicOrigin}${base}` });
   const changes: Record<string, (args: any) => Run> = {
     sync: () => (s, id) => ops.syncReviewer(s, id),
     createProject: (args) => (s, id) => ops.createProject(s, id, args),
@@ -587,8 +634,8 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     setOverageCap: (args) => (s, id) => setOverageCap(s, id, args),
     createThread: (args) => (s, id) =>
       // This server doesn't store mockups yet; its /critiqs/config doesn't offer them.
-      args.mockup === undefined ? ops.createThread(s, id, args) : fail("unavailable", "Mockups aren't available on this Critiqs server."),
-    reply: (args) => (s, id) => ops.reply(s, id, args),
+      args.mockup === undefined ? ops.createThread(s, id, args, webhookUrlContext()) : fail("unavailable", "Mockups aren't available on this Critiqs server."),
+    reply: (args) => (s, id) => ops.reply(s, id, args, webhookUrlContext()),
     threadPageKey: (args) => (s, id) => ops.threadPageKey(s, id, args),
     editMessage: (args) => (s, id) => ops.editMessage(s, id, args),
     toggleReaction: (args) => (s, id) => ops.toggleReaction(s, id, args),
@@ -612,6 +659,11 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     setMemberRole: (args) => (s, id) => setMemberRole(s, id, args),
     removeMember: (args) => (s, id) => removeMember(s, id, args),
     restoreProject: (args) => (s, id) => restoreProject(s, id, args, Date.now()),
+    createProjectAgent: (args) => (s, id) => createProjectAgent(s, id, args, Date.now()),
+    updateProjectAgent: (args) => (s, id) => updateProjectAgent(s, id, args, Date.now()),
+    deleteProjectAgent: (args) => (s, id) => deleteProjectAgent(s, id, args),
+    updateWebhook: (args: WebhookUpdateInput) => (s, id) => updateWebhook(s, id, args, { allowLocalUrls: allowLocalWebhooks, now: Date.now() }),
+    deleteWebhook: (args) => (s, id) => deleteWebhook(s, id, args, Date.now()),
   };
   /** Calls that run in several transactions, with work between them such as a model request or an email. */
   const actions: Record<string, (args: any, identity: Identity | null) => Promise<unknown>> = {
@@ -730,6 +782,30 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
       addressCheckDeps === false
         ? fail("unavailable", "This Critiqs server doesn't check prototype addresses.")
         : checkPrototypeAddress({ claim: () => store.transaction((s) => claimAddressCheck(s, identity, Date.now())), deps: addressCheckDeps }, args),
+    createWebhook: async (args: WebhookCreateInput, identity) => {
+      const encryptionKey = await webhookEncryptionKey();
+      return await change((s) => createWebhook(s, identity, args, { allowLocalUrls: allowLocalWebhooks, encryptionKey, now: Date.now() }));
+    },
+    rotateWebhookSecret: async (args: { projectId: string; webhookId: string }, identity) => {
+      const encryptionKey = await webhookEncryptionKey();
+      return await change((s) => rotateWebhookSecret(s, identity, args, { encryptionKey, now: Date.now() }));
+    },
+    sendTestWebhook: async (args: { projectId: string; webhookId: string }, identity) => {
+      const { delivery, webhook } = await change((s) => prepareTestWebhook(s, identity, { ...args, now: Date.now() }));
+      const plainSecret = await decryptStoredWebhookSecret(webhook.projectId, webhook.secretId, webhook.secret);
+      const result =
+        plainSecret === null
+          ? { ok: false, retryable: false, httpStatus: null, responseSnippet: null, error: "Could not decrypt webhook signing secret.", durationMs: 0 }
+          : await sendWebhookDelivery({
+              url: webhook.url,
+              event: delivery.event,
+              deliveryId: delivery._id,
+              rawBody: delivery.payloadJson,
+              secret: plainSecret,
+              network: webhookNetwork(),
+            });
+      return await change((s) => finishTestWebhook(s, { deliveryId: delivery._id, result, now: Date.now() }));
+    },
   };
 
   async function loadThread(s: Store, identity: Identity | null, args: { threadId: string }): Promise<ThreadDetail> {
@@ -809,6 +885,7 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
             : await store.transaction((s) => make!(args)(s, identity));
       // A reply's emails to everyone in its thread are queued right away, outside the request.
       if (name === "reply") void queueReplyEmails().catch(() => {});
+      if (name === "createThread" || name === "reply") startWebhooks();
       return json({ value: value ?? null });
     } catch (error) {
       if (error instanceof SyntaxError) return json({ error: { code: "invalid", message: "Bad request." } }, 400);
@@ -1129,8 +1206,65 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     await store.transaction((s) => cleanUpDeliveries(s, Date.now(), 100));
   }
   let delivering: Promise<void> | null = null;
+  let deliveringWebhooks: Promise<void> | null = null;
   let grouping: Promise<void> | null = null;
   let purging: Promise<void> | null = null;
+
+  async function deliverDueWebhooks(): Promise<void> {
+    let anyUpdated = false;
+    for (;;) {
+      const claimToken = crypto.randomUUID();
+      const ids = await store.transaction((s) => claimWebhookDeliveries(s, { claimToken, limit: BATCH, now: Date.now() }));
+      if (ids.length === 0) break;
+      const network = webhookNetwork();
+      const outcomes: WebhookDeliveryOutcome[] = [];
+      for (let i = 0; i < ids.length; i += WEBHOOK_BATCH_CONCURRENCY) {
+        const chunk = ids.slice(i, i + WEBHOOK_BATCH_CONCURRENCY);
+        const chunkOutcomes = await Promise.all(
+          chunk.map(async (deliveryId): Promise<WebhookDeliveryOutcome | null> => {
+            const prepared = await store.transaction((s) => prepareWebhookDelivery(s, { deliveryId, claimToken }));
+            if (prepared.kind === "lost") return null;
+            if (prepared.kind === "cancel") {
+              return {
+                deliveryId,
+                result: { ok: false, retryable: false, httpStatus: null, responseSnippet: null, error: prepared.reason, durationMs: 0 },
+              };
+            }
+            const { delivery, webhook } = prepared;
+            const plainSecret = await decryptStoredWebhookSecret(webhook.projectId, webhook.secretId, webhook.secret);
+            const result =
+              plainSecret === null
+                ? { ok: false, retryable: false, httpStatus: null, responseSnippet: null, error: "Could not decrypt webhook signing secret.", durationMs: 0 }
+                : await sendWebhookDelivery({
+                    url: webhook.url,
+                    event: delivery.event,
+                    deliveryId: delivery._id,
+                    rawBody: delivery.payloadJson,
+                    secret: plainSecret,
+                    network,
+                  });
+            return { deliveryId, result };
+          }),
+        );
+        for (const outcome of chunkOutcomes) {
+          if (outcome !== null) outcomes.push(outcome);
+        }
+      }
+      if (outcomes.length > 0) {
+        await store.transaction((s) => completeWebhookDeliveries(s, { claimToken, outcomes, now: Date.now() }));
+        anyUpdated = true;
+      }
+      if (ids.length < BATCH) break;
+    }
+    await store.transaction((s) => cleanUpWebhookDeliveries(s, Date.now(), 100));
+    if (anyUpdated) await store.bumpVersion();
+  }
+
+  const startWebhooks = () => {
+    deliveringWebhooks ??= deliverDueWebhooks()
+      .catch((error) => console.error("Critiqs couldn't deliver webhooks:", error instanceof Error ? error.message : "unknown error"))
+      .finally(() => (deliveringWebhooks = null));
+  };
   const groupTags = () =>
     groupDueTags({
       claim: (claimToken) => store.transaction((s) => claimGrouping(s, deployment, Date.now(), claimToken)),
@@ -1157,6 +1291,7 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     delivering ??= deliverMentionEmails()
       .catch((error) => console.error("Critiqs couldn't send mention emails:", error))
       .finally(() => (delivering = null));
+    startWebhooks();
     startGrouping();
     startPurge();
   };
@@ -1314,6 +1449,7 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
         threadMentions: true,
         sites: true,
         projectDeletion: true,
+        webhooks: { allowLocalUrls: allowLocalWebhooks },
       });
     }
     if (path === "/critiqs/connected" && request.method === "POST") return await connected(request);
@@ -1348,6 +1484,10 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     deliverMentionEmails: async () => {
       tick();
       await delivering;
+    },
+    deliverWebhooks: async () => {
+      startWebhooks();
+      await deliveringWebhooks;
     },
     groupTags: async () => {
       startGrouping();

@@ -1151,7 +1151,8 @@ test("the Project panel opens the documentation, which explains every part of Cr
   const escape = () => act(async () => void search.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
   await escape();
   expect(search.value).toBe("");
-  expect(titles()).toHaveLength(18);
+  expect(titles()).toHaveLength(19);
+  expect(titles()).toContain("Agent webhooks");
   await escape();
   expect(shadow.querySelector('aside[aria-label="Critiqs documentation"]')).toBeNull();
   await click(button(shadow, "Project"));

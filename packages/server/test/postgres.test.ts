@@ -26,6 +26,7 @@ import { defineDeveloperEmailContract, defineOnboardingContract } from "./contra
 import { defineProjectDeletionContract } from "./contract-project-deletion.ts";
 import { defineSitesContract } from "./contract-sites.ts";
 import { defineThumbnailsContract } from "./contract-thumbnails.ts";
+import { defineWebhooksContract } from "./contract-webhooks.ts";
 import { defineWorkspaceContract } from "./contract-workspace.ts";
 import { defineSqlProjectPurgeTests } from "./sql-project-purge.ts";
 import { browser, signIn, SITE } from "./http-browser.ts";
@@ -301,6 +302,7 @@ function definePostgresTests(adminUrl: string) {
   });
   defineSitesContract("Postgres", () => postgresBackend());
   defineThumbnailsContract("Postgres", () => postgresBackend());
+  defineWebhooksContract("Postgres", () => postgresBackend());
 
   const freshStore = () => new PostgresStore(shared, { schema: freshSchema() });
 

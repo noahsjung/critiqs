@@ -1,12 +1,21 @@
 import { operations } from "@critiqs/server";
 import { paginationOptsValidator } from "convex/server";
 import { v } from "convex/values";
+import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { mutation, query } from "./_generated/server";
 import { convexStore, identityOf, run } from "./lib/store";
 import { anchorValidator, captureValidator, captureFileValidator, locationValidator, revisionValidator, threadMockupValidator } from "./lib/validators";
 import { checkAttachment, markAttached } from "./captures";
 import { checkThreadMockup, touchThreadMockup, unlistThreadMockup } from "./mockups";
+import { threadPageWebsite } from "./notifications";
+
+function webhookUrlContext() {
+  return {
+    website: threadPageWebsite(),
+    captureBaseUrl: process.env.CONVEX_SITE_URL ?? null,
+  };
+}
 
 /** A mention: who, and the name the text shows after `@`. */
 const mentionValidator = v.object({ userId: v.id("users"), label: v.string() });
@@ -34,18 +43,31 @@ export const create = mutation({
     run(async () => {
       const identity = await identityOf(ctx);
       if (capture.status !== "failed") await checkAttachment(ctx, capture.storageId, args.projectId, identity);
-      const id = await operations.createThread(convexStore(ctx), identity, {
-        ...args,
-        capture:
-          capture.status === "failed"
-            ? capture
-            : capture.status === "captured"
-              ? { status: "captured", fileId: capture.storageId }
-              : { status: "supplied", fileId: capture.storageId, failureReason: capture.failureReason },
-      });
+      const store = convexStore(ctx);
+      let queuedWebhooks = false;
+      const insertDelivery = store.webhookDeliveries.insert;
+      store.webhookDeliveries.insert = async (delivery) => {
+        queuedWebhooks = true;
+        return await insertDelivery(delivery);
+      };
+      const id = await operations.createThread(
+        store,
+        identity,
+        {
+          ...args,
+          capture:
+            capture.status === "failed"
+              ? capture
+              : capture.status === "captured"
+                ? { status: "captured", fileId: capture.storageId }
+                : { status: "supplied", fileId: capture.storageId, failureReason: capture.failureReason },
+        },
+        webhookUrlContext(),
+      );
       if (capture.status !== "failed") await markAttached(ctx, capture.storageId);
       // After the thread's own checks, so refusals of who may comment come first.
       if (args.mockup !== undefined) await checkThreadMockup(ctx, args.projectId, args.mockup, id as Id<"threads">);
+      if (queuedWebhooks) await ctx.scheduler.runAfter(0, internal.webhookDelivery.deliver, {});
       return id as Id<"threads">;
     }),
 });
@@ -171,8 +193,16 @@ export const reply = mutation({
   },
   handler: async (ctx, args) =>
     run(async () => {
-      const messageId = (await operations.reply(convexStore(ctx), await identityOf(ctx), args)) as Id<"messages">;
+      const store = convexStore(ctx);
+      let queuedWebhooks = false;
+      const insertDelivery = store.webhookDeliveries.insert;
+      store.webhookDeliveries.insert = async (delivery) => {
+        queuedWebhooks = true;
+        return await insertDelivery(delivery);
+      };
+      const messageId = (await operations.reply(store, await identityOf(ctx), args, webhookUrlContext())) as Id<"messages">;
       await touchThreadMockup(ctx, args.threadId);
+      if (queuedWebhooks) await ctx.scheduler.runAfter(0, internal.webhookDelivery.deliver, {});
       return messageId;
     }),
 });

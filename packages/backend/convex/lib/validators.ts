@@ -217,3 +217,30 @@ export const tokenUseValidator = v.union(
 );
 /** A use a token may be returned for (`TokenRead`): never `cleanup` or `privacy`, whose tokens stay inside narrow capabilities. */
 export const tokenReadValidator = v.union(v.object({ by: v.literal("person") }), v.object({ by: v.literal("job"), projects: v.array(v.string()) }));
+
+/** A project `@agent` mention stored on a message. */
+export const storedAgentMentionValidator = v.object({
+  agentId: v.string(),
+  handle: v.string(),
+  name: v.string(),
+});
+
+/** Per-webhook trigger filter configuration. */
+export const webhookTriggersValidator = v.object({
+  commentCreated: v.boolean(),
+  replyCreated: v.boolean(),
+  mode: v.union(v.literal("all"), v.literal("filtered")),
+  tags: v.array(v.string()),
+  anyAgent: v.boolean(),
+  agentHandles: v.array(v.string()),
+});
+
+/** AES-256-GCM encrypted webhook signing secret with 4-character masked hint. */
+export const storedWebhookSecretValidator = v.object({
+  ciphertext: v.string(),
+  iv: v.string(),
+  hint: v.string(),
+});
+
+export const webhookEventValidator = v.union(v.literal("comment.created"), v.literal("reply.created"), v.literal("webhook.test"));
+export const webhookDeliveryStatusValidator = v.union(v.literal("pending"), v.literal("sending"), v.literal("delivered"), v.literal("failed"));

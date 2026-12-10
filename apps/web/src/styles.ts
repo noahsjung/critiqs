@@ -164,6 +164,8 @@ export const APP_STYLES = `
   box-shadow: 0 8px 24px rgb(17 17 17 / 0.08); max-height: 240px; overflow: auto; }
 .mention-list li { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; cursor: pointer; font-size: 14px; }
 .mention-list li[aria-selected="true"] { background: var(--surface-2); }
+.mention-agent { display: inline-flex; align-items: center; gap: 4px; padding: 0 5px; border-radius: 6px; background: var(--surface-2); color: var(--accent); font-weight: 600; }
+.mention-agent-badge { display: inline-block; padding: 0 5px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line); color: var(--muted); font-size: 10px; font-weight: 600; line-height: 15px; text-transform: uppercase; }
 /* A project's setup emails, for its owners. */
 .section-title { margin: 8px 0 0; font-size: 15px; line-height: 22px; font-weight: 600; }
 .send-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border-top: 1px solid var(--line); }

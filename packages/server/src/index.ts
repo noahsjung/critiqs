@@ -57,3 +57,5 @@ export * from "./tickets/trackers/adf.ts";
 export * from "./tickets/webhooks.ts";
 export * from "./tickets/privacy.ts";
 export * from "./tickets/status.ts";
+export * from "./webhooks/send.ts";
+export * from "./webhooks/operations.ts";

@@ -217,5 +217,26 @@ export function httpTransport(deployment: Deployment, session: CookieSession, fe
     listAiModels: (projectId, draft) => call("listAiModels", draft === undefined ? { projectId } : { projectId, draft }),
     listPersonalAiModels: (draft) => call("listPersonalAiModels", draft === undefined ? {} : { draft }),
     useAiChoice: (projectId) => useQuery("aiChoice", projectId === null ? "skip" : { projectId }),
+    ...(deployment.webhooks != null
+      ? {
+          webhooks: {
+            useAgents: (projectId) => useQuery("projectAgents", projectId === null ? "skip" : { projectId }),
+            createAgent: (args) => change("createProjectAgent", args),
+            updateAgent: (args) => change("updateProjectAgent", args),
+            deleteAgent: (args) => change("deleteProjectAgent", args),
+            useWebhooks: (projectId) => useQuery("webhooks", projectId === null ? "skip" : { projectId }),
+            useDeliveries: (projectId, webhookId, limit) =>
+              useQuery(
+                "webhookDeliveries",
+                projectId === null || webhookId === null ? "skip" : { projectId, webhookId, ...(limit === undefined ? {} : { limit }) },
+              ),
+            createWebhook: (args) => change("createWebhook", { ...args }),
+            updateWebhook: (args) => change("updateWebhook", { ...args }),
+            rotateSecret: (args) => change("rotateWebhookSecret", args),
+            deleteWebhook: (args) => change("deleteWebhook", args),
+            sendTest: (args) => change("sendTestWebhook", args),
+          },
+        }
+      : {}),
   };
 }

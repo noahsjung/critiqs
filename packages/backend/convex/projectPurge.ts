@@ -362,6 +362,15 @@ export const purgeDbBatch = internalMutation({
     await deleteDocs(await ctx.db.query("ticketSettings").withIndex("by_project", (q) => q.eq("projectId", projectId)).take(remaining));
     if (remaining <= 0) return { status: "more", prefCursor: null };
 
+    await deleteDocs(await ctx.db.query("webhookDeliveries").withIndex("by_project_status", (q) => q.eq("projectId", projectId)).take(remaining));
+    if (remaining <= 0) return { status: "more", prefCursor: null };
+
+    await deleteDocs(await ctx.db.query("webhooks").withIndex("by_project", (q) => q.eq("projectId", projectId)).take(remaining));
+    if (remaining <= 0) return { status: "more", prefCursor: null };
+
+    await deleteDocs(await ctx.db.query("projectAgents").withIndex("by_project_handle", (q) => q.eq("projectId", projectId)).take(remaining));
+    if (remaining <= 0) return { status: "more", prefCursor: null };
+
     // 8. Scrub the purged projectId from users' `preferences.mutedProjects`, paginated.
     const prefs = await ctx.db.query("preferences").paginate({ numItems: remaining, cursor: prefCursor });
     for (const pref of prefs.page) {

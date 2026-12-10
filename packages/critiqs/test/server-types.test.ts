@@ -4,10 +4,10 @@ import type * as Published from "../src/server.d.ts";
 
 // The published types are written by hand; they must stay interchangeable with the real ones.
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
-// Test-only options (`mailer`, `aiModel`, `aiFetch`, and the address check's fake network) stay out of the published types.
-const options: Same<Omit<Published.CritiqsHandlerOptions, "database" | "addressCheck">, Omit<Real.CritiqsHandlerOptions, "database" | "mailer" | "aiModel" | "aiFetch" | "addressCheck">> = true;
+// Test-only options (`mailer`, `aiModel`, `aiFetch`, `webhookFetch`, and the address check's fake network) stay out of the published types.
+const options: Same<Omit<Published.CritiqsHandlerOptions, "database" | "addressCheck">, Omit<Real.CritiqsHandlerOptions, "database" | "mailer" | "aiModel" | "aiFetch" | "webhookFetch" | "addressCheck">> = true;
 // Optional properties don't affect assignability, so compare the option names too: a server option the published types forgot fails here.
-const optionNames: Same<keyof Published.CritiqsHandlerOptions, Exclude<keyof Real.CritiqsHandlerOptions, "mailer" | "aiModel" | "aiFetch">> = true;
+const optionNames: Same<keyof Published.CritiqsHandlerOptions, Exclude<keyof Real.CritiqsHandlerOptions, "mailer" | "aiModel" | "aiFetch" | "webhookFetch">> = true;
 const addressCheck: Same<Published.CritiqsHandlerOptions["addressCheck"], false | undefined> = true;
 // Developer setup emails need both addresses: the website setup links open, and this server's public one for report links.
 const emailLinks: Same<Pick<Published.CritiqsHandlerOptions, "webUrl" | "publicUrl">, { webUrl?: string; publicUrl?: string }> = true;

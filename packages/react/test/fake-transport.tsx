@@ -45,9 +45,12 @@ import type {
   TrackerAccountView,
   TrackerId,
   TrackerSignInStart,
+  ProjectAgentInfo,
+  WebhookDeliveryView,
+  WebhookView,
 } from "@critiqs/core";
 import { type ReactNode, useState } from "react";
-import type { BillingTransport, CritiqsTransport, InviteAnswer, MockupReply, MockupTransport, PagedList, QueryState, TicketTransport } from "../src/transport.ts";
+import type { BillingTransport, CritiqsTransport, InviteAnswer, MockupReply, MockupTransport, PagedList, QueryState, TicketTransport, WebhookTransport } from "../src/transport.ts";
 import { loadExport, type MockupListScope } from "@critiqs/core";
 
 /** Data a fake backend serves; `undefined` means still loading. Tests may change it between renders. */
@@ -118,6 +121,8 @@ export interface FakeBackend {
   aiChoiceError?: string;
   /** The reviewer's email choices; mention emails on and nothing muted by default, as from a backend without reply emails. */
   notificationSettings?: NotificationSettings;
+  /** Outgoing agent webhooks and project `@agent` handles; absent on older backends. */
+  webhooks?: FakeWebhooks;
   /** The reviewer's organizations; none by default. */
   organizations?: OrganizationSummary[];
   /** Organizations' details by ID; a missing one is still loading, and one the reviewer isn't in is refused. */
@@ -357,6 +362,114 @@ export function fakeTransport(backend: FakeBackend): CritiqsTransport {
     ...(backend.billing === undefined ? {} : { billing: fakeBilling(backend.billing, (name, args) => backend.calls?.push({ name, args })) }),
     ...(backend.mockups === undefined ? {} : { mockups: fakeMockups(backend.mockups, (name, args) => backend.calls?.push({ name, args })) }),
     ...(backend.trackers === undefined ? {} : { tickets: fakeTickets(backend.trackers, (name, args) => backend.calls?.push({ name, args })) }),
+    ...(backend.webhooks === undefined ? {} : { webhooks: fakeWebhooks(backend.webhooks, (name, args) => backend.calls?.push({ name, args })) }),
+  };
+}
+
+export interface FakeWebhooks {
+  agents: ProjectAgentInfo[];
+  hooks: WebhookView[];
+  deliveries?: Record<string, WebhookDeliveryView[]>;
+  sendTest?: (webhookId: string) => Promise<WebhookDeliveryView>;
+}
+
+function fakeWebhooks(state: FakeWebhooks, record: (name: string, args: unknown) => void): WebhookTransport {
+  let nextId = 1;
+  return {
+    useAgents: (projectId) => (projectId === null ? { status: "loading" } : { status: "ready", data: [...state.agents] }),
+    createAgent: async (args) => {
+      record("createAgent", args);
+      const created: ProjectAgentInfo = { _id: `agent_${nextId++}`, handle: args.handle, name: args.name, createdAt: 1000, updatedAt: 1000 };
+      state.agents = [...state.agents, created];
+      return created;
+    },
+    updateAgent: async (args) => {
+      record("updateAgent", args);
+      const current = state.agents.find((a) => a._id === args.agentId)!;
+      const updated = { ...current, handle: args.handle ?? current.handle, name: args.name ?? current.name, updatedAt: 2000 };
+      state.agents = state.agents.map((a) => (a._id === args.agentId ? updated : a));
+      return updated;
+    },
+    deleteAgent: async (args) => {
+      record("deleteAgent", args);
+      state.agents = state.agents.filter((a) => a._id !== args.agentId);
+    },
+    useWebhooks: (projectId) => (projectId === null ? { status: "loading" } : { status: "ready", data: [...state.hooks] }),
+    useDeliveries: (projectId, webhookId) =>
+      projectId === null || webhookId === null ? { status: "loading" } : { status: "ready", data: [...(state.deliveries?.[webhookId] ?? [])] },
+    createWebhook: async (args) => {
+      record("createWebhook", args);
+      const secret = `whsec_created_${nextId}secret1234`;
+      const webhook: WebhookView = {
+        _id: `wh_${nextId++}`,
+        projectId: args.projectId,
+        name: args.name,
+        url: args.url,
+        enabled: args.enabled ?? true,
+        triggers: args.triggers,
+        secretHint: secret.slice(-4),
+        secretRotatedAt: 1000,
+        createdAt: 1000,
+        updatedAt: 1000,
+        lastDelivery: null,
+      };
+      state.hooks = [...state.hooks, webhook];
+      return { webhook, secret };
+    },
+    updateWebhook: async (args) => {
+      record("updateWebhook", args);
+      const current = state.hooks.find((h) => h._id === args.webhookId)!;
+      const updated: WebhookView = {
+        ...current,
+        name: args.name ?? current.name,
+        url: args.url ?? current.url,
+        enabled: args.enabled ?? current.enabled,
+        triggers: args.triggers ?? current.triggers,
+        updatedAt: 2000,
+      };
+      state.hooks = state.hooks.map((h) => (h._id === args.webhookId ? updated : h));
+      return updated;
+    },
+    rotateSecret: async (args) => {
+      record("rotateSecret", args);
+      const current = state.hooks.find((h) => h._id === args.webhookId)!;
+      const secret = `whsec_rotated_${nextId++}xyz9`;
+      const updated: WebhookView = { ...current, secretHint: secret.slice(-4), secretRotatedAt: 3000, updatedAt: 3000 };
+      state.hooks = state.hooks.map((h) => (h._id === args.webhookId ? updated : h));
+      return { webhook: updated, secret };
+    },
+    deleteWebhook: async (args) => {
+      record("deleteWebhook", args);
+      state.hooks = state.hooks.filter((h) => h._id !== args.webhookId);
+    },
+    sendTest: async (args) => {
+      record("sendTest", args);
+      const delivery: WebhookDeliveryView = state.sendTest
+        ? await state.sendTest(args.webhookId)
+        : {
+            _id: `del_${nextId++}`,
+            webhookId: args.webhookId,
+            event: "webhook.test",
+            threadId: null,
+            messageId: null,
+            status: "delivered",
+            httpStatus: 200,
+            attempts: 1,
+            maxAttempts: 1,
+            error: null,
+            responseSnippet: "ok",
+            durationMs: 18,
+            createdAt: Date.now(),
+            lastAttemptAt: Date.now(),
+            finishedAt: Date.now(),
+            dueAt: Date.now(),
+          };
+      state.deliveries = {
+        ...(state.deliveries ?? {}),
+        [args.webhookId]: [delivery, ...(state.deliveries?.[args.webhookId] ?? [])],
+      };
+      return delivery;
+    },
   };
 }
 

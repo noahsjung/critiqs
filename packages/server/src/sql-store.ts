@@ -1,4 +1,4 @@
-import type { PageRequest, Role, TeamSize } from "@critiqs/core";
+import type { PageRequest, Role, TeamSize, WebhookDeliveryStatus, WebhookEventType, WebhookTriggers } from "@critiqs/core";
 import type {
   DeliveryRecord,
   DeveloperAttempt,
@@ -7,6 +7,7 @@ import type {
   InviteRecord,
   PlanAlertKind,
   PlanAlertRecord,
+  ProjectAgentRecord,
   ProjectOnboarding,
   MembershipRecord,
   MessageRecord,
@@ -24,7 +25,9 @@ import type {
   ReadStateRecord,
   SiteInstall,
   Store,
+  StoredAgentMention,
   StoredMention,
+  StoredSecret,
   AiSettingsRecord,
   PersonalAiSettingsChanges,
   PersonalAiSettingsRecord,
@@ -36,6 +39,8 @@ import type {
   ThreadMadeWith,
   ThreadTagRecord,
   UserRecord,
+  WebhookDeliveryRecord,
+  WebhookRecord,
 } from "./store.ts";
 import type { PurgeStepOptions, PurgeStepResult, ServerRecords, SignInAttempt } from "./server-store.ts";
 import { IMAGE_HEADER_BYTES, readImageHeader } from "./image-header.ts";
@@ -100,8 +105,11 @@ export const PREFIX = {
   developerSends: "E",
   projectAddresses: "e",
   openedProjects: "z",
+  projectAgents: "A",
+  webhooks: "W",
+  webhookDeliveries: "D",
 } as const;
-export const ID_PATTERN = /^[uptmrsfacdnqghkxwjyobilvezE]_[0-9a-f]{32}$/;
+export const ID_PATTERN = /^[uptmrsfacdnqghkxwjyobilvezEAWD]_[0-9a-f]{32}$/;
 
 export function newId(table: keyof typeof PREFIX): string {
   return `${PREFIX[table]}_${crypto.randomUUID().replace(/-/g, "")}`;
@@ -276,6 +284,7 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
     editedAt: row.edited_at,
     revision: row.revision,
     ...(row.mentions === null ? {} : { mentions: JSON.parse(row.mentions) as StoredMention[] }),
+    ...(row.agent_mentions === null ? {} : { agentMentions: JSON.parse(row.agent_mentions) as StoredAgentMention[] }),
     ...(row.project_id === null ? {} : { projectId: row.project_id }),
     ...(row.hashtags === null ? {} : { hashtags: JSON.parse(row.hashtags) as string[] }),
     ...(row.via === "agent" ? { via: "agent" as const } : {}),
@@ -444,6 +453,51 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
     threadId: row.thread_id,
     lastReadAt: row.last_read_at,
     manualUnread: row.manual_unread === 1,
+  });
+  const projectAgent = (row: ProjectAgentRow): ProjectAgentRecord => ({
+    _id: row.id,
+    projectId: row.project_id,
+    handle: row.handle,
+    name: row.name,
+    createdBy: row.created_by,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  });
+  const webhook = (row: WebhookRow): WebhookRecord => ({
+    _id: row.id,
+    projectId: row.project_id,
+    name: row.name,
+    url: row.url,
+    enabled: row.enabled === 1,
+    triggers: JSON.parse(row.triggers) as WebhookTriggers,
+    secretId: row.secret_id,
+    secret: JSON.parse(row.secret) as StoredSecret,
+    secretRotatedAt: row.secret_rotated_at,
+    createdBy: row.created_by,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  });
+  const webhookDelivery = (row: WebhookDeliveryRow): WebhookDeliveryRecord => ({
+    _id: row.id,
+    projectId: row.project_id,
+    webhookId: row.webhook_id,
+    event: row.event as WebhookEventType,
+    threadId: row.thread_id,
+    messageId: row.message_id,
+    status: row.status as WebhookDeliveryStatus,
+    attempts: row.attempts,
+    maxAttempts: row.max_attempts,
+    dueAt: row.due_at,
+    ...(row.claim_token === null ? {} : { claimToken: row.claim_token }),
+    ...(row.lease_until === null ? {} : { leaseUntil: row.lease_until }),
+    httpStatus: row.http_status,
+    responseSnippet: row.response_snippet,
+    error: row.error,
+    durationMs: row.duration_ms,
+    payloadJson: row.payload_json,
+    createdAt: row.created_at,
+    lastAttemptAt: row.last_attempt_at,
+    finishedAt: row.finished_at,
   });
 
   /** Updates only the given columns of one row. */
@@ -838,7 +892,7 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
       insert: async (record) => {
         const id = newId("messages");
         (await sql.run(
-          "INSERT INTO messages (id, thread_id, author_id, body, created_at, edited_at, revision, mentions, project_id, hashtags, via) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          "INSERT INTO messages (id, thread_id, author_id, body, created_at, edited_at, revision, mentions, agent_mentions, project_id, hashtags, via) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
           [
             id,
             record.threadId,
@@ -848,6 +902,7 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
             record.editedAt,
             record.revision,
             record.mentions === undefined ? null : json(record.mentions),
+            record.agentMentions === undefined ? null : json(record.agentMentions),
             record.projectId ?? null,
             record.hashtags === undefined ? null : json(record.hashtags),
             record.via ?? null,
@@ -860,6 +915,7 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
           body: changes.body,
           edited_at: changes.editedAt,
           mentions: changes.mentions === undefined ? undefined : json(changes.mentions),
+          agent_mentions: changes.agentMentions === undefined ? undefined : json(changes.agentMentions),
           project_id: changes.projectId,
           hashtags: changes.hashtags === undefined ? undefined : json(changes.hashtags),
         }),
@@ -1384,6 +1440,173 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
       },
       delete: async (fileId) => sql.run("DELETE FROM files WHERE id = ?", [fileId]),
     },
+
+    projectAgents: {
+      get: async (id) => {
+        const row = await sql.get<ProjectAgentRow>("SELECT * FROM project_agents WHERE id = ?", [id]);
+        return row === undefined ? null : projectAgent(row);
+      },
+      findByHandle: async (projectId, handle) => {
+        const row = await sql.get<ProjectAgentRow>("SELECT * FROM project_agents WHERE project_id = ? AND handle = ?", [projectId, handle]);
+        return row === undefined ? null : projectAgent(row);
+      },
+      list: async (projectId) =>
+        (await sql.all<ProjectAgentRow>("SELECT * FROM project_agents WHERE project_id = ? ORDER BY handle ASC, seq ASC", [projectId])).map(projectAgent),
+      insert: async (record) => {
+        const id = newId("projectAgents");
+        await sql.run(
+          "INSERT INTO project_agents (id, project_id, handle, name, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+          [id, record.projectId, record.handle, record.name, record.createdBy, record.createdAt, record.updatedAt],
+        );
+        return id;
+      },
+      patch: async (id, changes) =>
+        patch("project_agents", id, {
+          handle: changes.handle,
+          name: changes.name,
+          updated_at: changes.updatedAt,
+        }),
+      delete: async (id) => sql.run("DELETE FROM project_agents WHERE id = ?", [id]),
+    },
+
+    webhooks: {
+      get: async (id) => {
+        const row = await sql.get<WebhookRow>("SELECT * FROM webhooks WHERE id = ?", [id]);
+        return row === undefined ? null : webhook(row);
+      },
+      list: async (projectId) =>
+        (await sql.all<WebhookRow>("SELECT * FROM webhooks WHERE project_id = ? ORDER BY created_at ASC, seq ASC", [projectId])).map(webhook),
+      insert: async (record) => {
+        const id = newId("webhooks");
+        await sql.run(
+          "INSERT INTO webhooks (id, project_id, name, url, enabled, triggers, secret_id, secret, secret_rotated_at, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          [
+            id,
+            record.projectId,
+            record.name,
+            record.url,
+            record.enabled ? 1 : 0,
+            json(record.triggers),
+            record.secretId,
+            json(record.secret),
+            record.secretRotatedAt,
+            record.createdBy,
+            record.createdAt,
+            record.updatedAt,
+          ],
+        );
+        return id;
+      },
+      patch: async (id, changes) =>
+        patch("webhooks", id, {
+          name: changes.name,
+          url: changes.url,
+          enabled: changes.enabled === undefined ? undefined : changes.enabled ? 1 : 0,
+          triggers: changes.triggers === undefined ? undefined : json(changes.triggers),
+          secret_id: changes.secretId,
+          secret: changes.secret === undefined ? undefined : json(changes.secret),
+          secret_rotated_at: changes.secretRotatedAt,
+          updated_at: changes.updatedAt,
+        }),
+      delete: async (id) => sql.run("DELETE FROM webhooks WHERE id = ?", [id]),
+    },
+
+    webhookDeliveries: {
+      get: async (id) => {
+        const row = await sql.get<WebhookDeliveryRow>("SELECT * FROM webhook_deliveries WHERE id = ?", [id]);
+        return row === undefined ? null : webhookDelivery(row);
+      },
+      listForWebhook: async (webhookId, limit) =>
+        (
+          await sql.all<WebhookDeliveryRow>("SELECT * FROM webhook_deliveries WHERE webhook_id = ? ORDER BY created_at DESC, seq DESC LIMIT ?", [
+            webhookId,
+            limit,
+          ])
+        ).map(webhookDelivery),
+      latestForWebhook: async (webhookId) => {
+        const row = await sql.get<WebhookDeliveryRow>(
+          "SELECT * FROM webhook_deliveries WHERE webhook_id = ? ORDER BY created_at DESC, seq DESC LIMIT 1",
+          [webhookId],
+        );
+        return row === undefined ? null : webhookDelivery(row);
+      },
+      insert: async (record) => {
+        const id = newId("webhookDeliveries");
+        await sql.run(
+          "INSERT INTO webhook_deliveries (id, project_id, webhook_id, event, thread_id, message_id, status, attempts, max_attempts, due_at, claim_token, lease_until, http_status, response_snippet, error, duration_ms, payload_json, created_at, last_attempt_at, finished_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          [
+            id,
+            record.projectId,
+            record.webhookId,
+            record.event,
+            record.threadId,
+            record.messageId,
+            record.status,
+            record.attempts,
+            record.maxAttempts,
+            record.dueAt,
+            record.claimToken ?? null,
+            record.leaseUntil ?? null,
+            record.httpStatus ?? null,
+            record.responseSnippet ?? null,
+            record.error ?? null,
+            record.durationMs ?? null,
+            record.payloadJson,
+            record.createdAt,
+            record.lastAttemptAt ?? null,
+            record.finishedAt ?? null,
+          ],
+        );
+        return id;
+      },
+      patch: async (id, changes) =>
+        patch("webhook_deliveries", id, {
+          status: changes.status,
+          attempts: changes.attempts,
+          due_at: changes.dueAt,
+          claim_token: changes.claimToken,
+          lease_until: changes.leaseUntil,
+          http_status: changes.httpStatus,
+          response_snippet: changes.responseSnippet,
+          error: changes.error,
+          duration_ms: changes.durationMs,
+          payload_json: changes.payloadJson,
+          last_attempt_at: changes.lastAttemptAt,
+          finished_at: changes.finishedAt,
+        }),
+      due: async (now, limit) => {
+        const pending = await sql.all<WebhookDeliveryRow>(
+          "SELECT * FROM webhook_deliveries WHERE status = 'pending' AND due_at <= ? ORDER BY due_at ASC, seq ASC LIMIT ?",
+          [now, limit],
+        );
+        if (pending.length >= limit) return pending.map(webhookDelivery);
+        const expired = await sql.all<WebhookDeliveryRow>(
+          "SELECT * FROM webhook_deliveries WHERE status = 'sending' AND lease_until <= ? ORDER BY lease_until ASC, seq ASC LIMIT ?",
+          [now, limit - pending.length],
+        );
+        return [...pending, ...expired].map(webhookDelivery);
+      },
+      cancelForProject: async (projectId, now, reason) =>
+        sql.run(
+          "UPDATE webhook_deliveries SET status = 'failed', error = ?, finished_at = ? WHERE project_id = ? AND status IN ('pending', 'sending')",
+          [reason, now, projectId],
+        ),
+      cancelForWebhook: async (webhookId, now, reason) =>
+        sql.run(
+          "UPDATE webhook_deliveries SET status = 'failed', error = ?, finished_at = ? WHERE webhook_id = ? AND status IN ('pending', 'sending')",
+          [reason, now, webhookId],
+        ),
+      deleteFinishedBefore: async (before, limit) => {
+        const rows = await sql.all<{ id: string }>(
+          "SELECT id FROM webhook_deliveries WHERE finished_at IS NOT NULL AND finished_at < ? ORDER BY finished_at ASC, seq ASC LIMIT ?",
+          [before, limit],
+        );
+        for (const row of rows) {
+          await sql.run("DELETE FROM webhook_deliveries WHERE id = ?", [row.id]);
+        }
+        return rows.length;
+      },
+    },
   };
 }
 
@@ -1657,6 +1880,7 @@ export interface MessageRow {
   edited_at: number | null;
   revision: string | null;
   mentions: string | null;
+  agent_mentions: string | null;
   project_id: string | null;
   hashtags: string | null;
   via: string | null;
@@ -1676,6 +1900,54 @@ interface ReadStateRow {
   thread_id: string;
   last_read_at: number;
   manual_unread: number;
+}
+interface ProjectAgentRow {
+  seq: number;
+  id: string;
+  project_id: string;
+  handle: string;
+  name: string;
+  created_by: string;
+  created_at: number;
+  updated_at: number;
+}
+interface WebhookRow {
+  seq: number;
+  id: string;
+  project_id: string;
+  name: string;
+  url: string;
+  enabled: number;
+  triggers: string;
+  secret_id: string;
+  secret: string;
+  secret_rotated_at: number;
+  created_by: string;
+  created_at: number;
+  updated_at: number;
+}
+interface WebhookDeliveryRow {
+  seq: number;
+  id: string;
+  project_id: string;
+  webhook_id: string;
+  event: string;
+  thread_id: string | null;
+  message_id: string | null;
+  status: string;
+  attempts: number;
+  max_attempts: number;
+  due_at: number;
+  claim_token: string | null;
+  lease_until: number | null;
+  http_status: number | null;
+  response_snippet: string | null;
+  error: string | null;
+  duration_ms: number | null;
+  payload_json: string;
+  created_at: number;
+  last_attempt_at: number | null;
+  finished_at: number | null;
 }
 
 const DEFAULT_PURGE_BATCH = 100;
@@ -1926,6 +2198,9 @@ export function sqlServerRecords(sql: Sql, store: Store): ServerRecords {
         "ai_settings",
         "project_addresses",
         "opened_projects",
+        "webhook_deliveries",
+        "webhooks",
+        "project_agents",
       ] as const) {
         while (remaining > 0) {
           const deleted = await deleteChildBatch(table, "project_id", projectId);

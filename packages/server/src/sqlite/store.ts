@@ -16,7 +16,7 @@ export { ID_PATTERN, PREFIX } from "../sql-store.ts";
 // transaction, and operations on one database run one at a time.
 
 /** Schema version this code writes. Each migration below moves one version forward. */
-export const SCHEMA_VERSION = 27;
+export const SCHEMA_VERSION = 28;
 
 /** A migration: SQL, or a step that needs code, such as reading hashtags from existing messages. */
 type Migration = string | ((sql: SqlDriver) => void);
@@ -566,6 +566,66 @@ export const MIGRATIONS: Migration[] = [
   CREATE INDEX project_creations_by_project ON project_creations (project_id);
   CREATE INDEX read_states_by_thread ON read_states (thread_id);
   CREATE INDEX plan_alerts_by_project ON plan_alerts (project_id);
+  `,
+  // Outgoing agent webhooks and project @agent handles: agent mentions on messages, project_agents, webhooks, and webhook_deliveries outbox.
+  `
+  ALTER TABLE messages ADD COLUMN agent_mentions TEXT;
+  CREATE TABLE project_agents (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT NOT NULL UNIQUE,
+    project_id TEXT NOT NULL,
+    handle TEXT NOT NULL,
+    name TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    UNIQUE (project_id, handle)
+  );
+  CREATE INDEX project_agents_by_project ON project_agents (project_id, handle, seq);
+  CREATE TABLE webhooks (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT NOT NULL UNIQUE,
+    project_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    url TEXT NOT NULL,
+    enabled INTEGER NOT NULL,
+    triggers TEXT NOT NULL,
+    secret_id TEXT NOT NULL,
+    secret TEXT NOT NULL,
+    secret_rotated_at INTEGER NOT NULL,
+    created_by TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX webhooks_by_project ON webhooks (project_id, created_at, seq);
+  CREATE TABLE webhook_deliveries (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT NOT NULL UNIQUE,
+    project_id TEXT NOT NULL,
+    webhook_id TEXT NOT NULL,
+    event TEXT NOT NULL,
+    thread_id TEXT,
+    message_id TEXT,
+    status TEXT NOT NULL,
+    attempts INTEGER NOT NULL,
+    max_attempts INTEGER NOT NULL,
+    due_at INTEGER NOT NULL,
+    claim_token TEXT,
+    lease_until INTEGER,
+    http_status INTEGER,
+    response_snippet TEXT,
+    error TEXT,
+    duration_ms INTEGER,
+    payload_json TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    last_attempt_at INTEGER,
+    finished_at INTEGER
+  );
+  CREATE INDEX webhook_deliveries_by_webhook ON webhook_deliveries (webhook_id, created_at DESC, seq DESC);
+  CREATE INDEX webhook_deliveries_by_status_due ON webhook_deliveries (status, due_at, seq);
+  CREATE INDEX webhook_deliveries_by_status_lease ON webhook_deliveries (status, lease_until, seq);
+  CREATE INDEX webhook_deliveries_by_project_status ON webhook_deliveries (project_id, status);
+  CREATE INDEX webhook_deliveries_by_finished ON webhook_deliveries (finished_at) WHERE finished_at IS NOT NULL;
   `,
 ];
 
