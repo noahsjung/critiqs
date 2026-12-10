@@ -11,6 +11,7 @@ import { relative } from "node:path";
 import { beginSignIn, signInStatus, signOutComputer } from "./agent.mjs";
 import { workspaceApps } from "./app.mjs";
 import { runInit } from "./init.mjs";
+import { CLOUD_PROJECTS_NOTE, maybeRunSelfHostedSetup, parseSelfHostedTarget, SELF_HOSTED_PROJECTS_NOTE } from "./self-hosted.mjs";
 import { runShare } from "./share.mjs";
 import { beginSetup, checkProjectName, CLOUD_BACKEND_URL, DOCTOR_NOTE, doctor, doctorReport, formatOrganizationChoice, isConvexCloudPair, openBrowser, readiness, SetupError } from "./setup.mjs";
 
@@ -52,9 +53,17 @@ Options for init:
   --json                      Print the result as JSON, for scripts and coding agents
 
 Optional: keep feedback on your own backend instead of Critiqs Cloud
-  --own-convex                Deploy Critiqs to your team's own Convex deployment
-  --backend <url>             Use a Critiqs backend that is already deployed
-  --cloud                     Critiqs Cloud (the default)
+  --self-hosted [sqlite|postgres]  Set up Critiqs inside your own server with SQLite (default) or Postgres
+  --sqlite                         Shorthand for --self-hosted=sqlite
+  --postgres                       Shorthand for --self-hosted=postgres
+  --project <projectId>            Use a specific project ID (for self-hosted, p_ followed by 32 hex digits)
+  --own-convex                     Deploy Critiqs to your team's own Convex deployment
+  --backend <url>                  Use a Critiqs backend that is already deployed
+  --cloud                          Critiqs Cloud (the default)
+
+Where projects live:
+  ${CLOUD_PROJECTS_NOTE}
+  ${SELF_HOSTED_PROJECTS_NOTE}
 
 Keys, read from the environment or asked for (own Convex only):
   CONVEX_DEPLOY_KEY           A production deploy key from your Convex project's settings
@@ -78,6 +87,7 @@ export function parseCommand(argv) {
   const options = {
     command: null,
     projectId: null,
+    project: null,
     dir: ".",
     dryRun: false,
     target: null,
@@ -105,6 +115,18 @@ export function parseCommand(argv) {
       else if (arg === "--dry-run") options.dryRun = true;
       else if (arg === "--cloud") options.target = "cloud";
       else if (arg === "--own-convex") options.target = "own-convex";
+      else if (arg === "--sqlite") options.target = "self-hosted:sqlite";
+      else if (arg === "--postgres") options.target = "self-hosted:postgres";
+      else if (arg === "--self-hosted" || arg.startsWith("--self-hosted=")) {
+        let db = "sqlite";
+        if (arg.startsWith("--self-hosted=")) {
+          db = arg.slice("--self-hosted=".length);
+        } else if (argv[i + 1] === "sqlite" || argv[i + 1] === "postgres") {
+          db = argv[++i];
+        }
+        if (db !== "sqlite" && db !== "postgres") throw new Error("--self-hosted accepts sqlite or postgres.");
+        options.target = `self-hosted:${db}`;
+      } else if (arg === "--project" || arg.startsWith("--project=")) options.project = value("--project");
       else if (arg === "--backend" || arg.startsWith("--backend=")) options.target = value("--backend");
       else if (arg === "--name" || arg.startsWith("--name=")) options.name = value("--name");
       else if (arg === "--org" || arg.startsWith("--org=")) {
@@ -135,7 +157,7 @@ export function parseCommand(argv) {
     return { error: options.command === null ? "Missing command." : `Unknown command ${options.command}.` };
   }
   if (positional.length > (options.command === "init" ? 2 : 1)) return { error: `Unexpected argument ${positional.at(-1)}.` };
-  if (options.target !== null && options.target !== "cloud" && options.target !== "own-convex") {
+  if (options.target !== null && options.target !== "cloud" && options.target !== "own-convex" && parseSelfHostedTarget(options.target) === null) {
     try {
       new URL(options.target);
     } catch {
@@ -228,7 +250,10 @@ async function runSetup(options, { cwd, print, env = process.env, fetchFn = fetc
       if (chosen === null) throw new SetupError("No app was chosen, so nothing was changed. Run init again in the app's folder, or pass --dir <app folder>.");
       root = chosen;
     }
-    const target = options.target ?? "cloud";
+    const selfHosted = await maybeRunSelfHostedSetup(options, { root, cwd, io, print, say, env, fetchFn, printChecks });
+    if (selfHosted.handled) return selfHosted.code;
+    const chosenTarget = selfHosted.target;
+    const target = chosenTarget ?? "cloud";
     const keys = {};
     if (target === "own-convex") {
       // A new deployment means a new project, so a name it can't take is refused before asking for keys.
@@ -249,7 +274,7 @@ async function runSetup(options, { cwd, print, env = process.env, fetchFn = fetc
       root,
       cwd,
       // An explicit choice only; otherwise a project the code names is kept wherever it is.
-      target: options.target,
+      target: chosenTarget,
       name: options.name ?? undefined,
       org: options.org,
       reviewUrl: options.reviewUrl ?? undefined,
@@ -270,6 +295,7 @@ async function runSetup(options, { cwd, print, env = process.env, fetchFn = fetc
       const { env: connectedEnv } = setup.connected;
       const from = connectedEnv ? ` (${connectedEnv.name} in ${connectedEnv.file === null ? "this shell's environment" : relative(cwd, connectedEnv.file) || connectedEnv.file})` : "";
       say(`The code already uses project ${setup.connected.projectId}${from} on ${where}, so nothing was created. Checking it…`);
+      if (setup.backendUrl === CLOUD_BACKEND_URL) say(CLOUD_PROJECTS_NOTE);
       const report = doctorReport(await doctor({ root, cwd, fetchFn, env, envFile: options.envFile }));
       if (options.json) print(JSON.stringify({ ok: report.ok, connected: setup.connected, ...report }, null, 2));
       else printChecks(report.checks, print);
@@ -310,6 +336,7 @@ async function runSetup(options, { cwd, print, env = process.env, fetchFn = fetc
       print("");
       printChecks(stages, print);
       if (result.written.preview) print(result.written.preview.split("\n").map((line) => `    ${line}`).join("\n"));
+      if (result.backendUrl === CLOUD_BACKEND_URL) print(`\n${CLOUD_PROJECTS_NOTE}`);
       if (result.written.ok) print("\nRun npx critiqs doctor any time to check the setup.");
     }
     return result.written.ok ? 0 : 1;
@@ -385,8 +412,8 @@ function printChecks(checks, print) {
 }
 
 async function runDoctor(options, { cwd, print }) {
-  if (options.target === "cloud" || options.target === "own-convex") {
-    print(`doctor checks the backend the prototype names; use --backend <url> to check another.\n\n${USAGE}`);
+  if (options.target === "cloud" || options.target === "own-convex" || parseSelfHostedTarget(options.target) !== null) {
+    print(`doctor checks the backend the prototype names; use --backend <url> (such as --backend http://localhost:<port>/critiqs) to check another.\n\n${USAGE}`);
     return 2;
   }
   const report = doctorReport(await doctor({ root: resolve(cwd, options.dir), cwd, backendUrl: options.target ?? undefined, envFile: options.envFile }));
@@ -421,7 +448,7 @@ export async function runCli(argv, { cwd = process.cwd(), print = console.log, e
   }
   if (options.command === "doctor") return await runDoctor(options, { cwd, print });
   if (options.command === "sign-in" || options.command === "sign-out") {
-    if (options.target === "own-convex") {
+    if (options.target === "own-convex" || parseSelfHostedTarget(options.target) !== null) {
       print(`${options.command} needs a deployed backend: use --backend <url>.\n\n${USAGE}`);
       return 2;
     }
@@ -429,8 +456,8 @@ export async function runCli(argv, { cwd = process.cwd(), print = console.log, e
     return options.command === "sign-in" ? await runSignIn({ ...options, backendUrl }, { print, env, fetchFn, sleep }) : await runSignOut({ backendUrl }, { print, env, fetchFn });
   }
   if (options.projectId !== null) {
-    if (options.target !== null || options.name !== null || options.org !== null || options.reviewUrl !== null || options.signIn !== null || options.newProject || options.json) {
-      print(`An existing project's ID is written as it is; --cloud, --own-convex, --backend, --name, --org, --review-url, --remote, --browser, --new-project, and --json are for creating or connecting a project.\n\n${USAGE}`);
+    if (options.target !== null || options.project !== null || options.name !== null || options.org !== null || options.reviewUrl !== null || options.signIn !== null || options.newProject || options.json) {
+      print(`An existing project's ID is written as it is; --cloud, --self-hosted, --sqlite, --postgres, --own-convex, --backend, --project, --name, --org, --review-url, --remote, --browser, --new-project, and --json are for creating or connecting a project.\n\n${USAGE}`);
       return 2;
     }
     return runInit(
@@ -444,7 +471,22 @@ export async function runCli(argv, { cwd = process.cwd(), print = console.log, e
         ...(options.envFile !== null ? ["--project-env-file", options.envFile] : []),
         ...(options.dryRun ? ["--dry-run"] : []),
       ],
-      { cwd, print },
+      { cwd, print, env },
+    );
+  }
+  if (options.project !== null && options.target === null && options.name === null && options.org === null && options.reviewUrl === null && options.signIn === null && !options.newProject && !options.json) {
+    return runInit(
+      [
+        "init",
+        options.project,
+        "--dir",
+        options.dir,
+        ...(options.entry !== null ? ["--entry", options.entry] : []),
+        ...(options.mount !== null ? ["--mount", options.mount] : []),
+        ...(options.envFile !== null ? ["--project-env-file", options.envFile] : []),
+        ...(options.dryRun ? ["--dry-run"] : []),
+      ],
+      { cwd, print, env },
     );
   }
   return await runSetup(options, { cwd, print, env, fetchFn, sleep, ask });

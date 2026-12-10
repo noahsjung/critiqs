@@ -1690,7 +1690,10 @@ function deliveryPayloadFileId(raw: string | null): string | null {
   }
 }
 
-/** The HTTP server's own records over `sql`: settings, sign-in attempts, code counters, sessions, and project purge. */
+const bootstrapMarkerKey = (projectId: string) => `bootstrap:project:${projectId}`;
+const bootstrapUnclaimedKey = (projectId: string) => `bootstrap:unclaimed:${projectId}`;
+
+/** The HTTP server's own records over `sql`: settings, sign-in attempts, code counters, sessions, bootstrap markers, and project purge. */
 export function sqlServerRecords(sql: Sql, store: Store): ServerRecords {
   const attempt = (row: AttemptRow): SignInAttempt => ({
     keyHash: row.key_hash,
@@ -1711,6 +1714,62 @@ export function sqlServerRecords(sql: Sql, store: Store): ServerRecords {
       const value = create();
       await sql.run("INSERT INTO settings (key, value) VALUES (?, ?)", [key, value]);
       return value;
+    },
+    bootstrap: {
+      ensureProject: async (spec) => {
+        const markerKey = bootstrapMarkerKey(spec.id);
+        const unclaimedKey = bootstrapUnclaimedKey(spec.id);
+        const marker = await sql.get<{ value: string }>("SELECT value FROM settings WHERE key = ?", [markerKey]);
+        const existing = await sql.get<{ id: string; created_by: string; deleted_at: number | null }>(
+          "SELECT id, created_by, deleted_at FROM projects WHERE id = ?",
+          [spec.id],
+        );
+        if (marker !== undefined || existing !== undefined) {
+          // Record the bootstrap marker for pre-existing projects too so a later soft-delete + hard-purge never resurrects them.
+          if (marker === undefined) {
+            await sql.run("INSERT INTO settings (key, value) VALUES (?, '1') ON CONFLICT (key) DO NOTHING", [markerKey]);
+          }
+          const unclaimed = await sql.get<{ value: string }>("SELECT value FROM settings WHERE key = ?", [unclaimedKey]);
+          if (unclaimed !== undefined && existing !== undefined && existing.deleted_at === null && existing.created_by === spec.createdBy) {
+            return "unclaimed";
+          }
+          return "existing";
+        }
+        await sql.run(
+          "INSERT INTO projects (id, name, tags, created_by, created_at, review_url, organization_id, onboarding, review_access, deleted_at, deleted_by, purge_after) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, NULL, NULL, NULL) ON CONFLICT (id) DO NOTHING",
+          [spec.id, spec.name, JSON.stringify(spec.tags), spec.createdBy, spec.createdAt, spec.reviewUrl ?? null, spec.reviewAccess],
+        );
+        const inserted = await sql.get<{ created_by: string; deleted_at: number | null }>(
+          "SELECT created_by, deleted_at FROM projects WHERE id = ?",
+          [spec.id],
+        );
+        await sql.run("INSERT INTO settings (key, value) VALUES (?, '1') ON CONFLICT (key) DO NOTHING", [markerKey]);
+        if (inserted !== undefined && inserted.deleted_at === null && inserted.created_by === spec.createdBy) {
+          await sql.run("INSERT INTO settings (key, value) VALUES (?, '1') ON CONFLICT (key) DO NOTHING", [unclaimedKey]);
+          return "created";
+        }
+        return "existing";
+      },
+      isUnclaimed: async (projectId) =>
+        (await sql.get<{ value: string }>("SELECT value FROM settings WHERE key = ?", [bootstrapUnclaimedKey(projectId)])) !== undefined,
+      claimProject: async ({ projectId, expectedOwner, userId, organizationId }) => {
+        const unclaimedKey = bootstrapUnclaimedKey(projectId);
+        const unclaimed = await sql.get<{ value: string }>("SELECT value FROM settings WHERE key = ?", [unclaimedKey]);
+        if (unclaimed === undefined) return false;
+        const row = await sql.get<{ created_by: string; deleted_at: number | null }>(
+          "SELECT created_by, deleted_at FROM projects WHERE id = ?",
+          [projectId],
+        );
+        await sql.run("DELETE FROM settings WHERE key = ?", [unclaimedKey]);
+        if (row === undefined || row.deleted_at !== null || row.created_by !== expectedOwner) return false;
+        await sql.run("UPDATE projects SET created_by = ?, organization_id = ? WHERE id = ? AND created_by = ? AND deleted_at IS NULL", [
+          userId,
+          organizationId,
+          projectId,
+          expectedOwner,
+        ]);
+        return true;
+      },
     },
     attempts: {
       get: async (keyHash) => {

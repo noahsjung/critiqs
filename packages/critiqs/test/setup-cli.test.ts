@@ -392,50 +392,50 @@ function viteApp() {
 }
 const mainSource = (root: string) => readFileSync(join(root, "src", "main.tsx"), "utf8");
 
-test.each(["fresh", "mounted", "different backend"])("following HTTP recovery keeps one component in a %s app", async (kind) => {
+test.each(["fresh", "mounted", "different backend"])("single-pass HTTP self-hosted init keeps one component in a %s app", async (kind) => {
   const backendUrl = "http://localhost:9090/critiqs";
   const root = kind === "fresh" ? viteApp() : app(`<Critiqs version="v1" backend="${kind === "mounted" ? backendUrl : "http://localhost:8080/critiqs"}" />`);
   const file = join(root, "src", kind === "fresh" ? "main.tsx" : "App.tsx");
   const before = readFileSync(file, "utf8");
   const requests: string[] = [];
+  const httpFetch = (async (url: string) => {
+    requests.push(url);
+    if (url.endsWith("/critiqs/config")) return Response.json({ protocol: 5, transport: "http", signIn: "host", signInUrl: backendUrl });
+    if (url.includes("/critiqs/health")) return Response.json({ protocol: 5, signIn: "host", email: false, plans: false, project: "missing" });
+    return new Response("Not found", { status: 404 });
+  }) as unknown as typeof fetch;
+
+  // Direct beginSetup (used by Cloud/Convex sign-in flow) stays non-destructive and points to the single-pass CLI.
   let advice = "";
   try {
-    await beginSetup({
-      root,
-      ...(kind === "mounted" ? {} : { target: backendUrl }),
-      fetchFn: (async (url: string) => {
-        requests.push(url);
-        return Response.json({ protocol: 5, transport: "http", signIn: "host" });
-      }) as unknown as typeof fetch,
-    });
+    await beginSetup({ root, ...(kind === "mounted" ? {} : { target: backendUrl }), fetchFn: httpFetch });
   } catch (error) {
     advice = (error as Error).message;
   }
   expect(requests).toEqual([`${backendUrl}/critiqs/config`]);
   expect(readFileSync(file, "utf8")).toBe(before);
-  expect(advice).toContain(`the backend setting "${backendUrl}": on the existing one, or if the app has none, add Critiqs once with only that setting (React: critiqs-react)`);
-  expect(advice).toContain("then run npx critiqs init <projectId> to write its ID, keeping the backend");
+  expect(advice).toContain("critiqs.app/projects");
+  expect(advice).toContain(`npx critiqs init --backend ${backendUrl}`);
 
-  // Follow the emitted instructions: update an existing component, or add
-  // one with only the backend when absent, then set the sidebar's ID.
-  const backendSetting = advice.match(/the backend setting ("[^"]+")/)![1]!;
-  let followed = before;
-  if (kind === "fresh") {
-    followed = `import { Critiqs } from "critiqs-react";\n${before.replace("render(<App />)", `render(<><App /><Critiqs backend=${backendSetting} /></>)`)}`;
-  } else {
-    followed = before.replace(/backend="[^"]+"/, `backend=${backendSetting}`);
-  }
-  followed = followed.replace(/<Critiqs\b/, `<Critiqs projectId="${PROJECT}"`);
-  writeFileSync(file, followed);
-  new Bun.Transpiler({ loader: "tsx" }).transformSync(followed);
+  // Running the CLI wires the existing or fresh app in one clean pass, keeping one component and existing props.
+  const out: string[] = [];
+  const code = await runCli(["init", "--backend", backendUrl, "--project", "p_0123456789abcdef0123456789abcdef"], {
+    cwd: root,
+    print: (line: string) => out.push(line),
+    fetchFn: httpFetch,
+  });
+  expect(code).toBe(0);
+  const after = readFileSync(file, "utf8");
+  new Bun.Transpiler({ loader: "tsx" }).transformSync(after);
   expect(findCritiqsUsages(root)).toHaveLength(1);
-  expect(readUsage(root)).toMatchObject({ usage: { projectId: { value: PROJECT }, backend: { value: backendUrl } } });
-  if (kind !== "fresh") expect(followed).toContain('version="v1"');
-  expect(runInit(["init", PROJECT], { cwd: root, print: () => {} })).toBe(0);
-  expect(readFileSync(file, "utf8")).toBe(followed);
+  expect(readUsage(root)).toMatchObject({ usage: { projectId: { value: "p_0123456789abcdef0123456789abcdef" }, backend: { value: backendUrl } } });
+  if (kind !== "fresh") expect(after).toContain('version="v1"');
+  expect(out.join("\n")).toContain("do not appear on critiqs.app/projects");
+  expect(runInit(["init", "p_0123456789abcdef0123456789abcdef"], { cwd: root, print: () => {} })).toBe(0);
+  expect(readFileSync(file, "utf8")).toBe(after);
   const noFetch = (async () => { throw new Error("Connected retry must not use the network"); }) as unknown as typeof fetch;
   expect(await beginSetup({ root, fetchFn: noFetch })).toMatchObject({
-    connected: { projectId: PROJECT, backendUrl },
+    connected: { projectId: "p_0123456789abcdef0123456789abcdef", backendUrl },
   });
 });
 

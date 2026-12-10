@@ -1343,14 +1343,14 @@ export async function beginSetup({
   } else backendUrl = target;
   if (backendUrl.startsWith("/")) {
     throw new SetupError(
-      `The app uses Critiqs inside its own server at ${backendUrl}. ${existing !== null ? "Change this project's review address" : "Create a new project"} in the Critiqs sidebar on the running app${existing !== null ? "." : `, then run npx critiqs init <projectId> to write its ID, keeping the backend setting ${JSON.stringify(backendUrl)}.`} No Cloud project was created.`,
+      `The app uses a self-hosted Critiqs server at ${backendUrl}. ${existing !== null ? "Change this project's review address in the Critiqs sidebar on the running app." : "Run npx critiqs init --self-hosted to configure it in one pass, keeping your projects in your own database (not on critiqs.app/projects)."} No Cloud project was created.`,
     );
   }
   const backend = await resolveBackend(backendUrl, { fetchFn });
   if (backend.transport === "http") {
     throw new SetupError(
-      `${backend.backendUrl} is Critiqs inside your app's own server. Give the app's Critiqs the backend setting ${JSON.stringify(backend.backendUrl)}: on the existing one, or if the app has none, add Critiqs once with only that setting (${wiring.adapter.name}: ${packageOf(wiring.adapter)}). ` +
-        "Create the project in its Critiqs sidebar on the running app, then run npx critiqs init <projectId> to write its ID, keeping the backend.",
+      `${backend.backendUrl} is a self-hosted Critiqs server (projects live in your own database and are managed in your app's Critiqs sidebar, not on critiqs.app/projects). ` +
+        `Run npx critiqs init --backend ${backend.backendUrl} from the CLI to connect it in one pass.`,
     );
   }
   if (existing === null && requestedOrg !== null && !backend.organizations) {

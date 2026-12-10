@@ -2,9 +2,11 @@ export declare const USAGE: string;
 export interface CommandOptions {
   command: "init" | "doctor" | "mcp" | "sign-in" | "sign-out" | null;
   projectId: string | null;
+  /** Optional `--project <id>` flag value. */
+  project: string | null;
   dir: string;
   dryRun: boolean;
-  /** "cloud", "own-convex", or a backend URL. */
+  /** "cloud", "own-convex", "self-hosted:sqlite", "self-hosted:postgres", or a backend URL. */
   target: string | null;
   name: string | null;
   org: string | null;

@@ -1,15 +1,110 @@
 ---
-title: Self-hosting on your own Convex
-description: Deploy Critiqs's open-source backend to your own Convex deployment, configure email, R2 capture storage, and AI keys.
+title: Self-hosting Critiqs
+description: Self-host Critiqs with SQLite, Postgres, or your own Convex deployment, and see how self-hosted projects differ from Critiqs Cloud.
 section: Guides
 order: 2
 ---
 
-Critiqs is open source under the MIT license. Instead of using Critiqs Cloud, you can run Critiqs's Convex backend functions on your own Convex deployment so comments, captures, and mockups stay on storage your team controls.
+Critiqs is open source under the MIT license. Instead of using Critiqs Cloud, you can run Critiqs's server on your own database (SQLite or Postgres) or deploy Critiqs's Convex functions to your own Convex account.
 
 Self-hosted deployments have no Critiqs Cloud plans or plan limits.
 
-## Prerequisites
+## Where your projects live (Critiqs Cloud vs. Self-hosted)
+
+| Hosting option | Where projects live | Where you manage them |
+| --- | --- | --- |
+| **Critiqs Cloud** | On Critiqs's hosted service | In [critiqs.app/projects](https://critiqs.app/projects) and in your app's Critiqs sidebar |
+| **Self-hosted (SQLite / Postgres)** | In your own SQLite file or Postgres database | Directly inside your app's Critiqs sidebar — they do **not** appear on `critiqs.app/projects` |
+| **Self-hosted (your own Convex)** | In your team's own Convex deployment | Inside your app's Critiqs sidebar (not on `critiqs.app/projects`) |
+
+- **Critiqs Cloud:** Projects live in `critiqs.app/projects`. Critiqs operates the database, sign-in emails, and notifications with no keys to configure.
+- **Self-hosted (SQLite / Postgres):** Projects live in your own database and are managed directly inside your app's Critiqs sidebar — they do not appear on `critiqs.app/projects`. No Critiqs service is involved.
+
+## Self-hosting inside your app (SQLite or Postgres)
+
+You can embed Critiqs's server directly inside your own Node.js or Bun app and store feedback and screenshots in a local **SQLite** file or a shared **Postgres** database.
+
+- **Use SQLite** for local development or a single long-running server with a disk that survives restarts. SQLite requires **Node.js 22.13 or later**, or **Bun**. Static hosts and serverless platforms without persistent disk cannot keep a SQLite file.
+- **Use Postgres** when multiple server instances share one database, or when hosting on a platform with a managed Postgres database. Under Bun, Critiqs uses Bun's built-in Postgres client. Under Node.js, install the `pg` package (`npm install pg`).
+
+### Set up in one pass
+
+1. Install your framework's Critiqs package (for example, `npm install critiqs-react`).
+2. Run `init` once for SQLite or Postgres (or run `npx critiqs init` interactively and pick a self-hosted option):
+
+   ```sh
+   # SQLite (single server or local development)
+   npx critiqs init --self-hosted
+   # Equivalent shorthand:
+   npx critiqs init --sqlite
+
+   # Postgres (shared database across multiple servers)
+   npx critiqs init --self-hosted=postgres
+   # Equivalent shorthand:
+   npx critiqs init --postgres
+   ```
+
+   `init` finishes everything in **one pass**:
+   - Generates a valid self-hosted project ID (`p_` followed by 32 hex characters), or uses the ID you pass with `--project <p_...>`.
+   - Wires `<Critiqs backend="/critiqs" ... />` (or `/api/critiqs` for Next.js Pages Router) and sets the project ID in your app's `.env` file or code.
+   - Scaffolds your `/critiqs` server route (for Next.js App Router, Next.js Pages Router, SvelteKit, Nuxt, or Astro) or a ready-to-mount `critiqs.server.ts` module for Express, Node.js, or Bun servers. Existing handler files are never overwritten.
+
+3. Configure your database (Postgres only):
+   - For **SQLite**, Critiqs defaults to `./critiqs.sqlite` (or `CRITIQS_DATABASE_URL` if set). Keep `critiqs.sqlite*` out of Git.
+   - For **Postgres**, set `CRITIQS_DATABASE_URL` (or `DATABASE_URL`) to your `postgres://` connection URL, and install `pg` if running on Node.js. Critiqs stores its tables in a `critiqs` schema.
+
+4. Start your app, open it in a browser, sign in from the Critiqs toolbar, and comment right away — no second `npx critiqs init` run is needed.
+
+### How first-start project auto-bootstrap works
+
+The scaffolded handler passes `project: { id, name }` to `createCritiqsHandler`:
+
+```ts
+import { createCritiqsHandler } from "critiqs-react/server";
+
+const projectId = process.env.NEXT_PUBLIC_CRITIQS_PROJECT_ID || "p_0123456789abcdef0123456789abcdef";
+
+const critiqs = await createCritiqsHandler({
+  database: process.env.CRITIQS_DATABASE_URL || "critiqs.sqlite",
+  basePath: "/critiqs",
+  // Configure email (RESEND_API_KEY + CRITIQS_EMAIL_FROM) or pass identify for your app's own sign-in.
+  project: { id: projectId, name: "my-app" },
+});
+```
+
+- **Idempotent on every start:** On first start, Critiqs creates the project in your database if it does not already exist. Restarts, concurrent server startups across multiple Postgres instances, and re-runs never create duplicate projects, never overwrite an existing project's name or settings, and never recreate a project you deleted.
+- **Safe default access, instant first-user commenting:** Just like Critiqs Cloud, auto-bootstrapped projects default to **Your organization only** (`reviewAccess: "organization"`). The **first verified reviewer who signs in** automatically claims ownership of the project and becomes admin of its organization, so they can comment right away and invite teammates — or switch to **Anyone signed in with the link** — from **Who has access** in your app's Critiqs sidebar. On a public deployment, sign in yourself right after starting the app before sharing the link so you claim ownership first.
+- **Optional starting settings:** You can also pass `reviewUrl` or `reviewAccess: "anyone"` inside `project` on first creation; once created, manage settings in your app's Critiqs sidebar.
+- **Environment overrides:** The generated server handler reads your framework's project ID environment variable at runtime and falls back to the generated ID so plain Node and dev servers work immediately. If a deployment uses a different project ID, set the variable in both your app's build settings and your server's runtime environment.
+
+### Connect an already-running self-hosted server
+
+If you already mounted `createCritiqsHandler` in your server, point `init` at its running URL:
+
+```sh
+npx critiqs init --backend http://localhost:3000/critiqs
+```
+
+Pass `--project p_<32 hex digits>` to wire a specific project ID. You can verify any running self-hosted server at any time with:
+
+```sh
+npx critiqs doctor --backend http://localhost:3000/critiqs
+```
+
+### Sign-in, email, and AI on SQLite / Postgres
+
+- **Local development sign-in:** `developmentSignIn: true` shows 6-digit sign-in codes directly in the sign-in popup for loopback connections (`127.0.0.1` / `::1`) verified from the server socket (never from the `Host` header), with no email service needed. Frameworks whose route handlers do not expose the client socket address (such as Next.js App Router) use `email` or `identify` instead.
+- **Email-code sign-in and mention emails:** Pass `email: { resendApiKey, from }` (reading `RESEND_API_KEY` and `CRITIQS_EMAIL_FROM` from your server environment).
+- **Your app's own sign-in:** Pass `identify: (request) => ({ id, name, email })` (or `null` when signed out) to use your app's existing session with no email service required.
+- **Optional AI:** Pass `ai: { provider, model, apiKey, encryptionKey }` to `createCritiqsHandler` from your server environment to enable automatic tag grouping and natural-language search.
+
+---
+
+## Self-hosting on your own Convex
+
+Instead of running an embedded SQLite or Postgres server inside your app, you can deploy Critiqs's Convex backend functions to your own Convex deployment so comments, captures, and mockups stay in your own Convex account.
+
+### Prerequisites
 
 - Node.js 20 or later
 - An app with its framework's Critiqs package installed (see [Install Critiqs](/docs/install))
@@ -18,7 +113,7 @@ Self-hosted deployments have no Critiqs Cloud plans or plan limits.
   - A self-hosted Convex backend with `CONVEX_SELF_HOSTED_URL` and `CONVEX_SELF_HOSTED_ADMIN_KEY`
 - Optional: a Resend API key and verified sending domain if you want mention, reply, and invite emails
 
-## 1. Deploy and connect your app
+### 1. Deploy and connect your app
 
 1. Install your framework's Critiqs package if you have not already, such as:
 
@@ -53,7 +148,7 @@ Self-hosted deployments have no Critiqs Cloud plans or plan limits.
    npx critiqs init --review-url https://staging.example.com
    ```
 
-## Connect additional apps to the same deployment
+### Connect additional apps to the same deployment
 
 Once Critiqs is deployed to your Convex backend, connect other apps to it without redeploying:
 
@@ -63,7 +158,7 @@ npx critiqs init --backend https://<deployment>.convex.cloud
 
 For coding agents, pass `--backend https://<deployment>.convex.cloud` to `npx critiqs sign-in` and in MCP tool calls (see [MCP](/docs/mcp)).
 
-## Configure sign-in
+### Configure sign-in
 
 By default, `init --own-convex` sets `CRITIQS_AUTH_ISSUER` to Critiqs Cloud's sign-in service. Your feedback, captures, and mockups stay on your Convex deployment, while Critiqs Cloud emails one-time sign-in codes.
 
@@ -78,7 +173,7 @@ To run your own sign-in service on your Convex deployment with no Critiqs Cloud 
 
 If you run a custom sign-in service at another address, set `CRITIQS_SIGN_IN_URL` in your shell before running `npx critiqs init --own-convex`.
 
-## Configure mention and reply emails
+### Configure mention and reply emails
 
 To send mention, reply, and organization invite emails from your Convex deployment, target the same deployment (for example with `--prod`, or by setting `CONVEX_DEPLOYMENT` or `CONVEX_DEPLOY_KEY` in the process environment) and set these variables:
 
@@ -89,7 +184,7 @@ npx convex env set --prod CRITIQS_EMAIL_FROM
 
 Enter each value at the stdin prompt (for example `Critiqs <critiqs@example.com>` on a domain verified in Resend). Without Resend configured, mentions still post and highlight in threads, and no email is sent.
 
-## Optional: store captures in private Cloudflare R2
+### Optional: store captures in private Cloudflare R2
 
 By default, captures and screenshots are stored in native Convex file storage. To store image bytes in a private Cloudflare R2 bucket while keeping comments, metadata, and access checks in Convex:
 
@@ -109,7 +204,7 @@ By default, captures and screenshots are stored in native Convex file storage. T
 
 Existing Convex-stored captures remain readable without migration. Incomplete R2 settings fail explicitly instead of silently falling back to Convex storage.
 
-## Optional: enable AI on your deployment
+### Optional: enable AI on your deployment
 
 AI is optional; commenting, threads, mentions, tags, and exports work without it. To enable AI features (automatic tag grouping, natural-language search with insights, and Mockup mode) on your Convex deployment:
 
@@ -135,7 +230,7 @@ AI is optional; commenting, threads, mentions, tags, and exports work without it
    - `CRITIQS_MANAGED_AI_MODELS`: JSON array of `{"id", "label", "model", "credits"}` (or set a single model with `CRITIQS_MANAGED_AI_MODEL`)
    - `CRITIQS_MANAGED_AI_API_KEY`: provider key (and optional `CRITIQS_MANAGED_AI_BASE_URL` for `compatible`)
 
-## Upgrading your deployment
+### Upgrading your deployment
 
 <!-- GAP: no supported backend-only upgrade command -->
 
