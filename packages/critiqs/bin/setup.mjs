@@ -23,7 +23,12 @@ export const SIGN_IN_PROTOCOL = 4;
 
 const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-export class SetupError extends Error {}
+export class SetupError extends Error {
+  constructor(message, { code } = {}) {
+    super(message);
+    if (code !== undefined) this.code = code;
+  }
+}
 
 /** The HTTP address Convex pairs with a deployment URL. */
 export function siteUrlOf(backendUrl) {
@@ -132,7 +137,15 @@ export async function resolveBackend(backendUrl, { fetchFn = fetch } = {}) {
       throw new SetupError(`Critiqs's sign-in service at ${signInUrl} isn't ready for this version of Critiqs yet.`);
     }
   }
-  return { backendUrl: url, siteUrl, signInUrl, transport };
+  const organizations = config.organizations === true && config.organizationMembers === true;
+  const billing = config.billing === true;
+  const website =
+    typeof config.website === "string" && config.website !== ""
+      ? config.website.replace(/\/$/, "")
+      : url === CLOUD_BACKEND_URL
+        ? "https://critiqs.app"
+        : null;
+  return { backendUrl: url, siteUrl, signInUrl, transport, organizations, billing, website };
 }
 
 // ---------------------------------------------------------------------------
@@ -518,13 +531,190 @@ export async function callConvex(backendUrl, kind, path, args, accessToken, { fe
   const result = await response.json().catch(() => null);
   if (result?.status === "success") return result.value;
   const message = result?.errorData?.message ?? result?.errorMessage ?? `The Critiqs backend answered ${response.status}.`;
-  throw new SetupError(String(message));
+  const code = typeof result?.errorData?.code === "string" ? result.errorData.code : undefined;
+  throw new SetupError(String(message), { code });
 }
 
 /** Creates a project as the signed-in person; returns its ID. */
-export async function createProject({ backendUrl, accessToken, name, reviewUrl = null, fetchFn = fetch }) {
-  await callConvex(backendUrl, "mutation", "users:sync", {}, accessToken, { fetchFn });
-  return await callConvex(backendUrl, "mutation", "projects:create", { name, reviewUrl }, accessToken, { fetchFn });
+export async function createProject({ backendUrl, accessToken, name, reviewUrl = null, organizationId, fetchFn = fetch, sync = true }) {
+  if (sync) await callConvex(backendUrl, "mutation", "users:sync", {}, accessToken, { fetchFn });
+  const args = organizationId === undefined ? { name, reviewUrl } : { name, reviewUrl, organizationId };
+  return await callConvex(backendUrl, "mutation", "projects:create", args, accessToken, { fetchFn });
+}
+
+function parseProjectSlots(usage) {
+  if (usage === null || typeof usage !== "object") return null;
+  const row = Array.isArray(usage.rows) ? usage.rows.find((entry) => entry?.metric === "projects") : null;
+  if (row && typeof row.used === "number" && typeof row.max === "number") return { used: row.used, max: row.max };
+  const unlimited = Array.isArray(usage.unlimited) ? usage.unlimited.find((entry) => entry?.metric === "projects") : null;
+  if (unlimited && typeof unlimited.used === "number") return { used: unlimited.used, max: null };
+  if (typeof usage.plan === "string") return { used: 0, max: null };
+  return null;
+}
+
+/** Whether an organization has reached its plan's project limit. */
+export function isOrganizationFull(org) {
+  return org?.projects != null && org.projects.max !== null && org.projects.used >= org.projects.max;
+}
+
+/** Whether an organization can accept another project based on its reported plan limits. */
+export function hasOpenProjectSlots(org) {
+  return !isOrganizationFull(org);
+}
+
+/** Plan and project slot status for an organization, or null when the deployment has no plans. */
+export function formatOrganizationPlan(org) {
+  if (org?.plan == null) return null;
+  if (org.projects == null) return org.plan;
+  if (org.projects.max === null) return `${org.plan} (unlimited)`;
+  if (org.projects.used >= org.projects.max) return `${org.plan} (${org.projects.used}/${org.projects.max} — full)`;
+  return `${org.plan} (${org.projects.used}/${org.projects.max} used)`;
+}
+
+/** Formats an organization for terminal pickers and error lists. */
+export function formatOrganizationChoice(org, { includeId = false } = {}) {
+  const status = formatOrganizationPlan(org);
+  const label = includeId && org.id !== null ? `${org.name} (${org.id})` : org.name;
+  return status === null ? label : `${label} — ${status}`;
+}
+
+/** Resolves `--org <name-or-id>` by exact ID, case-insensitive slug (when present), or case-insensitive name. */
+export function resolveOrganization(orgs, query) {
+  const needle = String(query ?? "").trim();
+  if (needle === "") return { status: "not-found" };
+  const byId = orgs.find((org) => org.id === needle);
+  if (byId !== undefined) return { status: "matched", organization: byId };
+  const lower = needle.toLowerCase();
+  const bySlug = orgs.filter((org) => typeof org.slug === "string" && org.slug.trim().toLowerCase() === lower);
+  if (bySlug.length === 1) return { status: "matched", organization: bySlug[0] };
+  if (bySlug.length > 1) return { status: "ambiguous", matches: bySlug };
+  const byName = orgs.filter((org) => org.name.trim().toLowerCase() === lower);
+  if (byName.length === 1) return { status: "matched", organization: byName[0] };
+  if (byName.length > 1) return { status: "ambiguous", matches: byName };
+  return { status: "not-found" };
+}
+
+function sortOrganizations(orgs) {
+  return [...orgs].sort((a, b) => {
+    const fullDiff = Number(isOrganizationFull(a)) - Number(isOrganizationFull(b));
+    if (fullDiff !== 0) return fullDiff;
+    return a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.id.localeCompare(b.id);
+  });
+}
+
+function formatOrganizationList(orgs) {
+  return orgs.map((org) => `  - ${formatOrganizationChoice(org, { includeId: true })}`).join("\n");
+}
+
+function suggestedOrgExample(orgs) {
+  const example = orgs.find(hasOpenProjectSlots) ?? orgs[0];
+  return example ? `npx critiqs init --org ${quoted(example.id)}` : "npx critiqs init --org <name-or-id>";
+}
+
+function newPersonalOrganizationOption(orgs) {
+  const hasPlans = orgs.some((org) => org.plan !== null);
+  return {
+    id: null,
+    name: "New personal organization",
+    role: "admin",
+    plan: hasPlans ? "Free" : null,
+    home: true,
+    projects: hasPlans ? { used: 0, max: 1 } : null,
+    createPersonal: true,
+  };
+}
+
+function formatLimitHeadline(org, fallbackMessage, { billing = false } = {}) {
+  if (org == null) {
+    if (!billing) return String(fallbackMessage).replace(/\s+An admin of the organization can upgrade the plan\.$/, "");
+    return fallbackMessage;
+  }
+  if (org.plan !== null && org.projects !== null && org.projects.max !== null) {
+    const used = Math.max(org.projects.used, org.projects.max);
+    return `"${org.name}" has reached its ${org.plan} plan project limit (${used}/${org.projects.max} — full).`;
+  }
+  if (org.plan !== null) return `"${org.name}" has reached its ${org.plan} plan project limit.`;
+  return !billing ? String(fallbackMessage).replace(/\s+An admin of the organization can upgrade the plan\.$/, "") : fallbackMessage;
+}
+
+function formatLimitNextStep(org, { billing = false, website = null } = {}) {
+  const projectsUrl = website === null ? null : `${website}/projects`;
+  const isAdmin = org?.role === "admin";
+  const orgLabel = org?.name ? `"${org.name}"` : "this organization";
+  if (billing) {
+    if (projectsUrl !== null) {
+      return isAdmin
+        ? `Manage or delete an unused project to free a slot at ${projectsUrl}, or upgrade ${orgLabel} in Plan and billing.`
+        : `Manage or delete a project you created to free a slot at ${projectsUrl}, or ask an admin of ${orgLabel} to free a slot or upgrade the plan.`;
+    }
+    return isAdmin
+      ? `Delete an unused project in Critiqs to free a slot, or upgrade ${orgLabel} in Plan and billing.`
+      : `Delete a project you created in Critiqs to free a slot, or ask an admin of ${orgLabel} to free a slot or upgrade the plan.`;
+  }
+  if (projectsUrl !== null) {
+    return isAdmin
+      ? `Manage or delete an unused project to free a slot at ${projectsUrl} (deleting a project frees its slot right away and can be restored for 30 days). Self-serve plan upgrades aren't live yet.`
+      : `Manage or delete a project you created to free a slot at ${projectsUrl}, or ask an admin of ${orgLabel} to free a slot. Self-serve plan upgrades aren't live yet.`;
+  }
+  return isAdmin
+    ? "Delete an unused project in Critiqs to free a slot, or ask your deployment's operator about plan limits."
+    : `Delete a project you created in Critiqs to free a slot, or ask an admin of ${orgLabel} to free a slot.`;
+}
+
+function formatProjectLimitError({ limitedOrganization, otherOpenOrgs, totalOrgs, canCreatePersonal = false, limitMessage, billing, website }) {
+  const headline = formatLimitHeadline(limitedOrganization, limitMessage, { billing });
+  const nextStep = formatLimitNextStep(limitedOrganization, { billing, website });
+  const personalHint = !canCreatePersonal
+    ? null
+    : totalOrgs === 1
+      ? "Run init without --org to create a new personal organization instead."
+      : "Run init in an interactive terminal to create a new personal organization instead.";
+  if (otherOpenOrgs.length > 0) {
+    return (
+      `${headline} No project was created.\n` +
+      `Organizations with open project slots:\n${formatOrganizationList(otherOpenOrgs)}\n\n` +
+      `Retry with: ${suggestedOrgExample(otherOpenOrgs)}\n` +
+      (personalHint === null ? "" : `${personalHint}\n`) +
+      `Or ${nextStep[0].toLowerCase()}${nextStep.slice(1)}`
+    );
+  }
+  const noneHaveRoom = totalOrgs > 1 && !canCreatePersonal ? " None of your other organizations have open project slots." : "";
+  return `${headline}${noneHaveRoom}\n${personalHint === null ? "" : `${personalHint}\n`}${nextStep}`;
+}
+
+/** Lists the signed-in person's organizations along with plan and project slot usage when plans are enabled. */
+export async function listMyOrganizations({ backendUrl, accessToken, fetchFn = fetch, now = Date.now() }) {
+  const raw = await callConvex(backendUrl, "query", "organizations:mine", {}, accessToken, { fetchFn });
+  if (!Array.isArray(raw)) throw new SetupError("The backend returned an invalid organization list.");
+  const day = new Date(now).toISOString().slice(0, 10);
+  const enriched = [];
+  const batchSize = 8;
+  for (let i = 0; i < raw.length; i += batchSize) {
+    const chunk = raw.slice(i, i + batchSize);
+    const results = await Promise.all(
+      chunk.map(async (org) => {
+        const plan = typeof org?.plan === "string" ? org.plan : null;
+        let projects = null;
+        if (plan !== null) {
+          const usage = await callConvex(backendUrl, "query", "organizations:usage", { organizationId: org.id, day }, accessToken, { fetchFn }).catch(
+            () => null,
+          );
+          projects = parseProjectSlots(usage);
+        }
+        return {
+          id: String(org.id),
+          name: String(org.name),
+          role: org.role === "admin" ? "admin" : "member",
+          plan,
+          home: org.home === true,
+          ...(typeof org.slug === "string" && org.slug !== "" ? { slug: org.slug } : {}),
+          projects,
+        };
+      }),
+    );
+    enriched.push(...results);
+  }
+  return sortOrganizations(enriched);
 }
 
 /** Complete discovery, or an error: partial results cannot establish that a project is absent. */
@@ -933,13 +1123,14 @@ export function doctorReport(checks) {
  * and reviewers on other computers. Each is pass, warn, fail, or next (a step
  * only the person can take, such as deploying).
  */
-export function readiness({ written, projectId, projectName, backendUrl, reviewAddress, reused = false, connected = false }) {
+export function readiness({ written, projectId, projectName, organization = null, backendUrl, reviewAddress, reused = false, connected = false }) {
   const stages = [];
   const add = (status, name, detail) => stages.push({ status, name, detail });
   if (written.ok) add("pass", "Code", written.message);
   else add("fail", "Code", `${written.message}\nThe project ${projectId} already exists on ${backendUrl}. Preserve both its project ID and backend when reconnecting.`);
   const where = backendUrl === CLOUD_BACKEND_URL ? "Critiqs Cloud" : backendUrl;
-  add("pass", "Project", `${connected ? "Already connected to" : reused ? "Reusing your project" : "Created"} "${projectName}" (${projectId}) on ${where}.`);
+  const inOrg = organization?.name ? ` in "${organization.name}"` : "";
+  add("pass", "Project", `${connected ? "Already connected to" : reused ? "Reusing your project" : "Created"} "${projectName}" (${projectId})${inOrg} on ${where}.`);
   if (written.ok && written.next?.length > 0) add("next", "Finish setup", written.next.map((step) => `${step.replace(/\.$/, "")}.`).join(" "));
   add("next", "Try it locally", `Start the app's dev server${written.env ? " (restart it if it's running, so it reads the new setting)" : ""}, open it in a browser, and sign in from the Critiqs toolbar to leave a comment.`);
   for (const warning of written.env?.warnings ?? []) add("warn", "This computer", warning);
@@ -1053,6 +1244,7 @@ export async function beginSetup({
   cwd = root,
   target = null,
   name,
+  org = null,
   reviewUrl,
   keys = {},
   env = process.env,
@@ -1064,6 +1256,7 @@ export async function beginSetup({
   signIn: method = "browser",
   envFile = null,
   sleep,
+  chooseOrganization = null,
 }) {
   if (reviewUrl !== undefined && reviewUrl !== null && !/^https:\/\/|^http:\/\/(localhost|127\.0\.0\.1)[:/]/.test(reviewUrl)) {
     throw new SetupError("The review address must be the prototype's https:// address (or http://localhost while testing).");
@@ -1102,6 +1295,10 @@ export async function beginSetup({
   }
 
   if (existing === null) checkProjectName(name);
+  const requestedOrg = org === null || org === undefined ? null : String(org).trim();
+  if (existing === null && org !== null && org !== undefined && requestedOrg === "") {
+    throw new SetupError("--org needs an organization name or ID.");
+  }
 
   // Check the code can take the settings before anyone signs in or anything is created.
   // Capture this before sign-in; source permissions may change while approval
@@ -1156,6 +1353,9 @@ export async function beginSetup({
         "Create the project in its Critiqs sidebar on the running app, then run npx critiqs init <projectId> to write its ID, keeping the backend.",
     );
   }
+  if (existing === null && requestedOrg !== null && !backend.organizations) {
+    throw new SetupError("This backend doesn't support choosing an organization. Upgrade the backend, or run init without --org.");
+  }
 
   // Checked before anyone approves: the token goes to the backend, and comes from the sign-in service.
   requireSecureTokenTarget(backend.backendUrl);
@@ -1191,48 +1391,190 @@ export async function beginSetup({
           const written = connect(existing.projectId, backend.backendUrl);
           return { projectId: existing.projectId, projectName: project.name, backendUrl: backend.backendUrl, written, reviewAddress: reviewUrl, reused: true, connected: true, approvedBy: reviewer };
         }
+        let chosenOrg = null;
+        let creatingPersonal = false;
+        let orgs = [];
+        let hasHomeOrg = false;
+        if (backend.organizations) {
+          // Sync first so pending organization invites are accepted before listing organizations.
+          await callConvex(backend.backendUrl, "mutation", "users:sync", {}, accessToken, { fetchFn });
+          try {
+            orgs = await listMyOrganizations({ backendUrl: backend.backendUrl, accessToken, fetchFn });
+          } catch {
+            throw new SetupError("Couldn't load your organizations. Run setup again when the backend is reachable; no project was created.");
+          }
+          hasHomeOrg = orgs.some((candidate) => candidate.home);
+          if (requestedOrg !== null) {
+            if (orgs.length === 0) {
+              throw new SetupError(
+                `No organization matches "${requestedOrg}". Your account doesn't belong to any organizations yet. Run init without --org to create your personal organization.`,
+              );
+            }
+            const matched = resolveOrganization(orgs, requestedOrg);
+            if (matched.status === "not-found") {
+              throw new SetupError(
+                `No organization matches "${requestedOrg}". No project was created.\n` +
+                  `Available organizations:\n${formatOrganizationList(orgs)}\n\n` +
+                  `Pass --org with an organization name or ID, for example: ${suggestedOrgExample(orgs)}`,
+              );
+            }
+            if (matched.status === "ambiguous") {
+              throw new SetupError(
+                `"${requestedOrg}" matches ${matched.matches.length} organizations. Pass --org with an organization ID instead (no project was created):\n` +
+                  `${formatOrganizationList(matched.matches)}\n\n` +
+                  `Example: ${suggestedOrgExample(matched.matches)}`,
+              );
+            }
+            chosenOrg = matched.organization;
+          } else if (orgs.length === 1) {
+            chosenOrg = orgs[0];
+          } else if (orgs.length > 1) {
+            if (chooseOrganization === null || chooseOrganization === undefined) {
+              throw new SetupError(
+                `You belong to ${orgs.length} organizations. Pass --org <name-or-id> to choose where to create this project (no project was created):\n` +
+                  `${formatOrganizationList(orgs)}\n\n` +
+                  `Example: ${suggestedOrgExample(orgs)}`,
+              );
+            }
+            const pickerOrgs = hasHomeOrg ? orgs : [...orgs, newPersonalOrganizationOption(orgs)];
+            const picked = await chooseOrganization({ reason: "multiple", organizations: pickerOrgs });
+            if (picked === null) {
+              throw new SetupError("No organization was chosen, so nothing was created. Run init again, or pass --org <name-or-id>.");
+            }
+            if (picked.createPersonal) creatingPersonal = true;
+            else chosenOrg = picked;
+          }
+        }
+
+        let allMine = null;
+        if (!newProject) {
+          // A retry after a failed write finds the project the first try created.
+          try {
+            allMine = await listMyProjects({ backendUrl: backend.backendUrl, accessToken, fetchFn });
+          } catch {
+            throw new SetupError("Couldn't check your existing projects. Run setup again when the backend is reachable; no new project was created.");
+          }
+        }
+
+        const failedOrgIds = new Set();
+        let triedPersonal = false;
         let projectId = null;
         let reusedName = null;
         let reused = false;
         let reviewAddress = reviewUrl ?? null;
-        if (!newProject) {
-          // A retry after a failed write finds the project the first try created.
-          let mine = [];
-          try {
-            mine = (await listMyProjects({ backendUrl: backend.backendUrl, accessToken, fetchFn })).filter((project) => project.name === projectName || project.name === fullName);
-          } catch {
-            throw new SetupError("Couldn't check your existing projects. Run setup again when the backend is reachable; no new project was created.");
+        let selectedOrg = chosenOrg;
+
+        for (;;) {
+          if (!newProject && !creatingPersonal && allMine !== null) {
+            const mine = allMine.filter((project) => {
+              if (project.name !== projectName && project.name !== fullName) return false;
+              if (selectedOrg !== null) {
+                if (project.organization?.id !== undefined) return project.organization.id === selectedOrg.id;
+                return selectedOrg.home === true;
+              }
+              return true;
+            });
+            if (mine.length > 1) {
+              const placement = entry === null ? "where the app renders" : `in ${shown(cwd, resolve(root, entry))}${mount === null ? "" : ` beside <${mount}>`}`;
+              throw new SetupError(
+                `You already have ${mine.length} projects named "${projectName}"${selectedOrg ? ` in "${selectedOrg.name}"` : ""}. No project or source was changed. ` +
+                  `Choose one and add Critiqs ${placement} with its ID, preserving the backend; update an existing Critiqs setup instead of adding another` +
+                  (wiring.mode === "env" ? `, and set ${wiring.env.variable} to that project's ID in this app's ${envTargetOf(wiring).local === null ? "environment" : shown(cwd, envTargetOf(wiring).local)}` : "") +
+                  ". Or pass --new-project to create another.\n" +
+                  (wiring.mode === "env"
+                    ? `${wiring.adapter.manual(settings(mine[0]._id, backend.backendUrl))}\n${mine.map((project) => `${wiring.env.variable}=${project._id}`).join("\n")}`
+                    : mine.map((project) => `For ${project._id}:\n${wiring.adapter.manual(settings(project._id, backend.backendUrl))}`).join("\n\n")),
+              );
+            }
+            if (mine.length === 1) {
+              projectId = mine[0]._id;
+              reusedName = mine[0].name;
+              reused = true;
+              reviewAddress = mine[0].reviewUrl ?? null;
+              if (selectedOrg === null && mine[0].organization) {
+                selectedOrg = { id: mine[0].organization.id, name: mine[0].organization.name };
+              }
+              if (reviewUrl !== undefined && reviewUrl !== null && reviewUrl !== reviewAddress) {
+                await callConvex(backend.backendUrl, "mutation", "projects:setReviewUrl", { projectId, reviewUrl }, accessToken, { fetchFn });
+                reviewAddress = reviewUrl;
+              }
+              log(`Reusing your project "${reusedName}" (${projectId})${selectedOrg ? ` in "${selectedOrg.name}"` : ""}. Pass --new-project to create another.`);
+              break;
+            }
           }
-          if (mine.length > 1) {
-            const placement = entry === null ? "where the app renders" : `in ${shown(cwd, resolve(root, entry))}${mount === null ? "" : ` beside <${mount}>`}`;
+
+          if (selectedOrg === null) triedPersonal = true;
+          log(
+            selectedOrg
+              ? `Creating the project in "${selectedOrg.name}"…`
+              : creatingPersonal
+                ? "Creating the project in a new personal organization…"
+                : "Creating the project…",
+          );
+          try {
+            projectId = await createProject({
+              backendUrl: backend.backendUrl,
+              accessToken,
+              name: projectName,
+              reviewUrl: reviewUrl ?? null,
+              ...(selectedOrg === null ? {} : { organizationId: selectedOrg.id }),
+              fetchFn,
+              sync: !backend.organizations,
+            });
+            if (backend.organizations && selectedOrg === null) {
+              const createdOrgs = await listMyOrganizations({ backendUrl: backend.backendUrl, accessToken, fetchFn }).catch(() => []);
+              const createdHome = createdOrgs.find((candidate) => candidate.home) ?? (createdOrgs.length === 1 ? createdOrgs[0] : null);
+              if (createdHome !== null) selectedOrg = createdHome;
+            }
+            break;
+          } catch (error) {
+            if (!(error instanceof SetupError) || error.code !== "limit") throw error;
+            if (selectedOrg !== null) failedOrgIds.add(selectedOrg.id);
+            const otherOpenOrgs = orgs.filter((candidate) => !failedOrgIds.has(candidate.id) && hasOpenProjectSlots(candidate));
+            const canCreatePersonal = backend.organizations && !hasHomeOrg && !triedPersonal;
+            const recoveryChoices = canCreatePersonal ? [...otherOpenOrgs, newPersonalOrganizationOption(orgs)] : otherOpenOrgs;
+            if (chooseOrganization !== null && chooseOrganization !== undefined && recoveryChoices.length > 0) {
+              const nextOrg = await chooseOrganization({
+                reason: "limit",
+                organizations: recoveryChoices,
+                limitedOrganization: selectedOrg,
+                limitMessage: formatLimitHeadline(selectedOrg, error.message, { billing: backend.billing }),
+              });
+              if (nextOrg !== null) {
+                if (nextOrg.createPersonal) {
+                  selectedOrg = null;
+                  creatingPersonal = true;
+                } else {
+                  selectedOrg = nextOrg;
+                  creatingPersonal = false;
+                }
+                continue;
+              }
+            }
+            // Non-interactive invited user with only one (full) team org and no personal org yet: fall back cleanly to a new personal org unless --org pinned the team.
+            if ((chooseOrganization === null || chooseOrganization === undefined) && canCreatePersonal && requestedOrg === null && orgs.length === 1) {
+              log(`${formatLimitHeadline(selectedOrg, error.message, { billing: backend.billing })} Creating the project in a new personal organization instead…`);
+              selectedOrg = null;
+              creatingPersonal = true;
+              continue;
+            }
             throw new SetupError(
-              `You already have ${mine.length} projects named "${projectName}". No project or source was changed. ` +
-                `Choose one and add Critiqs ${placement} with its ID, preserving the backend; update an existing Critiqs setup instead of adding another` +
-                (wiring.mode === "env" ? `, and set ${wiring.env.variable} to that project's ID in this app's ${envTargetOf(wiring).local === null ? "environment" : shown(cwd, envTargetOf(wiring).local)}` : "") +
-                ". Or pass --new-project to create another.\n" +
-                (wiring.mode === "env"
-                  ? `${wiring.adapter.manual(settings(mine[0]._id, backend.backendUrl))}\n${mine.map((project) => `${wiring.env.variable}=${project._id}`).join("\n")}`
-                  : mine.map((project) => `For ${project._id}:\n${wiring.adapter.manual(settings(project._id, backend.backendUrl))}`).join("\n\n")),
+              formatProjectLimitError({
+                limitedOrganization: selectedOrg,
+                otherOpenOrgs,
+                totalOrgs: orgs.length,
+                canCreatePersonal,
+                limitMessage: error.message,
+                billing: backend.billing,
+                website: backend.website,
+              }),
+              { code: "limit" },
             );
           }
-          if (mine.length === 1) {
-            projectId = mine[0]._id;
-            reusedName = mine[0].name;
-            reused = true;
-            reviewAddress = mine[0].reviewUrl ?? null;
-            if (reviewUrl !== undefined && reviewUrl !== null && reviewUrl !== reviewAddress) {
-              await callConvex(backend.backendUrl, "mutation", "projects:setReviewUrl", { projectId, reviewUrl }, accessToken, { fetchFn });
-              reviewAddress = reviewUrl;
-            }
-            log(`Reusing your project "${reusedName}" (${projectId}). Pass --new-project to create another.`);
-          }
         }
-        if (projectId === null) {
-          log("Creating the project…");
-          projectId = await createProject({ backendUrl: backend.backendUrl, accessToken, name: projectName, reviewUrl: reviewUrl ?? null, fetchFn });
-        }
+        const organization = selectedOrg === null ? null : { id: selectedOrg.id, name: selectedOrg.name };
         const written = connect(projectId, backend.backendUrl, { entry, mount });
-        return { projectId, projectName: reusedName ?? projectName, backendUrl: backend.backendUrl, written, reviewAddress, reused, connected: false, approvedBy: reviewer };
+        return { projectId, projectName: reusedName ?? projectName, organization, backendUrl: backend.backendUrl, written, reviewAddress, reused, connected: false, approvedBy: reviewer };
       } finally {
         if (refreshToken) await signOut(backend.signInUrl, refreshToken, { origin: new URL(signIn.url).origin, fetchFn });
       }

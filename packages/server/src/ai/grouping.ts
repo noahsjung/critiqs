@@ -1,3 +1,4 @@
+import { isProjectDeleted } from "../organizations.ts";
 import type { AiSettingsRecord, Store } from "../store.ts";
 import { ensureGroup, MAX_GROUPS } from "../tags.ts";
 import { aiErrorMessage, toAiError, type StructuredModel } from "./model.ts";
@@ -46,6 +47,11 @@ export async function claimGrouping(store: Store, deployment: AiDeployment, now:
     const choice = chooseConnection({ projectId: due.projectId, project: settings, person: null }, deployment);
     if (project === null || !choice.ok) {
       for (const tag of tags) await store.tags.patch(tag._id, { grouping: "none", lastError: choice.ok ? "" : choice.reason });
+      continue;
+    }
+    if (isProjectDeleted(project)) {
+      const deferUntil = Math.max(now + 60 * 60_000, project.purgeAfter ?? now + 60 * 60_000);
+      for (const tag of tags) await store.tags.patch(tag._id, { nextAttemptAt: deferUntil });
       continue;
     }
     const groups = (await store.tagGroups.list(due.projectId, MAX_GROUPS)).map((group) => ({ id: group._id, name: group.name }));

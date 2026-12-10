@@ -34,7 +34,7 @@ async function fixture() {
   const dana = t.withIdentity(reviewer("Dana"));
   const riley = t.withIdentity(reviewer("Riley"));
   const lee = t.withIdentity(reviewer("Lee"));
-  const projectId = await dana.mutation(api.projects.create, { name: "Pilot", reviewUrl: "https://app.acme.com/home" });
+  const projectId = await dana.mutation(api.projects.create, { name: "Pilot", reviewUrl: "https://app.acme.com/home", reviewAccess: "anyone" });
   const [organization] = await dana.query(api.organizations.mine, {});
   await dana.mutation(api.organizations.invite, { organizationId: organization!.id, email: "riley@example.com", role: "member" });
   await riley.mutation(api.users.sync, {});
@@ -65,7 +65,7 @@ test("forSite gives owners and organization members one link for the site, at th
 
 test("a link on either form of a site, www. or not, links the site and is the one forSite gives", async () => {
   const { t, dana, riley } = await fixture();
-  const projectId = await dana.mutation(api.projects.create, { name: "Marketing", reviewUrl: "https://www.acme.com/home" });
+  const projectId = await dana.mutation(api.projects.create, { name: "Marketing", reviewUrl: "https://www.acme.com/home", reviewAccess: "anyone" });
   const bare = await dana.mutation(api.reviewLinks.createLive, { projectId, address: "https://acme.com/" });
   await dana.mutation(api.reviewLinks.createLive, { projectId, address: "https://qa.acme.com/" });
   await t.finishAllScheduledFunctions(() => undefined);

@@ -61,7 +61,12 @@ function accountOf({ _id, plan, overageCap, extraStorageUnits }: OrganizationRec
   return { id: _id, plan, overageCap, extraStorageUnits };
 }
 
-async function projectOrganization(store: Store, project: ProjectRecord): Promise<{ account: Account; organization: OrganizationRecord | null }> {
+/** Whether a project has been soft-deleted. */
+export function isProjectDeleted(project: Pick<ProjectRecord, "deletedAt">): boolean {
+  return project.deletedAt !== undefined;
+}
+
+export async function projectOrganization(store: Store, project: ProjectRecord): Promise<{ account: Account; organization: OrganizationRecord | null }> {
   const organization = project.organizationId === undefined ? null : await store.organizations.get(project.organizationId);
   return organization !== null ? { account: accountOf(organization), organization } : await homeOf(store, project.createdBy);
 }
@@ -102,11 +107,14 @@ export const ORGANIZATION_ONLY = "This project is limited to members of its orga
 
 /**
  * Whether a person may review a project: read its feedback, add to it, and
- * download its captures and page copies. Anyone signed in may, unless its
- * owners limited it to members of its organization (`reviewAccess`). Every
- * project-scoped operation checks this through `requireProject`.
+ * download its captures and page copies. New projects persist `reviewAccess:
+ * "organization"`, limiting access to members of the project's organization;
+ * legacy projects with `reviewAccess: undefined` and projects explicitly set
+ * to `"anyone"` allow any signed-in reviewer. Every project-scoped operation
+ * checks this through `requireProject`.
  */
 export async function canReview(store: Store, project: ProjectRecord, userId: string | null): Promise<boolean> {
+  if (isProjectDeleted(project)) return false;
   if ((project.reviewAccess ?? "anyone") === "anyone") return true;
   return userId !== null && (await inProjectOrganization(store, project, userId));
 }
@@ -566,7 +574,7 @@ export async function claimInviteEmail(store: Store, args: { inviteId: string; p
   const inviter = (await store.users.get(invite.invitedBy))?.name ?? "Someone";
   const projectId = args.projectId == null ? null : store.normalizeId("projects", args.projectId);
   const project = projectId === null ? null : await store.projects.get(projectId);
-  const link = project?.organizationId === organization._id && project.reviewUrl && !isLocalReviewAddress(project.reviewUrl) ? project.reviewUrl : null;
+  const link = project !== null && !isProjectDeleted(project) && project.organizationId === organization._id && project.reviewUrl && !isLocalReviewAddress(project.reviewUrl) ? project.reviewUrl : null;
   return inviteMessage({ to: invite.email, organization: organization.name, inviter, role: invite.role, link, idempotencyKey: `critiqs-invite:${invite._id}` });
 }
 

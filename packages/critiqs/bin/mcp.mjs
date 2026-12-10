@@ -41,6 +41,7 @@ export const TOOLS = [
           description: 'Where feedback lives: "cloud" (Critiqs Cloud, the default), "own-convex" (deploy to the team\'s Convex; needs CONVEX_DEPLOY_KEY in this server\'s environment), or the URL of an existing Critiqs backend.',
         },
         name: { type: "string", description: "Project name. Default: the app's package name." },
+        org: { type: "string", description: "Organization name or ID to create the project in. Required when the person belongs to more than one organization." },
         reviewUrl: {
           type: "string",
           description: "The prototype's deployed https:// address, where mention emails link. Without it, add it later in the Critiqs sidebar's Project setup.",
@@ -269,6 +270,7 @@ export function createTools({ cwd = process.cwd(), env = process.env, open = ope
       cwd,
       target: string(args.target) ?? null,
       name: string(args.name),
+      org: string(args.org) ?? null,
       reviewUrl: string(args.reviewUrl),
       env,
       fetchFn,
@@ -330,9 +332,10 @@ export function createTools({ cwd = process.cwd(), env = process.env, open = ope
     if (outcome.error) throw outcome.error;
     const { result } = outcome;
     const stages = readiness(result);
+    const inOrg = result.organization?.name ? ` in "${result.organization.name}"` : "";
     return {
       ...text(
-        `${result.reused ? "Reused" : "Created"} the Critiqs project "${result.projectName}" (${result.projectId}).\n${lines(stages)}` +
+        `${result.reused ? "Reused" : "Created"} the Critiqs project "${result.projectName}" (${result.projectId})${inOrg}.\n${lines(stages)}` +
           (result.written.ok
             ? result.written.env
               ? result.written.env.file === null
@@ -346,6 +349,7 @@ export function createTools({ cwd = process.cwd(), env = process.env, open = ope
         ok: result.written.ok,
         projectId: result.projectId,
         projectName: result.projectName,
+        organization: result.organization ?? null,
         backendUrl: result.backendUrl,
         reused: result.reused,
         env: result.written.env ? { name: result.written.env.name, file: result.written.env.file } : null,

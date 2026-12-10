@@ -1,7 +1,9 @@
 import { installCommands, PROJECT_ID_PATTERN } from "@critiqs/core";
+import { useRef, useState } from "react";
 import { type Backend, type SetupInfo, useAcceptInvites, useAuth, useBackend } from "../backend.ts";
 import { copy } from "../copy.ts";
 import type { QueryState } from "../shared.ts";
+import { DeleteProjectDialog, stashDeletedToast } from "./DeleteProjectDialog.tsx";
 import { BackendStep, Command, ConnectionStatus, Heading, ScriptTagStep, SendList, SignInButton, waitingForInstall } from "./parts.tsx";
 
 /**
@@ -92,7 +94,37 @@ export function SetupView({ state, email, onSignOut }: { state: QueryState<Setup
       )}
       <SetupStatus state={state} setup={setup} />
       <p className="note">{copy.setup.noApproval}</p>
+      <SetupDeleteSection projectId={setup.projectId} />
     </>
+  );
+}
+
+/** Small danger section at the bottom of Project setup for project owners. */
+function SetupDeleteSection({ projectId }: { projectId: string }) {
+  const backend = useBackend();
+  const project = backend.useProject(backend.projectDeletion ? projectId : null);
+  const button = useRef<HTMLButtonElement>(null);
+  const [deleting, setDeleting] = useState(false);
+  if (!backend.projectDeletion || project.status !== "ready" || !project.data.isOwner) return null;
+  return (
+    <section className="setup-danger" aria-label={copy.setup.deleteSectionTitle}>
+      <h2>{copy.setup.deleteSectionTitle}</h2>
+      <p className="note">{copy.setup.deleteSectionNote}</p>
+      <button ref={button} type="button" className="btn danger" onClick={() => setDeleting(true)}>
+        {copy.setup.deleteButton}
+      </button>
+      {deleting && (
+        <DeleteProjectDialog
+          project={project.data}
+          returnFocus={button.current}
+          onClose={() => setDeleting(false)}
+          onDeleted={({ purgeAfter }) => {
+            stashDeletedToast({ projectId: project.data._id, name: project.data.name, purgeAfter });
+            window.location.assign("/projects");
+          }}
+        />
+      )}
+    </section>
   );
 }
 

@@ -30,6 +30,14 @@ export interface RestoreRequest {
   signal: AbortSignal;
 }
 
+/**
+ * How Critiqs's desktop side panel shares the viewport with the host page.
+ * `"push"` (default) shifts the page smoothly on wide viewports and falls back
+ * to an overlay on narrow screens; `"overlay"` always draws the sidebar over
+ * the page without shifting it.
+ */
+export type SidebarLayout = "push" | "overlay";
+
 export interface CritiqsProps {
   /**
    * The Critiqs project for this prototype. Without it, the sidebar shows
@@ -48,6 +56,13 @@ export interface CritiqsProps {
   backend?: string;
   /** Prototype version, such as a release label or Git commit, recorded with each message. */
   version?: string;
+  /**
+   * How the desktop side panel shares the viewport with the host page.
+   * Defaults to `"push"` (smoothly shifts the page on wide viewports and falls
+   * back to an overlay on narrow screens). Set `"overlay"` for host apps with
+   * full-width fixed layouts that prefer not to shift.
+   */
+  sidebarLayout?: SidebarLayout;
   /** Reports the current screen, view state, and demo persona. */
   getContext?: () => HostContext;
   /**

@@ -224,14 +224,25 @@ export function MentionInput({
     }
   });
 
+  const initialActive = useRef<Element | null | undefined>(undefined);
+  const didAutoFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (initialActive.current !== undefined) return;
+    const root = field.current?.getRootNode();
+    initialActive.current = root instanceof ShadowRoot ? root.activeElement : null;
+  }, []);
   useEffect(() => {
     const element = field.current;
-    if (element === null || !autoFocus) return;
+    if (element === null || !autoFocus || didAutoFocus.current) return;
+    didAutoFocus.current = true;
+    const root = element.getRootNode();
+    // If the reviewer moved focus to another control inside Critiqs while capture ran, keep their focus and caret.
+    if (root instanceof ShadowRoot && root.activeElement !== null && root.activeElement !== initialActive.current) return;
     element.focus();
     const end = readText(element).length;
     selectIn(element, [end, end]);
     setCaret(end);
-  }, []);
+  }, [autoFocus]);
 
   const handlers = useRef({ replace, goTo });
   handlers.current = { replace, goTo };

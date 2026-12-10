@@ -81,6 +81,12 @@ export interface ProjectRecord {
   thumbnail?: ProjectThumbnailRecord;
   /** When Critiqs last loaded on each of its sites (`reportConnected`), one entry per site; absent until the first, or once its owners clear Connected. */
   installs?: SiteInstall[];
+  /** When the project was soft-deleted; absent on active projects. */
+  deletedAt?: number;
+  /** Who soft-deleted the project; absent on active projects. */
+  deletedBy?: string;
+  /** When a soft-deleted project becomes eligible for permanent erasure (`deletedAt + 30 days`); absent on active projects. */
+  purgeAfter?: number;
 }
 
 /** A project's saved thumbnail. `source` is absent on those saved before custom thumbnails, which are all automatic. */
@@ -814,6 +820,8 @@ export type ProjectChanges = Partial<Pick<ProjectRecord, "reviewUrl" | "organiza
   connection?: { at: number; origin: string | null } | null;
   /** Replaces `installs`; null clears it. */
   installs?: SiteInstall[] | null;
+  /** Sets `deletedAt`, `deletedBy`, and `purgeAfter` together; null clears all three on restore. */
+  deletion?: { deletedAt: number; deletedBy: string; purgeAfter: number } | null;
 };
 export type DeliveryChanges = Partial<
   Pick<DeliveryRecord, "status" | "attempts" | "dueAt" | "claimToken" | "leaseUntil" | "message" | "payload" | "finishedAt" | "reason">
@@ -898,12 +906,16 @@ export interface Store {
     get(id: string): Promise<ProjectRecord | null>;
     insert(project: New<ProjectRecord>): Promise<string>;
     patch(id: string, changes: ProjectChanges): Promise<void>;
-    /** Projects a reviewer created, oldest first. */
+    /** Active (non-deleted) projects a reviewer created, oldest first. */
     listByCreator(userId: string, request: PageRequest): Promise<PageResult<ProjectRecord>>;
-    /** Projects a reviewer created in an organization (null: from before organizations), oldest first; at most `limit`. */
+    /** Active (non-deleted) projects a reviewer created in an organization (null: from before organizations), oldest first; at most `limit`. */
     createdIn(userId: string, organizationId: string | null, limit: number): Promise<ProjectRecord[]>;
-    /** An organization's projects, oldest first; at most `limit`. */
+    /** An organization's active (non-deleted) projects, oldest first; at most `limit`. */
     inOrganization(organizationId: string, limit: number): Promise<ProjectRecord[]>;
+    /** An organization's soft-deleted projects, newest deleted first; at most `limit`. */
+    deletedInOrganization(organizationId: string, limit: number): Promise<ProjectRecord[]>;
+    /** Soft-deleted projects a reviewer created in an organization (null: from before organizations), newest deleted first; at most `limit`. */
+    deletedCreatedIn(userId: string, organizationId: string | null, limit: number): Promise<ProjectRecord[]>;
     /** The project whose thumbnail is this stored file, if any. */
     byThumbnailFile(fileId: string): Promise<ProjectRecord | null>;
   };
@@ -995,6 +1007,8 @@ export interface Store {
     due(now: number, limit: number): Promise<DeliveryRecord[]>;
     /** Sent, skipped, or failed deliveries that finished before `before`, for cleanup. */
     finishedBefore(before: number, limit: number): Promise<DeliveryRecord[]>;
+    /** Marks every pending or sending delivery for `projectId` skipped with `reason`, so the email worker stops sending for it. */
+    cancelForProject(projectId: string, now: number, reason: string): Promise<number>;
     delete(id: string): Promise<void>;
   };
   planAlerts: {
@@ -1023,6 +1037,8 @@ export interface Store {
     /** The oldest job still waiting, or null. */
     next(): Promise<ReplyEmailJobRecord | null>;
     patch(id: string, changes: Partial<Pick<ReplyEmailJobRecord, "stage" | "cursor">>): Promise<void>;
+    /** Removes every pending reply-email job for `projectId`. */
+    deleteForProject(projectId: string): Promise<number>;
     delete(id: string): Promise<void>;
   };
   preferences: {
@@ -1094,6 +1110,7 @@ export interface Store {
     find(key: string): Promise<UsageRecord | null>;
     insert(usage: New<UsageRecord>): Promise<string>;
     patch(id: string, changes: Pick<UsageRecord, "count">): Promise<void>;
+    delete(id: string): Promise<void>;
     /** Whether `member`, such as a reviewer, already counted toward this counter. */
     isMember(key: string, member: string): Promise<boolean>;
     addMember(key: string, member: string): Promise<void>;

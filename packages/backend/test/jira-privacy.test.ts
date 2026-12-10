@@ -152,7 +152,7 @@ test("when Atlassian answers closed, erases all sibling trackerAccounts sharing 
   const dana = t.withIdentity(reviewer("Dana"));
   const lee = t.withIdentity(reviewer("Lee"));
   const leeAlt = t.withIdentity({ ...reviewer("Lee"), tokenIdentifier: "https://auth.example|lee-alt" });
-  const projectId = await dana.mutation(api.projects.create, { name: "Admin prototype", reviewUrl: "https://review.example/app" });
+  const projectId = await dana.mutation(api.projects.create, { name: "Admin prototype", reviewUrl: "https://review.example/app", reviewAccess: "anyone" });
   const threadId = await lee.mutation(api.threads.create, { projectId, anchor, body: "Fix spacing", tags: [], capture: failedCapture });
   await leeAlt.mutation(api.users.sync, {});
   await signIn(t, dana, "557058:dana");

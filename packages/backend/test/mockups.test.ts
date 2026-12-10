@@ -88,7 +88,7 @@ async function mockupProject() {
   const dana = t.withIdentity(reviewer("Dana"));
   const lee = t.withIdentity(reviewer("Lee"));
   const sam = t.withIdentity(reviewer("Sam"));
-  const projectId = await dana.mutation(api.projects.create, { name: "Pilot" });
+  const projectId = await dana.mutation(api.projects.create, { name: "Pilot", reviewAccess: "anyone" });
   type As = { who?: typeof dana; projectId?: Id<"projects"> };
   /** A page copy `who` (Dana unless given) uploads for a project (this one unless given). */
   const upload = (html = PAGE, as: As & { type?: string } = {}): Promise<Id<"_storage">> =>

@@ -15,6 +15,7 @@ import {
   recordKeyOf,
   removeLink,
   type RevealResult,
+  sameScreen,
   type TargetLocation,
   type ViewState,
   waitForTarget,
@@ -31,6 +32,7 @@ import { isShown, locateShown } from "../model.ts";
 import { waitForViewMotion } from "../motion.ts";
 import { Highlight, Pins, type PinTarget } from "../ui/Pins.tsx";
 import { type PickedTarget, Picker, useElementRect } from "../ui/Picker.tsx";
+import { activeViewportPushWidth } from "../ui/viewport-push.ts";
 import { notRestoredReason, RESTORE_TIMEOUT_MS, sameViewState, wrongViewReason } from "./view.ts";
 
 /** The host app's functions the page layer calls. Changing them is a page-side setting, never a message. */
@@ -146,7 +148,7 @@ export function createPageLayer({
   /** Locates every watched thread and remembers the page as the panel will see it. */
   const measure = (): PageState => {
     const now = context();
-    located = new Map(display.watch.map(({ threadId, location }) => [threadId, location.screen === now.screen ? locateShown(location) : null]));
+    located = new Map(display.watch.map(({ threadId, location }) => [threadId, sameScreen(location.screen, now.screen) ? locateShown(location) : null]));
     prune();
     const shown: Record<string, Located | null> = {};
     for (const [threadId, result] of located) shown[threadId] = result === null ? null : toLocated(result);
@@ -220,7 +222,7 @@ export function createPageLayer({
       for (;;) {
         const now = context();
         const shownRecord = recordKey === null || pageRecordKey(document.body) === recordKey;
-        if (now.screen === screen && sameViewState(viewState, now.viewState, { restored: true }) && shownRecord) return { shown: true };
+        if (sameScreen(now.screen, screen) && sameViewState(viewState, now.viewState, { restored: true }) && shownRecord) return { shown: true };
         if (signal.aborted || Date.now() > deadline) return { shown: false };
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
@@ -229,10 +231,11 @@ export function createPageLayer({
       const element = elementOf(ref);
       const box = element?.isConnected ? element.getBoundingClientRect() : null;
       const marker: Rect | null = box === null ? null : { x: box.x + window.scrollX, y: box.y + window.scrollY, width: box.width, height: box.height };
+      const contentWidth = Math.max(1, window.innerWidth - activeViewportPushWidth());
       return {
         context: context(),
         url: window.location.href,
-        viewport: { width: window.innerWidth, height: window.innerHeight },
+        viewport: { width: contentWidth, height: window.innerHeight },
         marker,
         userAgent: navigator.userAgent,
       };
@@ -283,7 +286,7 @@ export function createPageLayer({
   async function reveal(_threadId: string, location: TargetLocation, chosen: Occurrence | null, signal: AbortSignal): Promise<RevealResult> {
     const inSavedView = ({ restored = false }: { restored?: boolean } = {}) => {
       const now = context();
-      return now.screen === location.screen && sameViewState(location.viewState, now.viewState, { restored });
+      return sameScreen(now.screen, location.screen) && sameViewState(location.viewState, now.viewState, { restored });
     };
     const inRestoredView = () => inSavedView({ restored: true });
     const fail = (reason: string, keepOccurrence: boolean): RevealResult => ({ status: "failed", reason, keepOccurrence });

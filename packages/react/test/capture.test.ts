@@ -32,11 +32,23 @@ mock.module("modern-screenshot", () => ({
 }));
 
 const { captureView } = await import("../src/capture.ts");
+const { markSuppliedCapture } = await import("../src/capture-supplied.ts");
+const { SIDEBAR_OPEN_ATTR, SIDEBAR_WIDTH_VAR } = await import("../src/ui/viewport-push.ts");
 
 const originalGetContext = HTMLCanvasElement.prototype.getContext;
 const originalToBlob = HTMLCanvasElement.prototype.toBlob;
 const originalDecode = HTMLImageElement.prototype.decode;
+const originalCreateImageBitmap = globalThis.createImageBitmap;
+const originalInnerWidth = window.innerWidth;
+const originalInnerHeight = window.innerHeight;
+const originalScrollX = window.scrollX;
+const originalScrollY = window.scrollY;
+const originalDpr = window.devicePixelRatio;
 let decodes = true;
+let lastCanvas: { width: number; height: number } | null = null;
+let drawImageCalls: number[][] = [];
+let strokeRectCalls: number[][] = [];
+let scaleCalls: number[][] = [];
 
 beforeEach(() => {
   copyElements = async () => {};
@@ -44,9 +56,28 @@ beforeEach(() => {
   destroyed = 0;
   frameWhenCopying = null;
   decodes = true;
+  lastCanvas = null;
+  drawImageCalls = [];
+  strokeRectCalls = [];
+  scaleCalls = [];
   HTMLImageElement.prototype.decode = () => (decodes ? Promise.resolve() : Promise.reject(new Error("EncodingError")));
-  const drawing = { clearRect() {}, drawImage() {}, scale() {}, fillRect() {}, strokeRect() {} };
-  HTMLCanvasElement.prototype.getContext = (() => drawing) as never;
+  const drawing = {
+    clearRect() {},
+    drawImage(_image: unknown, ...args: number[]) {
+      drawImageCalls.push(args);
+    },
+    scale(x: number, y: number) {
+      scaleCalls.push([x, y]);
+    },
+    fillRect() {},
+    strokeRect(x: number, y: number, w: number, h: number) {
+      strokeRectCalls.push([x, y, w, h]);
+    },
+  };
+  HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement) {
+    lastCanvas = { width: this.width, height: this.height };
+    return drawing;
+  } as never;
   HTMLCanvasElement.prototype.toBlob = function (callback: BlobCallback) {
     callback(new Blob(["png"], { type: "image/png" }));
   };
@@ -56,7 +87,14 @@ afterEach(() => {
   HTMLCanvasElement.prototype.getContext = originalGetContext;
   HTMLCanvasElement.prototype.toBlob = originalToBlob;
   HTMLImageElement.prototype.decode = originalDecode;
+  globalThis.createImageBitmap = originalCreateImageBitmap;
+  Object.defineProperty(window, "innerWidth", { value: originalInnerWidth, configurable: true, writable: true });
+  Object.defineProperty(window, "innerHeight", { value: originalInnerHeight, configurable: true, writable: true });
+  Object.defineProperty(window, "scrollX", { value: originalScrollX, configurable: true, writable: true });
+  Object.defineProperty(window, "scrollY", { value: originalScrollY, configurable: true, writable: true });
+  Object.defineProperty(window, "devicePixelRatio", { value: originalDpr, configurable: true, writable: true });
   document.documentElement.removeAttribute("style");
+  document.documentElement.removeAttribute(SIDEBAR_OPEN_ATTR);
   document.body.innerHTML = "";
 });
 
@@ -224,4 +262,49 @@ test("a containing privacy mask excludes replacement media before the renderer r
   };
 
   expect(await captureView(document.createElement("critiqs-root"), null)).toMatchObject({ status: "captured" });
+});
+
+test("crops the pushed right-hand sidebar strip from full-screen captures while preserving exact 1:1 marker coordinates", async () => {
+  Object.defineProperty(window, "innerWidth", { value: 1280, configurable: true, writable: true });
+  Object.defineProperty(window, "innerHeight", { value: 800, configurable: true, writable: true });
+  Object.defineProperty(window, "scrollX", { value: 40, configurable: true, writable: true });
+  Object.defineProperty(window, "scrollY", { value: 120, configurable: true, writable: true });
+  Object.defineProperty(window, "devicePixelRatio", { value: 2, configurable: true, writable: true });
+
+  // Without viewport push: full 1280x800 at 2x DPR.
+  expect(await captureView(document.createElement("critiqs-root"), { x: 240, y: 220, width: 100, height: 32 })).toMatchObject({ status: "captured" });
+  expect(lastCanvas).toEqual({ width: 2560, height: 1600 });
+  expect(scaleCalls).toEqual([[2, 2]]);
+  expect(strokeRectCalls).toEqual([[240 - 40 - 2, 220 - 120 - 2, 104, 36]]);
+
+  // With desktop viewport push (360px sidebar): canvas width crops to (1280 - 360) * 2 = 1840px (no blank right strip),
+  // drawImage keeps 1:1 scale so content is clipped rather than squished, and marker coordinates match the exact pushed layout.
+  drawImageCalls = [];
+  strokeRectCalls = [];
+  scaleCalls = [];
+  document.documentElement.setAttribute(SIDEBAR_OPEN_ATTR, "");
+  document.documentElement.style.setProperty(SIDEBAR_WIDTH_VAR, "360px");
+
+  expect(await captureView(document.createElement("critiqs-root"), { x: 240, y: 220, width: 100, height: 32 })).toMatchObject({ status: "captured" });
+  expect(lastCanvas).toEqual({ width: 1840, height: 1600 });
+  expect(drawImageCalls).toEqual([[0, 0, 800 * 2, 600 * 2]]);
+  expect(scaleCalls).toEqual([[2, 2]]);
+  expect(strokeRectCalls).toEqual([[240 - 40 - 2, 220 - 120 - 2, 104, 36]]);
+});
+
+test("markSuppliedCapture also crops the pushed right-hand strip while keeping marker coordinates exact", async () => {
+  document.documentElement.setAttribute(SIDEBAR_OPEN_ATTR, "");
+  document.documentElement.style.setProperty(SIDEBAR_WIDTH_VAR, "360px");
+  globalThis.createImageBitmap = (async () => ({ width: 2560, height: 1600, close() {} })) as unknown as typeof createImageBitmap;
+
+  const result = await markSuppliedCapture(new Blob(["png"], { type: "image/png" }), {
+    marker: { x: 300, y: 180, width: 80, height: 24 },
+    scroll: { x: 20, y: 50 },
+    viewport: { width: 1280, height: 800 },
+  });
+
+  expect(result).toMatchObject({ status: "captured" });
+  expect(lastCanvas).toEqual({ width: 1840, height: 1600 });
+  expect(scaleCalls).toEqual([[2, 2]]);
+  expect(strokeRectCalls).toEqual([[300 - 20 - 2, 180 - 50 - 2, 84, 28]]);
 });

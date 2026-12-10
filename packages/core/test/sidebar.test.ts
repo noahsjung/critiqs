@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { DEFAULT_FILTERS, groupThreads, type SidebarThread } from "../src/sidebar.ts";
+import { DEFAULT_FILTERS, groupThreads, sameScreen, type SidebarThread } from "../src/sidebar.ts";
 
 function thread(overrides: Partial<SidebarThread> & { id: string }): SidebarThread {
   return { status: "open", screen: "user-details", tags: [], lastActivityAt: 0, unread: false, site: null, ...overrides };
@@ -102,5 +102,38 @@ describe("sites", () => {
       ["current-view", ["live-here"]],
       ["other-view", ["unreadable"]],
     ]);
+  });
+
+  test("includeOtherSites places cross-site threads into view and screen groups, matching path screens across trailing slashes", () => {
+    const LOCAL = "local" as const;
+    const crossSiteThreads = [
+      thread({ id: "live-local", site: LOCAL, screen: "/pricing", lastActivityAt: 1 }),
+      thread({ id: "live-qa", site: QA, screen: "/pricing/", lastActivityAt: 5 }),
+      thread({ id: "missing-qa", site: QA, screen: "/pricing", lastActivityAt: 4 }),
+      thread({ id: "other-route-qa", site: QA, screen: "/settings", lastActivityAt: 6 }),
+    ];
+    const localView = {
+      currentScreen: "/pricing",
+      currentSite: LOCAL,
+      includeOtherSites: true,
+      isLive: (id: string) => id.startsWith("live"),
+    };
+    expect(ids(groupThreads(crossSiteThreads, localView))).toEqual([
+      ["current-view", ["live-qa", "live-local"]],
+      ["other-view", ["missing-qa"]],
+      ["other-screen", ["other-route-qa"]],
+    ]);
+    expect(ids(groupThreads(crossSiteThreads, localView, { ...DEFAULT_FILTERS, screens: "current" }))).toEqual([
+      ["current-view", ["live-qa", "live-local"]],
+      ["other-view", ["missing-qa"]],
+    ]);
+  });
+
+  test("sameScreen matches path screens regardless of trailing slash while keeping non-path names exact", () => {
+    expect(sameScreen("/pricing", "/pricing/")).toBe(true);
+    expect(sameScreen("/", "///")).toBe(true);
+    expect(sameScreen("/pricing", "/settings")).toBe(false);
+    expect(sameScreen("billing", "billing")).toBe(true);
+    expect(sameScreen("billing", "billing/")).toBe(false);
   });
 });

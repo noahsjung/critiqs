@@ -6,7 +6,7 @@ import type { CritiqsInstance, CritiqsOptions } from "critiqs";
 import { defineComponent, getCurrentInstance, onBeforeUnmount, onMounted, type PropType, watch } from "vue";
 import { followRouter, routerRestore, usableRouter } from "./router.ts";
 
-export type { CritiqsInstance, CritiqsOptions, HostContext, RestoreRequest, Scope, ViewState } from "critiqs";
+export type { CritiqsInstance, CritiqsOptions, HostContext, RestoreRequest, Scope, SidebarLayout, ViewState } from "critiqs";
 /**
  * Elements with this attribute are covered in captures. The shared package's
  * value, kept here so importing it doesn't load Critiqs into the app's bundle.
@@ -34,6 +34,7 @@ export const Critiqs = defineComponent({
     requireProjectId: { type: Boolean, default: false },
     backend: { type: String, default: undefined },
     version: { type: String, default: undefined },
+    sidebarLayout: { type: String as PropType<CritiqsOptions["sidebarLayout"]>, default: undefined },
     getContext: { type: Function as PropType<CritiqsOptions["getContext"]>, default: undefined },
     restoreContext: { type: Function as PropType<CritiqsOptions["restoreContext"]>, default: undefined },
     router: { type: Boolean, default: true },
@@ -49,10 +50,18 @@ export const Critiqs = defineComponent({
 
     const routed = () => props.router && router !== null;
     const options = (): CritiqsOptions => {
-      const { projectId, requireProjectId, backend, version, getContext, restoreContext } = props;
+      const { projectId, requireProjectId, backend, version, sidebarLayout, getContext, restoreContext } = props;
       // The app's own restoreContext replaces navigating with the router.
       const restore = restoreContext ?? (routed() ? (defaultRestore ??= routerRestore(router!)) : undefined);
-      return { projectId, requireProjectId, backend, version, getContext, restoreContext: restore };
+      return {
+        projectId,
+        requireProjectId,
+        backend,
+        version,
+        ...(sidebarLayout !== undefined ? { sidebarLayout } : {}),
+        getContext,
+        restoreContext: restore,
+      };
     };
     // With requireProjectId and no ID, Critiqs would add nothing, so the
     // browser doesn't download it until an ID arrives.

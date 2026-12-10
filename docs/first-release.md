@@ -20,7 +20,7 @@ committed dates. See the [product brief](brief.md),
 | F9 | Provide a sidebar that always lists threads, with context groups, date sorting, and filters for unread, open/resolved, tags, and current screen/all screens. Keep threads from earlier versions. |
 | F10 | Give every thread and reply a shareable link. After sign-in and access checks, open the requested message and restore its context where possible. Saved context is the fallback. |
 | F11 | Support project tags, initially Bug, UX copy change, Design change request, and User feedback, and free hashtags written in comments, such as `#wording`. Typing `#` suggests the project's tags; draft and posted tags look distinct from each other and from mentions, and selecting a posted tag filters by it. Shared tag groups, such as Copy & wording, gather related tags for filtering. Collect selected threads and export readable Markdown and structured JSON. Preserve each discussion. |
-| F12 | Store shared feedback in Critiqs Cloud by default, or in the team's own Convex deployment, with captures in private R2 or Convex file storage. By default, any signed-in reviewer using the prototype has project access and sees all of its feedback, and the company guards access to the prototype itself; a project's owners can limit it to its organization's members. |
+| F12 | Store shared feedback in Critiqs Cloud by default, or in the team's own Convex deployment, with captures in private R2 or Convex file storage. New projects default to **Your organization only** (members of the project's organization), and project owners can opt in to **Anyone signed in with the link** (which existing legacy projects without a stored `reviewAccess` keep). |
 | F13 | Let reviewers mention people who have commented in the project, in a new comment, a reply, or an edit, and email the people mentioned with a link to the message. The email shows the thread's saved capture or attached screenshot and the whole discussion, so recipients understand it before opening it. Suggestions show names, not email addresses. Reviewers can mute or unsubscribe. |
 | F14 | Offer Critiqs Cloud plans to organizations: Free, Plus, and Pro, with limits such as AI credits, projects, reviewers, or comments that can change without code changes, and payment by card through checkout. See [Plans and payment](#plans-and-payment). |
 | F15 | Set up Critiqs Cloud or a team-owned Convex deployment with `critiqs init`, entering only the keys a service needs. An MCP server and agent instructions let coding agents do the same. |
@@ -110,16 +110,11 @@ Exact contents and styling remain open.
 
 ## Project access
 
-In the first release, any signed-in reviewer using the prototype can see and take
-part in all of its feedback. The company controls who can reach the prototype,
-so reviewers need no invitation and join no member list. People sign up
-themselves. Sign-in still identifies each author.
+Initially, any signed-in reviewer using the prototype could see and take part in
+all of its feedback without an invitation. People sign up themselves, and
+sign-in identifies each author.
 
-**Built (2026-11-25):** a project's owners can limit it to members of its
-organization (**Who can review** in Project setup). Then the project ID grants
-nothing to anyone else; invited people join when they sign in. The default
-stays **Anyone signed in with the link**, so sharing a prototype's link with a client
-keeps working ([technical direction](technical-direction.md#hosting-and-access)).
+**Built (2026-11-25, default updated 2026-12-07):** a project's owners choose who can review (**Who can review** in Project setup): **Your organization only** or **Anyone signed in with the link**. New projects explicitly persist **Your organization only** by default so the project ID grants nothing to anyone outside the organization; invited people join when they sign in. Existing projects without a stored `reviewAccess` (or set to `"anyone"`) keep working as **Anyone signed in with the link**, and owners can switch any project to **Anyone signed in with the link** when sharing a prototype with external reviewers ([technical direction](technical-direction.md#hosting-and-access)).
 
 **Built:** projects belong to organizations. An
 organization holds the people who build prototypes and pay for Critiqs Cloud,
@@ -171,7 +166,10 @@ The proposed groups are:
 - **Other screens:** threads on another screen. Included by default; selecting
   the current screen narrows the list to this screen.
 - **Other sites:** threads left on another [site](glossary.md), such as
-  production while reviewing QA, collapsed behind one button and without pins.
+  production while reviewing QA, collapsed behind one button and without pins by
+  default. When other-site threads exist, reviewers can turn on **Show pins from
+  other sites** in the sidebar (remembered per project) to pin matching threads
+  directly on the current host with a host badge and an **Open original** link.
 
 Groups change with the app's view; they are not thread statuses. Pins appear only
 where a target can be located reliably. Hidden threads remain in the sidebar.

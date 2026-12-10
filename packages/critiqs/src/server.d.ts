@@ -148,6 +148,8 @@ export interface CritiqsHandler {
   deliverMentionEmails(): Promise<void>;
   /** Groups tags waiting for automatic grouping now; this also runs every minute. */
   groupTags(): Promise<void>;
+  /** Permanently erases expired soft-deleted projects now; this also runs every minute. */
+  purgeExpiredProjects(): Promise<void>;
   /** Stops the mention email and grouping timer, and closes the connections the handler opened from a Postgres URL. */
   close(): void;
 }

@@ -32,7 +32,7 @@ async function mentionLee() {
   const t = setup();
   const dana = t.withIdentity(reviewer("Dana"));
   const lee = t.withIdentity(reviewer("Lee"));
-  const projectId = await dana.mutation(api.projects.create, { name: "Pilot review", reviewUrl: "https://proto.example/" });
+  const projectId = await dana.mutation(api.projects.create, { name: "Pilot review", reviewUrl: "https://proto.example/", reviewAccess: "anyone" });
   const threadId = await dana.mutation(api.threads.create, { projectId, anchor, body: "Look", tags: [], capture: failed });
   // Only the mention is emailed here; reply emails have their own tests.
   await dana.mutation(api.notifications.setSettings, { projectId, replyEmails: false });
@@ -194,7 +194,7 @@ test("a mute link asks for confirmation, then mutes only that project", async ()
 test("existing commenters can be made mentionable by the participant backfill", async () => {
   const t = setup();
   const dana = t.withIdentity(reviewer("Dana"));
-  const projectId = await dana.mutation(api.projects.create, { name: "Pilot review" });
+  const projectId = await dana.mutation(api.projects.create, { name: "Pilot review", reviewAccess: "anyone" });
   await dana.mutation(api.threads.create, { projectId, anchor, body: "Look", tags: [], capture: failed });
   // As before mentions existed: no participant records.
   await t.run(async (ctx) => {
@@ -214,7 +214,7 @@ async function captureEmail(prepare: (t: ReturnType<typeof setup>, storageId: Id
   const t = setup();
   const dana = t.withIdentity(reviewer("Dana"));
   const lee = t.withIdentity(reviewer("Lee"));
-  const projectId = await dana.mutation(api.projects.create, { name: "Pilot review", reviewUrl: "https://proto.example/" });
+  const projectId = await dana.mutation(api.projects.create, { name: "Pilot review", reviewUrl: "https://proto.example/", reviewAccess: "anyone" });
   await lee.mutation(api.threads.create, { projectId, anchor, body: "Hi", tags: [], capture: failed });
   const [leeId] = (await dana.query(api.projects.participants, { projectId, query: "lee" })).map((person) => person._id);
   const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 9, 9]);
@@ -260,7 +260,7 @@ test("a retry after the capture is gone sends the identical request, capture inc
   const t = setup();
   const dana = t.withIdentity(reviewer("Dana"));
   const lee = t.withIdentity(reviewer("Lee"));
-  const projectId = await dana.mutation(api.projects.create, { name: "Pilot review" });
+  const projectId = await dana.mutation(api.projects.create, { name: "Pilot review", reviewAccess: "anyone" });
   await lee.mutation(api.threads.create, { projectId, anchor, body: "Hi", tags: [], capture: failed });
   const [leeId] = (await dana.query(api.projects.participants, { projectId, query: "lee" })).map((person) => person._id);
   const storageId = await upload(dana, projectId, new Uint8Array([137, 80, 78, 71, 1]));
@@ -302,7 +302,7 @@ test("a discussion larger than one transaction may read is still emailed whole, 
   const t = setup({ limits: true });
   const dana = t.withIdentity(reviewer("Dana"));
   const lee = t.withIdentity(reviewer("Lee"));
-  const projectId = await dana.mutation(api.projects.create, { name: "Pilot review", reviewUrl: "https://proto.example/" });
+  const projectId = await dana.mutation(api.projects.create, { name: "Pilot review", reviewUrl: "https://proto.example/", reviewAccess: "anyone" });
   const threadId = await dana.mutation(api.threads.create, { projectId, anchor, body: "Look", tags: [], capture: failed });
   await dana.mutation(api.notifications.setSettings, { projectId, replyEmails: false });
   await lee.mutation(api.threads.reply, { threadId, body: "Hi", revision: null });
@@ -338,7 +338,7 @@ async function longMention(options: { projectName: string; count: number; captur
   const t = setup({ limits: true });
   const dana = t.withIdentity(reviewer("Dana"));
   const lee = t.withIdentity(reviewer("Lee"));
-  const created = await dana.mutation(api.projects.create, { name: "Named later", reviewUrl: "https://proto.example/" });
+  const created = await dana.mutation(api.projects.create, { name: "Named later", reviewUrl: "https://proto.example/", reviewAccess: "anyone" });
   // Names longer than today's limit can remain from before it, until the backfill shortens them.
   const { _id, _creationTime, ...fields } = (await t.run((ctx) => ctx.db.get(created)))!;
   const projectId = await t.run((ctx) => ctx.db.insert("projects", { ...fields, name: options.projectName }));
@@ -419,7 +419,7 @@ test("with CRITIQS_WEB_URL, a full batch of emails about large threads is claime
   const t = setup({ limits: true });
   const dana = t.withIdentity(reviewer("Dana"));
   const lee = t.withIdentity(reviewer("Lee"));
-  const projectId = await dana.mutation(api.projects.create, { name: "Pilot review", reviewUrl: "https://proto.example/" });
+  const projectId = await dana.mutation(api.projects.create, { name: "Pilot review", reviewUrl: "https://proto.example/", reviewAccess: "anyone" });
   await lee.mutation(api.threads.create, { projectId, anchor, body: "Hi", tags: [], capture: failed });
   const [leeId] = (await dana.query(api.projects.participants, { projectId, query: "lee" })).map((person) => person._id);
   // 25 threads, one worker batch, each saved with a view state near 1 MB: together more than one transaction may read.
@@ -446,7 +446,7 @@ test("with CRITIQS_WEB_URL, an email about a thread from before its people were 
   const t = setup();
   const dana = t.withIdentity(reviewer("Dana"));
   const lee = t.withIdentity(reviewer("Lee"));
-  const projectId = await dana.mutation(api.projects.create, { name: "Pilot review", reviewUrl: "https://proto.example/" });
+  const projectId = await dana.mutation(api.projects.create, { name: "Pilot review", reviewUrl: "https://proto.example/", reviewAccess: "anyone" });
   await lee.mutation(api.threads.create, { projectId, anchor, body: "Hi", tags: [], capture: failed });
   const start = realNow();
   // Saved before page keys and before people in threads were recorded, with an email to Lee still owed on its last attempt.
@@ -486,7 +486,7 @@ test("a deferred email is given back at once, not after the rest of its batch, s
   const t = setup();
   const dana = t.withIdentity(reviewer("Dana"));
   const lee = t.withIdentity(reviewer("Lee"));
-  const projectId = await dana.mutation(api.projects.create, { name: "Pilot review", reviewUrl: "https://proto.example/" });
+  const projectId = await dana.mutation(api.projects.create, { name: "Pilot review", reviewUrl: "https://proto.example/", reviewAccess: "anyone" });
   await lee.mutation(api.threads.create, { projectId, anchor, body: "Hi", tags: [], capture: failed });
   const start = realNow();
   // Due first: an email about a thread whose people aren't recorded yet, which waits.

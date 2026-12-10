@@ -10,7 +10,7 @@ import { render, rerender } from "./render.tsx";
 // `insights`, only the pages it shows, newest created first, and every
 // screen's mockups by name; on an older one, every page, ordered here.
 
-const FEATURES: BackendFeatures = { createKeys: false, addressEdits: false, developerResends: false, workspace: true, sites: true, siteLookup: false, thumbnails: false, customThumbnails: false, mockups: true, insights: true, reviewLinks: null };
+const FEATURES: BackendFeatures = { createKeys: false, addressEdits: false, developerResends: false, workspace: true, sites: true, siteLookup: false, thumbnails: false, customThumbnails: false, mockups: true, insights: true, projectDeletion: false, reviewLinks: null };
 
 type Args = { paginationOpts: { numItems: number; cursor: string | null }; order?: string; scope?: unknown };
 

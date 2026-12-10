@@ -25,3 +25,28 @@ export const sendInvite = internalAction({
     }
   },
 });
+
+/**
+ * Emails an organization's admins when one of its projects is soft-deleted.
+ * A deployment without email, or a failed send to one admin, leaves the
+ * deletion itself intact and still emails the remaining admins.
+ */
+export const sendProjectDeleted = internalAction({
+  args: { projectId: v.id("projects"), deletedAt: v.number() },
+  handler: async (ctx, args) => {
+    if (!emailConfigured()) return;
+    const apiKey = process.env.RESEND_API_KEY!;
+    const from = process.env.CRITIQS_EMAIL_FROM!;
+    const messages = await ctx.runQuery(internal.projects.deletionEmails, args);
+    if (messages.length === 0) return;
+    const mailer = resendMailer({ apiKey, from });
+    for (const message of messages) {
+      try {
+        await mailer.send(message);
+      } catch (error) {
+        if (!(error instanceof MailError)) throw error;
+        console.error("Critiqs couldn't send a project deletion email:", error.message);
+      }
+    }
+  },
+});

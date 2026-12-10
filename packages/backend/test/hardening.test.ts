@@ -99,7 +99,7 @@ test("long projects/discussions/reactions/export paginate without losing access,
   const dana = t.withIdentity(reviewer("Dana"));
   const lee = t.withIdentity(reviewer("Lee"));
   const projects = [];
-  for (let i = 0; i < 5; i++) projects.push(await dana.mutation(api.projects.create, { name: `Prototype ${i}` }));
+  for (let i = 0; i < 5; i++) projects.push(await dana.mutation(api.projects.create, { name: `Prototype ${i}`, reviewAccess: "anyone" }));
   const projectId = projects[0]!;
   const ids: Id<"threads">[] = [];
   for (let i = 0; i < 5; i++) ids.push(await dana.mutation(api.threads.create, {

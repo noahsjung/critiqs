@@ -36,7 +36,7 @@ Neither tool requires a browser extension or a password.
 
 In Pastel, guest reviewers are unlimited on every plan. Clients open the shared canvas link, enter their name and email on their first comment, and leave feedback with no account. Paid seats cover team users who create canvases, manage labels and assignments, write private team-only comments, and run integrations.
 
-In Critiqs, reviewers open your staging or preview URL in any browser and sign in with an email address and a one-time code. Anyone who can reach your staging build can join without a separate invite list. On Critiqs Cloud, plans count monthly reviewers per project (5 on Free, 25 on Plus, unlimited on Pro and self-hosted).
+In Critiqs, reviewers open your staging or preview URL in any browser and sign in with an email address and a one-time code. New projects default to organization members, and project owners can switch **Who can review** to **Anyone signed in with the link** in Project setup when they want external reviewers to join without an invite. On Critiqs Cloud, plans count monthly reviewers per project (5 on Free, 25 on Plus, unlimited on Pro and self-hosted).
 
 ## Context saved with each comment
 

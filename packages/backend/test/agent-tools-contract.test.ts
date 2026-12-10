@@ -96,7 +96,7 @@ async function feedback(t: Test) {
   const dana = t.withIdentity(reviewer("Dana"));
   const lee = t.withIdentity(reviewer("Lee"));
   const otherDana = t.withIdentity({ ...reviewer("Dana"), subject: "dana-two", tokenIdentifier: "https://auth.example|dana-two", email: "dana.two@example.com" });
-  const projectId = await dana.mutation(api.projects.create, { name: "Adi Planner", reviewUrl: "https://planner.example/review" });
+  const projectId = await dana.mutation(api.projects.create, { name: "Adi Planner", reviewUrl: "https://planner.example/review", reviewAccess: "anyone" });
   const failed = { status: "failed" as const, failureReason: "Tainted canvas" };
   const department = await dana.mutation(api.threads.create, { projectId, anchor, body: "Department is wrong", tags: ["Bug"], capture: failed });
   await lee.mutation(api.users.sync, {});
