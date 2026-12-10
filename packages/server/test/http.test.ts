@@ -98,6 +98,7 @@ test("reports itself as a server in the host app, current with the component", a
     threadMentions: true,
     sites: true,
     projectDeletion: true,
+    webhooks: { allowLocalUrls: true },
   });
   expect((await handler.fetch(new Request(`${SITE}/elsewhere`))).status).toBe(404);
 });

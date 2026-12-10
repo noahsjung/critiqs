@@ -25,8 +25,10 @@ export interface PinnedRequest {
   headers: Readonly<Record<string, string>>;
   /** Aborts the request, including a body still arriving. */
   signal: AbortSignal;
-  /** GET unless given. The proxy also sends HEAD; nothing here sends a body. */
-  method?: "GET" | "HEAD";
+  /** GET unless given. The proxy also sends HEAD; outgoing webhooks send POST with a UTF-8 body. */
+  method?: "GET" | "HEAD" | "POST";
+  /** Optional request body for POST requests. */
+  body?: Uint8Array | string;
 }
 
 export interface PinnedResponse {
@@ -326,17 +328,23 @@ export function nodeNetwork(node: NodeNetwork, forTests: { ca?: string; dnsServe
         resolver.cancel();
       }
     },
-    fetchPinned: ({ url, address, headers, signal, method = "GET" }) =>
+    fetchPinned: ({ url, address, headers, signal, method = "GET", body }) =>
       new Promise((resolve, reject) => {
         const secure = url.protocol === "https:";
         const host = url.hostname.replace(/^\[|\]$/g, "");
         const named = ipv4(host) === null && ipv6(host) === null;
+        const bodyBytes = body === undefined ? undefined : typeof body === "string" ? new TextEncoder().encode(body) : body;
         const options: https.RequestOptions = {
           method,
           host,
           port: url.port === "" ? (secure ? 443 : 80) : Number(url.port),
           path: `${url.pathname}${url.search}`,
-          headers: { ...headers, Host: url.host, Connection: "close" },
+          headers: {
+            ...headers,
+            ...(bodyBytes !== undefined ? { "Content-Length": String(bodyBytes.byteLength) } : {}),
+            Host: url.host,
+            Connection: "close",
+          },
           agent: false,
           signal,
           // The only answer a lookup can give, whatever DNS says now.
@@ -351,7 +359,8 @@ export function nodeNetwork(node: NodeNetwork, forTests: { ca?: string; dnsServe
           resolve({ status: response.statusCode ?? 0, headers: response.headers, body: chunksOf(response, () => request.destroy()) });
         });
         request.on("error", reject);
-        request.end();
+        if (bodyBytes !== undefined) request.end(bodyBytes);
+        else request.end();
       }),
   };
 }

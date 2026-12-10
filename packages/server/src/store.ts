@@ -15,6 +15,9 @@ import type {
   ThreadMockup,
   TicketStatus,
   TrackerId,
+  WebhookDeliveryStatus,
+  WebhookEventType,
+  WebhookTriggers,
 } from "@critiqs/core";
 import type { ImageHeader } from "./image-header.ts";
 import type { Plan } from "./limits.ts";
@@ -314,6 +317,8 @@ export interface MessageRecord {
   revision: Revision;
   /** Reviewers the message mentions, with the name as written in the text. */
   mentions?: StoredMention[];
+  /** Project `@agent` handles mentioned in this message. */
+  agentMentions?: StoredAgentMention[];
   /** The thread's project, so search can find messages by project. Absent before tags were derived. */
   projectId?: string;
   /** Unique hashtags the text uses, each as first written. Absent before tags were derived. */
@@ -331,6 +336,64 @@ export interface MessageRecord {
 export interface StoredMention {
   userId: string;
   label: string;
+}
+
+/** A project `@agent` mention recorded on a message. */
+export interface StoredAgentMention {
+  agentId: string;
+  handle: string;
+  name: string;
+}
+
+/** A configured `@agent` handle on a project. */
+export interface ProjectAgentRecord {
+  _id: string;
+  projectId: string;
+  handle: string;
+  name: string;
+  createdBy: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** An outgoing agent webhook configured on a project. */
+export interface WebhookRecord {
+  _id: string;
+  projectId: string;
+  name: string;
+  url: string;
+  enabled: boolean;
+  triggers: WebhookTriggers;
+  secretId: string;
+  secret: StoredSecret;
+  secretRotatedAt: number;
+  createdBy: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** One outgoing webhook delivery attempt log / outbox item. */
+export interface WebhookDeliveryRecord {
+  _id: string;
+  projectId: string;
+  webhookId: string;
+  event: WebhookEventType;
+  threadId: string | null;
+  messageId: string | null;
+  status: WebhookDeliveryStatus;
+  attempts: number;
+  maxAttempts: number;
+  dueAt: number;
+  claimToken?: string;
+  leaseUntil?: number;
+  httpStatus?: number | null;
+  responseSnippet?: string | null;
+  error?: string | null;
+  durationMs?: number | null;
+  payloadJson: string;
+  createdAt: number;
+  lastAttemptAt?: number | null;
+  finishedAt?: number | null;
 }
 
 export interface ReactionRecord {
@@ -799,7 +862,17 @@ export type ThreadChanges = Partial<
     | "pageKey"
   >
 >;
-export type MessageChanges = Partial<Pick<MessageRecord, "body" | "editedAt" | "mentions" | "projectId" | "hashtags">>;
+export type MessageChanges = Partial<Pick<MessageRecord, "body" | "editedAt" | "mentions" | "agentMentions" | "projectId" | "hashtags">>;
+export type ProjectAgentChanges = Partial<Pick<ProjectAgentRecord, "handle" | "name" | "updatedAt">>;
+export type WebhookChanges = Partial<
+  Pick<WebhookRecord, "name" | "url" | "enabled" | "triggers" | "secretId" | "secret" | "secretRotatedAt" | "updatedAt">
+>;
+export type WebhookDeliveryChanges = Partial<
+  Pick<
+    WebhookDeliveryRecord,
+    "status" | "attempts" | "dueAt" | "claimToken" | "leaseUntil" | "httpStatus" | "responseSnippet" | "error" | "durationMs" | "payloadJson" | "lastAttemptAt" | "finishedAt"
+  >
+>;
 export type TagChanges = Partial<
   Pick<TagRecord, "label" | "lastUsedAt" | "groupIds" | "grouping" | "epoch" | "attempts" | "nextAttemptAt" | "claimToken" | "leaseUntil" | "lastError">
 >;
@@ -849,7 +922,20 @@ export type ThreadOrder = "oldest" | "newest";
 export interface Store {
   /** The ID if `raw` is a well-formed ID for that table in this backend, else null. */
   normalizeId(
-    table: "projects" | "threads" | "messages" | "files" | "users" | "deliveries" | "tagGroups" | "organizations" | "invites" | "developerSends",
+    table:
+      | "projects"
+      | "threads"
+      | "messages"
+      | "files"
+      | "users"
+      | "deliveries"
+      | "tagGroups"
+      | "organizations"
+      | "invites"
+      | "developerSends"
+      | "projectAgents"
+      | "webhooks"
+      | "webhookDeliveries",
     raw: string,
   ): string | null;
 
@@ -1128,6 +1214,35 @@ export interface Store {
     insert(hold: { scope: string; credits: number; expiresAt: number }, now: number): Promise<string>;
     /** Releases a hold; nothing happens if it is gone. */
     delete(id: string): Promise<void>;
+  };
+  /** Named `@agent` handles configured on a project. */
+  projectAgents: {
+    get(id: string): Promise<ProjectAgentRecord | null>;
+    findByHandle(projectId: string, handle: string): Promise<ProjectAgentRecord | null>;
+    list(projectId: string): Promise<ProjectAgentRecord[]>;
+    insert(agent: New<ProjectAgentRecord>): Promise<string>;
+    patch(id: string, changes: ProjectAgentChanges): Promise<void>;
+    delete(id: string): Promise<void>;
+  };
+  /** Outgoing agent webhooks configured on a project. */
+  webhooks: {
+    get(id: string): Promise<WebhookRecord | null>;
+    list(projectId: string): Promise<WebhookRecord[]>;
+    insert(webhook: New<WebhookRecord>): Promise<string>;
+    patch(id: string, changes: WebhookChanges): Promise<void>;
+    delete(id: string): Promise<void>;
+  };
+  /** Durable outgoing webhook delivery queue and history. */
+  webhookDeliveries: {
+    get(id: string): Promise<WebhookDeliveryRecord | null>;
+    listForWebhook(webhookId: string, limit: number): Promise<WebhookDeliveryRecord[]>;
+    latestForWebhook(webhookId: string): Promise<WebhookDeliveryRecord | null>;
+    insert(delivery: New<WebhookDeliveryRecord>): Promise<string>;
+    patch(id: string, changes: WebhookDeliveryChanges): Promise<void>;
+    due(now: number, limit: number): Promise<WebhookDeliveryRecord[]>;
+    cancelForProject(projectId: string, now: number, reason: string): Promise<void>;
+    cancelForWebhook(webhookId: string, now: number, reason: string): Promise<void>;
+    deleteFinishedBefore(before: number, limit: number): Promise<number>;
   };
   /**
    * Tickets in trackers: people's tracker accounts, threads' ticket links,

@@ -166,6 +166,8 @@ export interface CritiqsHandler {
   fetch(request: Request, connection?: { remoteAddress?: string }): Promise<Response>;
   /** Sends due mention emails now; this also runs every minute. */
   deliverMentionEmails(): Promise<void>;
+  /** Sends due outgoing webhooks now; also runs after comments/replies and every minute. */
+  deliverWebhooks(): Promise<void>;
   /** Groups tags waiting for automatic grouping now; this also runs every minute. */
   groupTags(): Promise<void>;
   /** Permanently erases expired soft-deleted projects now; this also runs every minute. */

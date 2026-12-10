@@ -37,13 +37,18 @@ export function trackerTokenBinding(tracker: TrackerId, userId: string): string 
   return `tracker:${tracker}:user:${userId}`;
 }
 
+/** What a stored outgoing webhook signing secret is bound to: its project and unique secret ID. */
+export function webhookSecretBinding(projectId: string, secretId: string): string {
+  return `webhook:project:${projectId}:secret:${secretId}`;
+}
+
 /** An operator's key must carry at least 32 bytes of randomness, written in any form, such as `openssl rand -base64 32`. */
 export function validEncryptionKey(key: string | null | undefined): key is string {
   return typeof key === "string" && key.trim().length >= 32;
 }
 
-/** What a derived AES key protects: provider keys, or tracker tokens. */
-type Purpose = "critiqs-ai-provider-keys" | "critiqs-tracker-tokens";
+/** What a derived AES key protects: provider keys, tracker tokens, or outgoing webhook signing secrets. */
+type Purpose = "critiqs-ai-provider-keys" | "critiqs-tracker-tokens" | "critiqs-agent-webhooks";
 
 async function derive(operatorKey: string, purpose: Purpose): Promise<CryptoKey> {
   const material = await crypto.subtle.importKey("raw", encoder.encode(operatorKey.trim()), "HKDF", false, ["deriveKey"]);
@@ -74,6 +79,16 @@ export async function encryptToken(operatorKey: string, binding: string, token: 
 /** Decrypts a stored tracker token, or returns null when the operator's key changed, the record was altered, or it is bound to another person or tracker. */
 export async function decryptToken(operatorKey: string, binding: string, stored: StoredToken): Promise<string | null> {
   return await decrypt(operatorKey, "critiqs-tracker-tokens", binding, stored);
+}
+
+/** Encrypts an outgoing webhook signing secret bound to `binding` (see `webhookSecretBinding`). */
+export async function encryptWebhookSecret(operatorKey: string, binding: string, secret: string) {
+  return { ...(await encrypt(operatorKey, "critiqs-agent-webhooks", binding, secret)), hint: secret.slice(-4) };
+}
+
+/** Decrypts a stored outgoing webhook signing secret, or returns null when tampered or bound elsewhere. */
+export async function decryptWebhookSecret(operatorKey: string, binding: string, stored: { ciphertext: string; iv: string }): Promise<string | null> {
+  return await decrypt(operatorKey, "critiqs-agent-webhooks", binding, stored);
 }
 
 async function encrypt(operatorKey: string, purpose: Purpose, binding: string, plain: string): Promise<StoredToken> {

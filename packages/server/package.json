@@ -22,6 +22,7 @@
     "./contract-project-deletion": "./test/contract-project-deletion.ts",
     "./contract-sites": "./test/contract-sites.ts",
     "./contract-thumbnails": "./test/contract-thumbnails.ts",
+    "./contract-webhooks": "./test/contract-webhooks.ts",
     "./test-images": "./test/images.ts",
     "./contract-tickets": "./test/contract-tickets.ts",
     "./contract-ticket-links": "./test/contract-ticket-links.ts",

@@ -2,6 +2,7 @@ import {
   type Anchor,
   type CaptureState,
   DEFAULT_TAGS as CORE_DEFAULT_TAGS,
+  extractAgentMentions,
   type NotificationSettings,
   type ParticipantInfo,
   type ProjectUsage,
@@ -31,6 +32,7 @@ import {
   validReviewUrl,
 } from "@critiqs/core";
 import { fail } from "./errors.ts";
+import { enqueueWebhookEvents, type WebhookUrlContext } from "./webhooks/operations.ts";
 import { installedOn, siteLoads } from "./installs.ts";
 import { siteOf } from "./site-key.ts";
 import { planFor, requireRoom, usageDay, usageSummary, useQuota } from "./limits.ts";
@@ -472,6 +474,7 @@ export async function createThread(
   store: Store,
   identity: Identity | null,
   args: { projectId: string; anchor: Anchor; body: string; tags: string[]; capture: CaptureInput; mentions?: MentionInput[]; mockup?: ThreadMockup; madeWith?: "extension" },
+  webhookContext?: WebhookUrlContext,
 ): Promise<string> {
   const user = await requireUser(store, identity);
   const project = await requireProject(store, user, args.projectId);
@@ -493,12 +496,17 @@ export async function createThread(
   const textTags = updateTextTags([], [], hashtags);
   // Tags chosen with the tag buttons stay explicit even when the text also writes them.
   const tags = explicitTags(args.tags);
+  const projectAgents = await store.projectAgents.list(project._id);
+  const agentMentions = extractAgentMentions(body, projectAgents, mentions);
+  const storedAgentMentions = agentMentions.map((agent) => ({ agentId: agent._id, handle: agent.handle, name: agent.name }));
   const now = Date.now();
   const quota = { ...(await projectQuota(store, project)), now };
   await useQuota(store, { ...quota, metric: "threads" });
   await useQuota(store, { ...quota, metric: "messages" });
   await useQuota(store, { ...quota, metric: "reviewers", member: user._id });
   if (imageBytes > 0) await useQuota(store, { ...quota, metric: "captureBytes", amount: imageBytes });
+  const pageKey = newThreadPageKey();
+  const madeWith = args.madeWith === "extension" ? "extension" : "install";
   const threadId = await store.threads.insert({
     projectId: project._id,
     status: "open",
@@ -512,9 +520,9 @@ export async function createThread(
     textTags,
     // Who is in the thread is recorded from its first message on.
     followersReady: true,
-    pageKey: newThreadPageKey(),
+    pageKey,
     // The panel says when it runs in the browser extension; anything else is an install, including older components.
-    madeWith: args.madeWith === "extension" ? "extension" : "install",
+    madeWith,
     ...(args.mockup === undefined ? {} : { mockup: args.mockup }),
   });
   const messageId = await store.messages.insert({
@@ -525,6 +533,7 @@ export async function createThread(
     editedAt: null,
     revision: args.anchor.evidence.revision,
     ...(mentions.length === 0 ? {} : { mentions }),
+    ...(storedAgentMentions.length === 0 ? {} : { agentMentions: storedAgentMentions }),
     projectId: project._id,
     hashtags,
   });
@@ -535,6 +544,33 @@ export async function createThread(
   await enqueueMentions(store, { project, threadId, messageId, authorId: user._id, recipients: mentions.map((mention) => mention.userId), now });
   // Its author and the people it mentions are in the thread from its first message, for reply emails.
   await follow(store, threadId, [user._id, ...mentions.map((mention) => mention.userId)], 1);
+  if (args.mockup === undefined) {
+    await enqueueWebhookEvents(store, {
+      event: "comment.created",
+      project,
+      thread: {
+        _id: threadId,
+        projectId: project._id,
+        status: "open",
+        anchor: args.anchor,
+        tags,
+        capture,
+        createdBy: user._id,
+        createdAt: now,
+        lastMessageAt: now,
+        messageCount: 1,
+        textTags,
+        followersReady: true,
+        pageKey,
+        madeWith,
+      },
+      message: { _id: messageId, body, createdAt: now, mentions, hashtags },
+      author: user,
+      mentionedAgents: agentMentions,
+      now,
+      urlContext: webhookContext,
+    });
+  }
   return threadId;
 }
 
@@ -689,6 +725,9 @@ async function threadDetail(
           _id: message._id,
           body: message.body,
           mentions: await mentionViews(store, message.mentions ?? []),
+          ...(message.agentMentions === undefined || message.agentMentions.length === 0
+            ? {}
+            : { agentMentions: message.agentMentions.map((agent) => ({ _id: agent.agentId, handle: agent.handle, name: agent.name })) }),
           createdAt: message.createdAt,
           editedAt: message.editedAt,
           revision: message.revision,
@@ -977,6 +1016,7 @@ export async function reply(
   store: Store,
   identity: Identity | null,
   args: { threadId: string; body: string; revision: Revision; mentions?: MentionInput[]; via?: "agent"; threadPage?: boolean },
+  webhookContext?: WebhookUrlContext,
 ): Promise<string> {
   if (args.via !== undefined && args.via !== "agent") fail("invalid", "Unknown author kind.");
   // From a thread page, someone signed out gets the page's one answer too.
@@ -990,6 +1030,9 @@ export async function reply(
   const body = validateBody(args.body);
   const hashtags = threadHashtags(body, thread.mockup !== undefined);
   const textTags = updateTextTags(thread.textTags, [], hashtags);
+  const projectAgents = await store.projectAgents.list(project._id);
+  const agentMentions = extractAgentMentions(body, projectAgents, mentions);
+  const storedAgentMentions = agentMentions.map((agent) => ({ agentId: agent._id, handle: agent.handle, name: agent.name }));
   // Strictly later than the previous message, so read state can tell them apart (F5).
   const now = Math.max(Date.now(), thread.lastMessageAt + 1);
   // Usage periods follow the real clock, not the message order above.
@@ -1005,6 +1048,7 @@ export async function reply(
     editedAt: null,
     revision: args.revision,
     ...(mentions.length === 0 ? {} : { mentions }),
+    ...(storedAgentMentions.length === 0 ? {} : { agentMentions: storedAgentMentions }),
     projectId: project._id,
     hashtags,
     ...(args.via === undefined ? {} : { via: args.via }),
@@ -1022,6 +1066,18 @@ export async function reply(
   // The author has read their own reply, but replies they have not seen stay unread (F5).
   const caughtUp = before !== null && !before.manualUnread && before.lastReadAt >= thread.lastMessageAt;
   if (caughtUp) await markReadThrough(store, user._id, thread._id, now);
+  if (thread.mockup === undefined) {
+    await enqueueWebhookEvents(store, {
+      event: "reply.created",
+      project,
+      thread: { ...thread, lastMessageAt: now, messageCount: thread.messageCount + 1, textTags },
+      message: { _id: messageId, body, createdAt: now, mentions, hashtags },
+      author: user,
+      mentionedAgents: agentMentions,
+      now,
+      urlContext: webhookContext,
+    });
+  }
   return messageId;
 }
 
@@ -1080,9 +1136,15 @@ export async function editMessage(
   const now = Date.now();
   const body = validateBody(args.body);
   const hashtags = threadHashtags(body, thread.mockup !== undefined);
+  const projectAgents = await store.projectAgents.list(project._id);
+  const agentMentions = extractAgentMentions(body, projectAgents, mentions).map((agent) => ({
+    agentId: agent._id,
+    handle: agent.handle,
+    name: agent.name,
+  }));
   // A message from before tags were derived hasn't counted toward its thread's tags yet.
   const textTags = updateTextTags(thread.textTags, message.hashtags ?? [], hashtags);
-  await store.messages.patch(message._id, { body, editedAt: now, mentions, projectId: project._id, hashtags });
+  await store.messages.patch(message._id, { body, editedAt: now, mentions, agentMentions, projectId: project._id, hashtags });
   await store.threads.patch(thread._id, { editCount: (thread.editCount ?? 0) + 1, textTags });
   await registerTags(store, project._id, hashtags, now);
   await syncThreadTags(store, { ...thread, textTags });
