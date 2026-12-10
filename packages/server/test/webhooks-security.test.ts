@@ -373,4 +373,51 @@ describe("self-hosted HTTP server end-to-end localhost webhook delivery", () => 
       handler.close();
     }
   });
+
+  test("single-pass auto-bootstrapped project supports @agent handles and outgoing webhooks after first sign-in", async () => {
+    const sent: MailMessage[] = [];
+    const beforeCount = received.length;
+    const projectId = "p_11111111111111111111111111111111";
+    const handler = await createCritiqsHandler({
+      database: ":memory:",
+      mailer: {
+        send: async (message) => {
+          sent.push(message);
+        },
+      },
+      addressCheck: false,
+      project: { id: projectId, name: "Single-Pass Bot Demo", reviewAccess: "anyone" },
+    });
+    try {
+      const owner = await signIn(handler, sent, "bootstrap-owner@example.com", "Bootstrap Owner");
+      expect((await owner.api("createProjectAgent", { projectId, handle: "claude", name: "Claude Code" })).status).toBe(200);
+      const created = (
+        await owner.api("createWebhook", {
+          projectId,
+          name: "Bootstrap Bot",
+          url: `http://127.0.0.1:${receiver.port}/hook`,
+          triggers: { commentCreated: true, replyCreated: true, mode: "filtered", tags: [], anyAgent: true, agentHandles: [] },
+        })
+      ).body.value as { webhook: { _id: string }; secret: string };
+      expect(created.secret.startsWith("whsec_")).toBe(true);
+
+      const threadRes = await owner.api("createThread", {
+        projectId,
+        anchor,
+        body: "@claude check single-pass setup",
+        tags: [],
+        capture: { status: "failed", failureReason: "test" },
+      });
+      expect(threadRes.status).toBe(200);
+      await handler.deliverWebhooks();
+      expect(received.length).toBe(beforeCount + 1);
+      const delivery = received[received.length - 1]!;
+      expect(delivery.event).toBe("comment.created");
+      expect(delivery.payload.project.id).toBe(projectId);
+      expect(delivery.payload.comment?.mentionedAgents).toEqual([{ handle: "claude", name: "Claude Code" }]);
+      expect(await verifyWebhookSignature(created.secret, delivery.timestamp!, delivery.rawBody, delivery.signature!)).toBe(true);
+    } finally {
+      handler.close();
+    }
+  });
 });
