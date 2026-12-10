@@ -16,9 +16,14 @@ import {
   teamSizeValidator,
   revisionValidator,
   storedTokenValidator,
+  storedAgentMentionValidator,
+  storedWebhookSecretValidator,
   threadMockupValidator,
   ticketStatusValidator,
   trackerValidator,
+  webhookDeliveryStatusValidator,
+  webhookEventValidator,
+  webhookTriggersValidator,
 } from "./lib/validators";
 
 /** The fields every AI connection has, a project's or a person's. */
@@ -490,6 +495,8 @@ export default defineSchema({
     revision: revisionValidator,
     /** Reviewers the message mentions, with the name as written in the text. */
     mentions: v.optional(v.array(v.object({ userId: v.id("users"), label: v.string() }))),
+    /** Project `@agent` handles mentioned in this message. */
+    agentMentions: v.optional(v.array(storedAgentMentionValidator)),
     /** The thread's project, for search; absent until the tag backfill reaches older messages. */
     projectId: v.optional(v.id("projects")),
     /** Unique hashtags the text uses, as first written; absent until the tag backfill. */
@@ -951,6 +958,59 @@ export default defineSchema({
 
   /** Values a deployment generates for itself, such as the key that signs mute and unsubscribe links. */
   settings: defineTable({ key: v.string(), value: v.string() }).index("by_key", ["key"]),
+
+  /** Named `@agent` handles configured on a project for tagging bots/agents in comments and replies. */
+  projectAgents: defineTable({
+    projectId: v.id("projects"),
+    handle: v.string(),
+    name: v.string(),
+    createdBy: v.id("users"),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  }).index("by_project_handle", ["projectId", "handle"]),
+
+  /** Outgoing agent webhooks configured on a project; secrets are AES-256-GCM encrypted at rest. */
+  webhooks: defineTable({
+    projectId: v.id("projects"),
+    name: v.string(),
+    url: v.string(),
+    enabled: v.boolean(),
+    triggers: webhookTriggersValidator,
+    secretId: v.string(),
+    secret: storedWebhookSecretValidator,
+    secretRotatedAt: v.number(),
+    createdBy: v.id("users"),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  }).index("by_project", ["projectId", "createdAt"]),
+
+  /** Durable outgoing webhook delivery queue and history. */
+  webhookDeliveries: defineTable({
+    projectId: v.id("projects"),
+    webhookId: v.id("webhooks"),
+    event: webhookEventValidator,
+    threadId: v.union(v.id("threads"), v.null()),
+    messageId: v.union(v.id("messages"), v.null()),
+    status: webhookDeliveryStatusValidator,
+    attempts: v.number(),
+    maxAttempts: v.number(),
+    dueAt: v.number(),
+    claimToken: v.optional(v.string()),
+    leaseUntil: v.optional(v.number()),
+    httpStatus: v.optional(v.union(v.number(), v.null())),
+    responseSnippet: v.optional(v.union(v.string(), v.null())),
+    error: v.optional(v.union(v.string(), v.null())),
+    durationMs: v.optional(v.union(v.number(), v.null())),
+    payloadJson: v.string(),
+    createdAt: v.number(),
+    lastAttemptAt: v.optional(v.union(v.number(), v.null())),
+    finishedAt: v.optional(v.union(v.number(), v.null())),
+  })
+    .index("by_webhook_created", ["webhookId", "createdAt"])
+    .index("by_status_due", ["status", "dueAt"])
+    .index("by_status_lease", ["status", "leaseUntil"])
+    .index("by_project_status", ["projectId", "status"])
+    .index("by_finished", ["finishedAt"]),
 
   reactions: defineTable({
     threadId: v.id("threads"),

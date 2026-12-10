@@ -58,6 +58,8 @@ import type * as trackerWebhooks from "../trackerWebhooks.js";
 import type * as trackers from "../trackers.js";
 import type * as uploads from "../uploads.js";
 import type * as users from "../users.js";
+import type * as webhookDelivery from "../webhookDelivery.js";
+import type * as webhooks from "../webhooks.js";
 
 import type {
   ApiFromModules,
@@ -116,6 +118,8 @@ declare const fullApi: ApiFromModules<{
   trackers: typeof trackers;
   uploads: typeof uploads;
   users: typeof users;
+  webhookDelivery: typeof webhookDelivery;
+  webhooks: typeof webhooks;
 }>;
 
 /**

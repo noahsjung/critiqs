@@ -222,6 +222,7 @@ http.route({
         customThumbnails: true,
         insights: true,
         projectDeletion: true,
+        webhooks: { allowLocalUrls: false },
         ...(reviewLinksCapability() === null ? {} : { reviewLinks: reviewLinksCapability() }),
         ...tickets(),
         ...(workosConfig() === null ? {} : { sso: true }),

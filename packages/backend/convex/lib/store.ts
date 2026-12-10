@@ -65,6 +65,12 @@ export function convexStore(ctx: QueryCtx | MutationCtx): Store {
           return db.normalizeId("invites", raw);
         case "developerSends":
           return db.normalizeId("developerSends", raw);
+        case "projectAgents":
+          return db.normalizeId("projectAgents", raw);
+        case "webhooks":
+          return db.normalizeId("webhooks", raw);
+        case "webhookDeliveries":
+          return db.normalizeId("webhookDeliveries", raw);
       }
     },
 
@@ -371,6 +377,7 @@ export function convexStore(ctx: QueryCtx | MutationCtx): Store {
           ...(message.mentions === undefined
             ? {}
             : { mentions: message.mentions.map((mention) => ({ userId: mention.userId as Id<"users">, label: mention.label })) }),
+          ...(message.agentMentions === undefined ? {} : { agentMentions: message.agentMentions }),
           ...(message.projectId === undefined ? {} : { projectId: message.projectId as Id<"projects"> }),
           ...(message.hashtags === undefined ? {} : { hashtags: message.hashtags }),
           ...(message.via === undefined ? {} : { via: message.via }),
@@ -1077,6 +1084,127 @@ export function convexStore(ctx: QueryCtx | MutationCtx): Store {
         if ((await db.system.get(storageId)) !== null) await (ctx as MutationCtx).storage.delete(storageId);
         const upload = await db.query("uploads").withIndex("by_storage", (q) => q.eq("storageId", storageId)).first();
         if (upload !== null) await writer().delete(upload._id);
+      },
+    },
+
+    projectAgents: {
+      get: async (id) => {
+        const agentId = db.normalizeId("projectAgents", id);
+        return agentId === null ? null : await db.get(agentId);
+      },
+      findByHandle: async (projectId, handle) =>
+        await db
+          .query("projectAgents")
+          .withIndex("by_project_handle", (q) => q.eq("projectId", projectId as Id<"projects">).eq("handle", handle))
+          .unique(),
+      list: async (projectId) =>
+        await db
+          .query("projectAgents")
+          .withIndex("by_project_handle", (q) => q.eq("projectId", projectId as Id<"projects">))
+          .order("asc")
+          .take(50),
+      insert: async (agent) =>
+        await writer().insert("projectAgents", {
+          ...agent,
+          projectId: agent.projectId as Id<"projects">,
+          createdBy: agent.createdBy as Id<"users">,
+        }),
+      patch: async (id, changes) => await writer().patch(id as Id<"projectAgents">, defined(changes)),
+      delete: async (id) => await writer().delete(id as Id<"projectAgents">),
+    },
+
+    webhooks: {
+      get: async (id) => {
+        const hookId = db.normalizeId("webhooks", id);
+        return hookId === null ? null : await db.get(hookId);
+      },
+      list: async (projectId) =>
+        await db
+          .query("webhooks")
+          .withIndex("by_project", (q) => q.eq("projectId", projectId as Id<"projects">))
+          .order("asc")
+          .take(50),
+      insert: async (hook) =>
+        await writer().insert("webhooks", {
+          ...hook,
+          projectId: hook.projectId as Id<"projects">,
+          createdBy: hook.createdBy as Id<"users">,
+        }),
+      patch: async (id, changes) => await writer().patch(id as Id<"webhooks">, defined(changes)),
+      delete: async (id) => await writer().delete(id as Id<"webhooks">),
+    },
+
+    webhookDeliveries: {
+      get: async (id) => {
+        const deliveryId = db.normalizeId("webhookDeliveries", id);
+        return deliveryId === null ? null : await db.get(deliveryId);
+      },
+      listForWebhook: async (webhookId, limit) =>
+        await db
+          .query("webhookDeliveries")
+          .withIndex("by_webhook_created", (q) => q.eq("webhookId", webhookId as Id<"webhooks">))
+          .order("desc")
+          .take(limit),
+      latestForWebhook: async (webhookId) =>
+        await db
+          .query("webhookDeliveries")
+          .withIndex("by_webhook_created", (q) => q.eq("webhookId", webhookId as Id<"webhooks">))
+          .order("desc")
+          .first(),
+      insert: async (delivery) =>
+        await writer().insert("webhookDeliveries", {
+          ...delivery,
+          projectId: delivery.projectId as Id<"projects">,
+          webhookId: delivery.webhookId as Id<"webhooks">,
+          threadId: delivery.threadId === null ? null : (delivery.threadId as Id<"threads">),
+          messageId: delivery.messageId === null ? null : (delivery.messageId as Id<"messages">),
+        }),
+      patch: async (id, changes) => await writer().patch(id as Id<"webhookDeliveries">, defined(changes)),
+      due: async (now, limit) => {
+        const pending = await db
+          .query("webhookDeliveries")
+          .withIndex("by_status_due", (q) => q.eq("status", "pending").lte("dueAt", now))
+          .take(limit);
+        if (pending.length >= limit) return pending;
+        const expired = await db
+          .query("webhookDeliveries")
+          .withIndex("by_status_lease", (q) => q.eq("status", "sending").lte("leaseUntil", now))
+          .take(limit - pending.length);
+        return [...pending, ...expired];
+      },
+      cancelForProject: async (projectId, now, reason) => {
+        const w = writer();
+        for (const status of ["pending", "sending"] as const) {
+          const rows = await db
+            .query("webhookDeliveries")
+            .withIndex("by_project_status", (q) => q.eq("projectId", projectId as Id<"projects">).eq("status", status))
+            .take(500);
+          for (const row of rows) {
+            await w.patch(row._id, { status: "failed", error: reason, finishedAt: now });
+          }
+        }
+      },
+      cancelForWebhook: async (webhookId, now, reason) => {
+        const w = writer();
+        const rows = await db
+          .query("webhookDeliveries")
+          .withIndex("by_webhook_created", (q) => q.eq("webhookId", webhookId as Id<"webhooks">))
+          .order("desc")
+          .take(500);
+        for (const row of rows) {
+          if (row.status === "pending" || row.status === "sending") {
+            await w.patch(row._id, { status: "failed", error: reason, finishedAt: now });
+          }
+        }
+      },
+      deleteFinishedBefore: async (before, limit) => {
+        const w = writer();
+        const rows = await db
+          .query("webhookDeliveries")
+          .withIndex("by_finished", (q) => q.gt("finishedAt", 0).lt("finishedAt", before))
+          .take(limit);
+        for (const row of rows) await w.delete(row._id);
+        return rows.length;
       },
     },
   };

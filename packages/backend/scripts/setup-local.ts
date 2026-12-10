@@ -51,6 +51,13 @@ if ((await convexEnv("get", "CRITIQS_AUTH_PRIVATE_KEY")) === "") {
   await convexEnv("set", "CRITIQS_AUTH_PRIVATE_KEY", jwk);
   console.log("Generated a local signing key.");
 }
+if ((await convexEnv("get", "CRITIQS_AI_ENCRYPTION_KEY")) === "") {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  const key = Buffer.from(bytes).toString("base64");
+  await convexEnv("set", "CRITIQS_AI_ENCRYPTION_KEY", key);
+  console.log("Generated a local encryption key.");
+}
 await convexEnv("set", "CRITIQS_AUTH_ISSUER", siteUrl);
 await convexEnv("set", "CRITIQS_DEV_SIGN_IN", "enabled");
 
