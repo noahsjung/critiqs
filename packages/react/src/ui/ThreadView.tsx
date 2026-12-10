@@ -817,7 +817,7 @@ function Message({
         </div>
         {editing === null ? (
           <div className="body">
-            <MessageBody body={message.body} mentions={message.mentions} onTag={onTag} />
+            <MessageBody body={message.body} mentions={message.mentions} agentMentions={message.agentMentions} onTag={onTag} />
           </div>
         ) : (
           <form

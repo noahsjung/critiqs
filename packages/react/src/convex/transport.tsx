@@ -306,6 +306,67 @@ export function convexTransport(client: ConvexReactClient, deployment: Deploymen
           },
         }
       : {}),
+    ...(deployment.webhooks != null
+      ? {
+          webhooks: {
+            useAgents: (projectId) =>
+              useQueryState(api.webhooks.listAgents, projectId === null ? "skip" : { projectId: projectId as Id<"projects"> }),
+            createAgent: ({ projectId, handle, name }) =>
+              mutation(api.webhooks.createAgent, { projectId: projectId as Id<"projects">, handle, name }),
+            updateAgent: ({ projectId, agentId, ...rest }) =>
+              mutation(api.webhooks.updateAgent, {
+                projectId: projectId as Id<"projects">,
+                agentId: agentId as Id<"projectAgents">,
+                ...rest,
+              }),
+            deleteAgent: ({ projectId, agentId }) =>
+              change(
+                mutation(api.webhooks.deleteAgent, {
+                  projectId: projectId as Id<"projects">,
+                  agentId: agentId as Id<"projectAgents">,
+                }),
+              ),
+            useWebhooks: (projectId) =>
+              useQueryState(api.webhooks.list, projectId === null ? "skip" : { projectId: projectId as Id<"projects"> }),
+            useDeliveries: (projectId, webhookId, limit) =>
+              useQueryState(
+                api.webhooks.deliveries,
+                projectId === null || webhookId === null
+                  ? "skip"
+                  : {
+                      projectId: projectId as Id<"projects">,
+                      webhookId: webhookId as Id<"webhooks">,
+                      ...(limit === undefined ? {} : { limit }),
+                    },
+              ),
+            createWebhook: ({ projectId, ...rest }) =>
+              mutation(api.webhooks.create, { projectId: projectId as Id<"projects">, ...rest }),
+            updateWebhook: ({ projectId, webhookId, ...rest }) =>
+              mutation(api.webhooks.update, {
+                projectId: projectId as Id<"projects">,
+                webhookId: webhookId as Id<"webhooks">,
+                ...rest,
+              }),
+            rotateSecret: ({ projectId, webhookId }) =>
+              mutation(api.webhooks.rotateSecret, {
+                projectId: projectId as Id<"projects">,
+                webhookId: webhookId as Id<"webhooks">,
+              }),
+            deleteWebhook: ({ projectId, webhookId }) =>
+              change(
+                mutation(api.webhooks.remove, {
+                  projectId: projectId as Id<"projects">,
+                  webhookId: webhookId as Id<"webhooks">,
+                }),
+              ),
+            sendTest: ({ projectId, webhookId }) =>
+              client.action(api.webhookDelivery.sendTest, {
+                projectId: projectId as Id<"projects">,
+                webhookId: webhookId as Id<"webhooks">,
+              }),
+          },
+        }
+      : {}),
   };
 }
 

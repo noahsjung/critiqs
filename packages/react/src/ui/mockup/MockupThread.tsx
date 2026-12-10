@@ -114,7 +114,7 @@ function ChatMessage({
             <span className="author">{author}</span>
           </div>
           <div className="bubble">
-            <MessageBody body={message.body} mentions={message.mentions} />
+            <MessageBody body={message.body} mentions={message.mentions} agentMentions={message.agentMentions} />
           </div>
           {version !== undefined && <VersionCard version={version} head={head} shown={shown} onView={onView} onRestore={onRestore} />}
         </div>
@@ -139,7 +139,7 @@ function ChatMessage({
           </span>
         </div>
         <div className="body">
-          <MessageBody body={message.body} mentions={message.mentions} />
+          <MessageBody body={message.body} mentions={message.mentions} agentMentions={message.agentMentions} />
         </div>
         {version !== undefined && <VersionCard version={version} head={head} shown={shown} onView={onView} onRestore={onRestore} />}
       </div>

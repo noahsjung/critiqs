@@ -401,7 +401,7 @@ function PanelApp({
   const [yourTrackersOpen, setYourTrackersOpen] = useState(false);
   const [organizationOpen, setOrganizationOpen] = useState(false);
   const [billing, setBilling] = useState<{ organizationId: string | null; awaiting: Awaiting } | null>(null);
-  const [tagsDialog, setTagsDialog] = useState<"groups" | "ai" | null>(null);
+  const [tagsDialog, setTagsDialog] = useState<"groups" | "ai" | "tickets" | "webhooks" | null>(null);
   const [search, setSearch] = useState<SearchState>({ status: "idle" });
   /** Everything of Critiqs hidden (Ctrl or Cmd + \), keeping its state for when it returns. Not kept across reloads. */
   const [hidden, setHidden] = useState(hiddenFromSurface ?? false);
@@ -1613,6 +1613,7 @@ function PanelApp({
               unreadCount={unreadCount}
               onShowComments={() => setMode("comment")}
               onNotifications={() => setNotificationsOpen(true)}
+              onWebhooks={deployment.webhooks != null && transport.webhooks !== undefined ? () => setTagsDialog("webhooks") : undefined}
               onSetup={() => setPanel("setup")}
               onDocs={() => setPanel("docs")}
               organizationMembers={organizationMembers}
@@ -1943,6 +1944,7 @@ function PanelApp({
               resolveWhenDone: trackersOffered?.ticketStatus === true,
               defaults: trackersOffered?.defaultDestinations === true && transport.tickets?.setTicketDefaultDestination !== undefined,
             }}
+          webhooks={deployment.webhooks != null && transport.webhooks !== undefined ? deployment.webhooks : undefined}
         />
       )}
       {billing !== null && openBilling !== null && transport.billing !== undefined && (

@@ -57,6 +57,12 @@ import type {
   TrackerDisconnected,
   TrackerId,
   TrackerSignInStart,
+  ProjectAgentInfo,
+  WebhookCreateInput,
+  WebhookDeliveryView,
+  WebhookSecretResult,
+  WebhookUpdateInput,
+  WebhookView,
 } from "@critiqs/core";
 import { PageLayerError } from "@critiqs/core";
 import { createContext, type ReactNode, useContext } from "react";
@@ -290,6 +296,26 @@ export interface CritiqsTransport {
    * reports `sso`.
    */
   sso?: SsoTransport;
+  /**
+   * Outgoing agent webhooks and project `@agent` handles. Present when the
+   * backend's `/critiqs/config` reports `webhooks`.
+   */
+  webhooks?: WebhookTransport;
+}
+
+/** Outgoing agent webhooks and project `@agent` handles; see `CritiqsTransport.webhooks`. */
+export interface WebhookTransport {
+  useAgents(projectId: string | null): QueryState<ProjectAgentInfo[]>;
+  createAgent(args: { projectId: string; handle: string; name: string }): Promise<ProjectAgentInfo>;
+  updateAgent(args: { projectId: string; agentId: string; handle?: string; name?: string }): Promise<ProjectAgentInfo>;
+  deleteAgent(args: { projectId: string; agentId: string }): Promise<void>;
+  useWebhooks(projectId: string | null): QueryState<WebhookView[]>;
+  useDeliveries(projectId: string | null, webhookId: string | null, limit?: number): QueryState<WebhookDeliveryView[]>;
+  createWebhook(args: WebhookCreateInput): Promise<WebhookSecretResult>;
+  updateWebhook(args: WebhookUpdateInput): Promise<WebhookView>;
+  rotateSecret(args: { projectId: string; webhookId: string }): Promise<WebhookSecretResult>;
+  deleteWebhook(args: { projectId: string; webhookId: string }): Promise<void>;
+  sendTest(args: { projectId: string; webhookId: string }): Promise<WebhookDeliveryView>;
 }
 
 /** An organization's enterprise SSO through WorkOS; see `CritiqsTransport.sso`. */

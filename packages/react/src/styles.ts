@@ -293,6 +293,11 @@ kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--border); borde
 .mention-suggestions li { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; cursor: pointer; }
 .mention-suggestions li[aria-selected="true"] { background: var(--accent-soft); }
 .mention { color: var(--accent); font-weight: 600; }
+.mention-agent { display: inline-flex; align-items: center; gap: 4px; padding: 0 5px; border-radius: var(--radius-s); background: var(--accent-soft); color: var(--accent-strong); font-weight: 600; }
+.mention-agent-badge { display: inline-block; padding: 0 5px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); color: var(--muted); font-size: 10px; font-weight: 600; line-height: 15px; letter-spacing: 0.02em; text-transform: uppercase; }
+.mention-agent-avatar { flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--accent-soft); color: var(--accent-strong); display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; }
+.mention-agent-option { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; overflow: hidden; }
+.mention-agent-option > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Tags in lists and posted text: the same pill and colors as while typing. */
 .tag-chip { display: inline-block; border: 0; border-radius: 999px; padding: 1px 7px; font-size: 12px; font-weight: 500;
   line-height: 18px; background: var(--tag-bg); color: var(--tag-text); box-shadow: inset 0 0 0 1px var(--tag-border);
@@ -455,6 +460,30 @@ button.hashtag { cursor: pointer; }
 .billing-plans .ds-row-control { flex: none; }
 .billing-confirm { margin: 0; line-height: 1.5; }
 .billing-cap-field { width: 120px; text-align: right; }
+
+/* Outgoing agent webhooks settings */
+.webhook-agent-row { min-height: 36px; gap: var(--space-2); }
+.webhook-agent-meta { display: flex; align-items: center; gap: var(--space-2); min-width: 0; flex-wrap: wrap; }
+.webhook-field { display: flex; flex-direction: column; gap: var(--space-1); }
+.webhook-field > span:first-child { font-size: var(--text-s); font-weight: 500; color: var(--text); }
+.webhook-chips { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.webhook-chip { border: 1px solid var(--border); border-radius: 999px; padding: 3px 10px; background: var(--surface); color: var(--muted); font-size: var(--text-s); font-weight: 500; cursor: pointer; }
+.webhook-chip:hover { background: var(--hover); color: var(--text); }
+.webhook-chip.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-strong); }
+.webhook-secret-once { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3); border-radius: var(--radius-m); }
+.webhook-url-value { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-s); color: var(--muted); }
+.webhook-test-result { padding: var(--space-2) var(--space-3); border-radius: var(--radius-m); }
+.webhook-test-result.ok { background: var(--hover); color: var(--success); font-weight: 500; }
+.webhook-delivery-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.webhook-delivery-row { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-2) 0; border-bottom: 1px solid var(--border); }
+.webhook-delivery-row:last-child { border-bottom: 0; }
+.webhook-delivery-event { display: inline-flex; align-items: center; gap: var(--space-2); }
+.webhook-status { font-size: var(--text-xs); font-weight: 600; padding: 1px 6px; border-radius: 999px; }
+.webhook-status.ok { color: var(--success); background: var(--hover); }
+.webhook-status.warn { color: var(--caution); background: var(--warning-bg); }
+.webhook-status.bad { color: var(--danger); background: var(--hover); }
+.webhook-status.muted { color: var(--muted); background: var(--hover); }
+.webhook-delivery-error { font-size: var(--text-xs); color: var(--danger); overflow-wrap: anywhere; }
 
 /* Thread view */
 .thread-context { margin: 12px 16px; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }

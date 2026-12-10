@@ -17,6 +17,7 @@ export function ProjectPanel({
   unreadCount,
   onShowComments,
   onNotifications,
+  onWebhooks,
   onSetup,
   onDocs,
   organizationMembers,
@@ -28,6 +29,7 @@ export function ProjectPanel({
   unreadCount: number;
   onShowComments: () => void;
   onNotifications: () => void;
+  onWebhooks?: () => void;
   onSetup: () => void;
   onDocs: () => void;
   /** The backend's configuration reports `organizationMembers`, so admins manage who has access here. */
@@ -66,6 +68,18 @@ export function ProjectPanel({
           </button>
         </div>
       </section>
+
+      {project.isOwner && onWebhooks !== undefined && (
+        <section className="review-address" aria-label="Agent webhooks">
+          <strong>Agent webhooks</strong>
+          <span className="note">Send comments, tags, and @agent mentions to your bots.</span>
+          <div>
+            <button type="button" className="link-btn" onClick={onWebhooks}>
+              Manage webhooks…
+            </button>
+          </div>
+        </section>
+      )}
 
       <section className="review-address" aria-label="Documentation">
         <strong>Documentation</strong>
