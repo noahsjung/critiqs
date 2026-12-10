@@ -30,6 +30,7 @@ const defaultFeatures: BackendFeatures = {
   customThumbnails: false,
   mockups: true,
   insights: true,
+  projectDeletion: false,
   reviewLinks: null,
 };
 
