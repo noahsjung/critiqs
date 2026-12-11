@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import { chmod, mkdir, mkdtemp, readdir, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { check, isNoteName, prBody, releasePackages, version, workingTree } from "./release.ts";
+import { check, isNoteName, prBody, releasePackages, verifyReleaseCommit, version, workingTree } from "./release.ts";
 
 setDefaultTimeout(60_000);
 const root = new URL("../", import.meta.url).pathname;
@@ -150,6 +150,7 @@ describe("version step (real Changesets CLI)", () => {
     expect((await repo.manifest("packages/rails/package.json")).private).toBe(true);
     const body = await prBody(repo.dir);
     expect(body).toContain("Merging it releases Critiqs 0.4.0: `critiqs`, `critiqs-django`, `critiqs-rails`, `critiqs-react`.");
+    expect(body).toContain("Merging this pull request automatically starts the Publish workflow on `main`");
     expect(body).toMatch(/## critiqs-rails\n\n### Minor Changes\n\n- [0-9a-f]+: Add the Rails helper\./);
     expect(body.indexOf("## critiqs\n")).toBeLessThan(body.indexOf("## critiqs-django\n"));
   });
@@ -802,6 +803,61 @@ esac
     expect(ci.permissions).toEqual({ contents: "read" });
     expect(Object.keys(ci.on)).not.toContain("pull_request_target");
     for (const ciJob of Object.values<any>(ci.jobs)) expect(ciJob.permissions).toBeUndefined();
+  });
+});
+
+describe("verifyReleaseCommit", () => {
+  test("accepts a genuine single-parent generated release commit with matching version", async () => {
+    const repo = await fixture("0.3.0");
+    const next = await repo.release({ ".changeset/a.md": note({ "critiqs-react": "minor" }, "Feature.") });
+    const head = await sh(repo.dir, "git", "rev-parse", "HEAD");
+    expect(next).toBe("0.4.0");
+    expect(await verifyReleaseCommit(repo.dir, head, "0.4.0")).toMatchObject({ ok: true, version: "0.4.0" });
+    expect(await verifyReleaseCommit(repo.dir, head, "0.5.0")).toMatchObject({
+      ok: false,
+      messages: [expect.stringContaining("records Critiqs 0.4.0, not 0.5.0")],
+    });
+  });
+
+  test("rejects a normal commit, a tampered release commit, a merge commit, a root commit, and a missing commit", async () => {
+    const repo = await fixture("0.3.0");
+    const rootCommit = await sh(repo.dir, "git", "rev-parse", "HEAD");
+    expect(await verifyReleaseCommit(repo.dir, rootCommit, "0.3.0")).toMatchObject({
+      ok: false,
+      messages: [expect.stringContaining("must have exactly one parent, found 0")],
+    });
+
+    await repo.commit({ "docs/guide.md": "# Updated\n", ".changeset/docs.md": "---\n---\n\nDocs only.\n" });
+    const normalCommit = await sh(repo.dir, "git", "rev-parse", "HEAD");
+    expect(await verifyReleaseCommit(repo.dir, normalCommit, "0.3.0")).toMatchObject({
+      ok: false,
+      messages: [expect.stringContaining("no release notes to consume")],
+    });
+
+    await repo.release({ ".changeset/a.md": note({ "critiqs-react": "patch" }, "Fix.") });
+    await Bun.write(join(repo.dir, "packages/critiqs/src/index.ts"), "export const m = 999;\n");
+    await sh(repo.dir, "git", "commit", "-qa", "--amend", "--no-edit");
+    const tampered = await sh(repo.dir, "git", "rev-parse", "HEAD");
+    expect(await verifyReleaseCommit(repo.dir, tampered, "0.3.1")).toMatchObject({
+      ok: false,
+      messages: [expect.stringContaining("packages/critiqs/src/index.ts")],
+    });
+
+    // A 2-parent merge commit is rejected even if its tree matches a release.
+    await repo.branch("side", "main");
+    await repo.commit({ "docs/side.md": "# Side\n" });
+    await repo.branch("main");
+    await sh(repo.dir, "git", "merge", "--no-ff", "-m", "Merge side", "side");
+    const mergeCommit = await sh(repo.dir, "git", "rev-parse", "HEAD");
+    expect(await verifyReleaseCommit(repo.dir, mergeCommit, "0.3.0")).toMatchObject({
+      ok: false,
+      messages: [expect.stringContaining("must have exactly one parent, found 2")],
+    });
+
+    expect(await verifyReleaseCommit(repo.dir, "0".repeat(40), "0.3.0")).toMatchObject({
+      ok: false,
+      messages: [expect.stringContaining("was not found")],
+    });
   });
 });
 

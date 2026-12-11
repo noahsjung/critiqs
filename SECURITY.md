@@ -83,11 +83,15 @@ The Critiqs packages are built from this repository. The first regular
 release of `critiqs-react`, 0.3.0, and the earlier `0.0.0-stage` pre-release
 were published by a maintainer by hand from a checkout of `main`, as npm
 requires before it can trust a workflow; so is the first version of each
-other npm package. Later versions are published with the manual
-[Publish workflow](.github/workflows/publish.yml), from the exact `main`
-commit that records the version: one job with no publishing rights checks and
-packs every package once, and the npm, RubyGems, and PyPI jobs publish those
-same files, checked by sha256, using each registry's trusted publishing with
+other npm package. Later versions are published by the
+[Publish workflow](.github/workflows/publish.yml) when a verified release pull
+request merges into `main` (or via manual `workflow_dispatch`), from the exact
+`main` commit that records the version: a `verify` job proves from the commit's
+parent (before any file or install script from the release commit runs) that
+the commit's tree matches what Changesets generates, a read-only `build` job
+with no publishing rights checks and packs every package once, and the npm,
+RubyGems, and PyPI jobs publish those same files from `main`-locked
+environments, checked by sha256, using each registry's trusted publishing with
 no stored token ([releasing](docs/releasing.md#publishing)). Because this
 repository and the packages are public, npm attaches provenance and PyPI
 attestations to those versions, linking each one to the workflow run and

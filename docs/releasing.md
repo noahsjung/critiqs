@@ -7,8 +7,10 @@ this page is the procedure.
 
 **Built:** release notes on every pull request, a CI check of those notes, a
 Release workflow that keeps one release pull request up to date with the
-calculated version, changelogs, and `bun.lock`, and a manual Publish workflow
-that publishes a released version to npm, RubyGems, and PyPI.
+calculated version, changelogs, and `bun.lock`, and a Publish workflow that
+runs automatically when that verified release pull request is merged to `main`
+(with manual `workflow_dispatch` as a fallback) to publish to npm, RubyGems,
+and PyPI.
 [Changesets](https://changesets.dev) does the calculation.
 Older packages: every supported published version is tested against the
 current backends (`bun scripts/check-older-packages.ts`, and the Older packages
@@ -219,8 +221,9 @@ fork's pull request from a branch with the same name is left alone.
   approved or ignored.
 - Do not push to `changeset-release/main`; the next run replaces it, and
   hand edits fail the release check.
-- A person reviews and merges the release pull request. The workflow never
-  merges or approves, and it publishes and deploys nothing.
+- A maintainer (or an authorized release app) reviews CI and squash-merges the
+  release pull request. The Release workflow itself never merges or approves,
+  and it publishes and deploys nothing.
 
 Before merging a release pull request, refresh the public suffixes address
 patterns are checked against: run `bun scripts/update-public-suffixes.ts`,
@@ -230,29 +233,72 @@ script also names any shared host in
 `packages/core/src/public-suffix-supplement.ts` that the list now has;
 remove those from the supplement in the same pull request.
 
-Merging the release pull request records the version on `main`. Publishing
-that version is a separate step a maintainer starts.
+Merging the verified release pull request records the version on `main` and
+starts the Publish workflow automatically on that `main` commit. Normal pull
+requests merged to `main` collect in the waiting release pull request and never
+publish.
 
 ## Publishing
 
 The owner approved publishing the Critiqs packages publicly under the MIT
-license. Nothing publishes automatically: pull requests, pushes, and the
-Release workflow never do.
+license. Normal pull requests and pushes never publish, and the Release
+workflow never merges or publishes. Merging a verified `"Release Critiqs <version>"`
+pull request into `main` starts publishing automatically; manual
+`workflow_dispatch` stays available as a fallback.
 
-1. Merge the release pull request, so `main` records the version and no
-   release note waits.
-2. Start the [Publish workflow](../.github/workflows/publish.yml) on `main`,
-   naming that version and the full SHA of the `main` commit that records it
-   (`git rev-parse origin/main` after fetching). It builds and publishes that
-   commit, never a later `main`, however long approval takes. Its jobs run in
+1. Verify CI is green on the open `"Release Critiqs <version>"` pull request
+   and squash-merge it into `main` (either directly or through an authorized
+   GitHub App). Because the merge updates `packages/critiqs/CHANGELOG.md` on
+   `main`, the [Publish workflow](../.github/workflows/publish.yml) starts on
+   that exact `main` commit.
+2. **Fallback (manual dispatch):** if an automatic run did not trigger (for
+   example, a push that exceeded GitHub's 300-file `paths` filter limit) or
+   you need to start a publish explicitly while `main` is at the release
+   commit, start the [Publish workflow](../.github/workflows/publish.yml) on
+   `main` with `workflow_dispatch`, naming that version and the full SHA of
+   the `main` commit (`git rev-parse origin/main` after fetching).
+3. Either way, the workflow builds and publishes the exact commit `main`
+   pointed to when the run started, never a later `main`. Its jobs run in
    order:
-   - **build**, with read-only repository access and no publishing identity,
-     since its checks install and run registry dependencies. It reads the
-     version and commit from the run's event file, never from a workflow
-     expression or step environment that Actions would print first, and
-     refuses a version that isn't a plain version number (without printing
-     it), a commit that isn't a full SHA, or a commit other than the one
-     `main` pointed to when the run started. It checks out the commit,
+   - **prepare**, checking out no project code, with read-only repository and
+     pull-request access (`contents: read`, `pull-requests: read`). It reads
+     event fields from the run's event file, never from a workflow expression
+     or step environment that Actions would print first:
+     - On `push` to `refs/heads/main`, it ignores deleted or forced pushes,
+       queries GitHub's commit-to-pulls API for that exact commit SHA (retrying
+       with backoff up to five attempts for read-replica lag right after a
+       squash-merge), and requires exactly one closed, non-draft, merged pull
+       request whose `merge_commit_sha` equals the pushed SHA, targeting `main`
+       from this same repository's `changeset-release/main` branch (matching
+       repository IDs, so forks are rejected), authored by
+       `github-actions[bot]` (`Bot`), with a strict `"Release Critiqs <version>"`
+       title. Non-release pushes (such as a revert or manual changelog edit) set
+       `publish=false` and exit 0 so downstream jobs are skipped cleanly without
+       a noisy failure; if the commit headline looks like `"Release Critiqs <version>"`
+       but no matching PR was found, it emits a warning so a lagged lookup is
+       visible. `prepare` holds no concurrency group, so non-release pushes
+       never queue behind or cancel a pending release.
+     - On `workflow_dispatch`, it refuses a version that isn't a plain version
+       number (without printing it), a commit that isn't a full 40-character
+       SHA, or a commit other than the one `main` pointed to when the run
+       started.
+   - **verify**, running for both `push` and `workflow_dispatch` whenever
+     `prepare` sets `publish=true`, with read-only repository access
+     (`contents: read`) and no publishing identity. Before any file, lockfile
+     change, or install script from the release commit itself can run, `verify`
+     checks that the commit is on `main`, has a single parent (squash-merge,
+     never a two-parent merge commit), and did not touch `.github/`, `scripts/`,
+     `.changeset/config.json`, the root `package.json`, or `bunfig.toml`. It
+     then checks out the **parent** commit (`HEAD^`, code already on `main`),
+     runs `bun install --frozen-lockfile` on the parent, and runs the parent's
+     `bun scripts/release.ts verify-release --commit <sha> --version <version>`
+     (rerunning the real Changesets CLI on the parent in a scratch worktree and
+     requiring an exact git tree match with the release commit, matching shared
+     version, and strictly newer version).
+   - **build**, running only after `verify` passes (under its own
+     `publish-build` concurrency group), with read-only repository access
+     (`contents: read`) and no publishing identity, since its checks install
+     and run registry dependencies. It checks out the verified release commit,
      confirms it is on `main`, builds, and runs
      `bun scripts/publish.ts verify --version <version>`, which refuses a
      version other than that commit's, unversioned release notes (they would
@@ -275,11 +321,11 @@ Release workflow never do.
      It confirms the commit, the version, and the tracked files are unchanged
      and that every file still has its recorded sha256, then uploads the
      folder as the run's `critiqs-release` artifact.
-   - **npm**, after approval in the `npm` environment, then **rubygems** and
-     **pypi**, each after approval in its own environment. These are the only
-     jobs that can request a publishing identity, each only its own
-     registry's. None checks out or installs project code. Each confirms the
-     commit is still on `main`, downloads the artifact, and checks that
+   - **npm**, in the `npm` environment, then **rubygems** and **pypi** in their
+     own environments. These are the only jobs that can request a publishing
+     identity, each only its own registry's, and each environment is locked to
+     the `main` branch. None checks out or installs project code. Each confirms
+     the commit is still on `main`, downloads the artifact, and checks that
      `SHA256SUMS` has the sha256 `build` recorded, that the artifact holds
      exactly the files it lists (a link counts as a file), and that each file
      matches its sha256.
@@ -297,14 +343,19 @@ Release workflow never do.
        archive of each `<framework>_critiqs` project at the version, both
        present, then uploads it with `pypa/gh-action-pypi-publish`, skipping
        files PyPI already has.
-3. Check each package page, and install the packages in a new app.
+4. Check each package page, and install the packages in a new app.
 
-Each publishing job skips what its registry already has. After a partial
-failure, use **Re-run failed jobs** on the same workflow run: it keeps the
-commit and the files the build job packed, and only what is missing is
-published. A new run works only while `main` is still at the release commit;
-once anything else has merged, a new run is refused. To see what a run would
-check and publish, run
+Each publishing job skips what its registry already has and serializes uploads
+per registry (`publish-npm`, `publish-rubygems`, `publish-pypi`). After a
+partial failure, use **Re-run failed jobs** on the same workflow run: it keeps
+the commit and the files the build job packed, and only what is missing is
+published. A new `workflow_dispatch` run works only while `main` is still at
+the verified single-parent release commit; once anything else has merged, a new
+run is refused. If a release commit fails `verify` (for example, because a
+normal pull request merged right before the release pull request, or a
+two-parent merge commit was created instead of a squash-merge), revert that
+release commit on `main` and let the Release workflow generate a fresh release
+pull request. To see what a run would check and publish, run
 the same commands locally on a clean checkout of `main`:
 
 ```sh
@@ -322,10 +373,15 @@ stored. The owner sets each one up before the packages it covers are first
 published:
 
 - **Environments:** create `npm`, `rubygems`, and `pypi` in the repository's
-  settings, each with required reviewers, `main` as its only deployment
-  branch, and **Allow administrators to bypass configured protection rules**
-  turned off, so no one can start a publishing job without a reviewer's
-  approval.
+  settings, each with `main` as its only deployment branch (so only workflow
+  runs on `refs/heads/main` can obtain registry OIDC tokens) and **Allow
+  administrators to bypass configured protection rules** turned off. Routine
+  releases run hands-free without required reviewers on these environments;
+  the release gate is reviewing and merging the verified
+  `"Release Critiqs <version>"` pull request into `main`, plus the workflow's
+  PR provenance and generated-release tree checks. (Required reviewers can be
+  re-added at any time if an extra manual pause before registry uploads is
+  wanted.)
 - **npm, for each npm package:** npm can trust a workflow only for a package
   that exists, so publish its first version by hand: on a clean checkout of
   `main`, run `bun install --frozen-lockfile`, `bun run check`,
@@ -340,8 +396,8 @@ published:
   `npm`, as the trusted publisher. npm creates new trusted publishers for
   staged publishing only: they may run `npm stage publish`, which holds the
   version until a maintainer approves it with two-factor authentication, but
-  not `npm publish`. This workflow runs `npm publish` after its own reviewer
-  approval, so under **Allowed actions** also allow direct publishing with
+  not `npm publish`. This workflow runs `npm publish` directly from its `npm`
+  environment, so under **Allowed actions** also allow direct publishing with
   `npm publish`; without that, npm doesn't accept the workflow's publish. npm
   expires a new trusted publisher that hasn't published within two days, so
   add it shortly before the first workflow release. Then, under **Publishing

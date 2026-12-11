@@ -81,8 +81,8 @@ The React package is `critiqs-react`. `bun run build` emits its browser ES
 module (marked `"use client"`), public type declarations, the Node CLI, and
 the backend it can deploy. Every pull request adds a release note
 (`bun run changeset`); a generated release pull request calculates the shared
-version, and a maintainer publishes every package to npm, RubyGems, and PyPI
-with the manual Publish workflow ([releasing](docs/releasing.md)).
+version, and merging it into `main` runs the Publish workflow to publish every
+package to npm, RubyGems, and PyPI ([releasing](docs/releasing.md)).
 
 ### Run the pilot locally
 
