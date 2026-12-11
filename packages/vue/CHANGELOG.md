@@ -1,5 +1,34 @@
 # critiqs-vue
 
+## 0.7.0
+
+### Minor Changes
+
+- 7ee1737: Opening the Critiqs side panel on wide desktop viewports (`>= 1024px` with at least `640px` left for the host page) now smoothly shifts the host page aside (`padding-right` and `box-sizing: border-box` on `<html>`, synchronized with a 180ms `ease-out` sidebar slide that honors `prefers-reduced-motion: reduce` and disables transition while dragging `SidebarResizer`), automatically falling back to an overlay on narrower screens. Critiqs exposes `--critiqs-sidebar-width` (`<width>px` when pushing, `0px` otherwise) and `data-critiqs-sidebar-open` on `<html>` for fixed host headers, adds the optional `sidebarLayout="push" | "overlay"` prop (`sidebar-layout` on `<critiqs-app>`, `data-sidebar-layout` on the script tag) to opt out of shifting, and crops automatic captures to the host content width so screenshots have no blank right-hand strip while keeping marker coordinates aligned.
+
+### Patch Changes
+
+- Updated dependencies [0f12c64]
+- Updated dependencies [d32b786]
+- Updated dependencies [13fdd4f]
+- Updated dependencies [5759fda]
+- Updated dependencies [1f2442b]
+- Updated dependencies [30bb88b]
+- Updated dependencies [f01fa41]
+- Updated dependencies [6dda53a]
+- Updated dependencies [04a40eb]
+- Updated dependencies [aa3b63b]
+- Updated dependencies [9fbcd82]
+- Updated dependencies [ae366cf]
+- Updated dependencies [a40193f]
+- Updated dependencies [d203c45]
+- Updated dependencies [43947a6]
+- Updated dependencies [7ee1737]
+- Updated dependencies [6fac85a]
+- Updated dependencies [1ea5cfd]
+- Updated dependencies [4b3f5f5]
+  - critiqs@0.7.0
+
 ## 0.6.0
 
 ### Patch Changes
