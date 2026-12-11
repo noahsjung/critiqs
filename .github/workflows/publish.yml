@@ -2,21 +2,31 @@ name: Publish
 
 # Publishes every Critiqs package at the version recorded on main: npm
 # packages (each after the ones it depends on), the gem to RubyGems, and the
-# Python packages to PyPI. Only a maintainer starts it, naming the version and
-# the main commit that records it; it never runs on pushes or pull requests.
+# Python packages to PyPI. It starts automatically when a verified
+# "Release Critiqs <version>" pull request from this repository's
+# changeset-release/main branch is merged to main, and keeps manual
+# workflow_dispatch (naming the version and main commit) as a fallback.
 # It builds and publishes exactly the commit main pointed to when it was
 # started, never a later main. See docs/releasing.md.
 #
 # The publishing identities stay away from code they don't need to run.
-# `build` runs every check, which installs and runs registry dependencies,
-# with read-only access and no OpenID Connect token. It packs every package
-# once, runs the package and consumer checks on those files, and uploads the
-# same files with SHA256SUMS, whose own sha256 it records. Each registry's job
-# waits for a reviewer in its own environment, checks out and installs no
-# project code, confirms the files are the ones `build` checked, skips a
-# version its registry already has (so a partly failed run can be rerun), and
-# publishes with that registry's trusted publishing instead of stored tokens.
+# `prepare` checks out no project code, verifies the trigger and version, and
+# skips non-release pushes cleanly without failing. `build` runs every check,
+# which installs and runs registry dependencies, with read-only access and no
+# OpenID Connect token. On automatic pushes it also verifies the commit is
+# byte-for-byte the release generated on top of its parent. It packs every
+# package once, runs the package and consumer checks on those files, and
+# uploads the same files with SHA256SUMS, whose own sha256 it records. Each
+# registry's job runs in its own main-locked environment, checks out and
+# installs no project code, confirms the files are the ones `build` checked,
+# skips a version its registry already has (so a partly failed run can be
+# rerun), and publishes with that registry's trusted publishing instead of
+# stored tokens.
 on:
+  push:
+    branches: [main]
+    paths:
+      - packages/critiqs/CHANGELOG.md
   workflow_dispatch:
     inputs:
       version:
@@ -35,48 +45,155 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Every check, with no publishing rights.
-  build:
+  # Verifies the trigger and resolves the version, checking out no project code.
+  prepare:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      pull-requests: read
     outputs:
+      publish: ${{ steps.inputs.outputs.publish }}
       version: ${{ steps.inputs.outputs.version }}
-      sha256: ${{ steps.pack.outputs.sha256 }}
     env:
       # The commit main pointed to when the run was started. It stays fixed for
       # the whole run, however long approval takes or however main moves.
       DISPATCH_SHA: ${{ github.sha }}
     steps:
-      - name: Check the requested version and commit
+      - name: Check the release trigger and version
         id: inputs
-        # The inputs are read from the event file, never through an inputs
-        # expression or an env block, which Actions prints before the script
-        # runs. jq -c prints each as one JSON line, so a newline or control
-        # character arrives escaped and fails the pattern; nothing is printed
-        # or passed on until it matches.
+        # Inputs and push event fields are read from the event file, never
+        # through an inputs or github.event expression, which Actions prints
+        # before the script runs. jq -c prints strings as one JSON line, so a
+        # newline or control character arrives escaped and fails the pattern;
+        # nothing untrusted is printed or passed on until it matches.
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          version_json=$(jq -c '.inputs.version' "$GITHUB_EVENT_PATH")
-          commit_json=$(jq -c '.inputs.commit' "$GITHUB_EVENT_PATH")
-          if ! [[ "$version_json" =~ ^\"((0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?)\"$ ]]; then
-            echo "::error::version must be a version number such as 0.4.0 or 1.0.0-beta.1."
+          semver_re='(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?'
+          if ! [[ "$DISPATCH_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::DISPATCH_SHA must be a full 40-character lowercase SHA."
             exit 1
           fi
-          requested_version=${BASH_REMATCH[1]}
-          if ! [[ "$commit_json" =~ ^\"([0-9a-f]{40})\"$ ]]; then
-            echo "::error::commit must be a full 40-character lowercase SHA."
+          case "${GITHUB_EVENT_NAME:-}" in
+            workflow_dispatch)
+              version_json=$(jq -c '.inputs.version' "$GITHUB_EVENT_PATH")
+              commit_json=$(jq -c '.inputs.commit' "$GITHUB_EVENT_PATH")
+              if ! [[ "$version_json" =~ ^\"(${semver_re})\"$ ]]; then
+                echo "::error::version must be a version number such as 0.4.0 or 1.0.0-beta.1."
+                exit 1
+              fi
+              requested_version=${BASH_REMATCH[1]}
+              if ! [[ "$commit_json" =~ ^\"([0-9a-f]{40})\"$ ]]; then
+                echo "::error::commit must be a full 40-character lowercase SHA."
+                exit 1
+              fi
+              requested_commit=${BASH_REMATCH[1]}
+              if [ "$requested_commit" != "$DISPATCH_SHA" ]; then
+                echo "::error::main was at $DISPATCH_SHA when this run started, not the requested $requested_commit. Start it again once main points to the commit you mean to publish."
+                exit 1
+              fi
+              echo "Publishing Critiqs $requested_version from $DISPATCH_SHA (manual dispatch)" | tee -a "$GITHUB_STEP_SUMMARY"
+              echo "publish=true" >> "$GITHUB_OUTPUT"
+              echo "version=$requested_version" >> "$GITHUB_OUTPUT"
+              ;;
+            push)
+              ref=$(jq -r '.ref // empty' "$GITHUB_EVENT_PATH")
+              after=$(jq -r '.after // empty' "$GITHUB_EVENT_PATH")
+              deleted=$(jq -c '.deleted' "$GITHUB_EVENT_PATH")
+              forced=$(jq -c '.forced' "$GITHUB_EVENT_PATH")
+              repo_id=$(jq -c '.repository.id' "$GITHUB_EVENT_PATH")
+              if [ "$ref" != "refs/heads/main" ] || [ "$deleted" = "true" ] || [ "$forced" = "true" ]; then
+                echo "Skipping publish: push was deleted, forced, or not on refs/heads/main." | tee -a "$GITHUB_STEP_SUMMARY"
+                echo "publish=false" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              if [ "$deleted" != "false" ] || [ "$forced" != "false" ] || [ "$after" != "$DISPATCH_SHA" ] || ! [[ "$repo_id" =~ ^[1-9][0-9]*$ ]]; then
+                echo "::error::Push event metadata does not match $DISPATCH_SHA."
+                exit 1
+              fi
+              # GitHub's commit->pulls index can lag briefly right after a squash-merge.
+              pulls="[]"
+              for attempt in 1 2 3; do
+                pulls=$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$DISPATCH_SHA/pulls?per_page=100" | jq -s 'add // []')
+                if [ "$(jq 'length' <<< "$pulls")" -gt 0 ] || [ "$attempt" -eq 3 ]; then
+                  break
+                fi
+                sleep 2
+              done
+              matches=$(jq -c \
+                --arg sha "$DISPATCH_SHA" \
+                --argjson repo_id "$repo_id" \
+                '[.[] | select(
+                  .state == "closed"
+                  and .draft == false
+                  and .merged_at != null
+                  and .merge_commit_sha == $sha
+                  and .base.ref == "main"
+                  and .base.repo.id == $repo_id
+                  and .head.repo != null
+                  and .head.repo.id == $repo_id
+                  and .head.ref == "changeset-release/main"
+                  and .user.login == "github-actions[bot]"
+                  and .user.type == "Bot"
+                )]' <<< "$pulls")
+              count=$(jq 'length' <<< "$matches")
+              if [ "$count" -eq 0 ]; then
+                echo "Skipping publish: $DISPATCH_SHA is not a merged release pull request from changeset-release/main." | tee -a "$GITHUB_STEP_SUMMARY"
+                echo "publish=false" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              if [ "$count" -gt 1 ]; then
+                echo "::error::$DISPATCH_SHA matched $count release pull requests; refusing to guess."
+                exit 1
+              fi
+              pr_number=$(jq -c '.[0].number' <<< "$matches")
+              if ! [[ "$pr_number" =~ ^[1-9][0-9]*$ ]]; then
+                echo "::error::Matched release pull request has an invalid number."
+                exit 1
+              fi
+              title_json=$(jq -c '.[0].title' <<< "$matches")
+              if ! [[ "$title_json" =~ ^\"Release\ Critiqs\ (${semver_re})\"$ ]]; then
+                echo "::error::Release pull request #$pr_number does not have a valid \"Release Critiqs <version>\" title."
+                exit 1
+              fi
+              release_version=${BASH_REMATCH[1]}
+              echo "Publishing Critiqs $release_version from $DISPATCH_SHA (release pull request #$pr_number)" | tee -a "$GITHUB_STEP_SUMMARY"
+              echo "publish=true" >> "$GITHUB_OUTPUT"
+              echo "version=$release_version" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "::error::Unsupported Publish trigger event."
+              exit 1
+              ;;
+          esac
+
+  # Every check, with no publishing rights.
+  build:
+    needs: prepare
+    if: github.ref == 'refs/heads/main' && needs.prepare.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      sha256: ${{ steps.pack.outputs.sha256 }}
+    env:
+      # The commit main pointed to when the run was started. It stays fixed for
+      # the whole run, however long approval takes or however main moves.
+      DISPATCH_SHA: ${{ github.sha }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - name: Check the resolved version
+        id: version
+        run: |
+          set -euo pipefail
+          if ! [[ "$VERSION" =~ ^((0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?)$ ]]; then
+            echo "::error::The prepare job recorded no valid version."
             exit 1
           fi
-          requested_commit=${BASH_REMATCH[1]}
-          if [ "$requested_commit" != "$DISPATCH_SHA" ]; then
-            echo "::error::main was at $DISPATCH_SHA when this run started, not the requested $requested_commit. Start it again once main points to the commit you mean to publish."
-            exit 1
-          fi
-          echo "Publishing Critiqs $requested_version from $DISPATCH_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "VERSION=$requested_version" >> "$GITHUB_ENV"
-          echo "version=$requested_version" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
@@ -107,6 +224,20 @@ jobs:
         with:
           python-version: "3.13"
       - run: bun install --frozen-lockfile
+      - name: Check the pushed commit is a generated release
+        if: github.event_name == 'push'
+        run: |
+          set -euo pipefail
+          parents=$(git rev-list --parents -n 1 "$DISPATCH_SHA" | awk '{print NF - 1}')
+          if [ "$parents" != 1 ]; then
+            echo "::error::Automatic publishing requires a single-parent release commit on main (found $parents parents)."
+            exit 1
+          fi
+          if ! git diff --quiet "$DISPATCH_SHA^" "$DISPATCH_SHA" -- .github/ scripts/ .changeset/config.json package.json; then
+            echo "::error::A generated release commit may not modify workflows, scripts, .changeset/config.json, or root package.json."
+            exit 1
+          fi
+          bun scripts/release.ts verify-release --commit "$DISPATCH_SHA" --version "$VERSION"
       # Gem and Python builds vendor the shared package's bundle, so build it first.
       - run: bun run build
       - name: Check this version may be published
