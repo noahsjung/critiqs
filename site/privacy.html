@@ -106,7 +106,7 @@
           <h1 class="heading-3">Privacy policy</h1>
           <p class="doc-lede title-2">What Critiqs Cloud, the critiqs.app website, and the Critiqs browser extension collect, why, who else receives it, how long it's kept, and your choices.</p>
         </header>
-<p><strong>Effective date:</strong> November 27, 2026</p>
+<p><strong>Effective date:</strong> December 6, 2026</p>
 <h2 id="who-we-are">Who we are<a class="anchor" href="#who-we-are"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
 <p>Critiqs is a tool for leaving comments on web pages, prototypes, and staging sites. In this policy, &quot;Critiqs&quot;, &quot;we&quot;, and &quot;us&quot; mean Noah Jung, CRITIQS_CONTACT_ADDRESS.</p>
 <p>This policy covers:</p>
@@ -143,7 +143,7 @@
 <p>Mockup mode saves a copy of the page&#39;s HTML as you see it, so you and Critiqs AI can propose changes to it. The copy holds the page&#39;s visible text and form values. Password fields are replaced with bullets, regions the site marked as hidden are blanked, and some values only the page&#39;s scripts read, such as hidden form fields and security tokens, are left out. We keep copies until the mockup is deleted. Deleting a mockup deletes its copies and versions at once.</p>
 <h3 id="usage-counts">Usage counts<a class="anchor" href="#usage-counts"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h3>
 <p>For plan limits, Critiqs Cloud counts, per project or organization: projects, threads, comments, people who commented this month, image storage, mention emails, and Critiqs AI credits. These are counts, not content. To count each person once a month, we record who has already been counted.</p>
-<p>The website has no advertising or tracking cookies. It counts visits with Vercel Web Analytics, which sets no cookies; see <a href="#website-analytics">Website analytics</a>. The Critiqs packages that sites install contain no analytics.</p>
+<p>The website has no advertising or tracking cookies. It counts visits with Vercel Web Analytics and web app usage with PostHog, neither of which sets cookies; see <a href="#website-analytics">Website analytics</a>. The Critiqs packages that sites install contain no analytics.</p>
 <h3 id="email">Email<a class="anchor" href="#email"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h3>
 <p>We send these emails:</p>
 <ul>
@@ -207,6 +207,7 @@
 <p>Before a page view is sent, the website removes from its address the key in a review link or thread page, setup and project IDs, and the address&#39;s query and fragment (the parts after <code>?</code> and <code>#</code>). A page view records only which kind of page was opened, such as <code>/r/[key]</code> for any review link. A page that isn&#39;t found is recorded as <code>/404</code>, not as the address someone typed or followed.</p>
 <p>If you arrive from another site, the full address of the page you came from may be recorded as the referrer.</p>
 <p>Web Analytics sets no cookies, doesn&#39;t follow you to other sites, and records no screens or sessions, only page views. Vercel tells visits apart with a hash made from the incoming request, and discards it after 24 hours. We look at the results only as totals, such as page views per page or per country, and don&#39;t use them to build a lasting profile of anyone.</p>
+<p>In the critiqs.app web app (where you sign in, set up and open projects, and open threads and review links), we also use PostHog to count page views and clicks so we can see which flows work and where people get stuck. It keeps its state only in memory for the current page, sets no cookies or browser storage, doesn&#39;t record sessions or screens, doesn&#39;t capture what you type into inputs, and doesn&#39;t send your account identity. Before an event leaves your browser, the web app removes review-link and thread keys, setup and project IDs, queries and fragments, outside site addresses, email addresses, and tokens. PostHog receives events on its United States servers and is configured not to store your IP address, though it may derive an approximate location (such as country, region, and city) before discarding it.</p>
 <p>This covers critiqs.app only. The Critiqs packages that sites install, and the browser extension, don&#39;t include it.</p>
 <h3 id="error-reports">Error reports<a class="anchor" href="#error-reports"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h3>
 <p>When the critiqs.app web app hits an error, it sends a report to Sentry so we can find and fix it. The web app is the part of critiqs.app where you sign in, set up and open projects, and open threads and review links. The home page, docs, blog, and this policy don&#39;t send error reports.</p>
@@ -260,6 +261,11 @@
 <td>Vercel (Vercel, Inc.)</td>
 <td>Hosts the critiqs.app website and counts its visits (Web Analytics)</td>
 <td>Your IP address and browser details with each request, and the page-view details under <a href="#website-analytics">Website analytics</a>. Vercel&#39;s primary processing facilities are in the United States.</td>
+</tr>
+<tr>
+<td>PostHog (PostHog, Inc.)</td>
+<td>Counts page views and clicks in the critiqs.app web app</td>
+<td>Browser and device details, approximate location, scrubbed page paths, and clicks as described under <a href="#website-analytics">Website analytics</a>; requests reach PostHog with your IP address, which isn&#39;t stored (hosted in the United States)</td>
 </tr>
 <tr>
 <td>Sentry (Functional Software, Inc.)</td>

@@ -3,7 +3,7 @@ title: Privacy policy
 description: What Critiqs Cloud, the critiqs.app website, and the Critiqs browser extension collect, why, who else receives it, how long it's kept, and your choices.
 ---
 
-**Effective date:** November 27, 2026
+**Effective date:** December 6, 2026
 
 ## Who we are
 
@@ -56,7 +56,7 @@ Mockup mode saves a copy of the page's HTML as you see it, so you and Critiqs AI
 
 For plan limits, Critiqs Cloud counts, per project or organization: projects, threads, comments, people who commented this month, image storage, mention emails, and Critiqs AI credits. These are counts, not content. To count each person once a month, we record who has already been counted.
 
-The website has no advertising or tracking cookies. It counts visits with Vercel Web Analytics, which sets no cookies; see [Website analytics](#website-analytics). The Critiqs packages that sites install contain no analytics.
+The website has no advertising or tracking cookies. It counts visits with Vercel Web Analytics and web app usage with PostHog, neither of which sets cookies; see [Website analytics](#website-analytics). The Critiqs packages that sites install contain no analytics.
 
 ### Email
 
@@ -125,6 +125,8 @@ If you arrive from another site, the full address of the page you came from may 
 
 Web Analytics sets no cookies, doesn't follow you to other sites, and records no screens or sessions, only page views. Vercel tells visits apart with a hash made from the incoming request, and discards it after 24 hours. We look at the results only as totals, such as page views per page or per country, and don't use them to build a lasting profile of anyone.
 
+In the critiqs.app web app (where you sign in, set up and open projects, and open threads and review links), we also use PostHog to count page views and clicks so we can see which flows work and where people get stuck. It keeps its state only in memory for the current page, sets no cookies or browser storage, doesn't record sessions or screens, doesn't capture what you type into inputs, and doesn't send your account identity. Before an event leaves your browser, the web app removes review-link and thread keys, setup and project IDs, queries and fragments, outside site addresses, email addresses, and tokens. PostHog receives events on its United States servers and is configured not to store your IP address, though it may derive an approximate location (such as country, region, and city) before discarding it.
+
 This covers critiqs.app only. The Critiqs packages that sites install, and the browser extension, don't include it.
 
 ### Error reports
@@ -168,6 +170,7 @@ Other people in your projects see your display name, your comments, and their sc
 | Cloudflare R2 | Stores screenshots | Screenshots |
 | Resend | Sends email | Each email's address and content, including the thread and its screenshot |
 | Vercel (Vercel, Inc.) | Hosts the critiqs.app website and counts its visits (Web Analytics) | Your IP address and browser details with each request, and the page-view details under [Website analytics](#website-analytics). Vercel's primary processing facilities are in the United States. |
+| PostHog (PostHog, Inc.) | Counts page views and clicks in the critiqs.app web app | Browser and device details, approximate location, scrubbed page paths, and clicks as described under [Website analytics](#website-analytics); requests reach PostHog with your IP address, which isn't stored (hosted in the United States) |
 | Sentry (Functional Software, Inc.) | Receives the critiqs.app web app's error reports | Your IP address and browser details with each report, and what the section on [Error reports](#error-reports) lists, only when an error happens (stored in the United States, Iowa) |
 | Google Fonts | Serves the website's fonts | Your IP address and browser details |
 | Google Web Risk | Checks review links' addresses for malware, phishing, and unwanted software | The prototype's origin and path |
