@@ -266,29 +266,40 @@ pull request into `main` starts publishing automatically; manual
      or step environment that Actions would print first:
      - On `push` to `refs/heads/main`, it ignores deleted or forced pushes,
        queries GitHub's commit-to-pulls API for that exact commit SHA (retrying
-       briefly for read-replica lag right after a squash-merge), and requires
-       exactly one closed, non-draft, merged pull request whose
-       `merge_commit_sha` equals the pushed SHA, targeting `main` from this
-       same repository's `changeset-release/main` branch (matching repository
-       IDs, so forks are rejected), authored by `github-actions[bot]` (`Bot`),
-       with a strict `"Release Critiqs <version>"` title. Non-release pushes
-       (such as a revert or manual changelog edit) set `publish=false` and exit
-       0 so downstream jobs are skipped cleanly without a noisy failure.
+       with backoff up to five attempts for read-replica lag right after a
+       squash-merge), and requires exactly one closed, non-draft, merged pull
+       request whose `merge_commit_sha` equals the pushed SHA, targeting `main`
+       from this same repository's `changeset-release/main` branch (matching
+       repository IDs, so forks are rejected), authored by
+       `github-actions[bot]` (`Bot`), with a strict `"Release Critiqs <version>"`
+       title. Non-release pushes (such as a revert or manual changelog edit) set
+       `publish=false` and exit 0 so downstream jobs are skipped cleanly without
+       a noisy failure; if the commit headline looks like `"Release Critiqs <version>"`
+       but no matching PR was found, it emits a warning so a lagged lookup is
+       visible. `prepare` holds no concurrency group, so non-release pushes
+       never queue behind or cancel a pending release.
      - On `workflow_dispatch`, it refuses a version that isn't a plain version
        number (without printing it), a commit that isn't a full 40-character
        SHA, or a commit other than the one `main` pointed to when the run
        started.
-   - **build**, running only when `prepare` sets `publish=true`, with
-     read-only repository access (`contents: read`) and no publishing identity,
-     since its checks install and run registry dependencies. It re-validates
-     the resolved version, checks out the exact commit, confirms it is on
-     `main`, and installs dependencies. On `push` runs, it also checks that the
-     commit has a single parent, did not touch `.github/`, `scripts/`,
-     `.changeset/config.json`, or the root `package.json`, and passes
+   - **verify**, running for both `push` and `workflow_dispatch` whenever
+     `prepare` sets `publish=true`, with read-only repository access
+     (`contents: read`) and no publishing identity. Before any file, lockfile
+     change, or install script from the release commit itself can run, `verify`
+     checks that the commit is on `main`, has a single parent (squash-merge,
+     never a two-parent merge commit), and did not touch `.github/`, `scripts/`,
+     `.changeset/config.json`, the root `package.json`, or `bunfig.toml`. It
+     then checks out the **parent** commit (`HEAD^`, code already on `main`),
+     runs `bun install --frozen-lockfile` on the parent, and runs the parent's
      `bun scripts/release.ts verify-release --commit <sha> --version <version>`
-     (rerunning the real Changesets CLI on its parent in a scratch worktree and
-     requiring an exact git tree match, matching shared version, and strictly
-     newer version). It then builds and runs
+     (rerunning the real Changesets CLI on the parent in a scratch worktree and
+     requiring an exact git tree match with the release commit, matching shared
+     version, and strictly newer version).
+   - **build**, running only after `verify` passes (under its own
+     `publish-build` concurrency group), with read-only repository access
+     (`contents: read`) and no publishing identity, since its checks install
+     and run registry dependencies. It checks out the verified release commit,
+     confirms it is on `main`, builds, and runs
      `bun scripts/publish.ts verify --version <version>`, which refuses a
      version other than that commit's, unversioned release notes (they would
      ship under an older version), a package in the group with no registry,
@@ -334,12 +345,17 @@ pull request into `main` starts publishing automatically; manual
        files PyPI already has.
 4. Check each package page, and install the packages in a new app.
 
-Each publishing job skips what its registry already has. After a partial
-failure, use **Re-run failed jobs** on the same workflow run: it keeps the
-commit and the files the build job packed, and only what is missing is
-published. A new run works only while `main` is still at the release commit;
-once anything else has merged, a new run is refused. To see what a run would
-check and publish, run
+Each publishing job skips what its registry already has and serializes uploads
+per registry (`publish-npm`, `publish-rubygems`, `publish-pypi`). After a
+partial failure, use **Re-run failed jobs** on the same workflow run: it keeps
+the commit and the files the build job packed, and only what is missing is
+published. A new `workflow_dispatch` run works only while `main` is still at
+the verified single-parent release commit; once anything else has merged, a new
+run is refused. If a release commit fails `verify` (for example, because a
+normal pull request merged right before the release pull request, or a
+two-parent merge commit was created instead of a squash-merge), revert that
+release commit on `main` and let the Release workflow generate a fresh release
+pull request. To see what a run would check and publish, run
 the same commands locally on a clean checkout of `main`:
 
 ```sh

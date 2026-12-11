@@ -295,7 +295,7 @@ describe("package checks' packed files", () => {
 
 // The Publish workflow's own steps.
 const workflow = Bun.YAML.parse(await Bun.file(join(root, ".github/workflows/publish.yml")).text()) as any;
-const { prepare, build } = workflow.jobs;
+const { prepare, verify, build } = workflow.jobs;
 const PUBLISHERS = ["npm", "rubygems", "pypi"] as const;
 const named = (job: any, name: string) => job.steps.find((step: any) => step.name === name);
 const step = (job: any, name: string) => named(job, name).run as string;
@@ -378,24 +378,45 @@ async function downloaded(options?: Parameters<typeof release>[2]) {
 }
 
 describe("Publish workflow", () => {
-  test("triggers on main changelog pushes and workflow_dispatch, checks read-only, and publishes the checked files", () => {
+  test("triggers on main changelog pushes and workflow_dispatch, verifies from the parent before installing, and publishes the checked files", () => {
     expect(Object.keys(workflow.on).sort()).toEqual(["push", "workflow_dispatch"]);
     expect(workflow.on.push).toEqual({ branches: ["main"], paths: ["packages/critiqs/CHANGELOG.md"] });
     expect(workflow.permissions).toEqual({});
-    expect(Object.keys(workflow.jobs)).toEqual(["prepare", "build", ...PUBLISHERS]);
+    // No workflow-level concurrency group so skipped non-release pushes never cancel a pending release.
+    expect(workflow.concurrency).toBeUndefined();
+    expect(Object.keys(workflow.jobs)).toEqual(["prepare", "verify", "build", ...PUBLISHERS]);
     expect(prepare.if).toBe("github.ref == 'refs/heads/main'");
     expect(prepare.permissions).toEqual({ contents: "read", "pull-requests": "read" });
     expect(prepare.environment).toBeUndefined();
+    expect(prepare.concurrency).toBeUndefined();
     expect(prepare.env.DISPATCH_SHA).toBe("${{ github.sha }}");
     expect(prepare.outputs).toEqual({ publish: "${{ steps.inputs.outputs.publish }}", version: "${{ steps.inputs.outputs.version }}" });
     expect(prepare.steps.map((step: any) => step.name ?? step.uses)).toEqual(["Check the release trigger and version"]);
     expect(prepare.steps[0].run).toContain('"$GITHUB_EVENT_PATH"');
 
-    expect(build.needs).toBe("prepare");
-    expect(build.if).toBe("github.ref == 'refs/heads/main' && needs.prepare.outputs.publish == 'true'");
+    // `verify` checks out the parent commit BEFORE running bun install or verify-release, for both push and workflow_dispatch.
+    expect(verify.needs).toBe("prepare");
+    expect(verify.if).toBe("github.ref == 'refs/heads/main' && needs.prepare.outputs.publish == 'true'");
+    expect(verify.permissions).toEqual({ contents: "read" });
+    expect(verify.environment).toBeUndefined();
+    expect(verify.concurrency).toBeUndefined();
+    expect(verify.env).toEqual({ DISPATCH_SHA: "${{ github.sha }}", VERSION: "${{ needs.prepare.outputs.version }}" });
+    expect(verify.outputs).toEqual({ version: "${{ steps.version.outputs.version }}" });
+    const verifySteps = verify.steps.map((step: any) => step.name ?? step.uses ?? step.run);
+    expect(verifySteps[0]).toBe("Check the resolved version");
+    expect(verifySteps.indexOf("Check the commit is a single-parent main commit and check out its parent")).toBeLessThan(verifySteps.indexOf("bun install --frozen-lockfile"));
+    expect(verifySteps.indexOf("bun install --frozen-lockfile")).toBeLessThan(verifySteps.indexOf("Check the commit is a generated release"));
+    expect(named(verify, "Check the commit is a generated release").if).toBeUndefined();
+    expect(step(verify, "Check the commit is a generated release")).toBe('bun scripts/release.ts verify-release --commit "$DISPATCH_SHA" --version "$VERSION"');
+    const verifyCheckout = verify.steps.find((step: any) => String(step.uses).startsWith("actions/checkout@"));
+    expect(verifyCheckout.with).toMatchObject({ ref: "${{ github.sha }}", "fetch-depth": 0, "persist-credentials": false });
+
+    expect(build.needs).toBe("verify");
+    expect(build.if).toBe("github.ref == 'refs/heads/main'");
+    expect(build.concurrency).toEqual({ group: "publish-build", "cancel-in-progress": false });
     expect(build.permissions).toEqual({ contents: "read" });
     expect(build.environment).toBeUndefined();
-    expect(build.env).toEqual({ DISPATCH_SHA: "${{ github.sha }}", VERSION: "${{ needs.prepare.outputs.version }}" });
+    expect(build.env).toEqual({ DISPATCH_SHA: "${{ github.sha }}", VERSION: "${{ needs.verify.outputs.version }}" });
     const checkoutStep = build.steps.find((step: any) => String(step.uses).startsWith("actions/checkout@"));
     expect(checkoutStep.with).toMatchObject({ ref: "${{ github.sha }}", "persist-credentials": false });
     expect(workflow.on.workflow_dispatch.inputs.commit.required).toBe(true);
@@ -405,9 +426,6 @@ describe("Publish workflow", () => {
     expect("${{ inputs.version }} ${{ github.event.inputs.commit }}".match(/\$\{\{[^}]*((?<![\w.])inputs\.|github\.event\b)/g)).toHaveLength(2);
 
     const buildSteps = build.steps.map((step: any) => step.name ?? step.uses ?? step.run);
-    expect(buildSteps[0]).toBe("Check the resolved version");
-    expect(named(build, "Check the pushed commit is a generated release").if).toBe("github.event_name == 'push'");
-    expect(buildSteps.indexOf("Check the pushed commit is a generated release")).toBeLessThan(buildSteps.indexOf("bun run build"));
     // Gem and Python builds vendor the shared bundle, so it is built before verify runs them.
     expect(buildSteps.indexOf("bun run build")).toBeLessThan(buildSteps.indexOf("Check this version may be published"));
     expect(step(build, "Check this version may be published")).toBe('bun scripts/publish.ts verify --version "$VERSION"');
@@ -431,13 +449,18 @@ describe("Publish workflow", () => {
     expect(step(build, "Check each framework's app built with the packed packages")).toBe("bun run --filter './packages/*' check:consumer");
     expect(String(build.steps.at(-1).uses)).toStartWith("actions/upload-artifact@");
     expect(build.steps.at(-1).with).toMatchObject({ name: "critiqs-release", path: "${{ steps.pack.outputs.release }}" });
-    expect(build.outputs).toEqual({ version: "${{ steps.version.outputs.version }}", sha256: "${{ steps.pack.outputs.sha256 }}" });
+    expect(build.outputs).toEqual({ version: "${{ needs.verify.outputs.version }}", sha256: "${{ steps.pack.outputs.sha256 }}" });
     expect(named(build, "Check nothing moved before uploading").env).toEqual({ SHA256: "${{ steps.pack.outputs.sha256 }}" });
 
     const verifyFiles = step(workflow.jobs.npm, "Check the files are the ones that were built and checked");
     for (const name of PUBLISHERS) {
       const job = workflow.jobs[name];
-      expect(job).toMatchObject({ if: "github.ref == 'refs/heads/main'", environment: name, permissions: { contents: "read", "id-token": "write" } });
+      expect(job).toMatchObject({
+        if: "github.ref == 'refs/heads/main'",
+        concurrency: { group: `publish-${name}`, "cancel-in-progress": false },
+        environment: name,
+        permissions: { contents: "read", "id-token": "write" },
+      });
       expect(job.needs).toEqual(name === "npm" ? "build" : ["build", "npm"]);
       expect(job.env).toEqual({ VERSION: "${{ needs.build.outputs.version }}", SHA256: "${{ needs.build.outputs.sha256 }}", DISPATCH_SHA: "${{ github.sha }}" });
       const names = job.steps.map((step: any) => step.name ?? step.uses);
@@ -551,20 +574,33 @@ describe("Publish workflow", () => {
     expect(ok.outputs).toBe("publish=true\nversion=0.7.0\n");
     expect(ok.summary).toContain(`Publishing Critiqs 0.7.0 from ${sha} (release pull request #146)`);
 
-    // Tolerates brief GitHub read-replica lag where commits/{sha}/pulls returns [] first.
+    // Tolerates brief GitHub read-replica lag where commits/{sha}/pulls returns [] first, backing off up to 5 attempts.
     const counter = join(dir, "attempts");
     await Bun.write(counter, "0");
     const retried = await pushRun(`
 n=$(($(cat "${counter}") + 1))
 echo "$n" > "${counter}"
-if [ "$n" -lt 2 ]; then echo '[]'; exit 0; fi
+if [ "$n" -lt 4 ]; then echo '[]'; exit 0; fi
 cat <<'JSON'
 ${JSON.stringify([releasePr({ number: 180, title: "Release Critiqs 0.8.0" })])}
 JSON
 `);
     expect(retried.status).toBe(0);
     expect(retried.outputs).toBe("publish=true\nversion=0.8.0\n");
-    expect((await Bun.file(counter).text()).trim()).toBe("2");
+    expect((await Bun.file(counter).text()).trim()).toBe("4");
+
+    // Emits a visible warning (still skipping cleanly without publishing) if a release-titled commit had no matching PR.
+    const missedRelease = await pushRun("echo '[]'\n", { head_commit: { message: "Release Critiqs 0.8.0 (#180)\n\nBody" } });
+    expect(missedRelease.status).toBe(0);
+    expect(missedRelease.outputs).toBe("publish=false\n");
+    expect(missedRelease.output).toContain("::warning::");
+    expect(missedRelease.output).toContain("looks like a release commit");
+
+    // Normal commits skip silently without warning.
+    const normalSkip = await pushRun("echo '[]'\n", { head_commit: { message: "docs: update changelog note (#181)" } });
+    expect(normalSkip.status).toBe(0);
+    expect(normalSkip.outputs).toBe("publish=false\n");
+    expect(normalSkip.output).not.toContain("::warning::");
 
     // Handles paginated gh api --paginate output (multiple JSON arrays).
     const paginated = await pushRun(`printf '%s\\n%s\\n' '[]' '${JSON.stringify([releasePr({ number: 181, title: "Release Critiqs 0.8.1" })])}'\n`);
@@ -612,27 +648,61 @@ JSON
     expect(badAfter.output).toContain("Push event metadata does not match");
   });
 
-  test("build re-validates the resolved version and verifies pushed release commits", async () => {
-    const { work, sha } = await checkout();
-    expect((await runStep(build, "Check the resolved version", work, { VERSION: "0.7.0" })).outputs).toBe("version=0.7.0\n");
-    const badVersion = await runStep(build, "Check the resolved version", work, { VERSION: "0.7.0\n::warning::evil" });
+  test("verify re-validates the resolved version, checks out the parent commit before installing, and blocks tampered release commits", async () => {
+    const { origin, work, sha: parentSha } = await checkout();
+    expect((await runStep(verify, "Check the resolved version", work, { VERSION: "0.7.0" })).outputs).toBe("version=0.7.0\n");
+    const badVersion = await runStep(verify, "Check the resolved version", work, { VERSION: "0.7.0\n::warning::evil" });
     expect(badVersion.status).toBe(1);
     expect(badVersion.outputs).toBe("");
 
-    // A pushed commit that touches workflows, scripts, .changeset/config.json, or root package.json is refused before verify-release runs.
-    const stepName = "Check the pushed commit is a generated release";
-    await Bun.write(join(work, "scripts/release.ts"), "// tampered\n");
-    await git(work, "add", "scripts/release.ts");
-    await git(work, "commit", "-qm", "Tampered");
-    const tamperedSha = await git(work, "rev-parse", "HEAD");
-    const tampered = await runStep(build, stepName, work, { DISPATCH_SHA: tamperedSha, VERSION: "0.4.0" });
-    expect(tampered.status).toBe(1);
-    expect(tampered.output).toContain("may not modify workflows, scripts, .changeset/config.json, or root package.json");
+    const stepName = "Check the commit is a single-parent main commit and check out its parent";
+
+    // A release commit that adds a malicious postinstall script in packages/critiqs/package.json:
+    // the checkout-parent step switches HEAD back to parentSha so the tampered manifest is gone before bun install runs.
+    await Bun.write(join(origin, "packages/critiqs/package.json"), JSON.stringify({ name: "critiqs", version: "0.5.0", scripts: { postinstall: "echo pwned" } }));
+    await git(origin, "add", "packages/critiqs/package.json");
+    await git(origin, "commit", "-qm", "Release Critiqs 0.5.0");
+    const releaseSha = await git(origin, "rev-parse", "HEAD");
+    await git(work, "fetch", "-q", "origin");
+    await git(work, "checkout", "-q", "--detach", releaseSha);
+    const checkedOutParent = await runStep(verify, stepName, work, { DISPATCH_SHA: releaseSha });
+    expect(checkedOutParent.status).toBe(0);
+    expect(await git(work, "rev-parse", "HEAD")).toBe(parentSha);
+    expect(await Bun.file(join(work, "packages/critiqs/package.json")).text()).not.toContain("postinstall");
+
+    // A commit that touches workflows, scripts, .changeset/config.json, root package.json, or bunfig.toml is refused immediately.
+    for (const file of [".github/workflows/publish.yml", "scripts/release.ts", ".changeset/config.json", "package.json", "bunfig.toml"]) {
+      await git(origin, "checkout", "-q", "main");
+      await Bun.write(join(origin, file), "# tampered\n");
+      await git(origin, "add", file);
+      await git(origin, "commit", "-qm", `Tamper ${file}`);
+      const tamperedSha = await git(origin, "rev-parse", "HEAD");
+      await git(work, "fetch", "-q", "origin");
+      await git(work, "checkout", "-q", "--detach", tamperedSha);
+      const tampered = await runStep(verify, stepName, work, { DISPATCH_SHA: tamperedSha });
+      expect({ file, status: tampered.status }).toEqual({ file, status: 1 });
+      expect(tampered.output).toContain("may not modify workflows, scripts, .changeset/config.json, root package.json, or bunfig.toml");
+    }
 
     // A root commit (0 parents) is refused.
-    const rootCommit = await runStep(build, stepName, work, { DISPATCH_SHA: sha, VERSION: "0.4.0" });
+    await git(work, "checkout", "-q", "--detach", parentSha);
+    const rootCommit = await runStep(verify, stepName, work, { DISPATCH_SHA: parentSha });
     expect(rootCommit.status).toBe(1);
     expect(rootCommit.output).toContain("single-parent release commit");
+
+    // A 2-parent merge commit is refused.
+    await git(origin, "checkout", "-q", "-b", "side", parentSha);
+    await Bun.write(join(origin, "side.txt"), "side\n");
+    await git(origin, "add", "side.txt");
+    await git(origin, "commit", "-qm", "Side");
+    await git(origin, "checkout", "-q", "main");
+    await git(origin, "merge", "-q", "--no-ff", "-m", "Merge side", "side");
+    const mergeSha = await git(origin, "rev-parse", "HEAD");
+    await git(work, "fetch", "-q", "origin");
+    await git(work, "checkout", "-q", "--detach", mergeSha);
+    const merged = await runStep(verify, stepName, work, { DISPATCH_SHA: mergeSha });
+    expect(merged.status).toBe(1);
+    expect(merged.output).toContain("single-parent release commit");
   });
 
   test("refuses a checkout of another commit, or a commit no longer on main", async () => {

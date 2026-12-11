@@ -11,17 +11,19 @@ name: Publish
 #
 # The publishing identities stay away from code they don't need to run.
 # `prepare` checks out no project code, verifies the trigger and version, and
-# skips non-release pushes cleanly without failing. `build` runs every check,
+# skips non-release pushes cleanly without failing. `verify` checks out the
+# commit's parent (code already on main) before installing dependencies or
+# running scripts/release.ts, and proves the release commit's git tree is
+# byte-for-byte what the version step generates from that parent (for both
+# automatic pushes and manual workflow_dispatch). `build` runs every check,
 # which installs and runs registry dependencies, with read-only access and no
-# OpenID Connect token. On automatic pushes it also verifies the commit is
-# byte-for-byte the release generated on top of its parent. It packs every
-# package once, runs the package and consumer checks on those files, and
-# uploads the same files with SHA256SUMS, whose own sha256 it records. Each
-# registry's job runs in its own main-locked environment, checks out and
-# installs no project code, confirms the files are the ones `build` checked,
-# skips a version its registry already has (so a partly failed run can be
-# rerun), and publishes with that registry's trusted publishing instead of
-# stored tokens.
+# OpenID Connect token. It packs every package once, runs the package and
+# consumer checks on those files, and uploads the same files with SHA256SUMS,
+# whose own sha256 it records. Each registry's job runs in its own main-locked
+# environment, checks out and installs no project code, confirms the files are
+# the ones `build` checked, skips a version its registry already has (so a
+# partly failed run can be rerun), and publishes with that registry's trusted
+# publishing instead of stored tokens.
 on:
   push:
     branches: [main]
@@ -40,12 +42,10 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: publish
-  cancel-in-progress: false
-
 jobs:
   # Verifies the trigger and resolves the version, checking out no project code.
+  # No concurrency group here so non-release pushes that skip never queue
+  # behind or cancel a pending release.
   prepare:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -115,12 +115,13 @@ jobs:
               fi
               # GitHub's commit->pulls index can lag briefly right after a squash-merge.
               pulls="[]"
-              for attempt in 1 2 3; do
+              delays=(2 3 5 10)
+              for attempt in 1 2 3 4 5; do
                 pulls=$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$DISPATCH_SHA/pulls?per_page=100" | jq -s 'add // []')
-                if [ "$(jq 'length' <<< "$pulls")" -gt 0 ] || [ "$attempt" -eq 3 ]; then
+                if [ "$(jq 'length' <<< "$pulls")" -gt 0 ] || [ "$attempt" -eq 5 ]; then
                   break
                 fi
-                sleep 2
+                sleep "${delays[$((attempt - 1))]}"
               done
               matches=$(jq -c \
                 --arg sha "$DISPATCH_SHA" \
@@ -140,6 +141,10 @@ jobs:
                 )]' <<< "$pulls")
               count=$(jq 'length' <<< "$matches")
               if [ "$count" -eq 0 ]; then
+                headline_json=$(jq -c '(.head_commit.message // "") | split("\n")[0]' "$GITHUB_EVENT_PATH")
+                if [[ "$headline_json" =~ ^\"Release\ Critiqs\ (${semver_re})(\ \(#[1-9][0-9]*\))?\"$ ]]; then
+                  echo "::warning::$DISPATCH_SHA looks like a release commit, but GitHub reported no matching merged release pull request from changeset-release/main. If the PR index lagged, re-run this workflow or use manual workflow_dispatch."
+                fi
                 echo "Skipping publish: $DISPATCH_SHA is not a merged release pull request from changeset-release/main." | tee -a "$GITHUB_STEP_SUMMARY"
                 echo "publish=false" >> "$GITHUB_OUTPUT"
                 exit 0
@@ -169,8 +174,10 @@ jobs:
               ;;
           esac
 
-  # Every check, with no publishing rights.
-  build:
+  # Proves the release commit is byte-for-byte the generated release on top of
+  # its parent, using only the parent commit's code and lockfile before any
+  # file or install script from the release commit itself ever runs.
+  verify:
     needs: prepare
     if: github.ref == 'refs/heads/main' && needs.prepare.outputs.publish == 'true'
     runs-on: ubuntu-latest
@@ -178,10 +185,7 @@ jobs:
       contents: read
     outputs:
       version: ${{ steps.version.outputs.version }}
-      sha256: ${{ steps.pack.outputs.sha256 }}
     env:
-      # The commit main pointed to when the run was started. It stays fixed for
-      # the whole run, however long approval takes or however main moves.
       DISPATCH_SHA: ${{ github.sha }}
       VERSION: ${{ needs.prepare.outputs.version }}
     steps:
@@ -194,6 +198,63 @@ jobs:
             exit 1
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the commit is a single-parent main commit and check out its parent
+        run: |
+          set -euo pipefail
+          head=$(git rev-parse HEAD)
+          if [ "$head" != "$DISPATCH_SHA" ]; then
+            echo "::error::Checked out $head, not $DISPATCH_SHA."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$DISPATCH_SHA" origin/main; then
+            echo "::error::$DISPATCH_SHA is no longer on main."
+            exit 1
+          fi
+          parents=$(git rev-list --parents -n 1 "$DISPATCH_SHA" | awk '{print NF - 1}')
+          if [ "$parents" != 1 ]; then
+            echo "::error::Publishing requires a single-parent release commit on main (found $parents parents)."
+            exit 1
+          fi
+          if ! git diff --quiet "$DISPATCH_SHA^" "$DISPATCH_SHA" -- .github/ scripts/ .changeset/config.json package.json bunfig.toml; then
+            echo "::error::A generated release commit may not modify workflows, scripts, .changeset/config.json, root package.json, or bunfig.toml."
+            exit 1
+          fi
+          parent=$(git rev-parse "$DISPATCH_SHA^")
+          git checkout --detach "$parent"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - run: bun install --frozen-lockfile
+      - name: Check the commit is a generated release
+        run: bun scripts/release.ts verify-release --commit "$DISPATCH_SHA" --version "$VERSION"
+
+  # Every check, with no publishing rights.
+  build:
+    needs: verify
+    if: github.ref == 'refs/heads/main'
+    concurrency:
+      group: publish-build
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ needs.verify.outputs.version }}
+      sha256: ${{ steps.pack.outputs.sha256 }}
+    env:
+      # The commit main pointed to when the run was started. It stays fixed for
+      # the whole run, however long approval takes or however main moves.
+      DISPATCH_SHA: ${{ github.sha }}
+      VERSION: ${{ needs.verify.outputs.version }}
+    steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
@@ -224,20 +285,6 @@ jobs:
         with:
           python-version: "3.13"
       - run: bun install --frozen-lockfile
-      - name: Check the pushed commit is a generated release
-        if: github.event_name == 'push'
-        run: |
-          set -euo pipefail
-          parents=$(git rev-list --parents -n 1 "$DISPATCH_SHA" | awk '{print NF - 1}')
-          if [ "$parents" != 1 ]; then
-            echo "::error::Automatic publishing requires a single-parent release commit on main (found $parents parents)."
-            exit 1
-          fi
-          if ! git diff --quiet "$DISPATCH_SHA^" "$DISPATCH_SHA" -- .github/ scripts/ .changeset/config.json package.json; then
-            echo "::error::A generated release commit may not modify workflows, scripts, .changeset/config.json, or root package.json."
-            exit 1
-          fi
-          bun scripts/release.ts verify-release --commit "$DISPATCH_SHA" --version "$VERSION"
       # Gem and Python builds vendor the shared package's bundle, so build it first.
       - run: bun run build
       - name: Check this version may be published
@@ -309,6 +356,9 @@ jobs:
   npm:
     needs: build
     if: github.ref == 'refs/heads/main'
+    concurrency:
+      group: publish-npm
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     environment: npm
     permissions:
@@ -398,6 +448,9 @@ jobs:
   rubygems:
     needs: [build, npm]
     if: github.ref == 'refs/heads/main'
+    concurrency:
+      group: publish-rubygems
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     environment: rubygems
     permissions:
@@ -501,6 +554,9 @@ jobs:
   pypi:
     needs: [build, npm]
     if: github.ref == 'refs/heads/main'
+    concurrency:
+      group: publish-pypi
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
