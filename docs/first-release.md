@@ -316,7 +316,7 @@ version need not remain runnable for its feedback to remain readable.
   integrations, project configuration, and tools to switch services.
 - A browser extension and standalone URL-based review. Opening arbitrary sites
   requires a separate approach to browser access and embedding. Frameworks
-  beyond React are built, not published yet: a shared `critiqs` package with a
+  beyond React are built and published: a shared `critiqs` package with a
   package per framework, all released at one version
   ([what is released](releasing.md#what-is-released)).
 - Scrollable historical page snapshots and element/source tracking to help

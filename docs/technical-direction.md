@@ -3728,9 +3728,9 @@ have its own marketing name, but the name never decides the version: a
 compatible fixes-only release is a patch, compatible features are a minor
 release, and any incompatible public change is a major release.
 
-**Current status:** the package is below 1.0.0 and ready to publish publicly
-(the owner approved); `critiqs-react` 0.3.0 is on npm, and the other
-packages are not published yet.
+**Current status:** the Critiqs packages are below 1.0.0 and published publicly
+under the MIT license (the owner approved) across npm, RubyGems, and PyPI at
+one shared version.
 Under Semantic Versioning, 0.x is initial development whose public interface
 is not yet promised stable, and `^0.1.0` accepts only 0.1.x. That describes
 the version number, not Critiqs's obligation: host apps already using Critiqs
@@ -3821,10 +3821,9 @@ released yet, or every released version was withdrawn. It also fails,
 naming the mistake, when the release group in `.changeset/config.json` lists
 a name that matches no package, or leaves out a package that would be
 published, since either would leave packages untested. It drives that main
-flow only, about eight of the backend calls 0.3.0 makes, not every call a
-supported version may make; the backend contract tests cover the rest of
-the interface, against today's clients. Today it checks `critiqs-react` 0.3.0; the other names on npm hold
-only prereleases, and nothing is on RubyGems or PyPI yet. The
+flow only, not every call a supported version may make; the backend contract
+tests cover the rest of the interface, against today's clients. It checks every
+supported published version across npm, RubyGems, and PyPI. The
 [Older packages workflow](../.github/workflows/older-packages.yml) runs it on
 pull requests and pushes that change backend code, daily, and on demand; it
 needs the registries, so it isn't a required check.

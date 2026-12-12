@@ -29,13 +29,14 @@ set from the workspace each time; no list of packages is kept anywhere else.
 | Workspace package | Folder | Published as |
 | --- | --- | --- |
 | `critiqs` | `packages/critiqs` | npm `critiqs`, the shared package the others build on |
-| `critiqs-react` | `packages/react` | npm `critiqs-react` (0.3.0 is on npm) |
+| `critiqs-react` | `packages/react` | npm `critiqs-react` |
 | `critiqs-vue`, `critiqs-nuxt`, `critiqs-svelte`, `critiqs-angular`, `critiqs-astro`, `critiqs-solid` | `packages/<framework>` | npm, same name |
 | `critiqs-rails` | `packages/rails` | RubyGems `critiqs-rails` |
 | Django and Flask packages | `packages/django`, `packages/flask` | PyPI `django-critiqs`, `flask-critiqs` |
 
-Framework packages other than `critiqs` and `critiqs-react` are added as each
-lands. Where a package is published depends on its manifest:
+Every package in the table above is published at the shared version; new
+framework packages join the group as each lands. Where a package is published
+depends on its manifest:
 
 - **npm:** a public package (no `"private": true`), under the MIT license, with
   `publishConfig.access` set to `public` and `LICENSE` in `files`. A
