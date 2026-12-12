@@ -13,6 +13,13 @@ updates:
     cooldown:
       default-days: 7
     open-pull-requests-limit: 3
+    ignore:
+      # packages/nuxt pins @nuxt/kit to peerDependencies.nuxt (^4.0.0) so host apps
+      # on earlier Nuxt 4.x releases are not forced onto a newer @nuxt/kit minor.
+      - dependency-name: "@nuxt/kit"
+        update-types:
+          - "version-update:semver-minor"
+          - "version-update:semver-patch"
     groups:
       # One pull request for every minor and patch update.
       minor-and-patch:
