@@ -48,10 +48,22 @@ export async function workspacesMissingDomIsolation(root: string): Promise<strin
     }
 
     const testScript = manifest.scripts?.test ?? "";
-    if (!ISOLATE_FLAG_EXEMPT.has(workspace) && !/(?:^|\s)--isolate(?:\s|$)/.test(testScript)) {
+    const hasIsolate = /(?:^|\s)--isolate(?:\s|$)/.test(testScript);
+    if (!ISOLATE_FLAG_EXEMPT.has(workspace) && !hasIsolate) {
       missing.push(
         `${workspace}: Happy DOM test script \`${testScript}\` omits \`--isolate\`, allowing cross-file global state leakage.`,
       );
+    }
+
+    if (!hasIsolate) {
+      for await (const testFile of new Glob("test/**/*.{ts,tsx}").scan(join(root, workspace))) {
+        const text = await readFile(join(root, workspace, testFile), "utf8");
+        if (/\bpreserveDomBetweenTests\s*\(/.test(text)) {
+          missing.push(
+            `${workspace}/${testFile}: calls \`preserveDomBetweenTests()\` in a workspace whose test script omits \`--isolate\`, so the opt-out would leak across files.`,
+          );
+        }
+      }
     }
   }
   return missing;
@@ -68,6 +80,7 @@ test("workspacesMissingDomIsolation catches a Happy DOM workspace missing the pr
   try {
     const web = join(dir, "apps/web");
     const ext = join(dir, "packages/extension");
+    const core = join(dir, "packages/core");
     await Bun.write(
       join(web, "package.json"),
       JSON.stringify({ scripts: { test: "bun test" }, devDependencies: { "@happy-dom/global-registrator": "^21.0.0" } }),
@@ -86,10 +99,24 @@ test("workspacesMissingDomIsolation catches a Happy DOM workspace missing the pr
       join(ext, "test/setup-dom.ts"),
       `import { GlobalRegistrator } from "@happy-dom/global-registrator";\n${GUARD_IMPORT}\nGlobalRegistrator.register();\n`,
     );
+    await Bun.write(
+      join(core, "package.json"),
+      JSON.stringify({ scripts: { test: "bun test" }, devDependencies: { "@happy-dom/global-registrator": "^21.0.0" } }),
+    );
+    await Bun.write(join(core, "bunfig.toml"), '[test]\npreload = ["./test/setup-dom.ts"]\n');
+    await Bun.write(
+      join(core, "test/setup-dom.ts"),
+      `import { GlobalRegistrator } from "@happy-dom/global-registrator";\n${GUARD_IMPORT}\nGlobalRegistrator.register();\n`,
+    );
+    await Bun.write(
+      join(core, "test/bad.test.ts"),
+      'import { preserveDomBetweenTests } from "../../../scripts/dom-isolation-guard.ts";\npreserveDomBetweenTests();\n',
+    );
 
     expect(await workspacesMissingDomIsolation(dir)).toEqual([
       expect.stringContaining("apps/web: uses @happy-dom/global-registrator without preloading"),
       expect.stringContaining("apps/web: Happy DOM test script `bun test` omits `--isolate`"),
+      expect.stringContaining("packages/core/test/bad.test.ts: calls `preserveDomBetweenTests()` in a workspace whose test script omits `--isolate`"),
       expect.stringContaining("packages/extension: Happy DOM test script `bun test` omits `--isolate`"),
     ]);
   } finally {

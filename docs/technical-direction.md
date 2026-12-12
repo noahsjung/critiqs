@@ -3822,8 +3822,7 @@ naming the mistake, when the release group in `.changeset/config.json` lists
 a name that matches no package, or leaves out a package that would be
 published, since either would leave packages untested. It drives that main
 flow only, not every call a supported version may make; the backend contract
-tests cover the rest of the interface, against today's clients. It checks every
-supported published version across npm, RubyGems, and PyPI. The
+tests cover the rest of the interface, against today's clients. The
 [Older packages workflow](../.github/workflows/older-packages.yml) runs it on
 pull requests and pushes that change backend code, daily, and on demand; it
 needs the registries, so it isn't a required check.

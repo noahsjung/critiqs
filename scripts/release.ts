@@ -344,7 +344,7 @@ export function formatChangesetParseError(message: string): string {
     if (/^(?:Changesets must\b|Example:|Received(?:\s+content)?:)/i.test(line)) break;
     summary.push(line);
   }
-  return summary.join(" ") || message.trim();
+  return summary.join(" ") || "Could not parse changeset";
 }
 
 /** The release metadata rules every pull request must meet. */

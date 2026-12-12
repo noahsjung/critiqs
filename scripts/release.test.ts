@@ -225,7 +225,7 @@ describe("pull request gate", () => {
     ["a note naming the PyPI project instead of the workspace package", { ".changeset/f.md": note({ "django-critiqs": "patch" }, "X.") }, false, /"django-critiqs" is not released/],
     ["a note naming a new package added in the same pull request", { "packages/vue/package.json": json({ name: "critiqs-vue", version: "0.1.0", license: "MIT", publishConfig: { access: "public" } }), ".changeset/f.md": note({ "critiqs-vue": "minor" }, "Add Vue.") }, true, /critiqs-vue minor/],
     ["a malformed note", { ".changeset/f.md": "no frontmatter at all\n" }, false, /missing or invalid frontmatter/],
-    ["an invalid release type", { ".changeset/f.md": note({ "critiqs-react": "huge" }, "X.") }, false, /invalid (?:version|change) type/i],
+    ["an invalid release type", { ".changeset/f.md": note({ "critiqs-react": "huge" }, "X.") }, false, /invalid change type/i],
     ["the Changesets \"none\" type", { ".changeset/f.md": note({ "critiqs-react": "none" }, "X.") }, false, /not a release type/],
     ["a major note before 1.0.0", { ".changeset/f.md": note({ "critiqs-react": "major" }, "Break.") }, false, /before 1\.0\.0/],
     ["an unexpected file in .changeset", { ".changeset/notes.txt": "x\n", ".changeset/f.md": note({ "critiqs-react": "patch" }, "X.") }, false, /only new release notes/],
@@ -257,6 +257,7 @@ describe("pull request gate", () => {
         'Could not parse changeset: missing or invalid frontmatter.\nChangesets must start with frontmatter delimited by "---".\nReceived content:\nno frontmatter',
       ),
     ).toBe("Could not parse changeset: missing or invalid frontmatter.");
+    expect(formatChangesetParseError("Received:\nsecret-content")).toBe("Could not parse changeset");
   });
 
   test("accepts a major note from 1.0.0 on", async () => {
