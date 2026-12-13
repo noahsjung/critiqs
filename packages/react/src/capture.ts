@@ -92,7 +92,10 @@ async function renderViewport(exclude: Element, marker: Rect | null, deadline: n
       if (isElement(node) && node.hasAttribute(MASK_ATTRIBUTE) && /^(canvas|video|iframe)$/.test(node.localName)) {
         throw new Error("The browser could not safely hide the private media in this page.");
       }
-      if (isVideo(node)) render.videos.push(copyAsShown(node));
+      if (isVideo(node)) {
+        const video = copyAsShown(node);
+        if (video !== null) render.videos.push(video);
+      }
       return true;
     },
     features: { restoreScrollPosition: true },
@@ -168,14 +171,8 @@ async function renderViewport(exclude: Element, marker: Rect | null, deadline: n
 /** `HTMLMediaElement.HAVE_CURRENT_DATA`: the video has a frame to show. */
 const HAVE_CURRENT_DATA = 2;
 
-/** A video whose copy is made as the page shows it, until `restore` runs. */
+/** A video whose next copy is made as the page shows it, until that copy or `restore`. */
 type CopiedVideo = { restore: () => void };
-
-/**
- * Videos whose `cloneNode` is replaced, with how many captures are using the
- * replacement and the video's own `cloneNode` to put back after the last.
- */
-const copiedVideos = new WeakMap<HTMLVideoElement, { uses: number; own: PropertyDescriptor | undefined }>();
 
 function isVideo(node: Node): node is HTMLVideoElement {
   return isElement(node) && node.localName === "video";
@@ -193,46 +190,39 @@ function isVideo(node: Node): node is HTMLVideoElement {
  *   the poster.
  * - With neither, the copy has nothing to load, and the renderer draws an
  *   empty box of the video's size.
- * Only this video's own `cloneNode` changes, until every capture that changed
- * it calls `restore`.
+ * The renderer copies the video right after `filter` keeps it, so the change
+ * undoes itself on that first copy, and copies the page makes keep their own
+ * behavior. `restore` undoes it if the renderer never copies the video. A video
+ * with a poster and no source chosen is drawn as its poster without a copy, so
+ * nothing changes for it.
  */
-function copyAsShown(video: HTMLVideoElement): CopiedVideo {
-  const copied = copiedVideos.get(video);
-  if (copied !== undefined) copied.uses++;
-  else {
-    copiedVideos.set(video, { uses: 1, own: Object.getOwnPropertyDescriptor(video, "cloneNode") });
-    const cloneNode = video.cloneNode;
-    Object.defineProperty(video, "cloneNode", {
-      configurable: true,
-      value(deep?: boolean) {
-        const copy = cloneNode.call(video, deep) as HTMLVideoElement;
-        if (video.readyState >= HAVE_CURRENT_DATA) {
-          if (copy.preload === "none") copy.preload = "auto";
-        } else if (video.poster !== "") {
-          copy.preload = "none";
-          setTimeout(() => copy.dispatchEvent(new Event("error")));
-        } else {
-          // The renderer gives the copy the source the video chose; keep it without one.
-          copy.removeAttribute("src");
-          Object.defineProperty(copy, "src", { configurable: true, get: () => "", set: () => {} });
-          setTimeout(() => copy.dispatchEvent(new Event("seeked")));
-        }
-        return copy;
-      },
-    });
-  }
-  let restored = false;
-  return {
-    restore: () => {
-      const current = copiedVideos.get(video);
-      if (restored || current === undefined) return;
-      restored = true;
-      if (--current.uses > 0) return;
-      copiedVideos.delete(video);
-      if (current.own === undefined) delete (video as { cloneNode?: unknown }).cloneNode;
-      else Object.defineProperty(video, "cloneNode", current.own);
-    },
+function copyAsShown(video: HTMLVideoElement): CopiedVideo | null {
+  if (!video.currentSrc && video.poster) return null;
+  const own = Object.getOwnPropertyDescriptor(video, "cloneNode");
+  const cloneNode = video.cloneNode;
+  const restore = () => {
+    if (video.cloneNode !== copyOnce) return;
+    if (own === undefined) delete (video as { cloneNode?: unknown }).cloneNode;
+    else Object.defineProperty(video, "cloneNode", own);
   };
+  function copyOnce(deep?: boolean): Node {
+    restore();
+    const copy = cloneNode.call(video, deep) as HTMLVideoElement;
+    if (video.readyState >= HAVE_CURRENT_DATA) {
+      if (copy.preload === "none") copy.preload = "auto";
+    } else if (video.poster) {
+      copy.preload = "none";
+      setTimeout(() => copy.dispatchEvent(new Event("error")));
+    } else {
+      // The renderer gives the copy the source the video chose; keep it without one.
+      copy.removeAttribute("src");
+      Object.defineProperty(copy, "src", { configurable: true, get: () => "", set: () => {} });
+      setTimeout(() => copy.dispatchEvent(new Event("seeked")));
+    }
+    return copy;
+  }
+  Object.defineProperty(video, "cloneNode", { configurable: true, writable: true, value: copyOnce });
+  return { restore };
 }
 
 function loadStyleFrame(frame: HTMLIFrameElement, deadline: number): Promise<void> {

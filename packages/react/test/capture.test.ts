@@ -311,6 +311,7 @@ test("leaves a video as it was when the renderer reaches it after the time limit
     await new Promise((resolve) => setTimeout(resolve, 150));
     options.filter?.(clip);
     reached = true;
+    throw new Error("The renderer stopped before copying the video.");
   };
 
   expect(await captureView(document.createElement("critiqs-root"), null, 100)).toEqual({ status: "failed", reason: "The capture took too long." });
@@ -318,6 +319,21 @@ test("leaves a video as it was when the renderer reaches it after the time limit
 
   expect(reached).toBe(true);
   expect(Object.hasOwn(clip, "cloneNode")).toBe(false);
+});
+
+test("changes only the renderer's copy of a video: copies the page makes during the capture are unchanged", async () => {
+  const clip = addVideo({ preload: "none" });
+  let pageCopy: HTMLVideoElement | null = null;
+  copyElements = async (options) => {
+    if (options.filter?.(clip) !== false) clip.cloneNode(false);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    pageCopy = clip.cloneNode(false) as HTMLVideoElement;
+  };
+
+  expect(await captureView(document.createElement("critiqs-root"), null, 2_000)).toMatchObject({ status: "captured" });
+
+  expect(pageCopy!.getAttribute("src")).toBe("https://prototype.example/clip.mp4");
+  expect(pageCopy!.src).toBe("https://prototype.example/clip.mp4");
 });
 
 test("never copies anything inside a masked element, through shadow roots and slots", async () => {
