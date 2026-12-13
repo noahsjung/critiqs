@@ -8,8 +8,7 @@
       "react/jsx-runtime": ["../../packages/react/node_modules/@types/react/jsx-runtime.d.ts"],
       "react-dom": ["../../packages/react/node_modules/@types/react-dom/index.d.ts"],
       "react-dom/*": ["../../packages/react/node_modules/@types/react-dom/*"],
-      "@critiqs/core": ["../../packages/core/src/index.ts"],
-      "modern-screenshot": ["../../packages/react/node_modules/modern-screenshot/dist/index.d.ts"]
+      "@critiqs/core": ["../../packages/core/src/index.ts"]
     },
     "typeRoots": ["../../packages/react/node_modules/@types"]
   },

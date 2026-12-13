@@ -64,7 +64,34 @@ function readOnlyDemoError(action: string): CritiqsRequestError {
   return new CritiqsRequestError("forbidden", `${action} isn't available in the local landing demo.`);
 }
 
-export function createDemoTransport(store: DemoStore): CritiqsTransport {
+/**
+ * Leaves Comment mode back to Browse mode after a landing-demo comment is posted
+ * so page controls like "Get started" navigate normally instead of opening another composer.
+ */
+export function exitCommentMode(shadow: ShadowRoot, win: Window = window): boolean {
+  const browseButton = shadow.querySelector<HTMLButtonElement>('button[aria-label="Browse mode"]');
+  if (browseButton !== null) {
+    if (browseButton.getAttribute("aria-pressed") !== "true") {
+      browseButton.click();
+    }
+    return true;
+  }
+  if (shadow.querySelector(".mode-hint") === null) return false;
+  const active = shadow.activeElement;
+  if (active !== null && typeof (active as HTMLElement).blur === "function") {
+    (active as HTMLElement).blur();
+  }
+  const KeyEvent = (win as unknown as { KeyboardEvent?: typeof KeyboardEvent }).KeyboardEvent ?? globalThis.KeyboardEvent;
+  if (typeof KeyEvent === "function") {
+    win.dispatchEvent(new KeyEvent("keydown", { key: "v", bubbles: true, cancelable: true }));
+  }
+  return true;
+}
+
+export function createDemoTransport(
+  store: DemoStore,
+  options: { onThreadCreated?: (threadId: string) => void } = {},
+): CritiqsTransport {
   function useStoreQuery<T>(enabled: boolean, key: string, read: () => T) {
     const version = useSyncExternalStore(store.subscribe, store.getVersion);
     return useMemo(() => {
@@ -118,7 +145,14 @@ export function createDemoTransport(store: DemoStore): CritiqsTransport {
     setOverageCap: async () => { throw readOnlyDemoError("Billing"); },
 
     uploadImage: (projectId, image) => store.uploadImage(projectId, image),
-    createThread: async (thread) => store.createThread(thread),
+    createThread: async (thread) => {
+      const threadId = store.createThread(thread);
+      if (options.onThreadCreated !== undefined) {
+        // Defer one macrotask so App.tsx finishes cancelComment() and select(threadId) first.
+        setTimeout(() => options.onThreadCreated?.(threadId), 0);
+      }
+      return threadId;
+    },
     reply: async (args) => store.reply(args),
     editMessage: async (args) => store.editMessage(args),
     toggleReaction: async (args) => store.toggleReaction(args),

@@ -5,6 +5,7 @@ import { fillContact } from "../apps/web/scripts/site-contact.ts";
 import { exportJson, exportMarkdown, exportThread, type FeedbackCollection } from "../packages/core/src/export.ts";
 import { DEMO_PROJECT_ID, DEMO_STORAGE_KEY } from "../site-src/demo/seed.ts";
 import { createMemoryBlobStore, DemoStore } from "../site-src/demo/store.ts";
+import { createDemoTransport, exitCommentMode } from "../site-src/demo/transport.tsx";
 
 const ROOT = join(import.meta.dir, "..");
 
@@ -196,6 +197,95 @@ describe("landing demo store", () => {
     const fromStaleSchema = new DemoStore({ storage });
     expect(fromStaleSchema.isDirty()).toBe(false);
     expect(fromStaleSchema.getThreads(DEMO_PROJECT_ID).length).toBe(4);
+  });
+  test("createDemoTransport triggers onThreadCreated asynchronously after createThread and exitCommentMode leaves Comment mode", async () => {
+    const store = new DemoStore({ storage: memoryStorage(), blobs: createMemoryBlobStore(), pageUrl: "https://critiqs.app/", now: () => 1_760_030_000_000 });
+    const events: string[] = [];
+    const transport = createDemoTransport(store, {
+      onThreadCreated: (threadId) => events.push(`created:${threadId}`),
+    });
+
+    const createdId = await transport.createThread({
+      projectId: DEMO_PROJECT_ID,
+      anchor: {
+        screen: "/",
+        viewState: {},
+        target: { purposeId: null, recordKey: null, clues: { tagName: "h2", role: null, label: "Heading", path: "main:1/h2:1" } },
+        scope: "shared",
+        evidence: {
+          url: "https://critiqs.app/",
+          viewport: { width: 390, height: 844 },
+          marker: null,
+          capturedAt: 1_760_030_000_000,
+          revision: "critiqs-0.7.0",
+          userAgent: null,
+          persona: null,
+        },
+      },
+      body: "Post-comment mode exit test",
+      tags: [],
+      capture: { status: "captured", fileId: "demo-blob-1" },
+      mentions: [],
+    });
+
+    // Deferred off the synchronous return path so App.tsx runs cancelComment() + select() first.
+    expect(events).toEqual([]);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(events).toEqual([`created:${createdId}`]);
+
+    // 1. Visible toolbar in Comment mode -> clicks Browse mode button once.
+    let browseClicks = 0;
+    let pressed = "false";
+    const fakeBrowseButton = {
+      getAttribute: (name: string) => (name === "aria-pressed" ? pressed : null),
+      click: () => {
+        browseClicks++;
+        pressed = "true";
+      },
+    };
+    const shadowWithToolbar = {
+      activeElement: null,
+      querySelector: (selector: string) => (selector === 'button[aria-label="Browse mode"]' ? fakeBrowseButton : null),
+    } as unknown as ShadowRoot;
+
+    expect(exitCommentMode(shadowWithToolbar, {} as Window)).toBe(true);
+    expect(browseClicks).toBe(1);
+    // Already in Browse mode -> idempotent no-op click.
+    expect(exitCommentMode(shadowWithToolbar, {} as Window)).toBe(true);
+    expect(browseClicks).toBe(1);
+
+    // 2. Collapsed toolbar fallback -> blurs shadow active element and dispatches Escape-free "v" keydown.
+    let blurred = false;
+    const dispatched: string[] = [];
+    class FakeKeyEvent {
+      key: string;
+      constructor(_type: string, init?: { key?: string }) {
+        this.key = init?.key ?? "";
+      }
+    }
+    const fakeWin = {
+      KeyboardEvent: FakeKeyEvent,
+      dispatchEvent: (event: FakeKeyEvent) => {
+        dispatched.push(event.key);
+        return true;
+      },
+    } as unknown as Window;
+    const shadowCollapsedCommenting = {
+      activeElement: { blur: () => { blurred = true; } },
+      querySelector: (selector: string) => (selector === ".mode-hint" ? {} : null),
+    } as unknown as ShadowRoot;
+
+    expect(exitCommentMode(shadowCollapsedCommenting, fakeWin)).toBe(true);
+    expect(blurred).toBe(true);
+    expect(dispatched).toEqual(["v"]);
+
+    // 3. Collapsed toolbar already in Browse mode -> returns false and dispatches nothing.
+    const shadowIdle = {
+      activeElement: null,
+      querySelector: () => null,
+    } as unknown as ShadowRoot;
+    expect(exitCommentMode(shadowIdle, fakeWin)).toBe(false);
+    expect(dispatched).toEqual(["v"]);
   });
 });
 

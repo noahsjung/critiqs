@@ -7,7 +7,7 @@ import { TransportContext } from "../../packages/react/src/transport.ts";
 import { DemoBanner } from "./DemoBanner.tsx";
 import { DEMO_DEFAULT_PAGE_URL, DEMO_PROJECT_ID, DEMO_VERSION } from "./seed.ts";
 import { createBrowserBlobStore, DemoStore } from "./store.ts";
-import { createDemoSession, createDemoTransport, DEMO_DEPLOYMENT } from "./transport.tsx";
+import { createDemoSession, createDemoTransport, DEMO_DEPLOYMENT, exitCommentMode } from "./transport.tsx";
 
 const DEMO_STYLES = `
 /* Perch pins cleanly above-right of anchored elements so Thread 1 never covers hero buttons or copy icons. */
@@ -142,7 +142,15 @@ function DemoRoot({
   const [resetKey, setResetKey] = useState(0);
   const [statusMessage, setStatusMessage] = useState("");
   const session = useMemo(() => createDemoSession(store), [store]);
-  const transport = useMemo(() => createDemoTransport(store), [store]);
+  const transport = useMemo(
+    () =>
+      createDemoTransport(store, {
+        onThreadCreated: () => {
+          if (host.isConnected) exitCommentMode(shadow);
+        },
+      }),
+    [store, host, shadow],
+  );
   const version = useSyncExternalStore(store.subscribe, store.getVersion);
   const dirty = store.isDirty();
   void version;

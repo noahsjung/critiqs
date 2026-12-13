@@ -13,19 +13,12 @@ const REACT_PKG = join(HERE, "..", "packages", "react");
 
 // Resolve shared React and workspace packages from packages/react so site-src/demo
 // shares the single React runtime and builds cleanly without a separate site-src install.
-// Also swap packages/react's capture helper for site-src/demo/capture.ts inside the demo bundle.
 const workspaceResolvePlugin = {
   name: "critiqs-demo-workspace-resolve",
   setup(build) {
-    build.onResolve({ filter: /^(react|react-dom|@critiqs\/core|modern-screenshot)(\/.*)?$/ }, (args) => ({
+    build.onResolve({ filter: /^(react|react-dom|@critiqs\/core)(\/.*)?$/ }, (args) => ({
       path: Bun.resolveSync(args.path, REACT_PKG),
     }));
-    build.onResolve({ filter: /^\.\.?\/capture\.ts$/ }, (args) => {
-      if (args.importer.replace(/\\/g, "/").includes("/packages/react/src/")) {
-        return { path: join(HERE, "demo", "capture.ts") };
-      }
-      return undefined;
-    });
   },
 };
 
