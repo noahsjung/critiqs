@@ -5,26 +5,56 @@
 const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const status = document.getElementById("copy-status");
 
+async function writeClipboard(text) {
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  const textarea = document.createElement("textarea");
+  textarea.value = text;
+  textarea.setAttribute("readonly", "");
+  textarea.style.cssText = "position:fixed;top:-9999px;left:-9999px;opacity:0;";
+  document.body.append(textarea);
+  textarea.select();
+  const ok = document.execCommand("copy");
+  textarea.remove();
+  if (!ok) throw new Error("Copy failed");
+}
+
 // Copy the install command. The button holds both icons and CSS shows one;
 // Safari doesn't redraw a sprite <use> whose href changes.
 for (const button of document.querySelectorAll("[data-copy]")) {
   const label = button.querySelector(".copy-label");
+  const defaultLabel = label ? label.textContent : "";
+  const defaultTitle = button.getAttribute("title");
+  const defaultAriaLabel = button.getAttribute("aria-label");
   let timer;
   button.addEventListener("click", async () => {
     // Clear first so a screen reader announces every copy, not just the first.
-    status.textContent = "";
+    if (status) status.textContent = "";
     try {
-      await navigator.clipboard.writeText(button.dataset.copy);
-      label.textContent = "Copied";
+      await writeClipboard(button.dataset.copy ?? "");
+      if (label) label.textContent = "Copied";
+      button.setAttribute("title", "Copied");
+      button.setAttribute("aria-label", `Copied ${button.dataset.copy ?? "command"}`);
       button.classList.add("copied");
-      setTimeout(() => { status.textContent = "Install command copied."; }, 50);
+      setTimeout(() => {
+        if (status) status.textContent = "Install command copied.";
+      }, 50);
     } catch {
-      label.textContent = "Select and copy";
-      setTimeout(() => { status.textContent = "Couldn't copy. Select the command and copy it yourself."; }, 50);
+      if (label) label.textContent = "Select and copy";
+      button.setAttribute("title", "Select and copy");
+      setTimeout(() => {
+        if (status) status.textContent = "Couldn't copy. Select the command and copy it yourself.";
+      }, 50);
     }
     clearTimeout(timer);
     timer = setTimeout(() => {
-      label.textContent = "Copy command";
+      if (label) label.textContent = defaultLabel;
+      if (defaultTitle === null) button.removeAttribute("title");
+      else button.setAttribute("title", defaultTitle);
+      if (defaultAriaLabel === null) button.removeAttribute("aria-label");
+      else button.setAttribute("aria-label", defaultAriaLabel);
       button.classList.remove("copied");
     }, 2000);
   });
