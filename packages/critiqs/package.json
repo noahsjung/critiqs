@@ -52,7 +52,7 @@
     "check:consumer": "bun scripts/check-consumer.ts && bun scripts/check-two-documents.ts"
   },
   "dependencies": {
-    "convex": "^1.51.0"
+    "convex": "^1.51.1"
   },
   "devDependencies": {
     "@happy-dom/global-registrator": "^21.0.4",

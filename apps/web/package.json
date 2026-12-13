@@ -18,7 +18,7 @@
     "@critiqs/core": "workspace:*",
     "@sentry/react": "^11.23.0",
     "@vercel/analytics": "^2.0.1",
-    "convex": "^1.51.0",
+    "convex": "^1.51.1",
     "posthog-js": "^1.457.11",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
@@ -29,7 +29,7 @@
     "@types/bun": "^1.4.5",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^6.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
     "vite": "^8.4.0"
   }
 }

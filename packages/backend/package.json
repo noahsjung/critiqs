@@ -15,11 +15,11 @@
     "@critiqs/core": "workspace:*",
     "@critiqs/server": "workspace:*",
     "aws4fetch": "^1.0.20",
-    "convex": "^1.51.0"
+    "convex": "^1.51.1"
   },
   "devDependencies": {
     "@types/bun": "^1.4.5",
-    "convex-test": "^0.0.75",
+    "convex-test": "^0.0.76",
     "typescript": "^7.0.2",
     "@types/node": "^26.6.6"
   },
