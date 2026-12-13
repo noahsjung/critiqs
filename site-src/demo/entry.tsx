@@ -5,9 +5,10 @@ import { App } from "../../packages/react/src/App.tsx";
 import { attachHost } from "../../packages/react/src/host-element.ts";
 import { TransportContext } from "../../packages/react/src/transport.ts";
 import { DemoBanner } from "./DemoBanner.tsx";
+import { exitCommentMode } from "./mode.ts";
 import { DEMO_DEFAULT_PAGE_URL, DEMO_PROJECT_ID, DEMO_VERSION } from "./seed.ts";
 import { createBrowserBlobStore, DemoStore } from "./store.ts";
-import { createDemoSession, createDemoTransport, DEMO_DEPLOYMENT, exitCommentMode } from "./transport.tsx";
+import { createDemoSession, createDemoTransport, DEMO_DEPLOYMENT } from "./transport.tsx";
 
 const DEMO_STYLES = `
 /* Perch pins cleanly above-right of anchored elements so Thread 1 never covers hero buttons or copy icons. */

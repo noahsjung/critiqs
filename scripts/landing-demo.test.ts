@@ -3,9 +3,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fillContact } from "../apps/web/scripts/site-contact.ts";
 import { exportJson, exportMarkdown, exportThread, type FeedbackCollection } from "../packages/core/src/export.ts";
+import { createDemoThreadCreator, exitCommentMode } from "../site-src/demo/mode.ts";
 import { DEMO_PROJECT_ID, DEMO_STORAGE_KEY } from "../site-src/demo/seed.ts";
 import { createMemoryBlobStore, DemoStore } from "../site-src/demo/store.ts";
-import { createDemoTransport, exitCommentMode } from "../site-src/demo/transport.tsx";
 
 const ROOT = join(import.meta.dir, "..");
 
@@ -198,14 +198,12 @@ describe("landing demo store", () => {
     expect(fromStaleSchema.isDirty()).toBe(false);
     expect(fromStaleSchema.getThreads(DEMO_PROJECT_ID).length).toBe(4);
   });
-  test("createDemoTransport triggers onThreadCreated asynchronously after createThread and exitCommentMode leaves Comment mode", async () => {
+  test("createDemoThreadCreator triggers onThreadCreated asynchronously after createThread and exitCommentMode leaves Comment mode", async () => {
     const store = new DemoStore({ storage: memoryStorage(), blobs: createMemoryBlobStore(), pageUrl: "https://critiqs.app/", now: () => 1_760_030_000_000 });
     const events: string[] = [];
-    const transport = createDemoTransport(store, {
-      onThreadCreated: (threadId) => events.push(`created:${threadId}`),
-    });
+    const createThread = createDemoThreadCreator(store, (threadId) => events.push(`created:${threadId}`));
 
-    const createdId = await transport.createThread({
+    const createdId = await createThread({
       projectId: DEMO_PROJECT_ID,
       anchor: {
         screen: "/",
