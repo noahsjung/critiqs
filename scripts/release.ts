@@ -335,6 +335,18 @@ export async function verifyReleaseCommit(cwd: string, commit: string, expectedV
 
 const listed = (lines: string[]) => [...lines.slice(0, 10).map((line) => `  ${line}`), ...(lines.length > 10 ? [`  and ${lines.length - 10} more`] : [])];
 
+/** Keeps the diagnostic lines of a `@changesets/parse` error without echoing examples or raw content. */
+export function formatChangesetParseError(message: string): string {
+  const summary: string[] = [];
+  for (const raw of message.split("\n")) {
+    const line = raw.trim();
+    if (!line) continue;
+    if (/^(?:Changesets must\b|Example:|Received(?:\s+content)?:)/i.test(line)) break;
+    summary.push(line);
+  }
+  return summary.join(" ") || "Could not parse changeset";
+}
+
 /** The release metadata rules every pull request must meet. */
 export async function check(cwd: string, base: string, head = "HEAD"): Promise<CheckResult> {
   const mergeBase = await git(cwd, "merge-base", base, head);
@@ -379,7 +391,7 @@ export async function check(cwd: string, base: string, head = "HEAD"): Promise<C
     try {
       parsed = parseChangesetFile(await git(cwd, "show", `${head}:${path}`));
     } catch (error) {
-      errors.push(`${path}: ${(error as Error).message.split("\n")[0]}`);
+      errors.push(`${path}: ${formatChangesetParseError((error as Error).message)}`);
       continue;
     }
     if (!parsed.summary) errors.push(`${path}: write a summary: the change for a release, or why no release is needed.`);

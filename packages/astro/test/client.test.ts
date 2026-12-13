@@ -6,7 +6,11 @@ import { afterAll, expect, mock, spyOn, test } from "bun:test";
 import { dirname } from "node:path";
 import * as critiqs from "critiqs";
 import type { CritiqsOptions, HostContext, RestoreRequest } from "critiqs";
+import { preserveDomBetweenTests } from "../../../scripts/dom-isolation-guard.ts";
 import type { RouteTable, Router } from "../src/client.ts";
+
+// These tests intentionally drive one continuous visit across <ClientRouter /> navigations.
+preserveDomBetweenTests();
 
 // What the package tells Critiqs: the settings it mounts with and the context it pushes.
 let latest: CritiqsOptions = {};
