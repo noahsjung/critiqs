@@ -485,6 +485,14 @@ a.menu-item { box-sizing: border-box; color: var(--text); text-decoration: none;
 .review-bar .brand .logo { width: 22px; height: 22px; }
 /* The bar's menus open above Critiqs's panel, as the review page's own dialogs do, so a phone's sheet covers none of their items. */
 .review-bar .menu { z-index: 2147483646; }
+.review-attribution { flex: none; font-size: 12px; line-height: 16px; font-weight: 400; color: var(--faint); text-decoration: none; white-space: nowrap; transition: color 200ms var(--ease); }
+.review-attribution:hover { color: var(--muted); text-decoration: underline; text-underline-offset: 2px; }
+.review-bar .review-attribution { padding-left: 12px; border-left: 1px solid var(--line); }
+.page-attribution { display: flex; align-items: center; padding-top: 24px; }
+.review-message-page .page-attribution { box-sizing: border-box; width: 100%; max-width: 600px; margin: 0 auto; padding: 0 32px 24px; }
+@media (max-width: 520px) {
+  .review-message-page .page-attribution { padding: 0 16px 20px; }
+}
 .review-source { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; }
 .review-path { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
 /* The site's name and its chevron: one button that opens the menu of the project's sites. */
@@ -564,7 +572,8 @@ a.menu-item { box-sizing: border-box; color: var(--text); text-decoration: none;
 .review.narrow .review-bar { gap: 8px; padding: 0 8px; }
 /* A phone: one row whose site takes what's left, so every control stays on screen. */
 @media (max-width: 600px) {
-  .review.narrow .review-bar { height: auto; min-height: 52px; padding: 6px 8px; }
+  .review.narrow .review-bar { height: auto; min-height: 52px; padding: 6px 8px; flex-wrap: wrap; row-gap: 4px; }
+  .review.narrow .review-bar .review-attribution { flex-basis: 100%; padding: 4px 0 0; border-left: 0; border-top: 1px solid var(--line); font-size: 11px; line-height: 16px; }
   /* The site's name is never cut: it wraps if it must, with the path below it on one line. */
   .review.narrow .review-source { flex: 1 1 60px; flex-direction: column; align-items: flex-start; gap: 0; white-space: normal; }
   .review.narrow .review-source strong { overflow-wrap: break-word; line-height: 18px; }

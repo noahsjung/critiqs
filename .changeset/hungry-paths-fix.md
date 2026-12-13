@@ -2,4 +2,4 @@
 
 ---
 
-Website and docs copy only: no shipped file changes.
+Website, docs, OG image, and shared review attribution: no shipped package files change.

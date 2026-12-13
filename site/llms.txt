@@ -2,7 +2,7 @@
 
 > Critiqs is a toolbar and sidebar that lets teams comment on staging and preview builds. Reviewers click an element and comment on the real app; every thread keeps a capture and the screen it was left on, for developers and coding agents.
 
-Critiqs is installed with the package for the app's framework (`critiqs-react` for React and Next.js, `critiqs-vue`, `critiqs-nuxt`, `critiqs-svelte`, `critiqs-angular`, `critiqs-astro`, `critiqs-solid`, `critiqs-rails`, `django-critiqs`, or `flask-critiqs`), or a script tag on any other site, and set up with `npx critiqs init`. It runs on Critiqs Cloud or a team's own Convex deployment, under the MIT license. Coding agents read threads through the Critiqs MCP server (`npx critiqs mcp`). Each doc below links to a plain Markdown copy.
+Critiqs is installed with the package for the app's framework (`critiqs-react` for React and Next.js, `critiqs-vue`, `critiqs-nuxt`, `critiqs-svelte`, `critiqs-angular`, `critiqs-astro`, `critiqs-solid`, `critiqs-rails`, `django-critiqs`, or `flask-critiqs`), or a script tag on any other site, and set up with `npx critiqs init`. It runs on Critiqs Cloud or self-hosted (SQLite, Postgres, or your own Convex deployment) under the MIT license. Coding agents connect through the Critiqs MCP server (`npx critiqs mcp`) or signed outgoing webhooks triggered by comments, replies, tags, or `@agent` mentions. Each doc below links to a plain Markdown copy.
 
 ## Get started
 

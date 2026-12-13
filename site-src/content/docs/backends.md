@@ -7,6 +7,8 @@ order: 4
 
 This guide covers two backend options: **Critiqs Cloud** by default, or your team's own **Convex deployment** if you want feedback and captures stored on infrastructure you control. Both run the same open-source Critiqs server code under the MIT license. Team-owned Convex uses Critiqs Cloud's sign-in service by default; to run with no Critiqs service involved, configure your own sign-in as described in [Self-hosting on your own Convex](/docs/self-hosting).
 
+Looking to run Critiqs inside your own Node.js or Bun server with **SQLite or Postgres**? See [Self-hosting Critiqs](/docs/self-hosting).
+
 | Feature | Critiqs Cloud | Team-owned Convex |
 | --- | --- | --- |
 | Hosting and setup | Managed by Critiqs; no keys required | Deployed to your Convex account |

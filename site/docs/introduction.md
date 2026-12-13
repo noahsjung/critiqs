@@ -11,7 +11,7 @@ Every comment keeps a capture of the screen, the page address, the element it po
 Critiqs fits teams where non-engineers and engineers review builds together before release.
 
 - **Reviewers:** Product managers, designers, QA testers, stakeholders, and clients. They open the build link in a browser, sign in with a one-time email code, and comment without installing a browser extension or cloning a repository.
-- **Developers and coding agents:** Engineers read threads directly on the build or export selected threads as Markdown or JSON. Coding agents connect through the Critiqs MCP server (`npx critiqs mcp`) to read threads, inspect captures and mockups, and post replies marked "via coding agent".
+- **Developers and coding agents:** Engineers read threads directly on the build or export selected threads as Markdown or JSON. Coding agents connect through the Critiqs MCP server (`npx critiqs mcp`) to read threads, inspect captures and mockups, and post replies marked "via coding agent", or receive signed [outgoing agent webhooks](/docs/webhooks) when reviewers post comments, replies, tags, or `@agent` mentions.
 - **Project owners:** Developers who add `<Critiqs />` to the app, manage the project ID and review address, and configure tags, tag groups, and AI settings.
 
 ## What Critiqs adds to your app
@@ -36,7 +36,7 @@ A typical review cycle runs in five steps:
 
 ## Hosting and AI choices
 
-By default, Critiqs stores feedback and handles sign-in and email on Critiqs Cloud. Teams that must keep feedback on their own infrastructure can deploy Critiqs to their own Convex deployment instead. See [Backends](/docs/backends).
+By default, Critiqs stores feedback and handles sign-in and email on Critiqs Cloud. Teams that must keep feedback on their own infrastructure can self-host Critiqs with SQLite or Postgres inside their own server, or deploy it to their own Convex deployment. See [Self-hosting Critiqs](/docs/self-hosting) and [Backends](/docs/backends).
 
 AI is optional. Commenting, threads, mentions, tags, filters, basic search, and exports work without AI. When enabled, AI powers Mockup mode, plain-language search with cited insights, and automatic tag grouping, using your own AI provider key. Critiqs AI credits are planned but not available yet. See [AI models and credits](/docs/ai-models-and-credits) and [Your AI](/docs/your-ai).
 

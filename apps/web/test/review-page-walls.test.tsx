@@ -135,7 +135,7 @@ describe("the bar on a phone", () => {
     window.matchMedia = ((query: string) => ({ matches: query.includes("max-width"), addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
     const container = await openReview(fakeHost());
     const bar = container.querySelector(".review-bar")!;
-    expect([...bar.children].map((child) => child.className)).toEqual(["brand", "review-source", "review-width", "btn small"]);
+    expect([...bar.children].map((child) => child.className)).toEqual(["brand", "review-source", "review-width", "btn small", "review-attribution"]);
   });
 });
 

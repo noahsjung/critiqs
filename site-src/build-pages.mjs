@@ -347,7 +347,7 @@ ${head}
   <meta property="og:image" content="${ORIGIN}/og.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="Critiqs running in a customer accounts app, with comments from Priya, Mei and Daniel on the same page">
+  <meta property="og:image:alt" content="Critiqs: comment on your live build and hand threads straight to your coding agent">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="${escapeHtml(title)}">
   <meta name="twitter:description" content="${escapeHtml(description)}">
@@ -410,6 +410,8 @@ ${body}
         </nav>
         <nav aria-label="Elsewhere">
           <p class="foot-title title-4">Elsewhere</p>
+          <a href="https://github.com/noahsjung/critiqs">GitHub</a>
+          <a href="https://github.com/noahsjung/critiqs/blob/main/SUPPORT.md">Support</a>
           <a href="https://www.npmjs.com/package/critiqs-react">npm package</a>
           <a href="/blog/feed.xml">RSS feed</a>
           <a href="/llms.txt">llms.txt</a>
@@ -767,7 +769,7 @@ function llms(docs, posts) {
 
 > ${SUMMARY}
 
-Critiqs is installed with the package for the app's framework (\`critiqs-react\` for React and Next.js, \`critiqs-vue\`, \`critiqs-nuxt\`, \`critiqs-svelte\`, \`critiqs-angular\`, \`critiqs-astro\`, \`critiqs-solid\`, \`critiqs-rails\`, \`django-critiqs\`, or \`flask-critiqs\`), or a script tag on any other site, and set up with \`npx critiqs init\`. It runs on Critiqs Cloud or a team's own Convex deployment, under the MIT license. Coding agents read threads through the Critiqs MCP server (\`npx critiqs mcp\`). Each doc below links to a plain Markdown copy.
+Critiqs is installed with the package for the app's framework (\`critiqs-react\` for React and Next.js, \`critiqs-vue\`, \`critiqs-nuxt\`, \`critiqs-svelte\`, \`critiqs-angular\`, \`critiqs-astro\`, \`critiqs-solid\`, \`critiqs-rails\`, \`django-critiqs\`, or \`flask-critiqs\`), or a script tag on any other site, and set up with \`npx critiqs init\`. It runs on Critiqs Cloud or self-hosted (SQLite, Postgres, or your own Convex deployment) under the MIT license. Coding agents connect through the Critiqs MCP server (\`npx critiqs mcp\`) or signed outgoing webhooks triggered by comments, replies, tags, or \`@agent\` mentions. Each doc below links to a plain Markdown copy.
 
 ${docSections}${blog}`;
 }
