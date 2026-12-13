@@ -86,7 +86,7 @@ async function renderViewport(exclude: Element, marker: Rect | null, deadline: n
     onEmbedNode: checkTime,
     onCreateForeignObjectSvg: checkTime,
   });
-  context.timeout = Math.max(200, deadline - performance.now());
+  context.timeout = Math.max(0, deadline - performance.now());
 
   let page: HTMLImageElement;
   try {
@@ -151,7 +151,7 @@ function loadStyleFrame(frame: HTMLIFrameElement, deadline: number): Promise<voi
 async function decodeSvg(svg: SVGElement, deadline: number): Promise<HTMLImageElement> {
   const markup = new XMLSerializer()
     .serializeToString(svg)
-    .replace(/[\u0000-\u0008\v\f\u000E-\u001F\uD800-\uDFFF]/gu, "");
+    .replace(/[\u0000-\u0008\v\f\u000E-\u001F\uD800-\uDFFF\uFFFE\uFFFF]/gu, "");
   const image = new Image();
   image.decoding = "sync";
   image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(markup)}`;
