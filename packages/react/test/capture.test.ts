@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 // callbacks, awaiting `onCloneEachNode` after each element.
 type Options = {
   sandbox?: HTMLIFrameElement;
+  timeout?: number;
   filter?: (node: Node) => boolean;
   includeStyleProperties?: string[] | null;
   onCloneEachNode?: (node: Node) => unknown;
@@ -14,9 +15,54 @@ let copyElements: (options: Options) => Promise<void> = async () => {};
 let lastOptions: Options | null = null;
 let destroyed = 0;
 let frameWhenCopying: { connected: boolean; loaded: boolean; copied: boolean | undefined } | null = null;
+let timeoutWhenCopying: number | null = null;
+
+/**
+ * Like the real renderer, before copying it waits for every image and video
+ * in the page that hasn't loaded, whatever `filter` keeps, for up to
+ * `timeout` milliseconds (0 is no limit). Media in these tests never loads.
+ */
+async function waitForPageMedia(timeout = 30_000): Promise<void> {
+  const unloaded = [...document.querySelectorAll("img, video")].filter((media) =>
+    media instanceof HTMLImageElement ? !media.complete : (media as HTMLVideoElement).readyState < 2,
+  );
+  if (unloaded.length > 0) await new Promise((resolve) => timeout && setTimeout(resolve, timeout));
+}
+
+/**
+ * Like the real renderer, it copies a video by loading a copy of it, with no
+ * time limit: a frame, then a seek to the video's time. A video with a poster
+ * and no chosen source is drawn as the poster, a copy without a source skips
+ * the load, and a copy that fails to load is drawn without a frame. Like the
+ * browser, the copy loads only when its `preload` lets it. happy-dom never
+ * chooses a source, so tests set `currentSrc` as the browser would.
+ */
+async function copyVideo(video: HTMLVideoElement): Promise<void> {
+  if (!video.currentSrc && video.poster) return;
+  const copy = video.cloneNode(false) as HTMLVideoElement;
+  if (video.currentSrc && video.currentSrc !== video.src) copy.src = video.currentSrc;
+  const seeked = new Promise((resolve) => copy.addEventListener("seeked", resolve, { once: true }));
+  if ((copy.currentSrc || copy.src) !== "") {
+    if (copy.preload !== "none") {
+      setTimeout(() => {
+        copy.dispatchEvent(new Event("loadeddata"));
+        setTimeout(() => copy.dispatchEvent(new Event("seeked")));
+      });
+    }
+    const loaded = await new Promise<boolean>((resolve) => {
+      copy.addEventListener("loadeddata", () => resolve(true), { once: true });
+      copy.addEventListener("error", () => resolve(false), { once: true });
+    });
+    if (!loaded) return;
+  }
+  await seeked;
+}
 
 mock.module("modern-screenshot", () => ({
-  createContext: async (node: Node, options: Options) => ({ ...options, node, width: 800, height: 600, drawImageCount: 0 }),
+  createContext: async (node: Node, options: Options) => {
+    await waitForPageMedia(options.timeout);
+    return { ...options, node, width: 800, height: 600, drawImageCount: 0 };
+  },
   destroyContext: (context: Options) => {
     destroyed++;
     context.sandbox?.remove();
@@ -25,7 +71,9 @@ mock.module("modern-screenshot", () => ({
     lastOptions = options ?? nodeOrContext;
     const frame = lastOptions.sandbox;
     frameWhenCopying = frame ? { connected: frame.isConnected, loaded: frame.contentDocument?.body != null, copied: lastOptions.filter?.(frame) } : null;
+    timeoutWhenCopying = lastOptions.timeout ?? null;
     await copyElements(lastOptions);
+    for (const video of document.querySelectorAll("video")) if (lastOptions.filter?.(video) !== false) await copyVideo(video);
     await lastOptions.onCloneNode?.(document.documentElement);
     return document.createElementNS("http://www.w3.org/2000/svg", "svg");
   },
@@ -55,6 +103,7 @@ beforeEach(() => {
   lastOptions = null;
   destroyed = 0;
   frameWhenCopying = null;
+  timeoutWhenCopying = null;
   decodes = true;
   lastCanvas = null;
   drawImageCalls = [];
@@ -185,6 +234,90 @@ test("fails at the time limit and removes its frame while the renderer waits on 
   expect(result).toEqual({ status: "failed", reason: "The capture took too long." });
   expect(performance.now() - started).toBeLessThan(1_000);
   expect(document.querySelectorAll("iframe")).toHaveLength(0);
+});
+
+test("doesn't wait for images the page hasn't loaded, such as lazy images out of view, and gives the copy the rest of the time", async () => {
+  const lazy = document.body.appendChild(document.createElement("img"));
+  lazy.loading = "lazy";
+  lazy.src = "https://prototype.example/below-the-fold.jpg";
+  Object.defineProperty(lazy, "complete", { value: false });
+  const started = performance.now();
+
+  expect(await captureView(document.createElement("critiqs-root"), null, 2_000)).toMatchObject({ status: "captured" });
+
+  expect(performance.now() - started).toBeLessThan(500);
+  // Images and fonts the copy fetches itself still get the time that is left.
+  expect(timeoutWhenCopying).toBeGreaterThan(1_500);
+});
+
+/** A video in the page with the source the browser chose for it. */
+function addVideo(attributes: { preload?: HTMLVideoElement["preload"]; poster?: string; readyState?: number }): HTMLVideoElement {
+  const clip = document.body.appendChild(document.createElement("video"));
+  if (attributes.preload) clip.preload = attributes.preload;
+  if (attributes.poster) clip.poster = attributes.poster;
+  clip.src = "https://prototype.example/clip.mp4";
+  Object.defineProperty(clip, "currentSrc", { configurable: true, value: clip.src });
+  if (attributes.readyState !== undefined) Object.defineProperty(clip, "readyState", { configurable: true, value: attributes.readyState });
+  return clip;
+}
+
+test("copies a video that shows no frame yet, such as preload=\"none\", as its poster without waiting for a frame, and leaves the video as it was", async () => {
+  const clip = addVideo({ preload: "none", poster: "https://prototype.example/clip.jpg" });
+  const started = performance.now();
+
+  expect(await captureView(document.createElement("critiqs-root"), null, 2_000)).toMatchObject({ status: "captured" });
+
+  expect(performance.now() - started).toBeLessThan(500);
+  expect(Object.hasOwn(clip, "cloneNode")).toBe(false);
+  expect(clip.cloneNode(false)).toBeInstanceOf(HTMLVideoElement);
+});
+
+test("copies a video with no frame and no poster as an empty box without waiting, and leaves the video as it was", async () => {
+  const clip = addVideo({ preload: "none" });
+  const started = performance.now();
+
+  expect(await captureView(document.createElement("critiqs-root"), null, 2_000)).toMatchObject({ status: "captured" });
+
+  expect(performance.now() - started).toBeLessThan(500);
+  expect(Object.hasOwn(clip, "cloneNode")).toBe(false);
+  expect(clip.getAttribute("src")).toBe("https://prototype.example/clip.mp4");
+});
+
+test("copies a preload=\"none\" video that has played and shows a frame", async () => {
+  addVideo({ preload: "none", readyState: 4 });
+  const started = performance.now();
+
+  expect(await captureView(document.createElement("critiqs-root"), null, 2_000)).toMatchObject({ status: "captured" });
+
+  expect(performance.now() - started).toBeLessThan(500);
+});
+
+test("leaves a video as it was when the capture fails partway", async () => {
+  const clip = addVideo({ preload: "none" });
+  copyElements = (options) => {
+    options.filter?.(clip);
+    return new Promise(() => {});
+  };
+
+  expect(await captureView(document.createElement("critiqs-root"), null, 100)).toEqual({ status: "failed", reason: "The capture took too long." });
+
+  expect(Object.hasOwn(clip, "cloneNode")).toBe(false);
+});
+
+test("leaves a video as it was when the renderer reaches it after the time limit", async () => {
+  const clip = addVideo({ preload: "none" });
+  let reached = false;
+  copyElements = async (options) => {
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    options.filter?.(clip);
+    reached = true;
+  };
+
+  expect(await captureView(document.createElement("critiqs-root"), null, 100)).toEqual({ status: "failed", reason: "The capture took too long." });
+  await new Promise((resolve) => setTimeout(resolve, 200));
+
+  expect(reached).toBe(true);
+  expect(Object.hasOwn(clip, "cloneNode")).toBe(false);
 });
 
 test("never copies anything inside a masked element, through shadow roots and slots", async () => {

@@ -10,6 +10,8 @@ const MAX_CAPTURE_BYTES = 8 * 1024 * 1024;
 const MARKER_COLOR = "#0d63f3";
 const MASK_COLOR = "#6b7280";
 const TOO_LONG = "The capture took too long.";
+/** How long the renderer waits for the page's own images and videos: as short as it allows (0 means no limit). */
+const PAGE_MEDIA_WAIT_MS = 1;
 
 export type CaptureResult = { status: "captured"; image: Blob } | { status: "failed"; reason: string };
 
@@ -30,7 +32,7 @@ export async function captureView(
   marker: Rect | null,
   timeoutMs = CAPTURE_TIMEOUT_MS,
 ): Promise<CaptureResult> {
-  const render: Render = { context: null };
+  const render: Render = { context: null, videos: [] };
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const image = await Promise.race([
@@ -48,11 +50,12 @@ export async function captureView(
   } finally {
     clearTimeout(timer);
     if (render.context !== null) destroyContext(render.context);
+    for (const video of render.videos.splice(0)) video.restore();
   }
 }
 
 /** The renderer's state for one capture, so it is removed however the capture ends. */
-type Render = { context: Context | null };
+type Render = { context: Context | null; videos: CopiedVideo[] };
 
 async function renderViewport(exclude: Element, marker: Rect | null, deadline: number, render: Render): Promise<Blob> {
   const { scrollX, scrollY, innerWidth, innerHeight } = window;
@@ -89,16 +92,24 @@ async function renderViewport(exclude: Element, marker: Rect | null, deadline: n
       if (isElement(node) && node.hasAttribute(MASK_ATTRIBUTE) && /^(canvas|video|iframe)$/.test(node.localName)) {
         throw new Error("The browser could not safely hide the private media in this page.");
       }
+      if (isVideo(node)) render.videos.push(copyAsShown(node));
       return true;
     },
     features: { restoreScrollPosition: true },
-    timeout: Math.max(0, deadline - performance.now()),
+    // Before copying, the renderer waits for every image and video in the
+    // page to load, whatever `filter` keeps. Lazy images out of view and
+    // videos that preload nothing never load, so each capture used up its
+    // whole time limit. The copy shows the page as it is now and fetches the
+    // images it draws itself, so it doesn't wait for the page's media.
+    timeout: PAGE_MEDIA_WAIT_MS,
     includeStyleProperties: standardProperties(),
     onCloneEachNode: pace,
     onCloneNode: checkTime,
     onEmbedNode: checkTime,
     onCreateForeignObjectSvg: checkTime,
   });
+  // What the copy fetches, such as images and fonts, gets the rest of the time.
+  context.timeout = Math.max(1, deadline - performance.now());
   let page: HTMLImageElement;
   try {
     render.context = context;
@@ -112,6 +123,7 @@ async function renderViewport(exclude: Element, marker: Rect | null, deadline: n
     page = await decodeSvg(await domToForeignObjectSvg(context), deadline);
     checkTime();
   } finally {
+    for (const video of render.videos.splice(0)) video.restore();
     destroyContext(context);
   }
 
@@ -151,6 +163,76 @@ async function renderViewport(exclude: Element, marker: Rect | null, deadline: n
   return await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob((blob) => (blob === null ? reject(new Error("The capture could not be encoded.")) : resolve(blob)), "image/png");
   });
+}
+
+/** `HTMLMediaElement.HAVE_CURRENT_DATA`: the video has a frame to show. */
+const HAVE_CURRENT_DATA = 2;
+
+/** A video whose copy is made as the page shows it, until `restore` runs. */
+type CopiedVideo = { restore: () => void };
+
+/**
+ * Videos whose `cloneNode` is replaced, with how many captures are using the
+ * replacement and the video's own `cloneNode` to put back after the last.
+ */
+const copiedVideos = new WeakMap<HTMLVideoElement, { uses: number; own: PropertyDescriptor | undefined }>();
+
+function isVideo(node: Node): node is HTMLVideoElement {
+  return isElement(node) && node.localName === "video";
+}
+
+/**
+ * The renderer copies a video by loading a copy of it, then waiting for a
+ * frame and a seek to the video's time, with no time limit. A copy that can't
+ * get what the video shows never finishes, and the capture fails at its time
+ * limit. So the copy loads the way the page shows the video:
+ * - With a frame, including a video that preloads nothing but was played,
+ *   the copy loads that frame.
+ * - With no frame yet (`preload="none"` before it plays, no source, a broken
+ *   one) and a poster, the copy fails to load at once, and the renderer draws
+ *   the poster.
+ * - With neither, the copy has nothing to load, and the renderer draws an
+ *   empty box of the video's size.
+ * Only this video's own `cloneNode` changes, until every capture that changed
+ * it calls `restore`.
+ */
+function copyAsShown(video: HTMLVideoElement): CopiedVideo {
+  const copied = copiedVideos.get(video);
+  if (copied !== undefined) copied.uses++;
+  else {
+    copiedVideos.set(video, { uses: 1, own: Object.getOwnPropertyDescriptor(video, "cloneNode") });
+    const cloneNode = video.cloneNode;
+    Object.defineProperty(video, "cloneNode", {
+      configurable: true,
+      value(deep?: boolean) {
+        const copy = cloneNode.call(video, deep) as HTMLVideoElement;
+        if (video.readyState >= HAVE_CURRENT_DATA) {
+          if (copy.preload === "none") copy.preload = "auto";
+        } else if (video.poster !== "") {
+          copy.preload = "none";
+          setTimeout(() => copy.dispatchEvent(new Event("error")));
+        } else {
+          // The renderer gives the copy the source the video chose; keep it without one.
+          copy.removeAttribute("src");
+          Object.defineProperty(copy, "src", { configurable: true, get: () => "", set: () => {} });
+          setTimeout(() => copy.dispatchEvent(new Event("seeked")));
+        }
+        return copy;
+      },
+    });
+  }
+  let restored = false;
+  return {
+    restore: () => {
+      const current = copiedVideos.get(video);
+      if (restored || current === undefined) return;
+      restored = true;
+      if (--current.uses > 0) return;
+      copiedVideos.delete(video);
+      if (current.own === undefined) delete (video as { cloneNode?: unknown }).cloneNode;
+      else Object.defineProperty(video, "cloneNode", current.own);
+    },
+  };
 }
 
 function loadStyleFrame(frame: HTMLIFrameElement, deadline: number): Promise<void> {
