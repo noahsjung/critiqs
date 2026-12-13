@@ -1,0 +1,65 @@
+name: Setup help
+description: Get help installing Critiqs or connecting a backend.
+labels: [question]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check the [install guide](https://critiqs.app/docs/install) and [troubleshooting guide](https://critiqs.app/docs/troubleshooting) first, and try running `npx critiqs doctor` in your app folder.
+
+        For a security problem, don't open a public issue: [report it privately](https://github.com/noahsjung/critiqs/security/advisories/new). For private account or billing questions, see [SUPPORT.md](https://github.com/noahsjung/critiqs/blob/main/SUPPORT.md).
+  - type: dropdown
+    id: package
+    attributes:
+      label: Framework or package
+      options:
+        - critiqs-react (React or Next.js)
+        - critiqs-vue (Vue)
+        - critiqs-nuxt (Nuxt)
+        - critiqs-svelte (Svelte or SvelteKit)
+        - critiqs-angular (Angular)
+        - critiqs-astro (Astro)
+        - critiqs-solid (Solid or SolidStart)
+        - critiqs-rails (Ruby on Rails)
+        - django-critiqs (Django)
+        - flask-critiqs (Flask)
+        - critiqs (HTML or custom element)
+        - Critiqs browser extension
+        - Other or not sure
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Critiqs package version
+      description: Optional. Check package.json, Gemfile.lock, or pyproject.toml if you have installed Critiqs already.
+      placeholder: "0.7.0"
+  - type: dropdown
+    id: backend
+    attributes:
+      label: Backend
+      options:
+        - Critiqs Cloud
+        - Team-owned Convex deployment
+        - Self-hosted (SQLite)
+        - Self-hosted (Postgres)
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: stuck
+    attributes:
+      label: What step are you stuck on?
+      description: Tell us what you tried, what you expected to happen, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: CLI or console output
+      description: Paste output from `npx critiqs init`, `npx critiqs doctor`, your build, or the browser console. Remove any keys, tokens, or private URLs first.
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Framework version, Node.js, Bun, Ruby, or Python version, browser, and OS.

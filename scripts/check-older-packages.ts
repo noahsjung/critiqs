@@ -289,6 +289,7 @@ function convex(): Promise<string> {
 type Page = any;
 
 const RUN = Date.now().toString(36);
+let signInSeq = 0;
 
 async function shot(page: Page, name: string) {
   if (!evidence) return;
@@ -371,10 +372,10 @@ async function flow(url: string, label: string) {
     });
     await shot(page, `${label}-1-loaded`);
 
-    // Sign in.
+    // Sign in. Each flow uses its own address so runs with more than EMAIL_SEND_LIMIT (5) targets don't hit the per-address rate limit on the shared local Convex deployment.
     const popupOpened = context.waitForEvent("page", { timeout: 15_000 });
     await critiqs.getByRole("button", { name: "Sign in" }).first().click();
-    await signInWindow(await popupOpened, `older+${RUN}@example.com`, "Olive Older", label);
+    await signInWindow(await popupOpened, `older+${RUN}-${++signInSeq}@example.com`, "Olive Older", label);
     await critiqs.getByRole("button", { name: /Signed in as/ }).first().waitFor({ timeout: 30_000 });
     await shot(page, `${label}-2-signed-in`);
 
@@ -392,7 +393,8 @@ async function flow(url: string, label: string) {
     const box = await page.locator("#target").boundingBox();
     await page.mouse.move(box.x + 4, box.y + 4, { steps: 4 });
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-    await critiqs.locator(".tag-field").first().waitFor({ timeout: 10_000 });
+    // Since 0.7.0 the composer waits for pick-time capture before auto-focusing, so click to focus before typing.
+    await critiqs.locator(".tag-field").first().click({ timeout: 10_000 });
     await page.keyboard.type(comment);
     await critiqs.getByRole("button", { name: "Comment", exact: true }).click();
     await critiqs.locator(".pin").first().waitFor({ timeout: 30_000 });

@@ -3,6 +3,9 @@ contact_links:
   - name: Documentation
     url: https://critiqs.app/docs
     about: Install, set up, and use Critiqs; check troubleshooting and the FAQ first.
+  - name: Support and private contact
+    url: https://github.com/noahsjung/critiqs/blob/main/SUPPORT.md
+    about: Where to ask for setup help, report bugs, or reach us privately for account questions.
   - name: Report a code of conduct problem privately
     url: https://github.com/noahsjung/critiqs/security/advisories/new
     about: Only you and the maintainers see it. Start the title with "Conduct report:". See CODE_OF_CONDUCT.md.
