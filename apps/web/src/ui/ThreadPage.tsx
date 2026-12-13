@@ -4,7 +4,7 @@ import { type Backend, failureCode, failureMessage, type ThreadPageData, useAuth
 import { copy } from "../copy.ts";
 import { activeMention, Avatar, fullTime, MessageBody, mentionsInText, type QueryState, relativeTime, tagDisplay } from "../shared.ts";
 import { useOpenSite } from "./OpenSite.tsx";
-import { CheckIcon, CopyButton, CopyIcon, Heading, SignInButton } from "./parts.tsx";
+import { CheckIcon, CopyButton, CopyIcon, Heading, PageAttribution, SignInButton } from "./parts.tsx";
 import { mockupPageUrl } from "./ProjectPage.tsx";
 import { EXTENSION_GUIDE } from "./Ways.tsx";
 
@@ -21,6 +21,7 @@ export function ThreadPage({ pageKey }: { pageKey: string }) {
       <>
         <Heading title={copy.threadPage.signInTitle} lead={copy.threadPage.signInLead} />
         <SignInButton />
+        <PageAttribution />
       </>
     );
   }
@@ -50,11 +51,12 @@ function SignedIn({ pageKey, email, onSignOut }: { pageKey: string; email: strin
 /** What a signed-in person sees for each state of the page's query. */
 export function ThreadPageView({ state, pageKey, email, onSignOut }: { state: QueryState<ThreadPageData>; pageKey: string; email: string; onSignOut: () => void }) {
   if (state.status === "loading") return <p className="note">{copy.loading}</p>;
-  if (state.status === "error") {
-    // Only people who could have opened it learn that it was deleted; everyone else gets `not-found`.
-    if (state.code === "unavailable") return <Heading title={copy.threadPage.deletedTitle} lead={copy.threadPage.deletedLead} />;
-    if (state.code === "not-found" || state.code === "forbidden" || state.code === "email-unverified") {
-      return (
+  const content =
+    state.status === "error" ? (
+      // Only people who could have opened it learn that it was deleted; everyone else gets `not-found`.
+      state.code === "unavailable" ? (
+        <Heading title={copy.threadPage.deletedTitle} lead={copy.threadPage.deletedLead} />
+      ) : state.code === "not-found" || state.code === "forbidden" || state.code === "email-unverified" ? (
         <>
           <Heading title={copy.threadPage.unavailableTitle} lead={copy.threadPage.unavailableLead} />
           <ul className="reasons">
@@ -68,11 +70,18 @@ export function ThreadPageView({ state, pageKey, email, onSignOut }: { state: Qu
             </button>
           </div>
         </>
-      );
-    }
-    return <Heading title={copy.threadPage.failedTitle} lead={state.message} />;
-  }
-  return <Thread thread={state.data} pageKey={pageKey} />;
+      ) : (
+        <Heading title={copy.threadPage.failedTitle} lead={state.message} />
+      )
+    ) : (
+      <Thread thread={state.data} pageKey={pageKey} />
+    );
+  return (
+    <>
+      {content}
+      <PageAttribution />
+    </>
+  );
 }
 
 /**

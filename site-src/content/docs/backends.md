@@ -7,13 +7,15 @@ order: 4
 
 This guide covers two backend options: **Critiqs Cloud** by default, or your team's own **Convex deployment** if you want feedback and captures stored on infrastructure you control. Both run the same open-source Critiqs server code under the MIT license. Team-owned Convex uses Critiqs Cloud's sign-in service by default; to run with no Critiqs service involved, configure your own sign-in as described in [Self-hosting on your own Convex](/docs/self-hosting).
 
+Looking to run Critiqs inside your own Node.js or Bun server with **SQLite or Postgres**? See [Self-hosting Critiqs](/docs/self-hosting).
+
 | Feature | Critiqs Cloud | Team-owned Convex |
 | --- | --- | --- |
 | Hosting and setup | Managed by Critiqs; no keys required | Deployed to your Convex account |
 | Sign-in and email | Built-in email codes and notifications | Uses Critiqs Cloud sign-in by default, or your own; Resend key for email |
 | Captures storage | Managed by Critiqs | Convex file storage or private Cloudflare R2 bucket |
 | Mockup mode and MCP server | Included | Included |
-| AI | Critiqs AI credits or your own provider key | Your own provider key (or deployment default provider) |
+| AI | Your own provider key (Critiqs AI credits are planned) | Your own provider key (or deployment default provider) |
 | Plan limits | Free, Plus, and Pro plans | No Critiqs plan limits |
 
 ## Critiqs Cloud (default)
@@ -22,7 +24,7 @@ Critiqs Cloud is the default backend when you set no backend. Critiqs operates t
 
 You do not configure any backend keys or environment secrets. Run `npx critiqs init`, sign in with your email, and Critiqs Cloud creates your project.
 
-> **Plan:** Critiqs Cloud includes a Free plan (1 project, 5 reviewers a month, 500 comments a month, 200 Critiqs AI credits a month, and 500 MB of captures), Plus ($20/month regular, $10/month beta), and Pro ($100/month regular, $50/month beta). See [AI models and credits](/docs/ai-models-and-credits) for credit details.
+> **Plan:** Critiqs Cloud has a Free plan (1 project, 5 reviewers a month, 500 comments a month, and 500 MB of captures). Plus ($20/month regular, $10/month beta) and Pro ($100/month regular, $50/month beta) are planned and can't be bought yet, and Critiqs AI credits aren't available yet. See [Plans and limits](/docs/plans-and-limits).
 
 ## Team-owned Convex deployment
 

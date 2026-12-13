@@ -20,7 +20,7 @@ import { REVIEW_KEY } from "../route.ts";
 import type { Deployment, MountedPanel, PanelMount, TokenSession } from "../shared.ts";
 import { BackIcon, ChevronDownIcon, keepThreadWindowsBelow, Menu, MenuItem, useMenu, useSidebarWidth } from "../shared.ts";
 import { type RequestKeys, requestKeys, reviewPageSites, type SiteChoice, siteReviewUrl } from "../workspace.ts";
-import { AccountMenu } from "./parts.tsx";
+import { AccountMenu, PageAttribution, ReviewAttribution } from "./parts.tsx";
 import { Logo } from "./Preview.tsx";
 import { ReviewSignIn } from "./ReviewSignIn.tsx";
 
@@ -320,6 +320,7 @@ export function ReviewPage({ linkKey }: { linkKey: string }) {
           </Message>
         )}
       </main>
+      <PageAttribution />
       {dialog}
     </div>
   );
@@ -858,7 +859,7 @@ function ReviewCanvas({
 
   return (
     <div className={["review", narrow && "narrow", panelHidden && "panel-hidden"].filter(Boolean).join(" ")} style={{ right: narrow || panelHidden || !sideOpen ? 0 : sideWidth }}>
-      {/* The logo, back to Projects, the site, then the frame's width and Share; the modes, the panel and the account are on the panel's toolbar, and the account is here while that isn't shown. */}
+      {/* The logo, back to Projects, the site, then the frame's width, Share, and quiet attribution; the modes, the panel and the account are on the panel's toolbar, and the account is here while that isn't shown. */}
       <header ref={bar} className="review-bar">
         {brand}
         {back}
@@ -866,6 +867,7 @@ function ReviewCanvas({
         {widths}
         {shareButton}
         {account}
+        <ReviewAttribution />
       </header>
       {shownAt !== null && (
         <p className="review-strip" role="status">

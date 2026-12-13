@@ -19,7 +19,7 @@
   <meta property="og:image" content="https://critiqs.app/og.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="Critiqs running in a customer accounts app, with comments from Priya, Mei and Daniel on the same page">
+  <meta property="og:image:alt" content="Critiqs: comment on your live build and hand threads straight to your coding agent">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Projects and project IDs · Critiqs docs">
   <meta name="twitter:description" content="Share one feedback list across staging, preview, and QA builds using a single project ID, and configure monorepos and review addresses.">
@@ -259,7 +259,7 @@ npx critiqs init --<span class="hljs-built_in">dir</span> apps/admin</code></pre
 </tbody></table>
 </div>
 <p>With <strong>Your organization only</strong>, only people in the project&#39;s organization can review. To add a reviewer, <a href="/docs/organizations">invite them to the organization</a> as a member; they join the next time they sign in with that email address. People outside the organization are not suggested for mentions and get no emails about the project.</p>
-<p>With <strong>Anyone signed in with the link</strong>, there is no invitation list or member roster, so sharing a staging link with a client works without inviting them. Control who can review by controlling who can reach your staging, preview, or QA build (for example, through your hosting provider&#39;s preview authentication, VPN, or app login), and remember that the project ID alone is enough to read the feedback. Existing projects created before the default changed keep their existing setting.</p>
+<p>With <strong>Anyone signed in with the link</strong>, there is no invitation list or member roster, so sharing a staging link with a client works without inviting them. Control who can review by controlling who can reach your staging, preview, or QA build (Critiqs works wherever your reviewers can already sign in), and remember that the project ID alone is enough to read the feedback. Existing projects created before the default changed keep their existing setting.</p>
 <h3 id="change-who-can-review">Change who can review<a class="anchor" href="#change-who-can-review"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h3>
 <ol>
 <li>Open the <strong>Project</strong> panel in <strong>Browse mode</strong> and click <strong>Project setup</strong>.</li>
@@ -311,6 +311,8 @@ npx critiqs init --<span class="hljs-built_in">dir</span> apps/admin</code></pre
         </nav>
         <nav aria-label="Elsewhere">
           <p class="foot-title title-4">Elsewhere</p>
+          <a href="https://github.com/noahsjung/critiqs">GitHub</a>
+          <a href="https://github.com/noahsjung/critiqs/blob/main/SUPPORT.md">Support</a>
           <a href="https://www.npmjs.com/package/critiqs-react">npm package</a>
           <a href="/blog/feed.xml">RSS feed</a>
           <a href="/llms.txt">llms.txt</a>

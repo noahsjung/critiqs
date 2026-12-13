@@ -1,8 +1,10 @@
 # AI models and credits
 
-> Understand Critiqs AI models, token pricing, how credits are calculated per request, monthly plan allowances, and what affects cost.
+> Critiqs AI credits aren't available yet, so AI features use your own key. How credits, model prices and plan allowances are planned to work.
 
-Critiqs AI works on Critiqs Cloud with no provider account or API key to set up. Usage is measured in **Critiqs AI credits**, where **1 credit equals 1 US cent ($0.01)**.
+> **Not available yet:** Critiqs Cloud doesn't offer Critiqs AI credits yet. Today, Mockup mode, AI search, and automatic tag grouping need your own AI provider key. See [Your AI](/docs/your-ai). This page describes how credits are planned to work. The models, prices, and allowances may change before they launch.
+
+When credits launch, Critiqs AI will work on Critiqs Cloud with no provider account or API key to set up. Usage will be measured in **Critiqs AI credits**, where **1 credit equals 1 US cent ($0.01)**.
 
 Commenting, replying, mentioning reviewers, tagging, filtering, basic search, and exporting never use credits. Credits apply only when you run **Mockup mode**, AI search (plain-language questions and cited insights), or automatic tag grouping through Critiqs AI. If you connect your own AI provider key instead, Critiqs charges no credits. See [Your AI](/docs/your-ai).
 
@@ -58,11 +60,11 @@ Because credits follow actual token usage, two things raise the cost of a reques
 
 ## Monthly credits by plan
 
-> **Plan:** On Critiqs Cloud, monthly credits are included with each plan. While Critiqs is in beta, Plus is $10/month (regularly $20) and Pro is $50/month (regularly $100).
+> **Plan:** These allowances are planned. Critiqs AI credits and the paid Plus and Pro plans aren't available yet. The planned beta prices are $10/month for Plus (regularly $20) and $50/month for Pro (regularly $100).
 
 | Plan | Included Critiqs AI credits per month | Extra credits beyond allowance |
 | --- | --- | --- |
-| Free | 200 credits | Not available; use your own API key or upgrade |
+| Free | 200 credits | Not available; use your own API key |
 | Plus | 2,000 credits | $1 per 100 credits, with an admin spending cap |
 | Pro | 10,000 credits | $1 per 100 credits, with an admin spending cap |
 
@@ -71,6 +73,6 @@ Credits count per organization. When a project pays for Critiqs AI, its requests
 ## Checking usage and controlling spend
 
 - **Project usage:** Organization admins and the project creator (while a member) see project credit usage under the **\<plan name\> plan** block (for example, **Free plan** or **Plus plan**) in the **Project** panel and in the **AI** tab of **Tags and AI**.
-- **Personal usage:** Any signed-in reviewer can open **Your AI…** from their avatar menu to see their personal credit usage and click **Upgrade** if needed.
+- **Personal usage:** Any signed-in reviewer can open **Your AI…** from their avatar menu to see their personal credit usage.
 - **Allowed models:** Organization admins and the project creator (while a member) can open **Tags and AI**, switch to the **AI** tab, and open **Allowed models** to restrict which Critiqs AI models reviewers can select when the project pays. For example, you can allow Claude Haiku 5.5 and GPT-6.2 Sol while turning off Claude Opus 5.5 on a shared budget.
 - **Who pays:** Organization admins and the project creator (while a member) choose whether the project or each individual reviewer pays for requests they start. See [Your AI](/docs/your-ai).

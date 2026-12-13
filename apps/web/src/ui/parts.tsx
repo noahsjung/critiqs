@@ -214,6 +214,24 @@ export function SignInButton({ label = copy.signIn.button }: { label?: string })
   );
 }
 
+/** Quiet attribution link shown on shared review views (/r/<key> and /t/<key>). */
+export function ReviewAttribution() {
+  return (
+    <a className="review-attribution" href={copy.attribution.href} target="_blank" rel="noopener noreferrer" aria-label={copy.attribution.ariaLabel}>
+      {copy.attribution.label}
+    </a>
+  );
+}
+
+/** Footer wrapper for the quiet attribution link on standalone shared review pages. */
+export function PageAttribution() {
+  return (
+    <footer className="page-attribution">
+      <ReviewAttribution />
+    </footer>
+  );
+}
+
 /** Who is signed in, as an account menu, for the top bar; with `projectsLink`, a link to their projects first. */
 export function Account({ projectsLink = false }: { projectsLink?: boolean }) {
   const auth = useAuth();

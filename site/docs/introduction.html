@@ -19,7 +19,7 @@
   <meta property="og:image" content="https://critiqs.app/og.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="Critiqs running in a customer accounts app, with comments from Priya, Mei and Daniel on the same page">
+  <meta property="og:image:alt" content="Critiqs: comment on your live build and hand threads straight to your coding agent">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Introduction · Critiqs docs">
   <meta name="twitter:description" content="Learn what Critiqs is, who uses it, and how feedback flows from a staging or preview build to developers and coding agents.">
@@ -180,7 +180,7 @@
 <p>Critiqs fits teams where non-engineers and engineers review builds together before release.</p>
 <ul>
 <li><strong>Reviewers:</strong> Product managers, designers, QA testers, stakeholders, and clients. They open the build link in a browser, sign in with a one-time email code, and comment without installing a browser extension or cloning a repository.</li>
-<li><strong>Developers and coding agents:</strong> Engineers read threads directly on the build or export selected threads as Markdown or JSON. Coding agents connect through the Critiqs MCP server (<code>npx critiqs mcp</code>) to read threads, inspect captures and mockups, and post replies marked &quot;via coding agent&quot;.</li>
+<li><strong>Developers and coding agents:</strong> Engineers read threads directly on the build or export selected threads as Markdown or JSON. Coding agents connect through the Critiqs MCP server (<code>npx critiqs mcp</code>) to read threads, inspect captures and mockups, and post replies marked &quot;via coding agent&quot;, or receive signed <a href="/docs/webhooks">outgoing agent webhooks</a> when reviewers post comments, replies, tags, or <code>@agent</code> mentions.</li>
 <li><strong>Project owners:</strong> Developers who add <code>&lt;Critiqs /&gt;</code> to the app, manage the project ID and review address, and configure tags, tag groups, and AI settings.</li>
 </ul>
 <h2 id="what-critiqs-adds-to-your-app">What Critiqs adds to your app<a class="anchor" href="#what-critiqs-adds-to-your-app"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
@@ -201,8 +201,8 @@
 <li><strong>Developers or coding agents build the fixes.</strong> Developers open threads on the build or export a collection as Markdown or JSON. Coding agents read open threads and mockup diffs through the MCP server, apply changes in the codebase, and post a reply asking reviewers to verify the next build.</li>
 </ol>
 <h2 id="hosting-and-ai-choices">Hosting and AI choices<a class="anchor" href="#hosting-and-ai-choices"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
-<p>By default, Critiqs stores feedback and handles sign-in and email on Critiqs Cloud. Teams that must keep feedback on their own infrastructure can deploy Critiqs to their own Convex deployment instead. See <a href="/docs/backends">Backends</a>.</p>
-<p>AI is optional. Commenting, threads, mentions, tags, filters, basic search, and exports work without AI. When enabled, AI powers Mockup mode, plain-language search with cited insights, and automatic tag grouping, using either Critiqs AI credits or your own AI provider key. See <a href="/docs/ai-models-and-credits">AI models and credits</a> and <a href="/docs/your-ai">Your AI</a>.</p>
+<p>By default, Critiqs stores feedback and handles sign-in and email on Critiqs Cloud. Teams that must keep feedback on their own infrastructure can self-host Critiqs with SQLite or Postgres inside their own server, or deploy it to their own Convex deployment. See <a href="/docs/self-hosting">Self-hosting Critiqs</a> and <a href="/docs/backends">Backends</a>.</p>
+<p>AI is optional. Commenting, threads, mentions, tags, filters, basic search, and exports work without AI. When enabled, AI powers Mockup mode, plain-language search with cited insights, and automatic tag grouping, using your own AI provider key. Critiqs AI credits are planned but not available yet. See <a href="/docs/ai-models-and-credits">AI models and credits</a> and <a href="/docs/your-ai">Your AI</a>.</p>
 <h2 id="next-steps">Next steps<a class="anchor" href="#next-steps"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
 <ul>
 <li>Follow <a href="/docs/install">Install Critiqs</a> to add Critiqs to your app with <code>npx critiqs init</code>.</li>
@@ -248,6 +248,8 @@
         </nav>
         <nav aria-label="Elsewhere">
           <p class="foot-title title-4">Elsewhere</p>
+          <a href="https://github.com/noahsjung/critiqs">GitHub</a>
+          <a href="https://github.com/noahsjung/critiqs/blob/main/SUPPORT.md">Support</a>
           <a href="https://www.npmjs.com/package/critiqs-react">npm package</a>
           <a href="/blog/feed.xml">RSS feed</a>
           <a href="/llms.txt">llms.txt</a>

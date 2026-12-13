@@ -25,7 +25,7 @@ When the preview URL itself is shareable, half the barrier disappears. The other
 Start by making sure your CI or hosting platform deploys a live URL for every open pull request and posts that link back on the PR. Two details prevent most "it does not work for me" messages from non-developers:
 
 1. **Seed usable preview data.** A preview pointing at an empty database forces reviewers to create fake accounts and records before they can see the feature. Use seeded preview data or a demo persona switcher so reviewers land directly on realistic screens.
-2. **Keep authentication lightweight for internal and client reviewers.** If your preview sits behind password protection or team SSO, verify that designers, PMs, and invited clients can actually open the link without hitting an admin wall.
+2. **Keep authentication lightweight for internal and client reviewers.** Critiqs works wherever your reviewers can already sign in, so check that designers, PMs, and invited clients can actually open the preview link without hitting an admin wall.
 
 ## Step 2: mount commenting only on preview, staging, and QA builds
 
@@ -62,7 +62,7 @@ Reviewers can also choose whether their note applies to **This component** (just
 
 During pre-merge review, designers and PMs often spot small layout, copy, or visual hierarchy issues that take three paragraphs to describe: "spell out Ops as Operations, show seats as a progress bar, and make the Upgrade button a quieter outline style."
 
-In Critiqs, reviewers can click **Mockup** in the toolbar to freeze the current preview page into a static HTML and CSS copy. They type the change in plain words (or attach existing comments with **+ Add existing comment**), and Critiqs AI updates the frozen copy without touching the live app or repository. Each iteration saves as a version in the thread, and **Hold to compare** (holding `O`) flashes the real preview underneath. Developers see the exact proposal before writing a line of code. See the [Mockup mode guide](/docs/mockup-mode) for how it works.
+In Critiqs, reviewers can click **Mockup** in the toolbar to freeze the current preview page into a static HTML and CSS copy. They type the change in plain words (or attach existing comments with **+ Add existing comment**), and Critiqs AI updates the frozen copy without touching the live app or repository. Each iteration saves as a version in the thread, and **Hold to compare** (holding `O`) flashes the real preview underneath. Developers see the exact proposal before writing a line of code. Mockup mode needs your team's own AI provider key today. See the [Mockup mode guide](/docs/mockup-mode) for how it works.
 
 ## Step 6: close the loop back to the pull request
 

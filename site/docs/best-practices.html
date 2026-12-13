@@ -19,7 +19,7 @@
   <meta property="og:image" content="https://critiqs.app/og.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="Critiqs running in a customer accounts app, with comments from Priya, Mei and Daniel on the same page">
+  <meta property="og:image:alt" content="Critiqs: comment on your live build and hand threads straight to your coding agent">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Best practices for build reviews · Critiqs docs">
   <meta name="twitter:description" content="Practical patterns for configuring projects, naming builds, tagging threads, using Mockup mode, and handing work to coding agents.">
@@ -220,7 +220,7 @@
 </ol>
 <p>If your staging build shows real or sensitive customer data, add <code>data-critiqs-mask</code> to a containing element so automatic captures and mockup copies cover that region. Put <code>data-critiqs-mask</code> on a wrapper rather than directly on a <code>&lt;canvas&gt;</code>, <code>&lt;video&gt;</code>, or <code>&lt;iframe&gt;</code>.</p>
 <h2 id="6-use-mockup-mode-for-visual-changes-only">6. Use Mockup mode for visual changes only<a class="anchor" href="#6-use-mockup-mode-for-visual-changes-only"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
-<p><a href="/docs/mockup-mode">Mockup mode</a> (<code>M</code>) freezes a static HTML and CSS copy of the current page so reviewers can explore wording, spacing, colors, or layout ideas with Critiqs AI.</p>
+<p><a href="/docs/mockup-mode">Mockup mode</a> (<code>M</code>) freezes a static HTML and CSS copy of the current page so reviewers can explore wording, spacing, colors, or layout ideas with Critiqs AI. Mockup mode needs your team&#39;s own AI provider key today.</p>
 <ul>
 <li>Use Mockup mode for visual and copy tweaks where showing the result is faster than writing a paragraph.</li>
 <li>Do not expect Mockup mode to run interactive JavaScript flows, form submissions, or API calls; scripts do not run inside page copies.</li>
@@ -283,6 +283,8 @@
         </nav>
         <nav aria-label="Elsewhere">
           <p class="foot-title title-4">Elsewhere</p>
+          <a href="https://github.com/noahsjung/critiqs">GitHub</a>
+          <a href="https://github.com/noahsjung/critiqs/blob/main/SUPPORT.md">Support</a>
           <a href="https://www.npmjs.com/package/critiqs-react">npm package</a>
           <a href="/blog/feed.xml">RSS feed</a>
           <a href="/llms.txt">llms.txt</a>

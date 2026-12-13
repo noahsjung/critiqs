@@ -5,39 +5,39 @@ date: 2026-11-24
 tags: [comparison, tools, visual-feedback, staging-review, bugherd, marker]
 ---
 
-The best website feedback tool depends on your stack and where feedback needs to live. URL proxies like Pastel and MarkUp.io work on any website with no code install, script widgets like BugHerd and Marker.io feed agency boards and issue trackers, Vercel Toolbar covers teams hosted on Vercel, and an in-app React component like Critiqs captures dynamic app state, runs AI page mockups, and self-hosts under the MIT license.
+The best website feedback tool depends on your stack and where feedback needs to live. URL proxies like Pastel and MarkUp.io work on any website with no code install, script widgets like BugHerd and Marker.io feed agency boards and issue trackers, Vercel Toolbar covers teams hosted on Vercel, and an in-app package like Critiqs captures dynamic app state, runs AI page mockups, and self-hosts under the MIT license.
 
-Matching architecture to workflow matters more than feature checklists. A proxy struggles when a comment belongs inside a hidden tab or a specific customer record, while a React package cannot help an agency reviewing a WordPress site. This guide compares six widely used tools using official pages checked on November 24, 2026.
+Matching architecture to workflow matters more than feature checklists. A proxy struggles when a comment belongs inside a hidden tab or a specific customer record, while an in-app package needs someone who can change the site's code. This guide compares six widely used tools using official pages checked on November 24, 2026. Critiqs details were updated December 6, 2026.
 
 ## Four architectures for website feedback tools
 
 1. **URL proxy tools (Pastel, MarkUp.io hosted).** Paste a URL and share a hosted review link. No code install, works on almost any site, less aware of hidden SPA state.
 2. **Embedded script widgets (BugHerd, Marker.io).** Add a JavaScript snippet or browser extension on staging. Works on any web stack and captures technical browser details such as CSS selectors, console logs, or session replay.
 3. **Platform toolbars (Vercel Toolbar).** Built into preview deployments on one host. Zero setup there, but tied to that host and its user accounts.
-4. **In-app components (Critiqs).** Installed as a component inside your app. Scoped to its framework (React 18 and 19 for Critiqs), but able to read and restore app views, merge staging and preview threads under one project ID, and self-host.
+4. **In-app components (Critiqs).** Installed as a component inside your app. Needs access to the code (Critiqs has packages for React, Vue, Nuxt, Svelte, Angular, Astro, Solid, Rails, Django, and Flask, plus a script tag), but able to read and restore app views, merge staging and preview threads under one project ID, and self-host.
 
 ## Quick comparison (checked November 24, 2026)
 
 | Tool | How it runs | Permanent free tier | Starting paid price | MCP support | Self-host |
 | --- | --- | --- | --- | --- | --- |
-| Critiqs | React 18/19 component (`<Critiqs />`) | Yes (1 project, 5 reviewers/mo) | Plus $10/mo beta ($20 regular) | Yes (`npx critiqs-react mcp`) | Yes (MIT) |
+| Critiqs | Framework package or script tag | Yes (1 project, 5 reviewers/mo) | Plus planned at $10/mo beta ($20 regular), not on sale yet | Yes (`npx critiqs-react mcp`) | Yes (MIT) |
 | Pastel | URL proxy canvas or file upload | Yes (1 user, 1 canvas) | Pro $35/mo ($29/mo yearly) | Yes (`api.usepastel.com/mcp`) | No |
 | BugHerd | JS snippet, extension, or WP plugin | No (free trial) | Standard $50/mo ($42/mo yearly) | Yes (`mcp.bugherd.com/mcp`) | No |
 | Marker.io | JS snippet, npm SDK, or extension | No (15-day trial) | Starter $59/mo ($39/mo yearly) | Yes (Marker.io MCP) | No |
 | MarkUp.io | URL proxy, extension, or SDK | No (14-day trial) | Pro $79/mo ($990/yr) | Not listed on pricing page | No |
 | Vercel Toolbar | Built into Vercel previews | Hobby $0 (personal use) | Pro $20/mo per deploying seat | CLI JSON export | No |
 
-## Critiqs: best for React product teams, stateful apps, and self-hosting
+## Critiqs: best for product teams, stateful apps, and self-hosting
 
-Critiqs is an MIT-licensed React package (`critiqs-react`) that adds `<Critiqs />` to staging, pull request preview, and QA builds. Product, design, QA, and clients open the build in a browser, sign in with an email address and a one-time code, and pin comments directly to elements.
+Critiqs is MIT-licensed. Its package for your framework (such as `critiqs-react`, `critiqs-vue`, `critiqs-rails`, or `django-critiqs`) adds a toolbar and sidebar to staging, pull request preview, and QA builds. Product, design, QA, and clients open the build in a browser, sign in with an email address and a one-time code, and pin comments directly to elements.
 
 Each thread saves an outlined element capture plus page, viewport, browser, and optional build version. Optional `getContext` and `restoreContext` callbacks let Critiqs reopen the exact tab, dialog, or customer record when a teammate opens the thread later. One [project ID](/docs/projects) links staging, preview, and QA builds into one thread list, and `requireProjectId` keeps production builds clean.
 
-Critiqs also offers [Mockup mode](/docs/mockup-mode), where reviewers ask Critiqs AI for layout, spacing, color, or wording changes on a frozen HTML and CSS copy with saved versions and **Hold to compare**, plus an [MCP server](/docs/mcp) so Claude Code, Codex, and Cursor read threads, captures, and mockup diffs and reply marked "via coding agent".
+Critiqs also offers [Mockup mode](/docs/mockup-mode), where reviewers ask Critiqs AI for layout, spacing, color, or wording changes on a frozen HTML and CSS copy with saved versions and **Hold to compare**, plus an [MCP server](/docs/mcp) so Claude Code, Codex, and Cursor read threads, captures, and mockup diffs and reply marked "via coding agent". Mockup mode needs your team's own AI provider key today.
 
-**Pricing:** Free ($0: 1 project, 5 monthly reviewers, 500 monthly comments, 200 AI credits); Plus ($10/month beta, $20 regular: 10 projects, 25 reviewers/month); Pro ($50/month beta, $100 regular: unlimited projects and reviewers); Self-hosted ($0, MIT license on your own Convex deployment). See [Critiqs pricing](/#pricing).
+**Pricing:** Free ($0: 1 project, 5 monthly reviewers, 500 monthly comments; AI uses your own provider key). Plus and Pro are planned but not on sale yet: Plus ($10/month beta, $20 regular: 10 projects, 25 reviewers/month); Pro ($50/month beta, $100 regular: unlimited projects and reviewers). Self-hosted ($0, MIT license on your own Convex deployment). See [Critiqs pricing](/#pricing).
 
-**Limits:** React 18 and 19 apps only. Needs the component installed in your code, so it cannot review non-React sites, PDFs, or videos.
+**Limits:** Needs its package or script tag in your site's code, so it cannot review sites you can't change, PDFs, or videos. AI features need your own provider key for now.
 
 ## Pastel: best for no-install reviews on any website or file
 
@@ -81,8 +81,8 @@ Vercel Toolbar turns on automatically on Vercel preview deployments. Team member
 
 ## How to pick the right tool
 
-- **React product team reviewing staging, previews, and QA:** start with [Critiqs](/docs/install).
-- **Non-React sites, PDFs, or no code access:** choose Pastel (or MarkUp.io for unlimited internal seats).
+- **Product team reviewing its own app on staging, previews, and QA:** start with [Critiqs](/docs/install).
+- **PDFs, videos, or sites without code access:** choose Pastel (or MarkUp.io for unlimited internal seats).
 - **Agency Kanban bug tracking:** choose BugHerd.
 - **Session replay and console logs into Jira:** choose Marker.io (Team or Agency).
 - **All reviewers already on Vercel:** use Vercel Toolbar.

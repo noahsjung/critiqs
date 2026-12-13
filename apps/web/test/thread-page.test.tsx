@@ -682,3 +682,18 @@ describe("@ suggestions on the thread page", () => {
     expect(backend.calls.filter((call) => call.name === "replyOnThreadPage").map((call) => call.args)).toEqual([[THREAD_ID, "Never mind.", []]]);
   });
 });
+
+describe("shared review attribution on thread pages", () => {
+  test("shows a subtle Reviewed with Critiqs footer link when signed out and when viewing a thread", async () => {
+    for (const auth of [fakeAuth(null), fakeAuth()]) {
+      const page = await render(<ThreadPage pageKey={KEY} />, { backend: fakeBackend({ threadPageState: ready(THREAD) }), auth });
+      await settle();
+      const link = page.querySelector<HTMLAnchorElement>("footer.page-attribution a.review-attribution")!;
+      expect(link.textContent).toBe("Reviewed with Critiqs");
+      expect(link.getAttribute("href")).toBe("https://critiqs.app");
+      expect(link.getAttribute("target")).toBe("_blank");
+      expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+      expect(link.getAttribute("aria-label")).toBe("Reviewed with Critiqs — learn more at critiqs.app");
+    }
+  });
+});

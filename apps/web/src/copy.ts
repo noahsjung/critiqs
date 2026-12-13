@@ -11,6 +11,11 @@ function listAnd(items: readonly string[]): string {
 
 export const copy = {
   appName: "Critiqs",
+  attribution: {
+    label: "Reviewed with Critiqs",
+    ariaLabel: "Reviewed with Critiqs — learn more at critiqs.app",
+    href: "https://critiqs.app",
+  },
   loading: "Loading…",
   skip: "Skip",
   continue: "Continue",

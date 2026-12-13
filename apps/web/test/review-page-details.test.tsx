@@ -371,7 +371,7 @@ describe("the review bar's Projects and the toolbar's account", () => {
     expect(back.getAttribute("href")).toBe("/projects");
     expect(back.getAttribute("target")).toBeNull();
     expect(text(back)).toBe("Projects");
-    expect([...container.querySelector(".review-bar")!.children].map((child) => child.className)).toEqual(["brand", "review-back", "review-source", "review-width", "btn small"]);
+    expect([...container.querySelector(".review-bar")!.children].map((child) => child.className)).toEqual(["brand", "review-back", "review-source", "review-width", "btn small", "review-attribution"]);
     await act(async () => container.remove());
     narrow();
     const { host: narrowHost } = fakeHost();
@@ -458,5 +458,30 @@ describe("the review bar's Projects and the toolbar's account", () => {
     expect(menuItems(container)).toEqual(["Sign out"]);
     await click(button(container, "Sign out"));
     expect(signedOut).toEqual(["out"]);
+  });
+
+  test("shared review views show a subtle Reviewed with Critiqs attribution link on ready and message states", async () => {
+    wide();
+    const { host } = fakeHost();
+    const readyContainer = await openReview(host);
+    const readyLink = readyContainer.querySelector<HTMLAnchorElement>(".review-bar a.review-attribution")!;
+    expect(readyLink.textContent).toBe("Reviewed with Critiqs");
+    expect(readyLink.getAttribute("href")).toBe("https://critiqs.app");
+    expect(readyLink.getAttribute("target")).toBe("_blank");
+    expect(readyLink.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(readyLink.getAttribute("aria-label")).toBe("Reviewed with Critiqs — learn more at critiqs.app");
+
+    const { host: messageHost } = fakeHost();
+    const messageContainer = await render(page(messageHost), {
+      backend: fakeBackend({ openReviewLink: async () => ({ kind: "sign-in" }) }),
+      auth: fakeAuth(null),
+    });
+    await settle();
+    const messageLink = messageContainer.querySelector<HTMLAnchorElement>("footer.page-attribution a.review-attribution")!;
+    expect(messageLink.textContent).toBe("Reviewed with Critiqs");
+    expect(messageLink.getAttribute("href")).toBe("https://critiqs.app");
+    expect(messageLink.getAttribute("target")).toBe("_blank");
+    expect(messageLink.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(messageLink.getAttribute("aria-label")).toBe("Reviewed with Critiqs — learn more at critiqs.app");
   });
 });

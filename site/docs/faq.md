@@ -32,19 +32,19 @@ No. Mockup mode freezes a static copy of the current page in a sandboxed iframe,
 
 ## Does Critiqs require AI?
 
-No. Commenting, threads, mentions, tags, manual tag groups, Basic search, and exports never require AI. Critiqs AI (or your own OpenAI, Anthropic, Google Gemini, OpenRouter, Vercel AI Gateway, or OpenAI-compatible API key) powers Mockup mode, natural-language search with insights, and automatic tag grouping. See [AI models and credits](/docs/ai-models-and-credits) and [Your AI](/docs/your-ai).
+No. Commenting, threads, mentions, tags, manual tag groups, Basic search, and exports never require AI. Your own OpenAI, Anthropic, Google Gemini, OpenRouter, Vercel AI Gateway, or OpenAI-compatible API key powers Mockup mode, natural-language search with insights, and automatic tag grouping. Critiqs AI credits are planned but not available yet. See [AI models and credits](/docs/ai-models-and-credits) and [Your AI](/docs/your-ai).
 
 ## How do coding agents read feedback and mockups?
 
-Connect the built-in MCP server (`npx critiqs mcp`) and install the Critiqs agent skill. Your agent can list open threads, inspect captures, read Mockup mode edits, and post replies marked "via coding agent". You can also export selected threads as Markdown or JSON from the sidebar. See [MCP](/docs/mcp), [Agent skill](/docs/agent-skill), and [Export threads](/docs/export).
+Connect the built-in MCP server (`npx critiqs mcp`) and install the Critiqs agent skill. Your agent can list open threads, inspect captures, read Mockup mode edits, and post replies marked "via coding agent". To push events to a bot or automation pipeline automatically, set up signed [outgoing agent webhooks](/docs/webhooks) filtered by comments, replies, tags, or `@agent` mentions (supported on Critiqs Cloud and self-hosted SQLite/Postgres servers). You can also export selected threads as Markdown or JSON from the sidebar. See [MCP](/docs/mcp), [Outgoing agent webhooks](/docs/webhooks), [Agent skill](/docs/agent-skill), and [Export threads](/docs/export).
 
 ## Where is feedback stored, and can we self-host?
 
-Feedback is stored on Critiqs Cloud by default. Teams that keep feedback on their own infrastructure can deploy Critiqs's MIT-licensed backend to their own Convex deployment (with optional private Cloudflare R2 storage for captures). See [Self-hosting on your own Convex](/docs/self-hosting) and [Backends](/docs/backends).
+Feedback is stored on Critiqs Cloud by default. Teams that keep feedback on their own infrastructure can self-host Critiqs under the MIT license using SQLite or Postgres inside their own Node.js or Bun server, or deploy Critiqs's backend to their own Convex deployment (with optional private Cloudflare R2 storage for captures). See [Self-hosting Critiqs](/docs/self-hosting) and [Backends](/docs/backends).
 
 ## How much does Critiqs cost?
 
-Critiqs Cloud starts free ($0) with 1 project, 5 reviewers/month, 500 comments/month, 200 monthly AI credits, and 500 MB of captures. During beta, Plus is $10/month (regularly $20) and Pro is $50/month (regularly $100). Self-hosting on your own Convex is $0 under the MIT license. See [Plans and limits](/docs/plans-and-limits).
+Critiqs Cloud is free ($0) with 1 project, 5 reviewers/month, 500 comments/month, and 500 MB of captures. Plus ($10/month beta, regularly $20) and Pro ($50/month beta, regularly $100) are planned but can't be bought yet. Self-hosting on your own Convex is $0 under the MIT license. See [Plans and limits](/docs/plans-and-limits).
 
 ## Does Critiqs interfere with our app's CSS or keyboard shortcuts?
 
