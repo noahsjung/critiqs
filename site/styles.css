@@ -472,7 +472,7 @@ footer a:hover { color: var(--text); }
   .uses { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .plans { grid-template-columns: 1fr; max-width: 520px; }
   .credits { padding: var(--s-300) var(--s-200); }
-  .steps { grid-template-columns: 1fr; }
+  .steps { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* Phone */
