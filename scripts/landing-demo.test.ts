@@ -254,7 +254,8 @@ describe("landing demo store", () => {
     expect(exitCommentMode(shadowWithToolbar, {} as Window)).toBe(true);
     expect(browseClicks).toBe(1);
 
-    // 2. Collapsed toolbar fallback -> blurs shadow active element and dispatches Escape-free "v" keydown.
+    // 2. Collapsed toolbar fallback (no Browse button and `.mode-hint` hidden while composer closes):
+    // dispatches "v" on window without blurring the newly focused ThreadWindow.
     let blurred = false;
     const dispatched: string[] = [];
     class FakeKeyEvent {
@@ -270,21 +271,13 @@ describe("landing demo store", () => {
         return true;
       },
     } as unknown as Window;
-    const shadowCollapsedCommenting = {
+    const shadowCollapsedNoHint = {
       activeElement: { blur: () => { blurred = true; } },
-      querySelector: (selector: string) => (selector === ".mode-hint" ? {} : null),
-    } as unknown as ShadowRoot;
-
-    expect(exitCommentMode(shadowCollapsedCommenting, fakeWin)).toBe(true);
-    expect(blurred).toBe(true);
-    expect(dispatched).toEqual(["v"]);
-
-    // 3. Collapsed toolbar already in Browse mode -> returns false and dispatches nothing.
-    const shadowIdle = {
-      activeElement: null,
       querySelector: () => null,
     } as unknown as ShadowRoot;
-    expect(exitCommentMode(shadowIdle, fakeWin)).toBe(false);
+
+    expect(exitCommentMode(shadowCollapsedNoHint, fakeWin)).toBe(true);
+    expect(blurred).toBe(false);
     expect(dispatched).toEqual(["v"]);
   });
 });

@@ -76,15 +76,12 @@ export function exitCommentMode(shadow: ShadowRoot, win: Window = window): boole
     }
     return true;
   }
-  if (shadow.querySelector(".mode-hint") === null) return false;
-  const active = shadow.activeElement;
-  if (active !== null && typeof (active as HTMLElement).blur === "function") {
-    (active as HTMLElement).blur();
-  }
+  // When the toolbar is collapsed, `.mode-hint` may not have re-mounted yet right after
+  // cancelComment(). Dispatching `v` directly on `win` exits Comment mode safely without
+  // disturbing ThreadWindow focus (and is a no-op if Browse mode is already active).
   const KeyEvent = (win as unknown as { KeyboardEvent?: typeof KeyboardEvent }).KeyboardEvent ?? globalThis.KeyboardEvent;
-  if (typeof KeyEvent === "function") {
-    win.dispatchEvent(new KeyEvent("keydown", { key: "v", bubbles: true, cancelable: true }));
-  }
+  if (typeof KeyEvent !== "function") return false;
+  win.dispatchEvent(new KeyEvent("keydown", { key: "v", bubbles: true, cancelable: true }));
   return true;
 }
 
