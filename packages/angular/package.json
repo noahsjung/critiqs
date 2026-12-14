@@ -39,11 +39,11 @@
     "@angular/router": ">=20.0.0"
   },
   "devDependencies": {
-    "@angular/common": "^22.3.0",
-    "@angular/compiler": "^22.3.0",
-    "@angular/core": "^22.3.0",
-    "@angular/platform-browser": "^22.3.0",
-    "@angular/router": "^22.3.0",
+    "@angular/common": "^22.3.2",
+    "@angular/compiler": "^22.3.2",
+    "@angular/core": "^22.3.2",
+    "@angular/platform-browser": "^22.3.2",
+    "@angular/router": "^22.3.2",
     "@happy-dom/global-registrator": "^21.0.4",
     "@types/bun": "^1.4.5",
     "rxjs": "^7.8.2",
