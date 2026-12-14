@@ -11,7 +11,7 @@ import {
   type ThreadPlacement,
 } from "@critiqs/core";
 import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
-import { describeTargetState, type LiveThread, targetState } from "../model.ts";
+import { describeSidebarTargetState, type LiveThread } from "../model.ts";
 import { Avatar, Menu, MenuItem, useMenu } from "./common.tsx";
 import { Switch } from "./ds.tsx";
 import { TicketBadges } from "./Tickets.tsx";
@@ -21,7 +21,7 @@ import { FilterIcon } from "./icons.tsx";
 
 const GROUP_TITLES: Record<ThreadPlacement, string> = {
   "current-view": "In this view",
-  "other-view": "Other views on this screen",
+  "other-view": "Hidden on this page",
   "other-screen": "Other screens",
   "other-site": "Other sites",
 };
@@ -251,7 +251,7 @@ function Entry({
   const { summary } = thread;
   const author = summary.preview?.authorName ?? "Unknown";
   const replies = summary.messageCount - 1;
-  const state = targetState(thread);
+  const sidebarState = describeSidebarTargetState(thread);
   const classes = ["entry", summary.unread && "unread", selected && "selected"].filter(Boolean).join(" ");
   const content = (
     <>
@@ -272,7 +272,7 @@ function Entry({
           )}
           {replies > 0 && <span>{replies === 1 ? "1 reply" : `${replies} replies`}</span>}
           {summary.status === "resolved" && <span className="resolved-tag">Resolved</span>}
-          {state !== "live" && <span className="status-tag">{describeTargetState(thread)}</span>}
+          {sidebarState !== null && <span className="status-tag">{sidebarState}</span>}
           <TicketBadges tickets={summary.tickets} />
           {summary.tags.map((tag) => (
             // The entry itself is the button; the keyboard filters by tag from the filter menu.

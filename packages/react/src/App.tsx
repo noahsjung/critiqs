@@ -1,5 +1,6 @@
 import {
   type Anchor,
+  type AnchorTrigger,
   type CaptureOutcome,
   type NewCapture,
   buildLink,
@@ -29,7 +30,7 @@ import { CritiqsRootContext, eventPath, madeUp } from "./root.ts";
 import type { CritiqsProps } from "./host.ts";
 import { errorMessage, useTransport } from "./transport.ts";
 import { isHideShortcut, isSidePanelShortcut, isTyping, useStoredFlag, useStoredState } from "./hooks.ts";
-import { type LiveThread, locationOf, type ThreadSummary } from "./model.ts";
+import { type LiveThread, locationOf, openTriggerLabel, type ThreadSummary, triggerOf } from "./model.ts";
 import { inDocumentPage } from "./page-layer/in-document.ts";
 import type { PageLink } from "./page-layer/link.ts";
 import { PAGE_ANSWER_MS, PAGE_CAPTURE_MS } from "./page-layer/deadlines.ts";
@@ -88,6 +89,8 @@ interface Picked {
   id: number;
   occurrence: Occurrence;
   target: Target;
+  /** Optional trigger control that opened the ephemeral surface holding this element. */
+  trigger?: AnchorTrigger;
 }
 
 /** Anchor evidence and screenshot captured at pick time, before Composer focus can dismiss a host popover. */
@@ -119,6 +122,7 @@ interface PickCapture {
 /** A comment kept while the panel was drawn anew (`keptDrafts`): the element it is on, which gets a new handle. */
 interface KeptComment {
   target: Target;
+  trigger?: AnchorTrigger;
   element: Element | null;
   comment: NewComment;
 }
@@ -647,7 +651,7 @@ function PanelApp({
   const keepDraft = (reviewerId: string | null) => {
     const { keptDrafts: keeper, projectId: project, picked: target, comment: draft, element, signingOut } = draftState.current;
     if (keeper === undefined || reviewerId === null || signingOut || target === null || draft === null || draft.body.text.trim() === "") return;
-    const kept: KeptComment = { target: target.target, element, comment: draft };
+    const kept: KeptComment = { target: target.target, ...(target.trigger === undefined ? {} : { trigger: target.trigger }), element, comment: draft };
     keeper.keep(draftOwner(reviewerId, project), kept);
   };
   // The panel drawn anew when the sign-in ended keeps the comment from before.
@@ -788,48 +792,70 @@ function PanelApp({
    * Shows a thread's target where it was left: the page layer restores its
    * saved screen and view state if needed, then finds and scrolls to the target.
    */
-  const revealThread = useCallback(async (thread: { _id: string; location: TargetLocation }) => {
-    revealController.current?.abort();
-    const controller = new AbortController();
-    revealController.current = controller;
-    const { location } = thread;
-    const fail = (reason: string, { keepOccurrence }: { keepOccurrence: boolean }) => {
-      // After the prototype changed views, the chosen occurrence may be an unrelated
-      // element, so the window docks beside the sidebar with the saved context.
-      if (!keepOccurrence) {
-        setSelected((current) => (current?.threadId === thread._id ? { ...current, anchor: null } : current));
+  const revealThread = useCallback(
+    async (
+      thread: { _id: string; location: TargetLocation; trigger?: AnchorTrigger },
+      options: { openTrigger?: boolean } = {},
+    ) => {
+      revealController.current?.abort();
+      const controller = new AbortController();
+      revealController.current = controller;
+      const { location, trigger } = thread;
+      const fail = (reason: string, { keepOccurrence }: { keepOccurrence: boolean }) => {
+        // After the prototype changed views, the chosen occurrence may be an unrelated
+        // element, so the window docks beside the sidebar with the saved context.
+        if (!keepOccurrence) {
+          setSelected((current) => (current?.threadId === thread._id ? { ...current, anchor: null } : current));
+        }
+        setReveal({ status: "failed", reason });
+      };
+      // The view needs restoring unless the target is already shown in its saved view.
+      const now = page.getState();
+      const located = now.located[thread._id];
+      const shown = located?.status === "found" && sameScreen(now.context.screen, location.screen) && sameViewState(location.viewState, now.context.viewState);
+      if (!shown && now.restores) setReveal({ status: "restoring" });
+      // Keep the occurrence the reviewer chose, such as a clicked pin, while it still matches.
+      const chosen = selectedRef.current?.threadId === thread._id ? selectedRef.current.anchor : null;
+      let result;
+      try {
+        result = await page.request(
+          "reveal",
+          {
+            threadId: thread._id,
+            location,
+            chosen,
+            ...(trigger === undefined ? {} : { trigger }),
+            ...(options.openTrigger === true ? { openTrigger: true } : {}),
+          },
+          { signal: controller.signal },
+        );
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        fail(errorMessage(error), { keepOccurrence: true });
+        return;
       }
-      setReveal({ status: "failed", reason });
-    };
-    // The view needs restoring unless the target is already shown in its saved view.
-    const now = page.getState();
-    const located = now.located[thread._id];
-    const shown = located?.status === "found" && sameScreen(now.context.screen, location.screen) && sameViewState(location.viewState, now.context.viewState);
-    if (!shown && now.restores) setReveal({ status: "restoring" });
-    // Keep the occurrence the reviewer chose, such as a clicked pin, while it still matches.
-    const chosen = selectedRef.current?.threadId === thread._id ? selectedRef.current.anchor : null;
-    let result;
-    try {
-      result = await page.request("reveal", { threadId: thread._id, location, chosen }, { signal: controller.signal });
-    } catch (error) {
       if (controller.signal.aborted) return;
-      fail(errorMessage(error), { keepOccurrence: true });
-      return;
-    }
-    if (controller.signal.aborted) return;
-    if (result.status === "failed") {
-      fail(result.reason, { keepOccurrence: result.keepOccurrence });
-      return;
-    }
-    // A target entirely behind the open sidebar would have no visible pin, so the sidebar makes way.
-    if (page.overPage && sidebarState.current.open && result.rect.x >= window.innerWidth - sidebarWidth()) {
-      sidebarState.current.setOpen(false);
-    }
-    const anchor = result.occurrence;
-    setSelected((current) => (current?.threadId === thread._id ? { ...current, anchor } : current));
-    setHighlight({ id: ++highlights.current, location: { ...location } });
-    setReveal({ status: "shown" });
-  }, [page]);
+      if (result.status === "failed") {
+        if (result.triggerHighlighted === true && trigger !== undefined) {
+          setHighlight({
+            id: ++highlights.current,
+            location: { screen: location.screen, viewState: {}, target: trigger.target, scope: "shared" },
+          });
+        }
+        fail(result.reason, { keepOccurrence: result.keepOccurrence });
+        return;
+      }
+      // A target entirely behind the open sidebar would have no visible pin, so the sidebar makes way.
+      if (page.overPage && sidebarState.current.open && result.rect.x >= window.innerWidth - sidebarWidth()) {
+        sidebarState.current.setOpen(false);
+      }
+      const anchor = result.occurrence;
+      setSelected((current) => (current?.threadId === thread._id ? { ...current, anchor } : current));
+      setHighlight({ id: ++highlights.current, location: { ...location } });
+      setReveal({ status: "shown" });
+    },
+    [page],
+  );
 
   const select = useCallback(
     (threadId: string, options: { messageId?: string | null; reveal?: boolean; anchor?: Occurrence | null } = {}) => {
@@ -866,8 +892,27 @@ function PanelApp({
     const resized = reviewRef.current?.onThreadOpened?.(thread.summary.anchor.evidence.viewport.width);
     void Promise.resolve(resized)
       .catch(() => undefined)
-      .then(() => revealThread({ _id: selected.threadId, location: thread.location }));
+      .then(() => revealThread({ _id: selected.threadId, location: thread.location, trigger: triggerOf(thread.summary) }));
   }, [selected, byId, revealThread]);
+
+  // Auto-snap a docked ThreadWindow onto its newly visible pin once the reviewer
+  // opens the popover, modal, drawer, or tab holding the target. Only runs after
+  // the initial reveal settled as docked (`reveal.status === "failed"`), so it
+  // never preempts the first reveal or overrides a chosen occurrence.
+  useEffect(() => {
+    if (selected === null || selected.anchor !== null || selected.reveal || reveal.status !== "failed") return;
+    const thread = byId.get(selected.threadId);
+    if (thread === undefined || thread.located?.status !== "found" || thread.located.occurrences.length === 0) return;
+    if (!sameScreen(thread.location.screen, context.screen) || !thread.sameView) return;
+    const occurrence = thread.located.occurrences[0]!;
+    setSelected((current) =>
+      current !== null && current.threadId === selected.threadId && current.anchor === null
+        ? { ...current, anchor: occurrence }
+        : current,
+    );
+    setReveal({ status: "shown" });
+    setHighlight({ id: ++highlights.current, location: { ...thread.location } });
+  }, [selected, byId, context.screen, reveal.status]);
 
   // A link can also arrive through the app's own navigation while Critiqs stays mounted.
   const pageUrl = pageState.url;
@@ -1094,7 +1139,12 @@ function PanelApp({
         entry.settled = true;
         if (!entry.discarded && pickCaptureRef.current === entry) setPickCaptureSettled(true);
       });
-      setPicked({ id: pickId, occurrence: target.occurrence, target: target.target });
+      setPicked({
+        id: pickId,
+        occurrence: target.occurrence,
+        target: target.target,
+        ...(target.trigger === undefined ? {} : { trigger: target.trigger }),
+      });
       // In a review link's page, text kept from a page that went away stays with the new selection.
       const kept = reviewRef.current !== undefined && commentRef.current !== null && commentRef.current.body.text.trim() !== "" ? commentRef.current.body : null;
       setComment(kept === null ? emptyComment(target) : { ...emptyComment(target), body: kept });
@@ -1179,6 +1229,7 @@ function PanelApp({
           persona: measured.context.persona,
           userAgent: measured.userAgent,
         },
+        ...(picked.trigger === undefined ? {} : { trigger: picked.trigger }),
       };
       let capture: NewCapture;
       if (captured.status === "captured") {
@@ -1380,7 +1431,12 @@ function PanelApp({
     const occurrence = kept.element !== null && kept.element.isConnected ? (page.occurrence?.(kept.element) ?? null) : null;
     if (occurrence === null) return notify("The element your comment was on has left the page, so the comment wasn't kept.");
     discardCapture();
-    setPicked({ id: ++pickCounter.current, occurrence, target: kept.target });
+    setPicked({
+      id: ++pickCounter.current,
+      occurrence,
+      target: kept.target,
+      ...(kept.trigger === undefined ? {} : { trigger: kept.trigger }),
+    });
     setComment(kept.comment);
     notify("Comment draft kept. Press C to go back to it.");
   }, [accessKey, page, notify, discardCapture]);
@@ -1481,7 +1537,14 @@ function PanelApp({
       }),
     [pageSummaries, filters.status, selected?.threadId, siteOf, currentSite, showOtherSitePins, siteNames],
   );
-  const watch = useMemo(() => pageSummaries.map((summary) => ({ threadId: summary._id, location: locationOf(summary) })), [pageSummaries]);
+  const watch = useMemo(
+    () =>
+      pageSummaries.map((summary) => {
+        const trigger = triggerOf(summary);
+        return { threadId: summary._id, location: locationOf(summary), ...(trigger === undefined ? {} : { trigger }) };
+      }),
+    [pageSummaries],
+  );
 
   // ---------------------------------------------------------------------------
   // Rendering
@@ -1539,7 +1602,9 @@ function PanelApp({
     const stops = [
       page.on("picked", (event) => pageHandlers.current.pick(event)),
       page.on("outsideClick", () => pageHandlers.current.outsideClick()),
-      page.on("pin", ({ threadId, occurrence }) => pageHandlers.current.select(threadId, { anchor: occurrence, reveal: false })),
+      page.on("pin", ({ threadId, occurrence, hint }) =>
+        pageHandlers.current.select(threadId, hint === true ? { reveal: true } : { anchor: occurrence, reveal: false }),
+      ),
     ];
     return () => stops.forEach((stop) => stop());
   }, [page]);
@@ -1840,58 +1905,103 @@ function PanelApp({
           {sidebar}
         </SidebarMotion>
       )}
-      {signedIn && !showSetup && !backendRejected && !inMockup && selected !== null && projectId !== null && projectQuery.status === "ready" && (
-        <ThreadWindow
-          key={selected.threadId}
-          selectionId={selected.id}
-          anchor={elementOf(windowAnchor)}
-          sidebarOpen={sidebarBeside}
-          host={host}
-          returnFocus={selected.returnFocus}
-          onClose={closeThread}
-        >
-          {(targetShown) => (
-            <ThreadView
-              threadId={selected.threadId}
-              focusMessageId={selected.messageId}
-              selectionId={selected.id}
-              projectId={projectId}
-              live={byId.get(selected.threadId)}
-              currentSite={currentSite}
-              siteOf={siteOf}
-              siteNames={siteNames}
-              version={props.version ?? null}
-              reveal={reveal}
-              linkFor={(pageUrl, messageId) => linkFor(pageUrl, selected.threadId, messageId)}
-              shareLink={(pageUrl) => shareLink(pageUrl, selected.threadId)}
-              targetShown={targetShown}
-              reply={replies[selected.threadId] ?? EMPTY_REPLY}
-              onDraft={(draft) => updateReply(selected.threadId, (reply) => ({ ...reply, draft }))}
-              onSend={() => void sendReply(selected.threadId)}
-              onClose={closeThread}
-              onShow={() => {
-                const thread = byId.get(selected.threadId);
-                if (thread !== undefined) void revealThread({ _id: selected.threadId, location: thread.location });
-              }}
-              onReattach={() => {
-                setReattaching(selected.threadId);
-                notify("Select the element this comment should point to. Press Escape to cancel.");
-              }}
-              notify={notify}
-              onTag={filterByTag}
-              onOpenMockup={mockupsAvailable ? openMockup : undefined}
-              tickets={
-                trackersOffered?.threadTickets === true && openYourTrackers !== null && reviewerId !== null
-                  ? { offered: trackersOffered, onYourTrackers: openYourTrackers, personId: reviewerId, modelLists: deployment.modelLists === true, onSetUpAi: openYourAi }
-                  : undefined
+      {signedIn && !showSetup && !backendRejected && !inMockup && selected !== null && projectId !== null && projectQuery.status === "ready" && (() => {
+        const selectedThread = byId.get(selected.threadId);
+        const selectedTrigger = selectedThread === undefined ? undefined : triggerOf(selectedThread.summary);
+        const onCurrentScreen = selectedThread !== undefined && sameScreen(selectedThread.location.screen, context.screen);
+        const hiddenOnThisPage =
+          onCurrentScreen &&
+          selectedThread !== undefined &&
+          selectedThread.sameView &&
+          selectedThread.located?.status === "not-found";
+        const triggerAction =
+          selectedThread !== undefined &&
+          selectedTrigger !== undefined &&
+          hiddenOnThisPage &&
+          pageState.triggers?.[selectedThread.summary._id] === true
+            ? {
+                label: openTriggerLabel(selectedTrigger),
+                onOpen: () =>
+                  void revealThread(
+                    { _id: selectedThread.summary._id, location: selectedThread.location, trigger: selectedTrigger },
+                    { openTrigger: true },
+                  ),
               }
-              ticketStatus={trackersOffered?.ticketStatus === true && reviewerId !== null}
-              startCreateTicket={ticketFor === selected.threadId}
-              onCreateTicketStarted={() => setTicketFor(null)}
-            />
-          )}
-        </ThreadWindow>
-      )}
+            : null;
+        const goToScreen = (() => {
+          if (!page.overPage || pageState.restores || selectedThread === undefined || onCurrentScreen) return null;
+          if (isOtherSite(siteOf(selectedThread.summary.anchor.evidence.url), currentSite)) return null;
+          try {
+            const current = new URL(pageState.url);
+            const href = linkFor(selectedThread.summary.anchor.evidence.url, selectedThread.summary._id, null);
+            const target = new URL(href);
+            if (target.origin !== current.origin) return null;
+            if (!selectedThread.location.screen.startsWith("/") && target.pathname === current.pathname && target.hash === current.hash) {
+              return null;
+            }
+            return { path: target.pathname, href };
+          } catch {
+            return null;
+          }
+        })();
+        return (
+          <ThreadWindow
+            key={selected.threadId}
+            selectionId={selected.id}
+            anchor={elementOf(windowAnchor)}
+            sidebarOpen={sidebarBeside}
+            host={host}
+            returnFocus={selected.returnFocus}
+            keepOpenOnPageClick={windowAnchor === null && hiddenOnThisPage && reveal.status !== "restoring"}
+            onClose={closeThread}
+          >
+            {(targetShown) => (
+              <ThreadView
+                threadId={selected.threadId}
+                focusMessageId={selected.messageId}
+                selectionId={selected.id}
+                projectId={projectId}
+                live={selectedThread}
+                currentSite={currentSite}
+                siteOf={siteOf}
+                siteNames={siteNames}
+                version={props.version ?? null}
+                reveal={reveal}
+                linkFor={(pageUrl, messageId) => linkFor(pageUrl, selected.threadId, messageId)}
+                shareLink={(pageUrl) => shareLink(pageUrl, selected.threadId)}
+                targetShown={targetShown}
+                reply={replies[selected.threadId] ?? EMPTY_REPLY}
+                onDraft={(draft) => updateReply(selected.threadId, (reply) => ({ ...reply, draft }))}
+                onSend={() => void sendReply(selected.threadId)}
+                onClose={closeThread}
+                onShow={() => {
+                  const thread = byId.get(selected.threadId);
+                  if (thread !== undefined) {
+                    void revealThread({ _id: selected.threadId, location: thread.location, trigger: triggerOf(thread.summary) });
+                  }
+                }}
+                triggerAction={triggerAction}
+                goToScreen={goToScreen}
+                onReattach={() => {
+                  setReattaching(selected.threadId);
+                  notify("Select the element this comment should point to. Press Escape to cancel.");
+                }}
+                notify={notify}
+                onTag={filterByTag}
+                onOpenMockup={mockupsAvailable ? openMockup : undefined}
+                tickets={
+                  trackersOffered?.threadTickets === true && openYourTrackers !== null && reviewerId !== null
+                    ? { offered: trackersOffered, onYourTrackers: openYourTrackers, personId: reviewerId, modelLists: deployment.modelLists === true, onSetUpAi: openYourAi }
+                    : undefined
+                }
+                ticketStatus={trackersOffered?.ticketStatus === true && reviewerId !== null}
+                startCreateTicket={ticketFor === selected.threadId}
+                onCreateTicketStarted={() => setTicketFor(null)}
+              />
+            )}
+          </ThreadWindow>
+        );
+      })()}
       {(signedIn || review !== undefined) && composing && (
         <Composer
           key={picked!.id}

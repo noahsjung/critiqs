@@ -215,6 +215,7 @@ http.route({
         developerResends: true,
         threadMadeWith: true,
         threadMentions: true,
+        anchorTrigger: true,
         workspace: true,
         sites: true,
         siteLookup: true,

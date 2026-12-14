@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import type { Rect, TargetLocation, TicketBadge } from "@critiqs/core";
+import type { Rect, TargetLocation, TicketBadge, TriggerSurface } from "@critiqs/core";
 import { locateShown } from "../model.ts";
 import { useFrameValue } from "../hooks.ts";
 import { initials } from "./format.ts";
@@ -16,6 +16,11 @@ export interface PinTarget {
   tickets?: TicketBadge[];
   /** Shown on the pin when the comment came from another site (QA, staging, etc.). */
   site?: string;
+  /** Subtle hint pin placed on a closed surface's trigger while the real target is hidden. */
+  hint?: boolean;
+  /** Surface kind and label for the hint pin's accessible tooltip. */
+  triggerSurface?: TriggerSurface;
+  triggerLabel?: string | null;
 }
 
 const PIN_SPACING = 22;
@@ -55,14 +60,14 @@ export function Pins({
   selectedThreadId: string | null;
   /** The occurrence whose thread window is open, among a shared thread's pins. */
   selectedElement: Element | null;
-  onSelect: (threadId: string, element: Element) => void;
+  onSelect: (threadId: string, element: Element, hint: boolean) => void;
 }) {
   const read = useCallback(() => {
     const placed: PlacedPin[] = [];
     // Elements that carry any cross-site pill pin stack vertically so host badges stay readable.
     const hasCrossSite = new Set<Element>();
     for (const target of targets) {
-      if (target.site === undefined) continue;
+      if (target.site === undefined || target.hint === true) continue;
       for (const element of target.elements) hasCrossSite.add(element);
     }
     // Several threads on one element are fanned out so each pin stays clickable.
@@ -111,12 +116,18 @@ export function Pins({
         if (target === undefined) return null;
         const open = pin.threadId === selectedThreadId && pin.element === selectedElement;
         const site = target.site;
-        const crossSite = site !== undefined;
-        const classes = ["pin", crossSite && "cross-site", target.unread && "unread", target.resolved && "resolved", open && "selected"];
+        const crossSite = site !== undefined && target.hint !== true;
+        const hint = target.hint === true;
+        const classes = ["pin", hint && "hint", crossSite && "cross-site", target.unread && "unread", target.resolved && "resolved", open && "selected"];
         const tickets = target.tickets ?? [];
         const ticketNames = tickets.map((ticket) => `${trackerLabel(ticket.tracker)} ${ticketText(ticket)}`).join(", ");
         const sitePart = crossSite ? `, from ${site}` : "";
-        const name = `comment by ${target.authorName}${sitePart}${target.unread ? ", unread" : ""}${ticketNames === "" ? "" : `, ticket ${ticketNames}`}`;
+        const hintPart = hint
+          ? target.triggerLabel
+            ? ` (in ${target.triggerSurface ?? "popover"} · ${target.triggerLabel})`
+            : ` (in ${target.triggerSurface ?? "popover"})`
+          : "";
+        const name = `${hint ? "hidden " : ""}comment by ${target.authorName}${sitePart}${target.unread ? ", unread" : ""}${ticketNames === "" ? "" : `, ticket ${ticketNames}`}`;
         // Cross-site pills sit above the target's top edge (margin-top: -28px) and grow leftward
         // from its top-right corner so neither the target's text nor neighbouring elements are covered.
         const positionStyle = crossSite
@@ -133,10 +144,10 @@ export function Pins({
             type="button"
             className={classes.filter(Boolean).join(" ")}
             style={positionStyle}
-            title={`Comment by ${target.authorName}${crossSite ? ` (${site})` : ""}${target.unread ? " (unread)" : ""}${ticketNames === "" ? "" : `\n${tickets.map(ticketText).join("\n")}`}`}
+            title={`${hint ? "Hidden comment" : "Comment"} by ${target.authorName}${crossSite ? ` (${site})` : ""}${hintPart}${target.unread ? " (unread)" : ""}${ticketNames === "" ? "" : `\n${tickets.map(ticketText).join("\n")}`}`}
             aria-label={`Open ${name}`}
             aria-expanded={open}
-            onClick={() => onSelect(pin.threadId, pin.element)}
+            onClick={() => onSelect(pin.threadId, pin.element, hint)}
           >
             {crossSite ? (
               <>
@@ -163,7 +174,10 @@ export function Pins({
 /**
  * The part of an element that is actually visible: inside the window, left of
  * `right` (such as the edge of Critiqs's open sidebar), and not clipped by a
- * scrolling or overflow-hidden container. Null when hidden.
+ * scrolling or overflow-hidden container. Respects CSS `position: fixed`
+ * containing-block rules so fixed elements (and elements inside fixed overlays)
+ * are not wrongly clipped by ancestors that do not establish a fixed containing
+ * block. Null when hidden.
  */
 export function visibleRect(element: Element, right = window.innerWidth): DOMRect | null {
   if (!element.isConnected) return null;
@@ -172,14 +186,23 @@ export function visibleRect(element: Element, right = window.innerWidth): DOMRec
   const exposedRight = right;
   let { left, top, bottom } = rect;
   right = rect.right;
+  let skipUntilFixedContainingBlock = getComputedStyle(element).position === "fixed";
   for (let parent = element.parentElement; parent !== null && parent !== document.body; parent = parent.parentElement) {
     const style = getComputedStyle(parent);
-    if (!CLIPPING.test(style.overflowX) && !CLIPPING.test(style.overflowY)) continue;
-    const clip = parent.getBoundingClientRect();
-    left = Math.max(left, clip.left);
-    top = Math.max(top, clip.top);
-    right = Math.min(right, clip.right);
-    bottom = Math.min(bottom, clip.bottom);
+    if (skipUntilFixedContainingBlock) {
+      if (!establishesFixedContainingBlock(style)) continue;
+      skipUntilFixedContainingBlock = false;
+    }
+    if (CLIPPING.test(style.overflowX) || CLIPPING.test(style.overflowY) || CLIPPING.test(style.overflow)) {
+      const clip = parent.getBoundingClientRect();
+      left = Math.max(left, clip.left);
+      top = Math.max(top, clip.top);
+      right = Math.min(right, clip.right);
+      bottom = Math.min(bottom, clip.bottom);
+    }
+    if (style.position === "fixed") {
+      skipUntilFixedContainingBlock = true;
+    }
   }
   left = Math.max(left, 0);
   top = Math.max(top, 0);
@@ -187,6 +210,24 @@ export function visibleRect(element: Element, right = window.innerWidth): DOMRec
   bottom = Math.min(bottom, window.innerHeight);
   if (right <= left || bottom <= top) return null;
   return new DOMRect(left, top, right - left, bottom - top);
+}
+
+/** CSS properties that turn an ancestor into a containing block for `position: fixed` descendants. */
+function establishesFixedContainingBlock(style: CSSStyleDeclaration): boolean {
+  const prop = (name: string) => style.getPropertyValue(name).trim();
+  const isActive = (value: string | undefined) => value !== undefined && value !== "" && value !== "none";
+  if (isActive(style.transform) || isActive(prop("translate")) || isActive(prop("rotate")) || isActive(prop("scale"))) return true;
+  if (isActive(style.perspective) || isActive(style.filter) || isActive(style.backdropFilter) || isActive(prop("-webkit-backdrop-filter"))) {
+    return true;
+  }
+  if (isActive(prop("offset-path"))) return true;
+  if (style.contain && /\b(paint|layout|strict|content)\b/.test(style.contain)) return true;
+  if (prop("content-visibility") === "auto") return true;
+  if (/\b(size|inline-size)\b/.test(prop("container-type"))) return true;
+  if (style.willChange && /\b(transform|translate|rotate|scale|perspective|filter|backdrop-filter|contain|offset-path)\b/.test(style.willChange)) {
+    return true;
+  }
+  return false;
 }
 
 /** Overflow values that clip an element's content. */

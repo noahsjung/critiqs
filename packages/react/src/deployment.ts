@@ -1,4 +1,4 @@
-import { TRACKERS, type TicketsConfig, type TrackerId, type WebhooksConfig } from "@critiqs/core";
+import { type Anchor, type Target, type TargetLocation, TRACKERS, type TicketsConfig, type TrackerId, type WebhooksConfig } from "@critiqs/core";
 
 /**
  * Critiqs Cloud's Convex deployment, used when a prototype names no backend.
@@ -68,6 +68,8 @@ export interface Deployment {
   threadMadeWith?: boolean;
   /** Mention suggestions take the thread being replied in (`threadId` on `participants`); absent from backends before it. */
   threadMentions?: boolean;
+  /** The backend accepts optional `anchor.trigger` clues on `createThread`; absent from backends before it. */
+  anchorTrigger?: boolean;
   /** The backend serves review links (`reviewLinks.live`), which a project's owners manage on `website`. */
   reviewLinks?: boolean;
   /** The backend lists a project's sites (`useSites`), which its owners name and hide on its address list; absent from backends before them. */
@@ -105,6 +107,7 @@ interface ServiceConfig {
   connections?: boolean;
   threadMadeWith?: boolean;
   threadMentions?: boolean;
+  anchorTrigger?: boolean;
   reviewLinks?: unknown;
   sites?: boolean;
   thumbnails?: boolean;
@@ -168,6 +171,7 @@ async function readConfig(siteUrl: string, fetchFn: typeof fetch, unreachable: s
     connections: config.connections === true,
     threadMadeWith: config.threadMadeWith === true,
     threadMentions: config.threadMentions === true,
+    anchorTrigger: config.anchorTrigger === true,
     reviewLinks: typeof config.reviewLinks === "object" && config.reviewLinks !== null && (config.reviewLinks as { live?: unknown }).live === true,
     sites: config.sites === true,
     thumbnails: config.thumbnails === true,
@@ -235,7 +239,7 @@ export async function resolveDeployment(given: string, fetchFn: typeof fetch = f
     );
     if (!signIn.current) throw new Error(`Critiqs's sign-in service at ${backend.signInUrl} isn't ready for this version of Critiqs yet.`);
   }
-  return { backendUrl, siteUrl, signInUrl: backend.signInUrl, transport: backend.transport, signIn: backend.signIn, mockups: backend.mockups, personalAi: backend.personalAi, modelLists: backend.modelLists, organizations: backend.organizations, organizationMembers: backend.organizationMembers, overageCap: backend.overageCap, billing: backend.billing, addressLists: backend.addressLists, addressEdits: backend.addressEdits, addressNotes: backend.addressNotes, createKeys: backend.createKeys, presetTags: backend.presetTags, connections: backend.connections, threadMadeWith: backend.threadMadeWith, threadMentions: backend.threadMentions, reviewLinks: backend.reviewLinks, sites: backend.sites, thumbnails: backend.thumbnails, tickets: backend.tickets, ...(backend.webhooks === null ? {} : { webhooks: backend.webhooks }), ...(backend.sso ? { sso: true } : {}), ...(backend.website === undefined ? {} : { website: backend.website }) };
+  return { backendUrl, siteUrl, signInUrl: backend.signInUrl, transport: backend.transport, signIn: backend.signIn, mockups: backend.mockups, personalAi: backend.personalAi, modelLists: backend.modelLists, organizations: backend.organizations, organizationMembers: backend.organizationMembers, overageCap: backend.overageCap, billing: backend.billing, addressLists: backend.addressLists, addressEdits: backend.addressEdits, addressNotes: backend.addressNotes, createKeys: backend.createKeys, presetTags: backend.presetTags, connections: backend.connections, threadMadeWith: backend.threadMadeWith, threadMentions: backend.threadMentions, anchorTrigger: backend.anchorTrigger, reviewLinks: backend.reviewLinks, sites: backend.sites, thumbnails: backend.thumbnails, tickets: backend.tickets, ...(backend.webhooks === null ? {} : { webhooks: backend.webhooks }), ...(backend.sso ? { sso: true } : {}), ...(backend.website === undefined ? {} : { website: backend.website }) };
 }
 
 /** The thread mention suggestions are for, only for backends that take it (`threadMentions`); older ones offer the project's. */
@@ -289,6 +293,32 @@ export type PanelSurface = "extension";
  */
 export function madeWithArg(deployment: Deployment, surface?: PanelSurface): { madeWith?: "extension" } {
   return deployment.threadMadeWith === true && surface === "extension" ? { madeWith: "extension" } : {};
+}
+
+function targetForBackend(deployment: Deployment, target: Target): Target {
+  if (deployment.anchorTrigger === true || target?.clues?.portalDepth === undefined) return target;
+  const { portalDepth: _omitted, ...clues } = target.clues;
+  return { ...target, clues };
+}
+
+/**
+ * Strips `anchor.trigger` and `clues.portalDepth` when talking to an older
+ * backend that hasn't deployed the optional trigger/portal validators yet, so
+ * creating comments never fails during staged rollouts.
+ */
+export function anchorForBackend(deployment: Deployment, anchor: Anchor): Anchor {
+  if (deployment.anchorTrigger === true || anchor == null) return anchor;
+  const target = targetForBackend(deployment, anchor.target);
+  if (anchor.trigger === undefined && target === anchor.target) return anchor;
+  const { trigger: _omitted, ...compatible } = anchor;
+  return { ...compatible, target };
+}
+
+/** Strips `clues.portalDepth` on reattach for backends without `anchorTrigger`. */
+export function locationForBackend(deployment: Deployment, location: TargetLocation): TargetLocation {
+  if (deployment.anchorTrigger === true || location == null) return location;
+  const target = targetForBackend(deployment, location.target);
+  return target === location.target ? location : { ...location, target };
 }
 
 /**

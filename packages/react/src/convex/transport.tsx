@@ -3,7 +3,7 @@ import { loadExport, type Page, type ReactionRow, type ThreadDetail, type Thread
 import { ConvexProviderWithAuth, type ConvexReactClient, useConvexAuth, usePaginatedQuery } from "convex/react";
 import { ConvexError, type GenericId as Id } from "convex/values";
 import { type ReactNode, useCallback, useSyncExternalStore } from "react";
-import { creditsArg, type Deployment, madeWithArg, mentionThreadArg, type PanelSurface, portalReturnArg } from "../deployment.ts";
+import { anchorForBackend, creditsArg, type Deployment, locationForBackend, madeWithArg, mentionThreadArg, type PanelSurface, portalReturnArg } from "../deployment.ts";
 import { uploadCapture, uploadFile } from "../capture-upload.ts";
 import { useUtcDay } from "../hooks.ts";
 import type { TokenSession } from "../session.ts";
@@ -50,7 +50,7 @@ export function convexTransport(client: ConvexReactClient, deployment: Deploymen
   const startThread = (args: Parameters<CritiqsTransport["createThread"]>[0], capture: NewCapture) =>
     mutation(api.threads.create, {
       projectId: args.projectId as Id<"projects">,
-      anchor: args.anchor,
+      anchor: anchorForBackend(deployment, args.anchor),
       body: args.body,
       tags: args.tags,
       mentions: args.mentions.map(({ userId, label }) => ({ userId: userId as Id<"users">, label })),
@@ -181,7 +181,8 @@ export function convexTransport(client: ConvexReactClient, deployment: Deploymen
     setStatus: ({ threadId, status }) => change(mutation(api.threads.setStatus, { threadId: threadId as Id<"threads">, status })),
     remove: (threadId) => change(mutation(api.threads.remove, { threadId: threadId as Id<"threads"> })),
     setTags: ({ threadId, tags }) => change(mutation(api.threads.setTags, { threadId: threadId as Id<"threads">, tags })),
-    reattach: ({ threadId, location }) => change(mutation(api.threads.reattach, { threadId: threadId as Id<"threads">, location })),
+    reattach: ({ threadId, location }) =>
+      change(mutation(api.threads.reattach, { threadId: threadId as Id<"threads">, location: locationForBackend(deployment, location) })),
     attachScreenshot: async ({ threadId, fileId }) => {
       const attach = (storageId: string) =>
         change(mutation(api.threads.attachScreenshot, { threadId: threadId as Id<"threads">, storageId: storageId as Id<"_storage"> | Id<"captureFiles"> }));

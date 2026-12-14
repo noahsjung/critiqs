@@ -481,6 +481,9 @@ export async function createThread(
   const mentions = await validateMentions(store, project._id, args.mentions ?? []);
   await checkMentionReach(store, project, null, user._id, mentions);
   validateLocation(args.anchor);
+  if (args.anchor.trigger !== undefined && args.anchor.trigger.target.recordKey === "") {
+    fail("invalid", "A trigger record key cannot be empty.");
+  }
   if (args.mockup !== undefined) checkThreadMockup(args.mockup);
   let imageBytes = 0;
   let capture: StoredCapture;

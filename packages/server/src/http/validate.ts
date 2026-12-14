@@ -72,10 +72,12 @@ const rect = object({ x: number, y: number, width: number, height: number });
 const target = object({
   purposeId: nullable(string),
   recordKey: nullable(string),
-  clues: object({ tagName: string, role: nullable(string), label: nullable(string), path: string }),
+  clues: object({ tagName: string, role: nullable(string), label: nullable(string), path: string, "portalDepth?": number }),
 });
 const scope = literal("shared", "record");
 const location = object({ screen: string, viewState, target, scope });
+const triggerSurface = literal("popover", "modal", "drawer", "tab");
+const anchorTrigger = object({ target, "surface?": triggerSurface, safeAutoOpen: boolean });
 const anchor = object({
   screen: string,
   viewState,
@@ -90,6 +92,7 @@ const anchor = object({
     persona: nullable(string),
     userAgent: nullable(string),
   }),
+  "trigger?": anchorTrigger,
 });
 const capture = union(
   object({ status: literal("captured"), fileId: string }),

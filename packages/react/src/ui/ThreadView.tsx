@@ -47,6 +47,10 @@ export interface ThreadViewProps {
   onSend: () => void;
   onClose: () => void;
   onShow: () => void;
+  /** 1-click action to open a hidden target's visible trigger button on this page. */
+  triggerAction?: { label: string; onOpen: () => void } | null;
+  /** 1-click navigation link when the thread is on another screen of this same origin and restoreContext isn't wired. */
+  goToScreen?: { path: string; href: string } | null;
   onReattach: () => void;
   notify: (message: string, action?: { label: string; run: () => void }) => void;
   /** Filters the sidebar by a tag. */
@@ -597,6 +601,16 @@ function Context(props: ThreadViewProps & { thread: ThreadDetail; otherSiteLabel
             </div>
           )}
           <div className="row wrap" style={{ marginTop: 6 }}>
+            {state !== "live" && props.triggerAction != null && (
+              <button type="button" className="btn small" onClick={props.triggerAction.onOpen} disabled={reveal.status === "restoring"}>
+                {props.triggerAction.label}
+              </button>
+            )}
+            {state === "other-screen" && props.goToScreen != null && (
+              <a className="btn small" href={props.goToScreen.href}>
+                Go to {props.goToScreen.path}
+              </a>
+            )}
             <button type="button" className="btn small" onClick={props.onShow} disabled={reveal.status === "restoring"}>
               Show in prototype
             </button>

@@ -27,6 +27,12 @@ export interface TargetClues {
   label: string | null;
   /** Structural path of tag names and sibling positions from the anchor root. */
   path: string;
+  /**
+   * Number of path segments from the anchor root to the nearest enclosing
+   * portal/overlay surface when picked inside one (e.g. `1` for
+   * `body > div[role="dialog"]`). Undefined for normal page-flow targets.
+   */
+  portalDepth?: number;
 }
 
 export interface Rect {
@@ -34,6 +40,17 @@ export interface Rect {
   y: number;
   width: number;
   height: number;
+}
+
+/** The kind of ephemeral surface a trigger control opens. */
+export type TriggerSurface = "popover" | "modal" | "drawer" | "tab";
+
+/** Clues for the control that opened an ephemeral surface containing a target. */
+export interface AnchorTrigger {
+  target: Target;
+  surface?: TriggerSurface;
+  /** Whether the trigger matched the strict non-destructive allowlist at capture time. */
+  safeAutoOpen: boolean;
 }
 
 /** The information stored to locate a target in the right context. */
@@ -44,6 +61,8 @@ export interface Anchor {
   target: Target;
   scope: Scope;
   evidence: Evidence;
+  /** Optional trigger clues when the target lived inside a closed/ephemeral surface. */
+  trigger?: AnchorTrigger;
 }
 
 /** Original evidence saved with the first message (F6). */

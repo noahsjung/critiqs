@@ -96,6 +96,7 @@ test("reports itself as a server in the host app, current with the component", a
     developerResends: true,
     threadMadeWith: true,
     threadMentions: true,
+    anchorTrigger: true,
     sites: true,
     projectDeletion: true,
     webhooks: { allowLocalUrls: true },
@@ -1575,4 +1576,51 @@ test("auto-bootstrap validates project options before opening the store", async 
   await expect(
     createCritiqsHandler({ database: bunDriver(new Database(":memory:")), project: { id: BOOTSTRAP_ID, name: "App", reviewUrl: "ftp://bad" } }),
   ).rejects.toThrow("https://");
+});
+
+test("createThread validates and preserves optional anchor.trigger while staying compatible with anchors without it", async () => {
+  const { handler, sent } = await server();
+  const dana = await signIn(handler, sent, "dana@example.com", "Dana");
+  const projectId = (await dana.api("createProject", { name: "Trigger app", reviewUrl: null })).body.value as string;
+  const trigger = {
+    target: {
+      purposeId: null,
+      recordKey: null,
+      clues: { tagName: "button", role: null, label: "Quick filters", path: "main:1/button:1" },
+    },
+    surface: "popover" as const,
+    safeAutoOpen: true,
+  };
+  const created = await dana.api("createThread", {
+    projectId,
+    anchor: { ...anchor, trigger },
+    body: "Inside popover",
+    tags: [],
+    capture: { status: "failed", failureReason: "Blocked" },
+  });
+  expect(created.status).toBe(200);
+  const threadId = created.body.value as string;
+  const detail = (await dana.api("thread", { threadId })).body.value;
+  expect(detail.anchor.trigger).toEqual(trigger);
+
+  // Rejects invalid surface or missing safeAutoOpen.
+  const badSurface = await dana.api("createThread", {
+    projectId,
+    anchor: { ...anchor, trigger: { ...trigger, surface: "toast" } },
+    body: "Invalid",
+    tags: [],
+    capture: { status: "failed", failureReason: "Blocked" },
+  });
+  expect(badSurface.status).toBe(400);
+  expect(badSurface.body.error?.code).toBe("invalid");
+
+  const badFlag = await dana.api("createThread", {
+    projectId,
+    anchor: { ...anchor, trigger: { target: trigger.target } },
+    body: "Invalid",
+    tags: [],
+    capture: { status: "failed", failureReason: "Blocked" },
+  });
+  expect(badFlag.status).toBe(400);
+  expect(badFlag.body.error?.code).toBe("invalid");
 });

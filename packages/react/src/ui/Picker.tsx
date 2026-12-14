@@ -27,6 +27,7 @@ export function Picker({
   paused,
   onOutsideClick,
   exposedRight,
+  allowedClickRef,
 }: {
   host: Element;
   hint: string | null;
@@ -36,6 +37,8 @@ export function Picker({
   /** While a composer is open: keep blocking the prototype, but do not pick. */
   paused: boolean;
   onOutsideClick?: () => void;
+  /** Allows Critiqs's own synchronous trigger-open click to reach its target element while in Comment mode. */
+  allowedClickRef?: { current: Element | null };
 }) {
   const [hovered, setHovered] = useState<PickedTarget | null>(null);
   const onPickRef = useRef(onPick);
@@ -59,8 +62,13 @@ export function Picker({
       if (paused || fromCritiqs(event)) return setHovered(null);
       setHovered(pick(event));
     };
+    const isAllowedTriggerEvent = (event: Event) => {
+      const allowed = allowedClickRef?.current ?? null;
+      return allowed !== null && event.target instanceof Node && allowed.contains(event.target);
+    };
     const block = (event: Event) => {
       if (fromCritiqs(event)) return;
+      if (isAllowedTriggerEvent(event)) return;
       event.preventDefault();
       // With a Critiqs menu or dialog open, a key may arrive from the page when
       // focus left it, such as from a button disabled while saving. It is kept
@@ -71,6 +79,7 @@ export function Picker({
     };
     const onClick = (event: MouseEvent) => {
       if (fromCritiqs(event)) return;
+      if (isAllowedTriggerEvent(event)) return;
       block(event);
       if (madeUp(event, trustedEventsOnly)) return;
       if (paused) return onOutsideRef.current?.();

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { type Deployment, HOSTED_BACKEND_URL, madeWithArg, resolveDeployment, siteUrlOf } from "../src/deployment.ts";
+import { anchorForBackend, type Deployment, HOSTED_BACKEND_URL, locationForBackend, madeWithArg, resolveDeployment, siteUrlOf } from "../src/deployment.ts";
 
 test("pairs a deployment URL with its HTTP address", () => {
   expect(siteUrlOf("https://happy-otter-123.convex.cloud")).toBe("https://happy-otter-123.convex.site");
@@ -34,6 +34,7 @@ test("reads the sign-in service the deployment trusts, checking it is current to
     connections: false,
     threadMadeWith: false,
     threadMentions: false,
+    anchorTrigger: false,
     reviewLinks: false,
     sites: false,
     thumbnails: false,
@@ -102,6 +103,7 @@ test("a server in the host app answers at its path, with its own sign-in", async
     connections: false,
     threadMadeWith: false,
     threadMentions: false,
+    anchorTrigger: false,
     reviewLinks: false,
     sites: false,
     thumbnails: false,
@@ -160,9 +162,9 @@ test("records opened projects only where the backend reports address lists", asy
 test("reads single-address edits, keyed creates, preset tag edits, connections, and how threads were left, and thread mentions only where the backend reports them", async () => {
   const config = (value: unknown) =>
     (async () =>
-      Response.json({ signInUrl: "https://team.convex.site", protocol: 5, addressEdits: value, addressNotes: value, createKeys: value, presetTags: value, connections: value, threadMadeWith: value, threadMentions: value })) as unknown as typeof fetch;
-  expect(await resolveDeployment("https://team.convex.cloud", config(true))).toMatchObject({ addressEdits: true, addressNotes: true, createKeys: true, presetTags: true, connections: true, threadMadeWith: true, threadMentions: true });
-  const off = { addressEdits: false, addressNotes: false, createKeys: false, presetTags: false, connections: false, threadMadeWith: false, threadMentions: false };
+      Response.json({ signInUrl: "https://team.convex.site", protocol: 5, addressEdits: value, addressNotes: value, createKeys: value, presetTags: value, connections: value, threadMadeWith: value, threadMentions: value, anchorTrigger: value })) as unknown as typeof fetch;
+  expect(await resolveDeployment("https://team.convex.cloud", config(true))).toMatchObject({ addressEdits: true, addressNotes: true, createKeys: true, presetTags: true, connections: true, threadMadeWith: true, threadMentions: true, anchorTrigger: true });
+  const off = { addressEdits: false, addressNotes: false, createKeys: false, presetTags: false, connections: false, threadMadeWith: false, threadMentions: false, anchorTrigger: false };
   expect(await resolveDeployment("https://team.convex.cloud", config(undefined))).toMatchObject(off);
   expect(await resolveDeployment("https://team.convex.cloud", config("yes"))).toMatchObject(off);
 });
@@ -173,6 +175,36 @@ test("a new thread says it was left with the extension only from the extension's
   expect(madeWithArg(records)).toEqual({});
   // An older backend would refuse an argument it doesn't know.
   expect(madeWithArg({ threadMadeWith: false } as Deployment, "extension")).toEqual({});
+});
+
+test("anchorForBackend and locationForBackend send trigger and portalDepth only to backends that report anchorTrigger", () => {
+  const trigger = {
+    target: { purposeId: null, recordKey: null, clues: { tagName: "button", role: null, label: "Filters", path: "main:1/button:1" } },
+    surface: "popover" as const,
+    safeAutoOpen: true,
+  };
+  const anchor = {
+    screen: "/items",
+    viewState: {},
+    target: { purposeId: null, recordKey: null, clues: { tagName: "button", role: null, label: "Apply", path: "div:2/button:1", portalDepth: 1 } },
+    scope: "shared" as const,
+    evidence: { url: "https://app.example/items", viewport: { width: 1280, height: 800 }, marker: null, capturedAt: 1, revision: null, userAgent: null, persona: null },
+    trigger,
+  };
+  expect(anchorForBackend({ anchorTrigger: true } as Deployment, anchor).trigger).toEqual(trigger);
+  expect(anchorForBackend({ anchorTrigger: true } as Deployment, anchor).target.clues.portalDepth).toBe(1);
+  const stripped = anchorForBackend({ anchorTrigger: false } as Deployment, anchor);
+  expect("trigger" in stripped).toBe(false);
+  expect("portalDepth" in stripped.target.clues).toBe(false);
+  expect(stripped.screen).toBe("/items");
+
+  const strippedLoc = locationForBackend({ anchorTrigger: false } as Deployment, {
+    screen: "/items",
+    viewState: {},
+    target: anchor.target,
+    scope: "shared",
+  });
+  expect("portalDepth" in strippedLoc.target.clues).toBe(false);
 });
 
 test("reads thumbnails only where the backend reports them", async () => {
