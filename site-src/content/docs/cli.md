@@ -54,6 +54,10 @@ If your account belongs to one organization, `init` creates the project there im
 | `--project-env-file <file>` | File where `init` sets the project ID, relative to `--dir`, instead of the framework's own (see [what init changes](/docs/install#what-init-changes-by-framework)): `.env.local` for Vite and Next.js apps, `.env` for Nuxt, Astro and Flask, `manage.py` for Django, `config/environments/development.rb` for Rails (`.env` with dotenv). A `.py` or `.rb` file gets a development default in code; any other file gets a `NAME=value` line. Pick a file your framework loads: Django, and Rails without dotenv, load no `.env` file, and `init` warns when you choose one for them. Also accepted as `--env-file`. |
 | `--json` | Print one JSON result to stdout and send progress (including remote setup codes) to stderr. |
 | `--cloud` | Use Critiqs Cloud (the default). |
+| `--self-hosted[=sqlite\|postgres]` | Scaffold and wire an embedded SQLite or Postgres server inside your app in one pass (also accepts `--self-hosted sqlite` or `--self-hosted postgres`; defaults to `sqlite`). See [self-hosting](/docs/self-hosting). |
+| `--sqlite` | Shorthand for `--self-hosted=sqlite`. |
+| `--postgres` | Shorthand for `--self-hosted=postgres`. |
+| `--project <p_...>` | Use a specific self-hosted project ID (`p_` + 32 lowercase hex chars) instead of generating one (with `--self-hosted`, `--sqlite`, `--postgres`, or `--backend <url>` for a running self-hosted server). |
 | `--own-convex` | Deploy Critiqs's functions to your team's own Convex deployment and write `backend`. See [self-hosting](/docs/self-hosting). |
 | `--backend <url>` | Connect to an already deployed Critiqs backend URL. |
 
@@ -80,7 +84,7 @@ npx critiqs init <projectId> [--dir <path>] [--entry <file>] [--mount <Element>]
 | `--mount <Element>` | Element to place `<Critiqs />` beside. |
 | `--project-env-file <file>` | File where `init` sets the project ID, relative to `--dir`, instead of the framework's own. See `--project-env-file` under `critiqs init` above. |
 
-> **Note:** Flags for creating projects (`--cloud`, `--own-convex`, `--backend`, `--name`, `--org`, `--review-url`, `--remote`, `--browser`, `--new-project`, `--json`) cannot be combined with a `<projectId>` argument.
+> **Note:** Flags for creating or connecting projects (`--cloud`, `--self-hosted`, `--sqlite`, `--postgres`, `--own-convex`, `--backend`, `--project`, `--name`, `--org`, `--review-url`, `--remote`, `--browser`, `--new-project`, `--json`) cannot be combined with a `<projectId>` argument.
 
 ### `critiqs doctor`
 

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Install Critiqs · Critiqs docs</title>
-  <meta name="description" content="Install the Critiqs package for any of 12 frameworks, from React and Vue to Rails and Django, run npx critiqs init, and verify your setup.">
+  <meta name="description" content="Add Critiqs in 2 minutes across 11 packages (12 frameworks) or a script tag, run npx critiqs init, and connect your coding agent.">
   <link rel="canonical" href="https://critiqs.app/docs/install">
   <meta name="theme-color" content="#fbfbfa">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -15,14 +15,14 @@
   <meta property="og:url" content="https://critiqs.app/docs/install">
   <meta property="og:site_name" content="Critiqs">
   <meta property="og:title" content="Install Critiqs · Critiqs docs">
-  <meta property="og:description" content="Install the Critiqs package for any of 12 frameworks, from React and Vue to Rails and Django, run npx critiqs init, and verify your setup.">
+  <meta property="og:description" content="Add Critiqs in 2 minutes across 11 packages (12 frameworks) or a script tag, run npx critiqs init, and connect your coding agent.">
   <meta property="og:image" content="https://critiqs.app/og.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="Critiqs: comment on your live build and hand threads straight to your coding agent">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Install Critiqs · Critiqs docs">
-  <meta name="twitter:description" content="Install the Critiqs package for any of 12 frameworks, from React and Vue to Rails and Django, run npx critiqs init, and verify your setup.">
+  <meta name="twitter:description" content="Add Critiqs in 2 minutes across 11 packages (12 frameworks) or a script tag, run npx critiqs init, and connect your coding agent.">
   <meta name="twitter:image" content="https://critiqs.app/og.png">
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -41,7 +41,7 @@
   "@context": "https://schema.org",
   "@type": "TechArticle",
   "headline": "Install Critiqs",
-  "description": "Install the Critiqs package for any of 12 frameworks, from React and Vue to Rails and Django, run npx critiqs init, and verify your setup.",
+  "description": "Add Critiqs in 2 minutes across 11 packages (12 frameworks) or a script tag, run npx critiqs init, and connect your coding agent.",
   "url": "https://critiqs.app/docs/install",
   "mainEntityOfPage": "https://critiqs.app/docs/install",
   "articleSection": "Get started",
@@ -172,10 +172,20 @@
           <header class="doc-header">
             <nav class="crumbs caption-4" aria-label="Breadcrumb"><ol><li><a href="/docs">Docs</a></li><li>Get started</li></ol></nav>
             <h1 class="heading-3">Install Critiqs</h1>
-            <p class="doc-lede title-2">Install the Critiqs package for any of 12 frameworks, from React and Vue to Rails and Django, run npx critiqs init, and verify your setup.</p>
+            <p class="doc-lede title-2">Add Critiqs in 2 minutes across 11 packages (12 frameworks) or a script tag, run npx critiqs init, and connect your coding agent.</p>
           </header>
-<p>Critiqs has a package for each of 12 frameworks: React 18 or 19 (Vite, Next.js App Router or Pages Router, Remix, Create React App), Vue, Nuxt, Svelte, SvelteKit, Angular, Astro, Solid, Ruby on Rails, Django, and Flask. One setup command, <code>npx critiqs init</code>, finds the framework and adds Critiqs for all of them. The setup command requires Node.js 20 or later, also for Rails, Django, and Flask apps.</p>
-<p>A site with no Critiqs package, such as WordPress or Laravel, can add Critiqs with <a rel="noopener" href="https://github.com/noahsjung/critiqs/tree/main/packages/critiqs#with-a-script-tag">one script tag</a>.</p>
+<p>Critiqs ships 11 packages covering 12 frameworks — React 18 or 19 (Vite, Next.js App Router or Pages Router, Remix, Create React App), Vue, Nuxt, Svelte, SvelteKit, Angular, Astro, Solid, Ruby on Rails, Django, and Flask — plus a <a rel="noopener" href="https://github.com/noahsjung/critiqs/tree/main/packages/critiqs#with-a-script-tag">single script tag</a> for any other site (such as WordPress or Laravel). One command, <code>npx critiqs init</code>, detects your framework and wires everything up. The CLI requires Node.js 20 or later, including for Rails, Django, and Flask apps.</p>
+<h2 id="2-minute-quickstart">2-minute Quickstart<a class="anchor" href="#2-minute-quickstart"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
+<p>For a React or Next.js app on Critiqs Cloud (free to start, no API keys):</p>
+<div class="code-block"><div class="code-head"><span class="code-lang caption-4">sh</span><button class="code-copy caption-3" type="button"><svg class="icon i-copy" aria-hidden="true"><use href="/icons.svg#copy"></use></svg><svg class="icon i-check" aria-hidden="true"><use href="/icons.svg#check"></use></svg><span class="copy-label">Copy</span></button></div><pre><code class="hljs language-sh">npm install critiqs-react
+npx critiqs init</code></pre></div>
+<p>Then start or restart your dev server, click <strong>Sign in</strong> on the Critiqs toolbar, press <code>C</code>, click any element, and post a comment.</p>
+<ul>
+<li><strong>Using another framework?</strong> Pick your package from <a href="#1-install-the-package">Step 1</a> below, then run <code>npx critiqs init</code>.</li>
+<li><strong>Self-hosting with SQLite or Postgres?</strong> Run <code>npx critiqs init --sqlite</code> or <code>npx critiqs init --postgres</code> instead (see <a href="/docs/self-hosting">Self-hosting Critiqs</a>).</li>
+<li><strong>Connecting Claude Code, Cursor, or Codex?</strong> Run <code>npx critiqs sign-in</code> and add <code>npx critiqs mcp</code> to your agent&#39;s MCP config (see <a href="/docs/mcp">MCP</a>), or set up <a href="/docs/webhooks">outgoing <code>@agent</code> webhooks</a>.</li>
+<li><strong>Sharing a built folder without embedding?</strong> Run <code>npx critiqs share dist/</code> (see <a href="/docs/cli#critiqs-share">CLI reference</a>).</li>
+</ul>
 <h2 id="1-install-the-package">1. Install the package<a class="anchor" href="#1-install-the-package"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
 <p>Install your framework&#39;s package in the app&#39;s folder:</p>
 <div class="table-wrap"><table>
@@ -258,6 +268,19 @@ bunx critiqs init</code></pre></div>
 <p>Running <code>init</code> again is safe. It keeps any project ID your code already configures and reuses your project if an earlier run was interrupted. Pass <code>--new-project</code> only if you want a separate project.</p>
 <p>To connect an existing project ID without signing in, pass the ID directly:</p>
 <div class="code-block"><div class="code-head"><span class="code-lang caption-4">sh</span><button class="code-copy caption-3" type="button"><svg class="icon i-copy" aria-hidden="true"><use href="/icons.svg#copy"></use></svg><svg class="icon i-check" aria-hidden="true"><use href="/icons.svg#check"></use></svg><span class="copy-label">Copy</span></button></div><pre><code class="hljs language-sh">npx critiqs init &lt;projectId&gt;</code></pre></div>
+<h3 id="self-hosting-instead-of-critiqs-cloud">Self-hosting instead of Critiqs Cloud?<a class="anchor" href="#self-hosting-instead-of-critiqs-cloud"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h3>
+<p>Run <code>init</code> with a self-hosted flag to keep feedback on your own infrastructure under the MIT license:</p>
+<div class="code-block"><div class="code-head"><span class="code-lang caption-4">sh</span><button class="code-copy caption-3" type="button"><svg class="icon i-copy" aria-hidden="true"><use href="/icons.svg#copy"></use></svg><svg class="icon i-check" aria-hidden="true"><use href="/icons.svg#check"></use></svg><span class="copy-label">Copy</span></button></div><pre><code class="hljs language-sh"><span class="hljs-comment"># Embedded SQLite (Node.js 22.13+ or Bun — add critiqs.sqlite* to .gitignore)</span>
+npx critiqs init --sqlite
+
+<span class="hljs-comment"># Embedded Postgres (shared across multiple servers; install `pg` under Node.js)</span>
+npx critiqs init --postgres
+
+<span class="hljs-comment"># Your own Convex deployment</span>
+npx critiqs init --own-convex</code></pre></div>
+<blockquote>
+<p><strong>Note for static Vite apps:</strong> <code>--sqlite</code> and <code>--postgres</code> scaffold a server handler (<code>critiqs.server.ts</code>). Because a plain Vite SPA has no server runtime, mount that handler inside your Node.js or Bun server — or use a full-stack framework (Next.js, SvelteKit, Nuxt, Astro) where <code>init</code> creates the <code>/critiqs</code> route automatically. See <a href="/docs/self-hosting">Self-hosting Critiqs</a>.</p>
+</blockquote>
 <h2 id="what-init-changes-by-framework">What init changes, by framework<a class="anchor" href="#what-init-changes-by-framework"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
 <div class="table-wrap"><table>
 <thead>
@@ -387,15 +410,21 @@ root.<span class="hljs-title function_">render</span>(
 <h2 id="3-check-that-it-works">3. Check that it works<a class="anchor" href="#3-check-that-it-works"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
 <p>Run <code>doctor</code> to check Critiqs in the code, the backend connection, project, review address, and email configuration:</p>
 <div class="code-block"><div class="code-head"><span class="code-lang caption-4">sh</span><button class="code-copy caption-3" type="button"><svg class="icon i-copy" aria-hidden="true"><use href="/icons.svg#copy"></use></svg><svg class="icon i-check" aria-hidden="true"><use href="/icons.svg#check"></use></svg><span class="copy-label">Copy</span></button></div><pre><code class="hljs language-sh">npx critiqs doctor</code></pre></div>
-<p>Each check reports whether it inspected configuration or observed live backend activity. Because <code>doctor</code> never sends an email, uploads a capture, or posts a comment, finish by testing the real flow:</p>
+<p>Each check reports whether it inspected configuration or observed live backend activity. Because <code>doctor</code> never sends an email, uploads a capture, or posts a comment (and a brand-new <strong>Your organization only</strong> project may show an access notice in <code>doctor</code> until checked in a signed-in browser), finish by testing the real flow:</p>
 <ol>
 <li>Start or restart your dev server and open the app in a browser.</li>
-<li>Click <strong>Sign in</strong> on the Critiqs toolbar and sign in with your email code.</li>
+<li>Click <strong>Sign in</strong> on the Critiqs toolbar and sign in with your one-time email code.</li>
 <li>Press <code>C</code>, click an element on the page, and post a test comment.</li>
-<li>Commit your source code changes (not <code>.env.local</code> or <code>.env</code>), set the project ID variable in your staging or preview build settings or environment, and deploy.</li>
-<li>Record the deployed review address so notification emails link to it:</li>
+<li><strong>Invite reviewers:</strong> New projects default to <strong>Your organization only</strong>. Invite teammates under <strong>Who has access</strong> in the sidebar, or switch to <strong>Anyone signed in with the link</strong> for external reviewers.</li>
+<li>Commit your source code changes (never <code>.env.local</code>, <code>.env</code>, or <code>critiqs.sqlite*</code>), set the project ID variable in your staging or preview build settings, leave it unset in production, and deploy.</li>
+<li>Record the deployed review address so notification emails link straight to staging:</li>
 </ol>
 <div class="code-block"><div class="code-head"><span class="code-lang caption-4">sh</span><button class="code-copy caption-3" type="button"><svg class="icon i-copy" aria-hidden="true"><use href="/icons.svg#copy"></use></svg><svg class="icon i-check" aria-hidden="true"><use href="/icons.svg#check"></use></svg><span class="copy-label">Copy</span></button></div><pre><code class="hljs language-sh">npx critiqs init --review-url https://staging.example.com</code></pre></div>
+<h3 id="next-connect-your-coding-agent">Next: connect your coding agent<a class="anchor" href="#next-connect-your-coding-agent"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h3>
+<ul>
+<li><strong>Pull threads via MCP:</strong> <a href="/docs/mcp">Connect a coding agent with MCP</a> (<code>npx critiqs mcp</code> + <code>npx critiqs sign-in</code>) and add the <a href="/docs/agent-skill">Critiqs agent skill</a>.</li>
+<li><strong>Push threads via webhooks:</strong> Send signed HTTP POST events on comments, replies, tags, or <code>@agent</code> mentions with <a href="/docs/webhooks">Outgoing agent webhooks</a>.</li>
+</ul>
         </article>
         <nav class="pager" aria-label="Previous and next">
           <a class="pager-link prev" href="/docs/introduction"><span class="caption-4">Previous</span><span class="title-3">Introduction</span></a>
@@ -406,8 +435,10 @@ root.<span class="hljs-title function_">render</span>(
         <nav class="toc" aria-labelledby="toc-title">
           <p class="toc-title title-4" id="toc-title">On this page</p>
           <ul class="body-6">
+            <li class="toc-h2"><a href="#2-minute-quickstart">2-minute Quickstart</a></li>
             <li class="toc-h2"><a href="#1-install-the-package">1. Install the package</a></li>
             <li class="toc-h2"><a href="#2-run-setup">2. Run setup</a></li>
+            <li class="toc-h3"><a href="#self-hosting-instead-of-critiqs-cloud">Self-hosting instead of Critiqs Cloud?</a></li>
             <li class="toc-h2"><a href="#what-init-changes-by-framework">What init changes, by framework</a></li>
             <li class="toc-h2"><a href="#vite-and-nextjs-setup">Vite and Next.js setup</a></li>
             <li class="toc-h3"><a href="#vite">Vite</a></li>
@@ -416,6 +447,7 @@ root.<span class="hljs-title function_">render</span>(
             <li class="toc-h3"><a href="#other-react-setups">Other React setups</a></li>
             <li class="toc-h2"><a href="#keep-critiqs-out-of-production-with-requireprojectid">Keep Critiqs out of production with requireProjectId</a></li>
             <li class="toc-h2"><a href="#3-check-that-it-works">3. Check that it works</a></li>
+            <li class="toc-h3"><a href="#next-connect-your-coding-agent">Next: connect your coding agent</a></li>
           </ul>
         </nav>
         <a class="md-link caption-4" href="/docs/install.md">View as Markdown</a>

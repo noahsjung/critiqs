@@ -249,6 +249,9 @@ args = [&quot;critiqs&quot;, &quot;mcp&quot;]</code></pre></div>
 <p>The sign-in lasts until you run <code>npx critiqs sign-out</code> (or call <code>critiqs_sign_out</code>), 30 days without use, or 90 days total.</p>
 <h2 id="mcp-tools-reference">MCP tools reference<a class="anchor" href="#mcp-tools-reference"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
 <p>All 13 tools below are served by <code>npx critiqs mcp</code>. Pass <code>backend</code> only when your project runs on a deployment other than Critiqs Cloud.</p>
+<blockquote>
+<p><strong>Note for team-owned Convex deployments:</strong> MCP tools default to Critiqs Cloud even if your app&#39;s code configures a custom <code>backend</code>. Pass <code>backend: &quot;https://&lt;deployment&gt;.convex.cloud&quot;</code> on MCP tool calls (matching the <code>--backend</code> URL you used with <code>npx critiqs sign-in</code>) so the server looks up the right saved sign-in.</p>
+</blockquote>
 <h3 id="reading-feedback-and-mockups">Reading feedback and mockups<a class="anchor" href="#reading-feedback-and-mockups"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h3>
 <div class="table-wrap"><table>
 <thead>

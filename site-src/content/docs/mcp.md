@@ -115,6 +115,8 @@ The sign-in lasts until you run `npx critiqs sign-out` (or call `critiqs_sign_ou
 
 All 13 tools below are served by `npx critiqs mcp`. Pass `backend` only when your project runs on a deployment other than Critiqs Cloud.
 
+> **Note for team-owned Convex deployments:** MCP tools default to Critiqs Cloud even if your app's code configures a custom `backend`. Pass `backend: "https://<deployment>.convex.cloud"` on MCP tool calls (matching the `--backend` URL you used with `npx critiqs sign-in`) so the server looks up the right saved sign-in.
+
 ### Reading feedback and mockups
 
 | Tool | Main inputs | What it returns |

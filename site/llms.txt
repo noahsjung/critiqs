@@ -7,7 +7,7 @@ Critiqs is installed with the package for the app's framework (`critiqs-react` f
 ## Get started
 
 - [Introduction](https://critiqs.app/docs/introduction.md): Learn what Critiqs is, who uses it, and how feedback flows from a staging or preview build to developers and coding agents.
-- [Install Critiqs](https://critiqs.app/docs/install.md): Install the Critiqs package for any of 12 frameworks, from React and Vue to Rails and Django, run npx critiqs init, and verify your setup.
+- [Install Critiqs](https://critiqs.app/docs/install.md): Add Critiqs in 2 minutes across 11 packages (12 frameworks) or a script tag, run npx critiqs init, and connect your coding agent.
 - [Projects and project IDs](https://critiqs.app/docs/projects.md): Share one feedback list across staging, preview, and QA builds using a single project ID, and configure monorepos and review addresses.
 - [Backends](https://critiqs.app/docs/backends.md): Choose between Critiqs Cloud (the default hosted service) and self-hosting Critiqs on your team's own Convex deployment.
 
