@@ -810,3 +810,339 @@ test("a name two people share is refused even when newer people with similar nam
   const ok = await agent.call("critiqs_reply", { thread: ids.department, body: "Fixed", mention: ["Leeroy"], backend: BACKEND });
   expect(data(ok).mentioned).toEqual([{ id: expect.any(String), name: "Leeroy" }]);
 });
+
+/** The identity inside the agent's saved access token, so tests can also act as that exact reviewer. */
+function signedInIdentity(config: string) {
+  const token = JSON.parse(readFileSync(join(config, "sign-in.v2.json"), "utf8")).services[SITE].accessToken;
+  const claims = claimsOf(token);
+  return { subject: claims.sub, tokenIdentifier: `${claims.iss}|${claims.sub}`, name: claims.name, email: claims.email, email_verified: true };
+}
+
+test("critiqs_projects discovers projects across organizations newest activity first, filters them, and hands projectId straight to critiqs_comments and critiqs_mockups", async () => {
+  const { t, config, tools } = local();
+  const agent = tools();
+
+  // Signed-out prompt matches critiqs_comments.
+  const before = await agent.call("critiqs_projects", { backend: BACKEND });
+  expect(before.isError).toBe(true);
+  expect(before.content[0]!.text).toContain("isn't signed in");
+  expect(before.content[0]!.text).toContain("critiqs_sign_in");
+
+  await signIn(t, agent);
+  const dana = t.withIdentity(signedInIdentity(config));
+  const lee = t.withIdentity(reviewer("Lee"));
+
+  // Dana creates two projects in her home organization: one with older activity, one with no threads.
+  const quiet = await dana.mutation(api.projects.create, { name: "Quiet Draft", reviewUrl: "https://quiet.example", reviewAccess: "organization" });
+  const homeActive = await dana.mutation(api.projects.create, { name: "Home Planner", reviewUrl: "https://home.example/app", reviewAccess: "organization" });
+  await dana.mutation(api.threads.create, { projectId: homeActive, anchor, body: "Older home comment", tags: ["Bug"], capture: { status: "failed", failureReason: "x" } });
+  const homeOrgId = (await dana.query(api.organizations.mine, {}))[0]!.id;
+
+  // Lee creates a project in his organization ("Acme") and invites Dana as a regular member.
+  const acmeProject = await lee.mutation(api.projects.create, { name: "Acme Checkout", reviewUrl: "https://checkout.acme.example", reviewAccess: "organization" });
+  const acmeOrgId = (await lee.query(api.organizations.mine, {}))[0]!.id;
+  await lee.mutation(api.organizations.rename, { organizationId: acmeOrgId, name: "Acme" });
+  await lee.mutation(api.organizations.invite, { organizationId: acmeOrgId, email: "dana@example.com", role: "member" });
+  await dana.mutation(api.users.sync, {});
+
+  // Lee leaves two open threads in Acme Checkout (so both are unread by Dana) and adds a mockup.
+  const acmeThread1 = await lee.mutation(api.threads.create, { projectId: acmeProject, anchor, body: "Button copy needs polish #copy", tags: [], capture: { status: "failed", failureReason: "x" } });
+  const acmeThread2 = await lee.mutation(api.threads.create, { projectId: acmeProject, anchor, body: "Price alignment is off", tags: ["Bug"], capture: { status: "failed", failureReason: "x" } });
+  const copyId = await upload(lee, acmeProject, COPY, { purpose: "pageCopy" });
+  await lee.action(api.mockups.create, {
+    projectId: acmeProject,
+    title: "Cleaner checkout CTA",
+    source: { url: "https://checkout.acme.example/cart", screen: "cart", viewState: {}, revision: null, persona: null },
+    snapshot: { storageId: copyId, width: 1440, height: 900, scrollY: 0, viewportHeight: 900, capturedAt: 1 },
+  });
+
+  // Give deterministic timestamps: Acme Checkout is newest, Home Planner is older, Quiet Draft has no threads.
+  await t.run(async (ctx) => {
+    for (const thread of await ctx.db.query("threads").collect()) {
+      const ts = thread.projectId === acmeProject ? MAR : JAN;
+      await ctx.db.patch(thread._id, { createdAt: ts, lastMessageAt: ts });
+    }
+  });
+
+  const listed = await agent.call("critiqs_projects", { backend: BACKEND });
+  expect(listed.isError).toBeUndefined();
+  expect(listed.content[0]!.text).toBe("3 projects.");
+  const result = data(listed);
+  expect(result).toMatchObject({ total: 3, returned: 3, truncated: false, complete: true });
+  expect(result.projects.map((project: any) => project.id)).toEqual([acmeProject, homeActive, quiet]);
+  expect(result.projects[0]).toMatchObject({
+    id: acmeProject,
+    name: "Acme Checkout",
+    organization: { id: acmeOrgId, name: "Acme", role: "member" },
+    isOwner: false,
+    reviewAccess: "organization",
+    reviewUrl: "https://checkout.acme.example/",
+    lastActivityAt: new Date(MAR).toISOString(),
+    activity: { open: 2, unread: 2, partial: false },
+  });
+  expect(result.projects[1]).toMatchObject({
+    id: homeActive,
+    name: "Home Planner",
+    organization: { id: homeOrgId, role: "admin" },
+    isOwner: true,
+    activity: { open: 1, unread: 0, partial: false },
+  });
+  expect(result.projects[2]).toMatchObject({ id: quiet, lastActivityAt: null, activity: { open: 0, unread: 0, partial: false } });
+
+  // Client-side filters: org (by name and ID), text, limit.
+  expect(data(await agent.call("critiqs_projects", { org: "acme", backend: BACKEND })).projects.map((p: any) => p.id)).toEqual([acmeProject]);
+  expect(data(await agent.call("critiqs_projects", { org: homeOrgId, backend: BACKEND })).projects.map((p: any) => p.id)).toEqual([homeActive, quiet]);
+  expect(data(await agent.call("critiqs_projects", { text: "planner", backend: BACKEND })).projects.map((p: any) => p.id)).toEqual([homeActive]);
+  const limited = data(await agent.call("critiqs_projects", { limit: 1, backend: BACKEND }));
+  expect({ total: limited.total, returned: limited.returned, truncated: limited.truncated, ids: limited.projects.map((p: any) => p.id) }).toEqual({
+    total: 3,
+    returned: 1,
+    truncated: true,
+    ids: [acmeProject],
+  });
+
+  // Seamless handoff: discovered projectId works immediately with critiqs_comments and critiqs_mockups.
+  const discoveredId = result.projects[0].id;
+  const comments = await agent.call("critiqs_comments", { projectId: discoveredId, backend: BACKEND });
+  expect(comments.isError).toBeUndefined();
+  expect(data(comments).threads.map((thread: any) => thread.id).sort()).toEqual([acmeThread1, acmeThread2].sort());
+
+  const mockups = await agent.call("critiqs_mockups", { projectId: discoveredId, backend: BACKEND });
+  expect(mockups.isError).toBeUndefined();
+  expect(data(mockups).mockups.map((mockup: any) => mockup.title)).toEqual(["Cleaner checkout CTA"]);
+});
+
+test("critiqs_project inspects owner, member, and external-reviewer projects with graceful degradation and refuses unauthorized org-only projects", async () => {
+  const { t, config, tools } = local();
+  const agent = tools();
+
+  // Signed-out prompt.
+  const signedOut = await agent.call("critiqs_project", { projectId: "p1", backend: BACKEND });
+  expect(signedOut.isError).toBe(true);
+  expect(signedOut.content[0]!.text).toContain("isn't signed in");
+
+  await signIn(t, agent);
+  const dana = t.withIdentity(signedInIdentity(config));
+  const lee = t.withIdentity(reviewer("Lee"));
+  const sam = t.withIdentity(reviewer("Sam"));
+
+  // 1. Owner project: Dana creates a project with sites, a hidden site, a wildcard pattern, tags/groups, and a participant (Lee).
+  const ownedId = await dana.mutation(api.projects.create, { name: "Owner Studio", reviewUrl: "https://studio.example/home", reviewAccess: "anyone" });
+  await dana.mutation(api.projects.setAddresses, { projectId: ownedId, addresses: ["https://studio.example", "https://qa.studio.example", "https://hidden.studio.example", "https://*.studio.example"] });
+  await dana.mutation(api.projects.updateAddress, { projectId: ownedId, address: "https://qa.studio.example", name: "QA", hidden: false });
+  await dana.mutation(api.projects.updateAddress, { projectId: ownedId, address: "https://hidden.studio.example", name: "Hidden", hidden: true });
+  await lee.mutation(api.threads.create, { projectId: ownedId, anchor, body: "Fix button wording #copy", tags: ["Bug"], capture: { status: "failed", failureReason: "x" } });
+  const customGroup = await dana.mutation(api.tags.createGroup, { projectId: ownedId, name: "Launch blockers" });
+
+  const owned = await agent.call("critiqs_project", { projectId: ownedId, backend: BACKEND });
+  expect(owned.isError).toBeUndefined();
+  expect(owned.content[0]!.text).toContain('Project "Owner Studio"');
+  expect(owned.content[0]!.text).toContain("anyone with link");
+  expect(owned.content[0]!.text).toContain("1 open (1 unread)");
+  const ownedData = data(owned);
+  expect(ownedData.project).toMatchObject({
+    id: ownedId,
+    name: "Owner Studio",
+    isOwner: true,
+    reviewAccess: "anyone",
+    reviewUrl: "https://studio.example/home",
+    defaultSite: "https://studio.example",
+  });
+  expect(ownedData.activity).toEqual({ open: 1, unread: 1, partial: false });
+  // Hidden site is omitted from `sites`, while `addresses` (owner-only) includes hidden sites and wildcard patterns.
+  expect(ownedData.sites.map((site: any) => [site.origin, site.primary, site.name])).toEqual([
+    ["https://studio.example", true, null],
+    ["https://qa.studio.example", false, "QA"],
+  ]);
+  expect(ownedData.addresses.map((entry: any) => [entry.address, entry.hidden, entry.site])).toEqual([
+    ["https://studio.example", false, true],
+    ["https://qa.studio.example", false, true],
+    ["https://hidden.studio.example", true, true],
+    ["https://*.studio.example", false, false],
+  ]);
+  expect(ownedData.canOrganizeTags).toBe(true);
+  expect(ownedData.tags.map((tag: any) => tag.key)).toContain("copy");
+  expect(ownedData.tagGroups.map((group: any) => group.id)).toContain(customGroup);
+  expect(ownedData.participants).toEqual([{ id: expect.any(String), name: "Lee" }]);
+
+  // 2. Regular organization member: Lee owns an org-only project and invites Dana as a member.
+  const memberProjectId = await lee.mutation(api.projects.create, { name: "Team Portal", reviewUrl: "https://portal.team.example", reviewAccess: "organization" });
+  const leeOrgId = (await lee.query(api.organizations.mine, {}))[0]!.id;
+  await lee.mutation(api.organizations.rename, { organizationId: leeOrgId, name: "Team Org" });
+  await lee.mutation(api.organizations.invite, { organizationId: leeOrgId, email: "dana@example.com", role: "member" });
+  await dana.mutation(api.users.sync, {});
+  await lee.mutation(api.projects.setAddresses, { projectId: memberProjectId, addresses: ["https://portal.team.example", "https://*.team.example"] });
+  await lee.mutation(api.threads.create, { projectId: memberProjectId, anchor, body: "Welcome note", tags: [], capture: { status: "failed", failureReason: "x" } });
+
+  const memberView = await agent.call("critiqs_project", { projectId: memberProjectId, backend: BACKEND });
+  expect(memberView.isError).toBeUndefined();
+  const memberData = data(memberView);
+  expect(memberData.project).toMatchObject({
+    id: memberProjectId,
+    name: "Team Portal",
+    organization: { id: leeOrgId, name: "Team Org", role: "member" },
+    isOwner: false,
+    reviewAccess: "organization",
+    defaultSite: "https://portal.team.example",
+  });
+  expect(memberData.sites).toHaveLength(1);
+  // Owner-only address list degrades cleanly to null without failing the call.
+  expect(memberData.addresses).toBeNull();
+  expect(memberData.canOrganizeTags).toBe(false);
+  expect(memberData.activity).toEqual({ open: 1, unread: 1, partial: false });
+  expect(memberData.participants).toEqual([{ id: expect.any(String), name: "Lee" }]);
+
+  // 3. External reviewer on an "anyone" project owned by Sam (Dana is not in Sam's org).
+  const publicId = await sam.mutation(api.projects.create, { name: "Public Demo", reviewUrl: "https://demo.sam.example", reviewAccess: "anyone" });
+  await sam.mutation(api.threads.create, { projectId: publicId, anchor, body: "Public thread", tags: ["Bug"], capture: { status: "failed", failureReason: "x" } });
+  const externalView = await agent.call("critiqs_project", { projectId: publicId, backend: BACKEND });
+  expect(externalView.isError).toBeUndefined();
+  const externalData = data(externalView);
+  expect(externalData.project).toMatchObject({
+    id: publicId,
+    name: "Public Demo",
+    organization: null,
+    isOwner: false,
+    reviewAccess: "anyone",
+    reviewUrl: "https://demo.sam.example/",
+    defaultSite: null,
+  });
+  // Org-only sites and owner-only addresses both degrade cleanly to null.
+  expect(externalData.sites).toBeNull();
+  expect(externalData.addresses).toBeNull();
+  expect(externalData.activity).toEqual({ open: 1, unread: 1, partial: false });
+  expect(externalData.participants).toEqual([{ id: expect.any(String), name: "Sam" }]);
+
+  // 4. Unauthorized external reviewer on an org-only project owned by Sam is refused consistently.
+  const privateId = await sam.mutation(api.projects.create, { name: "Secret App", reviewAccess: "organization" });
+  const refused = await agent.call("critiqs_project", { projectId: privateId, backend: BACKEND });
+  expect(refused.isError).toBe(true);
+  expect(refused.content[0]!.text).toContain("This project is limited to members of its organization");
+
+  // 5. Soft-deleted project is refused as non-existent.
+  await dana.mutation(api.projects.remove, { projectId: ownedId });
+  const deleted = await agent.call("critiqs_project", { projectId: ownedId, backend: BACKEND });
+  expect(deleted.isError).toBe(true);
+  expect(deleted.content[0]!.text).toContain("This project does not exist");
+});
+
+test("device sign-in accepts pending project invitations while keeping discovery read-only", async () => {
+  const { t, tools, calls } = local();
+  const lee = t.withIdentity(reviewer("Lee"));
+  const seedId = await lee.mutation(api.projects.create, { name: "Seed", reviewAccess: "organization" });
+  const orgId = (await lee.query(api.projects.get, { projectId: seedId })).organization!.id;
+  const vaultId = await lee.mutation(api.projects.create, { name: "Vault", organizationId: orgId, reviewAccess: "invited", reviewUrl: "https://vault.example" });
+  await lee.mutation(api.projects.invite, { projectId: vaultId, email: "dana@example.com" });
+
+  // Dana signs in via MCP device flow without any separate browser/website users:sync call.
+  const agent = tools();
+  const finished = await signIn(t, agent);
+  expect(finished.isError).toBeUndefined();
+  expect(calls).toContain("users:sync");
+
+  // Discovery immediately returns the granted invite-only project and makes zero users:sync calls itself.
+  calls.length = 0;
+  const listed = await agent.call("critiqs_projects", { backend: BACKEND });
+  expect(listed.isError).toBeUndefined();
+  expect(calls).not.toContain("users:sync");
+  const listedData = data(listed);
+  expect(listedData.projects.map((project: any) => [project.id, project.name, project.reviewAccess])).toEqual([[vaultId, "Vault", "invited"]]);
+
+  // Project summary agrees with structured reviewAccess: "invited".
+  const inspected = await agent.call("critiqs_project", { projectId: vaultId, backend: BACKEND });
+  expect(inspected.isError).toBeUndefined();
+  expect(calls).not.toContain("users:sync");
+  expect(inspected.content[0]!.text).toContain("invited people only");
+  expect(inspected.content[0]!.text).not.toContain("anyone with link");
+  expect(data(inspected).project.reviewAccess).toBe("invited");
+
+  // Dana was invited only to Vault (specific scope), so Seed stays forbidden without fetching supplementary queries.
+  calls.length = 0;
+  const denied = await agent.call("critiqs_project", { projectId: seedId, backend: BACKEND });
+  expect(denied.isError).toBe(true);
+  expect(denied.structuredContent).toBeUndefined();
+  expect(calls.filter((call) => call.includes(":"))).toEqual(["projects:get"]);
+});
+
+test("discovery respects project scope through grant, revocation, demotion, and external access without supplementary calls on denial", async () => {
+  const { t, config, tools, calls } = local();
+  const agent = tools();
+  await signIn(t, agent);
+  const dana = t.withIdentity(signedInIdentity(config));
+  const lee = t.withIdentity(reviewer("Lee"));
+
+  // Lee owns an organization with one project in each reviewAccess mode: organization, invited, anyone.
+  const orgProjId = await lee.mutation(api.projects.create, { name: "Org Only", reviewAccess: "organization", reviewUrl: "https://org.example" });
+  const orgId = (await lee.query(api.projects.get, { projectId: orgProjId })).organization!.id;
+  const invitedProjId = await lee.mutation(api.projects.create, { name: "Invited Vault", organizationId: orgId, reviewAccess: "invited", reviewUrl: "https://vault.example" });
+  const anyoneProjId = await lee.mutation(api.projects.create, { name: "Anyone Demo", organizationId: orgId, reviewAccess: "anyone", reviewUrl: "https://demo.example" });
+  await lee.mutation(api.threads.create, { projectId: invitedProjId, anchor, body: "Vault thread", tags: [], capture: { status: "failed", failureReason: "x" } });
+  await lee.mutation(api.threads.create, { projectId: anyoneProjId, anchor, body: "Demo thread", tags: [], capture: { status: "failed", failureReason: "x" } });
+
+  const listedIds = async () => data(await agent.call("critiqs_projects", { backend: BACKEND })).projects.map((project: any) => project.id).sort();
+  const expectDeniedWithoutExtras = async (projectId: string) => {
+    calls.length = 0;
+    const res = await agent.call("critiqs_project", { projectId, backend: BACKEND });
+    expect(res.isError).toBe(true);
+    expect(res.structuredContent).toBeUndefined();
+    expect(calls.filter((call) => call.includes(":"))).toEqual(["projects:get"]);
+  };
+
+  // 1. External reviewer: lists zero org projects, denied on org-only and invite-only, allowed on anyone (without org/sites/addresses).
+  expect(await listedIds()).toEqual([]);
+  await expectDeniedWithoutExtras(orgProjId);
+  await expectDeniedWithoutExtras(invitedProjId);
+  const externalAnyone = data(await agent.call("critiqs_project", { projectId: anyoneProjId, backend: BACKEND }));
+  expect(externalAnyone.project).toMatchObject({ id: anyoneProjId, reviewAccess: "anyone", organization: null, isOwner: false });
+  expect(externalAnyone.sites).toBeNull();
+  expect(externalAnyone.addresses).toBeNull();
+
+  // 2. Invited as specific-scope member with only Invited Vault: sees Invited Vault only, summary says "invited people only".
+  await lee.mutation(api.organizations.invite, { organizationId: orgId, email: "dana@example.com", role: "member", projectScope: "specific", projectIds: [invitedProjId] });
+  // Pending invite before sync grants nothing.
+  expect(await listedIds()).toEqual([]);
+  await expectDeniedWithoutExtras(invitedProjId);
+
+  await dana.mutation(api.users.sync, {});
+  const danaId = await t.run(async (ctx) => (await ctx.db.query("users").collect()).find((u) => u.email === "dana@example.com")!._id);
+  expect(await listedIds()).toEqual([invitedProjId]);
+  const vaultView = await agent.call("critiqs_project", { projectId: invitedProjId, backend: BACKEND });
+  expect(vaultView.isError).toBeUndefined();
+  expect(vaultView.content[0]!.text).toContain("invited people only");
+  expect(data(vaultView).project).toMatchObject({ id: invitedProjId, reviewAccess: "invited", isOwner: false });
+  expect(data(vaultView).activity).toEqual({ open: 1, unread: 1, partial: false });
+  await expectDeniedWithoutExtras(orgProjId);
+  // Uninvited specific member on anyone project still gets no organization/sites/addresses metadata.
+  const uninvitedSpecificAnyone = data(await agent.call("critiqs_project", { projectId: anyoneProjId, backend: BACKEND }));
+  expect(uninvitedSpecificAnyone.project.organization).toBeNull();
+  expect(uninvitedSpecificAnyone.sites).toBeNull();
+  expect(uninvitedSpecificAnyone.addresses).toBeNull();
+
+  // 3. Revoke explicit grant -> immediate denial and zero listed projects, staying revoked even after resync.
+  await lee.mutation(api.projects.removeMember, { projectId: invitedProjId, userId: danaId });
+  expect(await listedIds()).toEqual([]);
+  await expectDeniedWithoutExtras(invitedProjId);
+  await dana.mutation(api.users.sync, {});
+  expect(await listedIds()).toEqual([]);
+  await expectDeniedWithoutExtras(invitedProjId);
+
+  // 4. Switch to "all" member -> sees Org Only + Anyone Demo, still denied on Invited Vault until explicitly added.
+  await lee.mutation(api.organizations.setMemberProjectScope, { organizationId: orgId, userId: danaId, projectScope: "all" });
+  expect(await listedIds()).toEqual([anyoneProjId, orgProjId].sort());
+  await expectDeniedWithoutExtras(invitedProjId);
+
+  // 5. Promote to org admin -> sees all three projects with management rights on Invited Vault; demote -> loses Invited Vault again.
+  await lee.mutation(api.organizations.setRole, { organizationId: orgId, userId: danaId, role: "admin" });
+  expect(await listedIds()).toEqual([anyoneProjId, invitedProjId, orgProjId].sort());
+  const adminVault = data(await agent.call("critiqs_project", { projectId: invitedProjId, backend: BACKEND }));
+  expect(adminVault.project).toMatchObject({ id: invitedProjId, isOwner: true, reviewAccess: "invited" });
+
+  await lee.mutation(api.organizations.setRole, { organizationId: orgId, userId: danaId, role: "member" });
+  expect(await listedIds()).toEqual([anyoneProjId, orgProjId].sort());
+  await expectDeniedWithoutExtras(invitedProjId);
+
+  // 6. Remove from organization -> lists none and loses org-only project immediately.
+  await lee.mutation(api.organizations.removeMember, { organizationId: orgId, userId: danaId });
+  expect(await listedIds()).toEqual([]);
+  await expectDeniedWithoutExtras(orgProjId);
+});
