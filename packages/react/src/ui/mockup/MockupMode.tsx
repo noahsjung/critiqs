@@ -1,7 +1,7 @@
 import { type Anchor, type MockupDetail, type MockupSource, type PageCopy, removeLink, type ThreadMockup, type ViewState } from "@critiqs/core";
 import { type MutableRefObject, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { isTyping, useFrameValue, useStoredState } from "../../hooks.ts";
-import type { ResolvedContext } from "../../host.ts";
+import type { ResolvedContext, SidebarLayout } from "../../host.ts";
 import { type DescribeCopy, runAiTurn, type TurnStatus, turnFailure } from "../../mockup/ai-turn.ts";
 import { describeHidden, describeShown } from "../../mockup/describe.ts";
 import { type FrozenPage, pageRecordKey } from "../../mockup/freeze.ts";
@@ -22,9 +22,11 @@ import {
 import type { LiveThread } from "../../model.ts";
 import { errorMessage, type MockupTransport, useTransport } from "../../transport.ts";
 import { openLayer } from "../common.tsx";
+import { useHidden } from "../hidden.ts";
 import { madeUp, useCritiqsRoot } from "../../root.ts";
 import { useReviewPanel } from "../review-panel.ts";
-import { useSidebarWidth } from "../sidebar-width.tsx";
+import { useSidebarDragging, useSidebarWidth, useWindowHeight, useWindowWidth } from "../sidebar-width.tsx";
+import { prefersReducedMotion, shouldPushViewport, usePrefersReducedMotion } from "../viewport-push.ts";
 import { areaOf, Canvas, type CanvasContent, type CanvasHandle, type CanvasPin, sameArea } from "./Canvas.tsx";
 import {
   AddComment,
@@ -38,6 +40,7 @@ import {
   ModelChoice,
   OldVersionBanner,
   PanelFrame,
+  type PanelMotion,
   pageLabel,
   ReplyBox,
   ThreadList,
@@ -85,6 +88,12 @@ export function MockupMode(props: {
    */
   area?: () => Element | null;
   panelOpen: boolean;
+  /** Desktop side panel layout: `"push"` (default) pushes the Mockup canvas beside the open panel on wide viewports; `"overlay"` overlays it. */
+  sidebarLayout?: SidebarLayout;
+  /** Smoothly slide the Mockup panel and canvas on open/close (in-page mounts). */
+  animatePanel?: boolean;
+  /** Slide the Mockup panel and canvas in on mount (when entering Mockup mode from a closed sidebar). */
+  animateInitialEnter?: boolean;
   /** Set to what Escape does here: true when it closed something, false when Mockup mode itself should end. */
   escapeRef: MutableRefObject<(() => boolean) | null>;
   /** Null when the prototype can't restore views, so a thread from another page opens on its copy alone. */
@@ -128,13 +137,41 @@ export function MockupMode(props: {
   const [replies, setReplies] = useState<Record<string, string>>({});
   const [sending, setSending] = useState(false);
   const [taking, setTaking] = useState(false);
-  const [width, setWidth] = useState(() => window.innerWidth);
+  const width = useWindowWidth();
+  const height = useWindowHeight();
   const panelWidth = useSidebarWidth();
+  const dragging = useSidebarDragging();
+  const reducedMotion = usePrefersReducedMotion();
+  const critiqsHidden = useHidden();
   const sheet = useReviewPanel()?.layout === "sheet";
   const readArea = useCallback(() => (props.area === undefined ? null : areaOf(props.area())), [props.area]);
   const area = useFrameValue(readArea, props.area !== undefined, sameArea);
-  // The live page's width: its frame's, where it is in one, or this window's.
-  const liveWidth = area?.frame.width ?? width;
+  const canPushCanvas = area === null && !sheet && props.sidebarLayout !== "overlay" && shouldPushViewport(width, panelWidth);
+  const canvasPushWidth = props.panelOpen && canPushCanvas ? panelWidth : 0;
+  const animatePanel = props.animatePanel === true && !sheet;
+  const animateCanvasPush = animatePanel && area === null && !dragging && !reducedMotion;
+  const [panelRendered, setPanelRendered] = useState(props.panelOpen);
+  const [animatePanelEnter, setAnimatePanelEnter] = useState(
+    () => props.panelOpen && animatePanel && props.animateInitialEnter === true && !critiqsHidden && !prefersReducedMotion(),
+  );
+  if (props.panelOpen && !panelRendered) {
+    setPanelRendered(true);
+    setAnimatePanelEnter(animatePanel && !critiqsHidden && !prefersReducedMotion());
+  } else if (!props.panelOpen && panelRendered && (!animatePanel || critiqsHidden || prefersReducedMotion())) {
+    setPanelRendered(false);
+  }
+  const panelClosing = panelRendered && !props.panelOpen;
+  const finishPanelClose = useCallback(() => setPanelRendered(false), []);
+  // Clear enter-slide flag after paint so switching between list, draft, and thread while already open never re-slides.
+  useEffect(() => {
+    if (animatePanelEnter) setAnimatePanelEnter(false);
+  }, [animatePanelEnter]);
+  const panelMotion: PanelMotion = useMemo(
+    () => ({ animated: animatePanel, animateEnter: animatePanelEnter, closing: panelClosing, onCloseComplete: finishPanelClose }),
+    [animatePanel, animatePanelEnter, panelClosing, finishPanelClose],
+  );
+  // The live page's width: its frame's, where it is in one, or this window's content area beside the pushed panel.
+  const liveWidth = area?.frame.width ?? Math.max(1, width - canvasPushWidth);
   const canvas = useRef<CanvasHandle>(null);
   // The models the reviewer's connection offers here; a choice shows only when there are several.
   const choiceQuery = transport.useAiChoice(props.modelLists === true ? projectId : null);
@@ -233,12 +270,6 @@ export function MockupMode(props: {
     const own = detail.snapshots.find((snapshot) => snapshot._id === openThread?.mockup?.snapshotId);
     dispatch({ type: "show-copy", snapshotId: (own ?? closestCopy(detail.snapshots, liveWidth)!)._id });
   }, [detail, snapshotId, openThread]);
-
-  useEffect(() => {
-    const onResize = () => setWidth(window.innerWidth);
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, []);
 
   const html = useCopyHtml(mockups, snapshotId, notify);
 
@@ -495,7 +526,7 @@ export function MockupMode(props: {
   // Rendering
 
   // The part of the window the copy shows in, left of a panel beside it (a sheet covers its lower part instead).
-  const visible = area?.visible ?? { x: 0, y: 0, width, height: window.innerHeight };
+  const visible = area?.visible ?? { x: 0, y: 0, width: Math.max(0, width - canvasPushWidth), height };
   const exposedRight = Math.min(visible.x + visible.width, props.panelOpen && !sheet ? width - panelWidth : width);
   const hintStyle = { left: (visible.x + exposedRight) / 2, top: visible.y + 12, maxWidth: Math.max(0, exposedRight - visible.x - 24) };
   const selection = state.view === "list" ? state.selection : null;
@@ -519,6 +550,7 @@ export function MockupMode(props: {
   const list = (
     <PanelFrame
       hidden={!listing}
+      motion={panelMotion}
       header={
         <>
           <h2 className="grow">Mockup</h2>
@@ -537,6 +569,7 @@ export function MockupMode(props: {
   // what was typed or added waits for the next new thread in this visit.
   const draft = drafting && (
     <PanelFrame
+      motion={panelMotion}
       header={
         <>
           {/* Not while the first message is sending: the thread it saves opens next, and would replace a newer draft. */}
@@ -575,7 +608,7 @@ export function MockupMode(props: {
     const back = <BackToThreads onBack={() => dispatch({ type: "list" })} />;
     if (detailQuery.status === "error" || detail === null) {
       return (
-        <PanelFrame header={<>{back}<h2>Mockup</h2><CloseButton onClose={props.onClose} /></>}>
+        <PanelFrame motion={panelMotion} header={<>{back}<h2>Mockup</h2><CloseButton onClose={props.onClose} /></>}>
           {detailQuery.status === "error" ? (
             <div className="empty">
               <strong>Can't open this mockup thread</strong>
@@ -590,6 +623,7 @@ export function MockupMode(props: {
     const linked = detail.linkedThreadIds;
     return (
       <PanelFrame
+        motion={panelMotion}
         header={
           <>
             {back}
@@ -677,6 +711,9 @@ export function MockupMode(props: {
         selectedThreadId={open?.threadId ?? null}
         onPin={() => undefined}
         exposedRight={exposedRight}
+        pushRight={canvasPushWidth}
+        animatePush={animateCanvasPush}
+        animateInitialPush={props.animateInitialEnter === true}
         area={area}
         working={editing}
       />
@@ -699,8 +736,8 @@ export function MockupMode(props: {
           }}
         />
       )}
-      {props.panelOpen && panel}
-      {props.panelOpen && list}
+      {panelRendered && panel}
+      {panelRendered && list}
       {state.view === "list" && state.visit !== null && <VisitDialog visit={state.visit} onGo={() => void goToVisit()} onCancel={cancelVisit} />}
     </>
   );

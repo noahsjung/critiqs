@@ -1,10 +1,11 @@
 import { MOCKUP_NODE_ATTRIBUTE, type MockupEdit, type Rect } from "@critiqs/core";
-import { type Ref, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { type Ref, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { useFrameValue } from "../../hooks.ts";
 import { madeUp, passedOnFrom, useCritiqsRoot } from "../../root.ts";
 import { renderSnapshot } from "../../mockup/render.ts";
 import type { ElementChoice } from "../../mockup/state.ts";
 import { initials } from "../format.ts";
+import { prefersReducedMotion } from "../viewport-push.ts";
 
 /** What the canvas shows: a copy's HTML with a version's changes. `key` names it, so the same copy and version isn't shown twice. */
 export interface CanvasContent {
@@ -77,6 +78,9 @@ export function Canvas({
   selectedThreadId,
   onPin,
   exposedRight,
+  pushRight = 0,
+  animatePush = false,
+  animateInitialPush = false,
   working,
   area = null,
   handle,
@@ -92,12 +96,19 @@ export function Canvas({
   onPin: (threadId: string) => void;
   /** The right edge not covered by the panel; outlines and pins stay left of it. */
   exposedRight: number;
+  /** Horizontal space (px) reserved on the right for the Mockup side panel when pushing (`0` when closed, overlaying, or over a frame). */
+  pushRight?: number;
+  /** Smoothly animate `right` changes in lockstep with the Mockup panel (disabled during drag and reduced motion). */
+  animatePush?: boolean;
+  /** Slide the canvas's right edge in from 0 on initial mount when entering Mockup mode from a closed sidebar. */
+  animateInitialPush?: boolean;
   /** Critiqs AI is changing this copy: a light sweeps over it until the new version arrives. */
   working: boolean;
   /** Over a frame in this document rather than the whole window. */
   area?: CanvasArea | null;
   handle: Ref<CanvasHandle>;
 }) {
+  const canvasRef = useRef<HTMLDivElement>(null);
   const frames = [useRef<HTMLIFrameElement>(null), useRef<HTMLIFrameElement>(null)] as const;
   const [front, setFront] = useState<{ index: 0 | 1; key: string | null }>({ index: 0, key: null });
   const frontRef = useRef(front);
@@ -168,16 +179,31 @@ export function Canvas({
   }, [pins, hidden, exposedRight, frontDocument]);
   const placed = useFrameValue(readPins, pins.length > 0 && front.key !== null, samePins);
 
+  const pushed = area === null ? Math.max(0, Math.round(pushRight)) : 0;
+  const initialSlide = useRef({ active: animateInitialPush && animatePush && area === null && pushed > 0, pushed });
+  useLayoutEffect(() => {
+    const element = canvasRef.current;
+    if (!initialSlide.current.active || element === null || prefersReducedMotion()) return;
+    element.style.transition = "none";
+    element.style.right = "0px";
+    element.getBoundingClientRect();
+    element.style.transition = "";
+    element.style.right = `${initialSlide.current.pushed}px`;
+  }, []);
+
   const shownHover = choosing && !hidden ? hovered : null;
   // Over a frame, the canvas keeps window coordinates (pins and outlines are placed in them) and is clipped to the frame's visible part,
   // so what's around the frame, such as the page's own bar, stays in view and takes the pointer.
-  const clip =
-    area === null
-      ? undefined
-      : { clipPath: `inset(${area.visible.y}px ${window.innerWidth - area.visible.x - area.visible.width}px ${window.innerHeight - area.visible.y - area.visible.height}px ${area.visible.x}px)` };
+  const canvasStyle =
+    area !== null
+      ? { clipPath: `inset(${area.visible.y}px ${window.innerWidth - area.visible.x - area.visible.width}px ${window.innerHeight - area.visible.y - area.visible.height}px ${area.visible.x}px)` }
+      : pushed > 0 || animatePush
+        ? { right: pushed }
+        : undefined;
   const placedFrame = area === null ? undefined : { right: "auto", bottom: "auto", left: area.frame.x, top: area.frame.y, width: area.frame.width, height: area.frame.height };
+  const className = ["mockup-canvas", hidden && "original", area === null && animatePush && "animated"].filter(Boolean).join(" ");
   return (
-    <div className={`mockup-canvas${hidden ? " original" : ""}`} data-testid="mockup-canvas" style={clip}>
+    <div ref={canvasRef} className={className} data-testid="mockup-canvas" style={canvasStyle}>
       {frames.map((ref, index) => {
         // A copy is shown only once its clicks are stopped (`guard`); until then a link in it could navigate its frame, so it takes no pointer.
         const shown = index === front.index && front.key !== null;

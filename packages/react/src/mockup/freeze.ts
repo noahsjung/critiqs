@@ -1,5 +1,6 @@
 import { MOCKUP_NODE_ATTRIBUTE } from "@critiqs/core";
 import { HOST_TAG, isCritiqsHostElement, MASK_ATTRIBUTE, PLAIN_HOST_ATTRIBUTE } from "../constants.ts";
+import { stripViewportPushFromClone, viewportPushWidthFor } from "../ui/viewport-push.ts";
 
 /** A page copy (snapshot): the page's HTML, styles, and state, with nothing that runs. */
 export interface FrozenPage {
@@ -71,6 +72,7 @@ export async function freezePage(options: { document?: Document } = {}): Promise
 
   const html = inert.importNode(source.documentElement, true);
   copyElement(source.documentElement, html, { inert, sheets, view });
+  stripViewportPushFromClone(source.documentElement, html);
 
   const head = html.querySelector("head") ?? html.insertBefore(inert.createElement("head"), html.firstChild);
   for (const sheet of source.adoptedStyleSheets ?? []) head.append(styleElement(inert, sheets.text(sheet), sheet.media.mediaText));
@@ -99,11 +101,14 @@ export async function freezePage(options: { document?: Document } = {}): Promise
   }
 
   const root = source.documentElement;
+  const pushWidth = viewportPushWidthFor(root);
+  const viewportWidth = Math.max(1, view.innerWidth - pushWidth);
+  const rootScrollWidth = pushWidth > 0 ? Math.max(viewportWidth, root.scrollWidth - pushWidth) : root.scrollWidth;
   return {
     html: `${source.compatMode === "BackCompat" ? "" : "<!DOCTYPE html>"}${html.outerHTML}`,
-    width: Math.max(root.scrollWidth, source.body?.scrollWidth ?? 0),
+    width: Math.max(rootScrollWidth, source.body?.scrollWidth ?? 0),
     height: Math.max(root.scrollHeight, source.body?.scrollHeight ?? 0),
-    viewportWidth: view.innerWidth,
+    viewportWidth,
     scrollY: view.scrollY,
     viewportHeight: view.innerHeight,
     capturedAt,

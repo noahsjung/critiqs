@@ -9,28 +9,62 @@ import { describeViewState, fullTime, relativeTime } from "../format.ts";
 import { BackIcon, CloseIcon, CommentIcon, TicketIcon } from "../icons.tsx";
 import { useReviewPanel } from "../review-panel.ts";
 import { SidebarResizer, useSidebarWidth } from "../sidebar-width.tsx";
+import { useSidebarSlideMotion } from "../viewport-push.ts";
 import { ticketText } from "../Tickets.tsx";
 import { AI_NAME } from "./MockupThread.tsx";
+
+export interface PanelMotion {
+  animated: boolean;
+  animateEnter: boolean;
+  closing: boolean;
+  onCloseComplete: () => void;
+}
 
 /** The Mockup panel's frame: in the right-hand place the comments sidebar takes. */
 export function PanelFrame({
   hidden = false,
+  motion,
   header,
   tools,
   footer,
   children,
 }: {
   hidden?: boolean;
+  motion?: PanelMotion;
   header: ReactNode;
   tools?: ReactNode;
   footer?: ReactNode;
   children: ReactNode;
 }) {
+  const ref = useRef<HTMLElement>(null);
   const width = useSidebarWidth();
   // A review link's page on a narrow screen shows the panel as a sheet over the frame's lower part, as it does the comments.
   const sheet = useReviewPanel()?.layout === "sheet";
+  const animated = !sheet && (motion?.animated ?? false);
+  const closing = !sheet && (motion?.closing ?? false);
+  useSidebarSlideMotion(ref, {
+    animated,
+    animateEnter: motion?.animateEnter ?? false,
+    closing,
+    onCloseComplete: motion?.onCloseComplete ?? (() => undefined),
+    active: !hidden,
+  });
+  const className = sheet
+    ? "sidebar mockup-panel sheet"
+    : animated
+      ? closing
+        ? "sidebar mockup-panel animated offscreen"
+        : "sidebar mockup-panel animated"
+      : "sidebar mockup-panel";
   return (
-    <aside className={sheet ? "sidebar mockup-panel sheet" : "sidebar mockup-panel"} aria-label="Mockup" hidden={hidden} style={sheet ? undefined : { width }}>
+    <aside
+      ref={ref}
+      className={className}
+      aria-label="Mockup"
+      aria-hidden={closing || undefined}
+      hidden={hidden}
+      style={sheet ? undefined : { width }}
+    >
       {!sheet && <SidebarResizer />}
       <div className="sidebar-header">{header}</div>
       {tools}

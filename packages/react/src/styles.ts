@@ -520,6 +520,8 @@ button.hashtag { cursor: pointer; }
 
 /* Mockup mode: the page copy covers the prototype beneath Critiqs's panels */
 .mockup-canvas { position: fixed; inset: 0; background: #fff; }
+.mockup-canvas.animated { transition: right 180ms ease-out; }
+@media (prefers-reduced-motion: reduce) { .mockup-canvas.animated { transition: none; } }
 .mockup-canvas iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; visibility: hidden; background: #fff; }
 .mockup-canvas iframe.shown { visibility: visible; }
 /* Holding Original shows the live prototype through the copy, which still takes the pointer. */

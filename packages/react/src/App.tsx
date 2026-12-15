@@ -60,7 +60,7 @@ import { connectedTrackers } from "./ui/Tickets.tsx";
 import { type ReplyState, type RevealState, ThreadView } from "./ui/ThreadView.tsx";
 import { ThreadWindow } from "./ui/ThreadWindow.tsx";
 import { SidebarResizer, sidebarWidth, useSidebarDragging, useSidebarWidth, useWindowWidth } from "./ui/sidebar-width.tsx";
-import { prefersReducedMotion, runningTransitions, shouldPushViewport, SIDEBAR_MOTION_MS, useViewportPush } from "./ui/viewport-push.ts";
+import { prefersReducedMotion, shouldPushViewport, useSidebarSlideMotion, useViewportPush } from "./ui/viewport-push.ts";
 import { type Mode, Toolbar } from "./ui/Toolbar.tsx";
 import { type MockupRequest, MockupMode, type ShowPage } from "./ui/mockup/MockupMode.tsx";
 import { InReviewPage, type ReviewPanel } from "./ui/review-panel.ts";
@@ -526,22 +526,26 @@ function PanelApp({
   useEffect(() => {
     hiddenChanged.current?.(hidden);
   }, [hidden]);
-  // Desktop viewport push: only for an active in-page mount (never review links, extension side panel, Mockup, hidden, or narrow viewports).
+  // Desktop viewport push: active for any open in-page side panel (Project, Comments, Setup, Docs, or Mockup),
+  // never for review links, extension side panel, hidden state, overlay layout, or narrow viewports.
   const unavailable = required && projectMissing;
   const pushManaged = page.overPage && reviewPanel === null && !unavailable;
-  const pushActive =
-    pushManaged &&
-    props.sidebarLayout !== "overlay" &&
-    sidebarOpen &&
-    !inMockup &&
-    !hidden &&
-    shouldPushViewport(windowWidth, sideWidth);
+  const pushAllowed = props.sidebarLayout !== "overlay" && shouldPushViewport(windowWidth, sideWidth);
+  const pushActive = pushManaged && pushAllowed && panelShown && !hidden;
+  const lastCommitted = useRef({ panelShown, inMockup });
+  const panelWasOpen = lastCommitted.current.panelShown;
+  const mockupModeTransition = lastCommitted.current.inMockup !== inMockup;
+  useLayoutEffect(() => {
+    lastCommitted.current = { panelShown, inMockup };
+  }, [panelShown, inMockup]);
   useViewportPush({
     managed: pushManaged,
     active: pushActive,
     width: sideWidth,
     dragging: sidebarDragging,
-    immediate: hidden || inMockup,
+    immediate: hidden,
+    // Snap `<html>` across Mockup mode entry/exit so freezing measures the settled width and leaving Mockup never shows a blank strip.
+    snap: mockupModeTransition,
   });
   const animateSidebar = pushManaged && !inMockup;
   const wantSidebar = sidebarOpen && !inMockup;
@@ -549,7 +553,7 @@ function PanelApp({
   const [animateSidebarEnter, setAnimateSidebarEnter] = useState(false);
   if (wantSidebar && !sidebarRendered) {
     setSidebarRendered(true);
-    setAnimateSidebarEnter(animateSidebar && !hidden && !prefersReducedMotion());
+    setAnimateSidebarEnter(animateSidebar && !hidden && !prefersReducedMotion() && !panelWasOpen);
   } else if (!wantSidebar && sidebarRendered && (!animateSidebar || hidden || prefersReducedMotion())) {
     setSidebarRendered(false);
   }
@@ -1813,6 +1817,9 @@ function PanelApp({
           request={mockupRequest}
           area={mockups?.kind === "frame" ? mockups.frame : undefined}
           panelOpen={mockupOpen}
+          sidebarLayout={props.sidebarLayout}
+          animatePanel={pushManaged}
+          animateInitialEnter={pushManaged && !hidden && !panelWasOpen}
           escapeRef={mockupEscape}
           showPage={pageState.restores ? showMockupPage : null}
           onClose={closeMockupPanel}
@@ -2076,57 +2083,7 @@ function SidebarFrame({
   const { animate, animateEnter, closing, onCloseComplete } = useContext(SidebarMotionContext);
   const animated = animate && !sheet;
   const ref = useRef<HTMLElement>(null);
-  const closeDone = useRef(onCloseComplete);
-  closeDone.current = onCloseComplete;
-
-  // Slide in cleanly from offscreen when opened interactively, leaving `transform: none` at rest
-  // so `position: fixed` menus inside the sidebar stay anchored to the viewport.
-  useLayoutEffect(() => {
-    const element = ref.current;
-    if (!animated || !animateEnter || element === null || prefersReducedMotion()) return;
-    element.style.transition = "none";
-    element.style.transform = "translateX(100%)";
-    element.getBoundingClientRect();
-    element.style.transition = "";
-    element.style.transform = "";
-  }, [animated, animateEnter]);
-
-  // Slide out cleanly when closed; unmount immediately when reduced motion or no transition runs.
-  useLayoutEffect(() => {
-    if (!closing) return;
-    const element = ref.current;
-    if (!animated || element === null || prefersReducedMotion()) {
-      closeDone.current();
-      return;
-    }
-    element.getBoundingClientRect();
-    const running = runningTransitions(element, "transform");
-    if (running.length === 0) {
-      closeDone.current();
-      return;
-    }
-    let cancelled = false;
-    const finish = () => {
-      if (cancelled) return;
-      cancelled = true;
-      clearTimeout(timer);
-      closeDone.current();
-    };
-    const timer = setTimeout(finish, SIDEBAR_MOTION_MS + 60);
-    void Promise.allSettled(running.map((animation) => animation.finished)).then(finish);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [closing, animated]);
-
-  // Set `inert` imperatively so React 18 and 19 both block keyboard focus while closing without warnings.
-  useLayoutEffect(() => {
-    const element = ref.current;
-    if (element === null) return;
-    if (closing) element.setAttribute("inert", "");
-    else element.removeAttribute("inert");
-  }, [closing]);
+  useSidebarSlideMotion(ref, { animated, animateEnter, closing, onCloseComplete });
 
   const className = sheet ? "sidebar sheet" : animated ? (closing ? "sidebar animated offscreen" : "sidebar animated") : "sidebar";
   return (
