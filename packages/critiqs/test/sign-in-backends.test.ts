@@ -498,6 +498,8 @@ test("the MCP tools refuse a backend the sign-in wasn't approved for as a tool e
   const tools = createTools({ cwd: config, env, fetchFn, open: () => {}, sleep: () => new Promise(() => {}) });
   try {
     for (const [name, args] of [
+      ["critiqs_projects", { backend: mirror }],
+      ["critiqs_project", { projectId: "p1", backend: mirror }],
       ["critiqs_comments", { projectId: "p1", backend: mirror }],
       ["critiqs_thread", { thread: "t1", backend: mirror }],
       ["critiqs_reply", { thread: "t1", body: "Fixed", backend: mirror }],

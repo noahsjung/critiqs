@@ -244,7 +244,22 @@ app's own server.
    current Critiqs backend). Critiqs Cloud's older sign-in service names no
    backend; then check only that the page's address is the one given. Never
    ask for the code the person receives by email.
-2. **`critiqs_comments`** (`projectId`, required; `status`: `"open"` by
+2. **`critiqs_projects`** (`org`: organization ID or name; `text`: substring in
+   project name or review address; `limit`, 1 to 200, default 50) lists every
+   Critiqs project the signed-in person belongs to across their organizations,
+   newest activity first, with each project's ID, name, `organization` (`id`,
+   `name`, `role`), `isOwner`, `reviewAccess`, `reviewUrl`, preset `tags`,
+   `lastActivityAt`, and open/unread thread `activity` counts. Call this first
+   when you don't know a project's `projectId`.
+3. **`critiqs_project`** (`projectId`, required) inspects one project: metadata,
+   `organization`, `isOwner`, `reviewAccess` (`"organization"` or `"anyone"`),
+   `reviewUrl`, `defaultSite`, `sites` (for organization members and owners),
+   `activity` (`open`, `unread`, `partial`), `tags`, `tagGroups`,
+   `canOrganizeTags`, mentionable `participants` (up to 8 most recently active
+   people other than the signed-in user), and `addresses` (the configured
+   address list for project owners). Fields restricted by role degrade cleanly
+   to `null`.
+4. **`critiqs_comments`** (`projectId`, required; `status`: `"open"` by
    default, `"resolved"`, or `"all"`; `author`: a display name or an author ID;
    `since` and `until`: a date such as `2026-10-01`, a date and time, or an age
    such as `7d`; `tag`; `screen`; `text`; `limit`, 50 by default). Returns
@@ -255,22 +270,22 @@ app's own server.
    reattached. With author, time, or text filters, a thread matches when any of
    its messages does, and each message's `matches` says which. `truncated`
    says when more matched than `limit`.
-3. **`critiqs_thread`** (`thread`: an ID or a Critiqs link) adds mentions,
+5. **`critiqs_thread`** (`thread`: an ID or a Critiqs link) adds mentions,
    reactions, who last resolved or reopened the thread and who moved it, its
    screenshot's state, and, where the backend has tickets, `tickets`: each
    Linear, GitHub Issues, or Jira ticket linked to it, with its key, title,
    status (`lastKnown` when Critiqs can no longer check it), and address.
-4. **`critiqs_screenshot`** (`thread`; `file` to save it) returns what the
+6. **`critiqs_screenshot`** (`thread`; `file` to save it) returns what the
    reviewer saw, with the commented element outlined. Images over 5 MB need
    `file`.
-5. **`critiqs_reply`** (`thread`, `body`; `mention`: display names or author
+7. **`critiqs_reply`** (`thread`, `body`; `mention`: display names or author
    IDs from `critiqs_thread`; `revision`, such as the commit) posts a reply as
    the signed-in person, shown as "Name · via coding agent". Use it once the
    work is done, to say what changed and ask the right people to check it.
    Everyone else in the thread is emailed about it (unless they turned that
    off); people you mention get a mention email. Write only what you actually
    did and verified.
-6. **`critiqs_mockups`** (`projectId`, required; `screen`; `text` in the
+8. **`critiqs_mockups`** (`projectId`, required; `screen`; `text` in the
    title; `limit`, 50 by default) lists the project's mockups, most recently
    changed first: proposed changes reviewers made with Critiqs AI on frozen
    copies of a page. Each has the page it was made from (address, screen,
@@ -278,7 +293,7 @@ app's own server.
    its page copies' IDs and widths, and its mockup threads: each one's ID,
    status, first message, author, and last activity. A mockup made in the
    Mockup panel has one thread, whose first message says what it is for.
-7. **`critiqs_mockup`** (`mockup`, required; `version`, the latest by
+9. **`critiqs_mockup`** (`mockup`, required; `version`, the latest by
    default, or `0` for the original copies; `saveCopies`, a folder) returns
    what to build. For each page copy, `edits` lists every change from the
    original copy in order: CSS rules, text, attributes, and inserted,
@@ -308,6 +323,7 @@ app's own server.
 | `didn't say clearly which addresses` or `didn't confirm it with the approval` | The sign-in service didn't confirm both addresses the page showed, so the computer kept nothing. Tell the person; its operator deploys the current Critiqs backend. |
 | `people are named` | Use one of the listed author IDs. |
 | `No one named … has commented in this project` | Mention only people who have commented there, by the names or author IDs `critiqs_thread` shows. |
+| `can't list your projects yet` | The backend is older than the package; tell the person. Its operator deploys the current backend. |
 | `can't post agent replies yet` | The backend is older than the package; tell the person. Its operator deploys the current backend. |
 | `has no mockups yet` | The backend is older than the package; tell the person. Its operator deploys the current backend. |
 | `runs an older version that can't keep this computer signed in` | The backend is older than the package; tell the person. Its operator deploys the current backend. |

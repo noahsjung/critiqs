@@ -113,7 +113,14 @@ The sign-in lasts until you run `npx critiqs sign-out` (or call `critiqs_sign_ou
 
 ## MCP tools reference
 
-All 13 tools below are served by `npx critiqs mcp`. Pass `backend` only when your project runs on a deployment other than Critiqs Cloud.
+All 15 tools below are served by `npx critiqs mcp`. Pass `backend` only when your project runs on a deployment other than Critiqs Cloud.
+
+### Discovering and inspecting projects
+
+| Tool | Main inputs | What it returns |
+| --- | --- | --- |
+| `critiqs_projects` | `org` (organization ID or name, any case), `text` (substring in project name or review URL), `limit` (1 to 200, default 50), `backend` | Projects the signed-in user belongs to across their organizations, newest activity first, with each project's ID, name, `organization` (`id`, `name`, `role`), `isOwner`, `reviewAccess`, `reviewUrl`, preset `tags`, `lastActivityAt`, and open/unread thread `activity` counts (`open`, `unread`, `partial`). |
+| `critiqs_project` | `projectId` (required), `backend` | One project's metadata, `organization`, `isOwner`, `reviewAccess` (`"organization"` or `"anyone"`), `reviewUrl`, `defaultSite`, `sites` (for organization members and owners), `activity` (`open`, `unread`, `partial`), `tags`, `tagGroups`, `canOrganizeTags`, mentionable `participants` (up to 8 most recently active people other than the signed-in user), and `addresses` (configured address list for project owners). Restricted fields degrade to `null` instead of failing the call. |
 
 ### Reading feedback and mockups
 
@@ -150,11 +157,12 @@ All 13 tools below are served by `npx critiqs mcp`. Pass `backend` only when you
 
 ## Typical agent workflow
 
-1. **List open feedback.** Ask your agent to call `critiqs_comments` with your project ID (defaults to `status: "open"`). Filter by `tag`, `screen`, `author`, or `since` to focus on one area.
-2. **Inspect a thread.** Have the agent call `critiqs_thread` for full discussion details and `critiqs_screenshot` to see the exact element outlined on screen.
-3. **Locate and fix the code.** The agent uses `context.target.purposeId` (your element's `data-critiqs-id`), `context.screen`, `context.viewState`, and the capture to find the component, make the edit, and run tests. For visual proposals in Mockup mode, it calls `critiqs_mockups` and `critiqs_mockup` and implements the edits in your real components and templates rather than copying frozen HTML.
-4. **Reply in the thread.** Once the fix is verified, the agent calls `critiqs_reply` with a short summary of what changed, the build or commit in `revision`, and optional `mention` recipients. Critiqs labels the reply "via coding agent".
-5. **Resolve after review.** Leave the thread open so a reviewer can confirm the change on the next staging or preview build and resolve it.
+1. **Find and inspect the project.** If you don't already have the `projectId`, ask your agent to call `critiqs_projects` to discover projects across your organizations (newest activity first) and `critiqs_project` to inspect its review access, sites, tags, and mentionable participants.
+2. **List open feedback.** Ask your agent to call `critiqs_comments` with your project ID (defaults to `status: "open"`). Filter by `tag`, `screen`, `author`, or `since` to focus on one area.
+3. **Inspect a thread.** Have the agent call `critiqs_thread` for full discussion details and `critiqs_screenshot` to see the exact element outlined on screen.
+4. **Locate and fix the code.** The agent uses `context.target.purposeId` (your element's `data-critiqs-id`), `context.screen`, `context.viewState`, and the capture to find the component, make the edit, and run tests. For visual proposals in Mockup mode, it calls `critiqs_mockups` and `critiqs_mockup` and implements the edits in your real components and templates rather than copying frozen HTML.
+5. **Reply in the thread.** Once the fix is verified, the agent calls `critiqs_reply` with a short summary of what changed, the build or commit in `revision`, and optional `mention` recipients. Critiqs labels the reply "via coding agent".
+6. **Resolve after review.** Leave the thread open so a reviewer can confirm the change on the next staging or preview build and resolve it.
 
 ## Next steps
 

@@ -8,7 +8,7 @@
  */
 import { createInterface } from "node:readline";
 import { resolve } from "node:path";
-import { beginSignIn, listComments, listMockups, postReply, readMockup, readScreenshot, readThread, signInStatus, signOutComputer } from "./agent.mjs";
+import { beginSignIn, listComments, listMockups, listProjects, postReply, readMockup, readProject, readScreenshot, readThread, signInStatus, signOutComputer } from "./agent.mjs";
 import { runInit } from "./init.mjs";
 import { beginSetup, CLOUD_BACKEND_URL, doctor, doctorReport, openBrowser, readiness, SetupError } from "./setup.mjs";
 
@@ -19,7 +19,7 @@ It returns either an address to open on this computer, or, with signIn "remote",
 Critiqs Cloud needs no keys. For the team's own Convex deployment, CONVEX_DEPLOY_KEY must be set in this MCP server's environment; never ask for keys in the conversation.
 Call critiqs_doctor afterwards to check the setup. AI is optional; comments work without it.
 
-To read a project's feedback, call critiqs_comments with the project's ID; it returns each thread's whole discussion and the context to find it in the prototype and its code (screen, view state, the element's data-critiqs-id as target.purposeId, record, build, page). Filter by status, author, time, tag, screen, or text. critiqs_thread adds one thread's mentions, reactions, linked tickets, and who last resolved or moved it, and critiqs_screenshot shows what the reviewer saw. After acting on feedback, critiqs_reply posts a reply in its thread as the signed-in person, marked "via coding agent", such as asking someone to check a fix; everyone in the thread is emailed, and mentioned people get a mention email. Write the reply yourself; never claim something you didn't do. Mockups are proposed changes reviewers made with Critiqs AI on frozen copies of a page; to build one for real, call critiqs_mockups to find it, then critiqs_mockup for its changes, each with the original element's markup and data-critiqs-id to find it in the code, and the discussion behind them. The first time on a computer, these say to sign in: call critiqs_sign_in, pass its address and code to the person exactly, then call critiqs_sign_in_finish. A sign-in is sent only to the backends it was approved for; when one says it isn't approved for a backend, ask the person whether they trust that backend before signing in for it. The sign-in is kept on this computer for later sessions.`;
+To discover which Critiqs projects the signed-in person belongs to across their organizations (newest activity first, with open/unread counts), call critiqs_projects; filter by org, text, or limit. To inspect one project's metadata, review access mode, review address and sites, open/unread thread counts, tags and tag groups, and mentionable participants, call critiqs_project with its projectId. To read a project's feedback, call critiqs_comments with the project's ID (from critiqs_projects or the app's setup); it returns each thread's whole discussion and the context to find it in the prototype and its code (screen, view state, the element's data-critiqs-id as target.purposeId, record, build, page). Filter by status, author, time, tag, screen, or text. critiqs_thread adds one thread's mentions, reactions, linked tickets, and who last resolved or moved it, and critiqs_screenshot shows what the reviewer saw. After acting on feedback, critiqs_reply posts a reply in its thread as the signed-in person, marked "via coding agent", such as asking someone to check a fix; everyone in the thread is emailed, and mentioned people get a mention email. Write the reply yourself; never claim something you didn't do. Mockups are proposed changes reviewers made with Critiqs AI on frozen copies of a page; to build one for real, call critiqs_mockups to find it, then critiqs_mockup for its changes, each with the original element's markup and data-critiqs-id to find it in the code, and the discussion behind them. The first time on a computer, these say to sign in: call critiqs_sign_in, pass its address and code to the person exactly, then call critiqs_sign_in_finish. A sign-in is sent only to the backends it was approved for; when one says it isn't approved for a backend, ask the person whether they trust that backend before signing in for it. The sign-in is kept on this computer for later sessions.`;
 
 const backendProperty = { type: "string", description: "The Critiqs backend's URL, when the project isn't on Critiqs Cloud (the default)." };
 const threadProperty = { type: "string", description: "The thread's ID, or a Critiqs link to it or one of its messages (a URL with ?critiqs=…)." };
@@ -75,7 +75,7 @@ export const TOOLS = [
     inputSchema: {
       type: "object",
       properties: {
-        projectId: { type: "string", description: "The project ID from project setup in the Critiqs sidebar." },
+        projectId: { type: "string", description: "The project ID from critiqs_projects or Project setup in the Critiqs sidebar." },
         dir: dirProperty,
         dryRun: { type: "boolean", description: "Show the change without writing it." },
         entry: { type: "string", description: "The file where the app renders, relative to dir, when the code has no Critiqs yet." },
@@ -95,6 +95,38 @@ export const TOOLS = [
     },
   },
   {
+    name: "critiqs_projects",
+    description:
+      "Lists Critiqs projects the signed-in person belongs to across their organizations, newest activity first. " +
+      "Returns each project's ID, name, organization (id, name, role when present), ownership, review access mode, review address, preset tags, last activity time, and open/unread thread counts. " +
+      "Call this first when you don't know a project's projectId before calling critiqs_project, critiqs_comments, or critiqs_mockups. Says to call critiqs_sign_in when this computer isn't signed in.",
+    annotations: { readOnlyHint: true },
+    inputSchema: {
+      type: "object",
+      properties: {
+        org: { type: "string", description: "Only projects in this organization: an organization ID or name (any case). A name two organizations share is refused with their IDs." },
+        text: { type: "string", description: "Only projects whose name or review address contains this text (any case)." },
+        limit: { type: "number", description: "Most projects to return, 1 to 200. Default 50; the result says when more matched or the workspace limit was reached." },
+        backend: backendProperty,
+      },
+    },
+  },
+  {
+    name: "critiqs_project",
+    description:
+      "Inspects one Critiqs project: metadata, organization and ownership, review access mode (\"organization\" or \"anyone\"), review address and public sites (with default site, forms, review-link and install status for organization members/owners), open/unread thread counts, tags and tag groups, mentionable participants (up to 8 most recently active people other than the signed-in user), and (for project owners) the configured address list. " +
+      "Fields restricted to owners or organization members degrade to null rather than failing the call. Says to call critiqs_sign_in when this computer isn't signed in.",
+    annotations: { readOnlyHint: true },
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectId: { type: "string", description: "The project's ID, from critiqs_projects or Project setup in the Critiqs sidebar." },
+        backend: backendProperty,
+      },
+      required: ["projectId"],
+    },
+  },
+  {
     name: "critiqs_comments",
     description:
       "Reads a Critiqs project's feedback: each matching thread with its whole discussion (author, author ID, time, text, links) and the context to find it in the prototype and its code: screen, view state, the target element (purposeId is its data-critiqs-id), record, scope, page address and window size, demo persona, build revision, and where it was moved. Newest activity first. " +
@@ -103,7 +135,7 @@ export const TOOLS = [
     inputSchema: {
       type: "object",
       properties: {
-        projectId: { type: "string", description: "The project's ID, as Project setup in the Critiqs sidebar shows it." },
+        projectId: { type: "string", description: "The project's ID, from critiqs_projects or Project setup in the Critiqs sidebar." },
         status: { type: "string", enum: ["open", "resolved", "all"], description: 'Which threads: "open" (default), "resolved", or "all".' },
         author: { type: "string", description: "Only messages by this person: a display name (any case) or an author ID from an earlier result. A name two people share is refused with their IDs." },
         since: { type: "string", description: "Only messages written at or after this time: a date (2026-10-01), a date and time, or an age such as 7d, 12h, or 2w." },
@@ -169,7 +201,7 @@ export const TOOLS = [
     inputSchema: {
       type: "object",
       properties: {
-        projectId: { type: "string", description: "The project's ID, as Project setup in the Critiqs sidebar shows it." },
+        projectId: { type: "string", description: "The project's ID, from critiqs_projects or Project setup in the Critiqs sidebar." },
         screen: { type: "string", description: "Only mockups made on this screen, such as user-details." },
         text: { type: "string", description: "Only mockups whose title contains this text (any case)." },
         limit: { type: "number", description: "Most mockups to return, 1 to 100. Default 50; the result says when more matched." },
@@ -393,6 +425,23 @@ export function createTools({ cwd = process.cwd(), env = process.env, open = ope
   const day = (time) => new Date(time).toISOString().slice(0, 10);
   const json = (summary, value) => ({ content: [{ type: "text", text: summary }, { type: "text", text: JSON.stringify(value) }], structuredContent: value });
 
+  async function projects(args) {
+    const result = await listProjects({ ...args, backend: string(args.backend) }, services);
+    const shown = result.returned < result.total ? `${result.returned} of ${result.total}` : `${result.total}`;
+    const filters = [result.filters.org && `org ${result.filters.org}`, result.filters.text && `"${result.filters.text}"`].filter(Boolean);
+    const note = result.complete ? "" : " (workspace list reached its limit; more projects may exist)";
+    return json(`${shown} project${result.total === 1 ? "" : "s"}${filters.length === 0 ? "" : ` match (${filters.join(", ")})`}${note}.`, result);
+  }
+
+  async function project(args) {
+    const result = await readProject({ projectId: args.projectId, backend: string(args.backend) }, services);
+    const org = result.project.organization ? ` in "${result.project.organization.name}"` : "";
+    const access = result.project.reviewAccess === "organization" ? "organization only" : "anyone with link";
+    const open = result.activity === null ? "" : `; ${result.activity.open}${result.activity.partial ? "+" : ""} open (${result.activity.unread}${result.activity.partial ? "+" : ""} unread)`;
+    const sites = result.sites === null ? "" : `, ${result.sites.length} site${result.sites.length === 1 ? "" : "s"}`;
+    return json(`Project "${result.project.name}" (${result.project.id})${org}: ${access}${open}${sites}.`, result);
+  }
+
   async function comments(args) {
     const result = await listComments({ ...args, backend: string(args.backend) }, services);
     const shown = result.truncated ? `${result.returned} of ${result.total}` : `${result.total}`;
@@ -502,7 +551,7 @@ export function createTools({ cwd = process.cwd(), env = process.env, open = ope
     const { reviewer, endsAt, backendUrl } = outcome.result;
     return text(
       `Signed this computer in to Critiqs as ${reviewer?.name ?? "the person"}${reviewer?.email ? ` (${reviewer.email})` : ""} for ${new URL(backendUrl).origin}. ` +
-        `Agents here can now use critiqs_comments, critiqs_thread, critiqs_screenshot, critiqs_mockups, and critiqs_mockup. It lasts until critiqs_sign_out, 30 days without use${endsAt ? `, or ${day(endsAt)}` : ", or 90 days"}.`,
+        `Agents here can now use critiqs_projects, critiqs_project, critiqs_comments, critiqs_thread, critiqs_screenshot, critiqs_reply, critiqs_mockups, and critiqs_mockup. It lasts until critiqs_sign_out, 30 days without use${endsAt ? `, or ${day(endsAt)}` : ", or 90 days"}.`,
     );
   }
 
@@ -526,6 +575,8 @@ export function createTools({ cwd = process.cwd(), env = process.env, open = ope
     critiqs_setup_finish: finish,
     critiqs_write_project_id: writeProjectId,
     critiqs_doctor: check,
+    critiqs_projects: projects,
+    critiqs_project: project,
     critiqs_comments: comments,
     critiqs_thread: thread,
     critiqs_screenshot: screenshot,

@@ -248,7 +248,28 @@ args = [&quot;critiqs&quot;, &quot;mcp&quot;]</code></pre></div>
 <p>Earlier versions of Critiqs used <code>sign-in.json</code> in the same folder. The first time a newer version runs, it moves that file&#39;s Critiqs Cloud sign-in over and leaves <code>sign-in.json</code> signed out. Signing out of Critiqs Cloud signs out both.</p>
 <p>The sign-in lasts until you run <code>npx critiqs sign-out</code> (or call <code>critiqs_sign_out</code>), 30 days without use, or 90 days total.</p>
 <h2 id="mcp-tools-reference">MCP tools reference<a class="anchor" href="#mcp-tools-reference"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
-<p>All 13 tools below are served by <code>npx critiqs mcp</code>. Pass <code>backend</code> only when your project runs on a deployment other than Critiqs Cloud.</p>
+<p>All 15 tools below are served by <code>npx critiqs mcp</code>. Pass <code>backend</code> only when your project runs on a deployment other than Critiqs Cloud.</p>
+<h3 id="discovering-and-inspecting-projects">Discovering and inspecting projects<a class="anchor" href="#discovering-and-inspecting-projects"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Tool</th>
+<th>Main inputs</th>
+<th>What it returns</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>critiqs_projects</code></td>
+<td><code>org</code> (organization ID or name, any case), <code>text</code> (substring in project name or review URL), <code>limit</code> (1 to 200, default 50), <code>backend</code></td>
+<td>Projects the signed-in user belongs to across their organizations, newest activity first, with each project&#39;s ID, name, <code>organization</code> (<code>id</code>, <code>name</code>, <code>role</code>), <code>isOwner</code>, <code>reviewAccess</code>, <code>reviewUrl</code>, preset <code>tags</code>, <code>lastActivityAt</code>, and open/unread thread <code>activity</code> counts (<code>open</code>, <code>unread</code>, <code>partial</code>).</td>
+</tr>
+<tr>
+<td><code>critiqs_project</code></td>
+<td><code>projectId</code> (required), <code>backend</code></td>
+<td>One project&#39;s metadata, <code>organization</code>, <code>isOwner</code>, <code>reviewAccess</code> (<code>&quot;organization&quot;</code> or <code>&quot;anyone&quot;</code>), <code>reviewUrl</code>, <code>defaultSite</code>, <code>sites</code> (for organization members and owners), <code>activity</code> (<code>open</code>, <code>unread</code>, <code>partial</code>), <code>tags</code>, <code>tagGroups</code>, <code>canOrganizeTags</code>, mentionable <code>participants</code> (up to 8 most recently active people other than the signed-in user), and <code>addresses</code> (configured address list for project owners). Restricted fields degrade to <code>null</code> instead of failing the call.</td>
+</tr>
+</tbody></table>
+</div>
 <h3 id="reading-feedback-and-mockups">Reading feedback and mockups<a class="anchor" href="#reading-feedback-and-mockups"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h3>
 <div class="table-wrap"><table>
 <thead>
@@ -360,6 +381,7 @@ args = [&quot;critiqs&quot;, &quot;mcp&quot;]</code></pre></div>
 </div>
 <h2 id="typical-agent-workflow">Typical agent workflow<a class="anchor" href="#typical-agent-workflow"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h2>
 <ol>
+<li><strong>Find and inspect the project.</strong> If you don&#39;t already have the <code>projectId</code>, ask your agent to call <code>critiqs_projects</code> to discover projects across your organizations (newest activity first) and <code>critiqs_project</code> to inspect its review access, sites, tags, and mentionable participants.</li>
 <li><strong>List open feedback.</strong> Ask your agent to call <code>critiqs_comments</code> with your project ID (defaults to <code>status: &quot;open&quot;</code>). Filter by <code>tag</code>, <code>screen</code>, <code>author</code>, or <code>since</code> to focus on one area.</li>
 <li><strong>Inspect a thread.</strong> Have the agent call <code>critiqs_thread</code> for full discussion details and <code>critiqs_screenshot</code> to see the exact element outlined on screen.</li>
 <li><strong>Locate and fix the code.</strong> The agent uses <code>context.target.purposeId</code> (your element&#39;s <code>data-critiqs-id</code>), <code>context.screen</code>, <code>context.viewState</code>, and the capture to find the component, make the edit, and run tests. For visual proposals in Mockup mode, it calls <code>critiqs_mockups</code> and <code>critiqs_mockup</code> and implements the edits in your real components and templates rather than copying frozen HTML.</li>
@@ -390,6 +412,7 @@ args = [&quot;critiqs&quot;, &quot;mcp&quot;]</code></pre></div>
             <li class="toc-h3"><a href="#vs-code-copilot-windsurf-and-other-mcp-clients">VS Code, Copilot, Windsurf, and other MCP clients</a></li>
             <li class="toc-h2"><a href="#sign-in-once-on-your-computer">Sign in once on your computer</a></li>
             <li class="toc-h2"><a href="#mcp-tools-reference">MCP tools reference</a></li>
+            <li class="toc-h3"><a href="#discovering-and-inspecting-projects">Discovering and inspecting projects</a></li>
             <li class="toc-h3"><a href="#reading-feedback-and-mockups">Reading feedback and mockups</a></li>
             <li class="toc-h3"><a href="#replying-in-threads">Replying in threads</a></li>
             <li class="toc-h3"><a href="#signing-in-and-out">Signing in and out</a></li>

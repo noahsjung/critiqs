@@ -1,7 +1,8 @@
 /**
  * Reading a project's feedback from the command line and coding agents: a
- * sign-in kept on this computer, and the comments, threads, screenshots, and
- * mockups behind `critiqs_comments`, `critiqs_thread`, `critiqs_screenshot`,
+ * sign-in kept on this computer, and the projects, comments, threads,
+ * screenshots, and mockups behind `critiqs_projects`, `critiqs_project`,
+ * `critiqs_comments`, `critiqs_thread`, `critiqs_screenshot`,
  * `critiqs_mockups`, and `critiqs_mockup`.
  * Dependency-free, like setup.mjs, so it runs under Node and Bun without a build.
  */
@@ -832,12 +833,18 @@ export async function connect({ backendUrl, env, fetchFn, now }) {
   return { backend, accessToken, query, mutate };
 }
 
+/** Reads a backend's `/critiqs/config` capabilities; null when unreachable or not OK. */
+async function readBackendConfig(backend, fetchFn) {
+  return await fetchFn(`${backend.siteUrl}/critiqs/config`).then((response) => (response.ok ? response.json() : null)).catch(() => null);
+}
+
 /** Refuses a backend whose `/critiqs/config` doesn't report `flag`, before anything is read or posted. */
 async function requireFeature(backend, fetchFn, flag, missing) {
-  const config = await fetchFn(`${backend.siteUrl}/critiqs/config`).then((response) => response.json()).catch(() => null);
+  const config = await readBackendConfig(backend, fetchFn);
   if (config?.[flag] !== true) {
     throw new SetupError(`The Critiqs backend at ${backend.backendUrl} runs an older version that ${missing} yet. Its operator needs to deploy the current Critiqs backend.`);
   }
+  return config;
 }
 
 /** Every page of a paginated query; 40 items a page, as every backend allows. */
@@ -906,7 +913,7 @@ const nonEmpty = (value) => (typeof value === "string" && value.trim() !== "" ? 
 
 function projectIdOf(args) {
   const projectId = nonEmpty(args.projectId);
-  if (projectId === null) throw new SetupError("Give the project's ID (projectId), as Project setup in the Critiqs sidebar shows it.");
+  if (projectId === null) throw new SetupError("Give the project's ID (projectId), from critiqs_projects or Project setup in the Critiqs sidebar.");
   return projectId;
 }
 
@@ -1526,6 +1533,203 @@ export async function signInStatus({ backendUrl, env = process.env, fetchFn = fe
   const site = new URL(backend.siteUrl).origin;
   const approved = saved !== null && saved.bindings.some((binding) => binding.backend === origin && binding.site === site);
   return { signInUrl: backend.signInUrl, backendUrl: backend.backendUrl, saved, approved };
+}
+
+// ---------------------------------------------------------------------------
+// Projects
+
+const WORKSPACE_MISSING = "can't list your projects";
+/** Most projects `projects:workspace` returns. Matches `MAX_WORKSPACE_PROJECTS`. */
+const MAX_PROJECTS = 200;
+
+/** Newest activity first; projects without threads last, newest first; then by ID. Matches `workspace.ts`. */
+function newestActivityFirst(a, b) {
+  const aActivity = typeof a.lastActivityAt === "number" ? a.lastActivityAt : null;
+  const bActivity = typeof b.lastActivityAt === "number" ? b.lastActivityAt : null;
+  if (aActivity !== bActivity) {
+    if (aActivity === null) return 1;
+    if (bActivity === null) return -1;
+    return bActivity - aActivity;
+  }
+  return (b.createdAt ?? 0) - (a.createdAt ?? 0) || (a._id < b._id ? -1 : a._id > b._id ? 1 : 0);
+}
+
+/** Resolves an `org` filter (ID or display name, any case) against the organizations present in the workspace. */
+function resolveWorkspaceOrg(filter, projects) {
+  const orgs = new Map();
+  for (const project of projects) {
+    if (project.organization && typeof project.organization.id === "string") {
+      orgs.set(project.organization.id, project.organization.name ?? "");
+    }
+  }
+  if (orgs.has(filter)) return filter;
+  const wanted = filter.toLowerCase();
+  const matching = [...orgs].filter(([, name]) => name.trim().toLowerCase() === wanted);
+  if (matching.length > 1) {
+    throw new SetupError(
+      `${matching.length} organizations are named "${filter}": ${matching.map(([id, name]) => `${name} (${id})`).join(", ")}. Pass the organization's ID instead.`,
+    );
+  }
+  return matching.length === 1 ? matching[0][0] : null;
+}
+
+/** Runs a supplementary sub-query; degrades restricted or transient backend errors to null instead of failing the whole call. */
+async function optionalQuery(run) {
+  try {
+    return await run();
+  } catch (error) {
+    if (error instanceof SetupError && !(error instanceof RedirectRefusedError)) return null;
+    throw error;
+  }
+}
+
+/**
+ * All Critiqs projects the signed-in person belongs to across their
+ * organizations, newest activity first, with open/unread activity counts.
+ * Supports client-side `org`, `text`, and `limit` filters.
+ */
+export async function listProjects(args = {}, { env = process.env, fetchFn = fetch, now = Date.now } = {}) {
+  const org = nonEmpty(args.org);
+  const text = nonEmpty(args.text);
+  const limit = args.limit === undefined || args.limit === null ? 50 : Number(args.limit);
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_PROJECTS) throw new SetupError(`limit must be a whole number from 1 to ${MAX_PROJECTS}.`);
+  const { backend, query } = await connect({ backendUrl: args.backend, env, fetchFn, now });
+  await requireFeature(backend, fetchFn, "workspace", WORKSPACE_MISSING);
+  const workspace = await query("projects:workspace", {});
+  const rawProjects = Array.isArray(workspace?.projects) ? workspace.projects : null;
+  if (rawProjects === null) throw new SetupError("The backend returned an invalid project list.");
+  const complete = workspace.complete === true;
+  const orgId = org === null ? null : resolveWorkspaceOrg(org, rawProjects);
+  const needle = text === null ? null : text.toLowerCase();
+  const matching = rawProjects
+    .filter((project) => org === null || (orgId !== null && project.organization?.id === orgId))
+    .filter(
+      (project) =>
+        needle === null ||
+        project.name.toLowerCase().includes(needle) ||
+        (typeof project.reviewUrl === "string" && project.reviewUrl.toLowerCase().includes(needle)),
+    )
+    .sort(newestActivityFirst);
+  const selected = matching.slice(0, limit);
+  const projects = await mapLimited(selected, 6, async (project) => {
+    const counts = await optionalQuery(() => query("projects:activity", { projectId: project._id }));
+    const activity =
+      counts !== null && typeof counts === "object" && typeof counts.open === "number" && typeof counts.unread === "number"
+        ? { open: counts.open, unread: counts.unread, partial: counts.partial === true }
+        : null;
+    return {
+      id: project._id,
+      name: project.name,
+      organization: project.organization ? { id: project.organization.id, name: project.organization.name, role: project.organization.role } : null,
+      isOwner: project.isOwner === true,
+      reviewAccess: project.reviewAccess ?? "anyone",
+      reviewUrl: project.reviewUrl ?? null,
+      tags: Array.isArray(project.tags) ? project.tags : [],
+      createdAt: iso(project.createdAt),
+      lastActivityAt: iso(project.lastActivityAt),
+      activity,
+    };
+  });
+  return {
+    filters: { org, text, limit },
+    total: matching.length,
+    returned: projects.length,
+    truncated: matching.length > projects.length || !complete,
+    complete,
+    projects,
+  };
+}
+
+/**
+ * One project's details: overview, review access mode, review URL and sites,
+ * open/unread thread counts, tags and tag groups, mentionable participants,
+ * and (for project owners) the configured address list. Restricted or
+ * unsupported sub-queries degrade cleanly to null.
+ */
+export async function readProject(args, { env = process.env, fetchFn = fetch, now = Date.now } = {}) {
+  const projectId = projectIdOf(args);
+  const { backend, query } = await connect({ backendUrl: args.backend, env, fetchFn, now });
+  const [project, config] = await Promise.all([query("projects:get", { projectId }), readBackendConfig(backend, fetchFn)]);
+  if (project === null || typeof project !== "object") throw new SetupError("This project does not exist.");
+  const isOwner = project.isOwner === true;
+  const [rawActivity, rawSites, rawAddresses, rawTags, rawParticipants] = await Promise.all([
+    config?.workspace === true ? optionalQuery(() => query("projects:activity", { projectId })) : Promise.resolve(null),
+    config?.sites === true ? optionalQuery(() => query("projects:sites", { projectId })) : Promise.resolve(null),
+    !isOwner
+      ? Promise.resolve(null)
+      : config?.sites === true
+        ? optionalQuery(() => query("projects:addressEntries", { projectId }))
+        : config?.addressLists === true
+          ? optionalQuery(() => query("projects:addresses", { projectId }))
+          : Promise.resolve(null),
+    optionalQuery(() => query("tags:list", { projectId })),
+    optionalQuery(() => query("projects:participants", { projectId, query: "" })),
+  ]);
+  const activity =
+    rawActivity !== null && typeof rawActivity === "object" && typeof rawActivity.open === "number" && typeof rawActivity.unread === "number"
+      ? { open: rawActivity.open, unread: rawActivity.unread, partial: rawActivity.partial === true }
+      : null;
+  const sites = !Array.isArray(rawSites)
+    ? null
+    : rawSites.map((site) => ({
+        origin: site.origin,
+        forms: Array.isArray(site.forms) ? site.forms : [site.origin],
+        name: site.name ?? null,
+        primary: site.primary === true,
+        linked: site.linked === true,
+        installed: typeof site.installed === "boolean" ? site.installed : null,
+      }));
+  const defaultSite = sites?.find((site) => site.primary)?.origin ?? null;
+  const addresses = !Array.isArray(rawAddresses)
+    ? null
+    : rawAddresses.map((entry) =>
+        typeof entry === "string"
+          ? { address: entry, name: null, hidden: false, site: null, forms: null }
+          : {
+              address: entry.address,
+              name: entry.name ?? null,
+              hidden: entry.hidden === true,
+              site: entry.site === true,
+              forms: Array.isArray(entry.forms) ? entry.forms : null,
+            },
+      );
+  const tags =
+    rawTags !== null && typeof rawTags === "object" && Array.isArray(rawTags.tags)
+      ? rawTags.tags.map((tag) => ({
+          key: tag.key,
+          label: tag.label,
+          preset: tag.preset === true,
+          lastUsedAt: iso(tag.lastUsedAt),
+          groupIds: Array.isArray(tag.groupIds) ? tag.groupIds : [],
+          grouping: tag.grouping ?? "none",
+        }))
+      : null;
+  const tagGroups =
+    rawTags !== null && typeof rawTags === "object" && Array.isArray(rawTags.groups)
+      ? rawTags.groups.map((group) => ({ id: group._id, name: group.name, origin: group.origin }))
+      : null;
+  const canOrganizeTags = rawTags !== null && typeof rawTags === "object" ? rawTags.canOrganize === true : isOwner;
+  const participants = Array.isArray(rawParticipants) ? rawParticipants.map((person) => ({ id: person._id, name: person.name })) : null;
+  return {
+    project: {
+      id: project._id ?? projectId,
+      name: project.name,
+      organization: project.organization ? { id: project.organization.id, name: project.organization.name, role: project.organization.role } : null,
+      isOwner,
+      reviewAccess: project.reviewAccess ?? "anyone",
+      reviewUrl: project.reviewUrl ?? null,
+      defaultSite,
+      presetTags: Array.isArray(project.tags) ? project.tags : [],
+      createdAt: iso(project.createdAt),
+    },
+    activity,
+    sites,
+    addresses,
+    tags,
+    tagGroups,
+    canOrganizeTags,
+    participants,
+  };
 }
 
 // ---------------------------------------------------------------------------

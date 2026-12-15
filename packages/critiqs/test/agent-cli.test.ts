@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { accessTokenFor, beginSignIn, credentialsFile, legacyCredentialsFile, listMockups, MAX_INLINE_IMAGE_BYTES, parseTime, postReply, readFilters, readMockup, readScreenshot, signOutComputer, threadIdOf } from "../bin/agent.mjs";
+import { accessTokenFor, beginSignIn, credentialsFile, legacyCredentialsFile, listMockups, listProjects, MAX_INLINE_IMAGE_BYTES, parseTime, postReply, readFilters, readMockup, readProject, readScreenshot, signOutComputer, threadIdOf } from "../bin/agent.mjs";
 import { findElements } from "../bin/markup.mjs";
 import { parseCommand } from "../bin/cli.mjs";
 import { createTools, TOOLS } from "../bin/mcp.mjs";
@@ -189,9 +189,14 @@ test("the command line signs a computer in and out, and the MCP server offers th
   expect(parseCommand(["sign-out"])).toMatchObject({ command: "sign-out" });
   expect(parseCommand(["sign-in", "extra"])).toEqual({ error: "Unexpected argument extra." });
   const names = TOOLS.map((tool) => tool.name);
-  for (const name of ["critiqs_comments", "critiqs_thread", "critiqs_screenshot", "critiqs_mockups", "critiqs_mockup", "critiqs_sign_in", "critiqs_sign_in_finish", "critiqs_sign_out"]) {
+  for (const name of ["critiqs_projects", "critiqs_project", "critiqs_comments", "critiqs_thread", "critiqs_screenshot", "critiqs_mockups", "critiqs_mockup", "critiqs_sign_in", "critiqs_sign_in_finish", "critiqs_sign_out"]) {
     expect(names).toContain(name);
   }
+  const projects = TOOLS.find((tool) => tool.name === "critiqs_projects")!;
+  expect(projects.annotations).toEqual({ readOnlyHint: true });
+  const project = TOOLS.find((tool) => tool.name === "critiqs_project")!;
+  expect((project.inputSchema as { required: string[] }).required).toEqual(["projectId"]);
+  expect(project.annotations).toEqual({ readOnlyHint: true });
   const comments = TOOLS.find((tool) => tool.name === "critiqs_comments")!;
   expect((comments.inputSchema as { required: string[] }).required).toEqual(["projectId"]);
   expect(comments.annotations).toEqual({ readOnlyHint: true });
@@ -484,4 +489,240 @@ test("a page copy's elements are found by number in its HTML, as the copy has th
   // Long text is shortened.
   const long = findElements(`<p data-critiqs-node="1">${"word ".repeat(100)}</p>`, [1], { textChars: 20 }).elements.get(1)!;
   expect(long.text).toBe("word word word word…");
+});
+
+test("critiqs_projects refuses older backends without workspace support before querying", async () => {
+  const config = folder();
+  signedIn(config);
+  const { fetchFn, requests } = team(() => undefined);
+  await expect(listProjects({ backend: TEAM }, { env: { CRITIQS_CONFIG_DIR: config }, fetchFn })).rejects.toThrow(
+    "runs an older version that can't list your projects yet. Its operator needs to deploy the current Critiqs backend",
+  );
+  expect(requests.some((request) => request.path.startsWith("/api/"))).toBe(false);
+});
+
+test("critiqs_projects sorts newest activity first, filters by org/text/limit, fetches activity only for returned projects, and handles signed-out state", async () => {
+  const config = folder();
+  const env = { CRITIQS_CONFIG_DIR: config };
+  const workspaceProjects = [
+    { _id: "p_none_old", name: "Legacy App", tags: ["Bug"], createdAt: 100, reviewUrl: null, isOwner: true, organization: { id: "o1", name: "Acme", role: "admin" }, reviewAccess: "organization", lastActivityAt: null },
+    { _id: "p_active_old", name: "Beta Portal", tags: ["Bug"], createdAt: 300, reviewUrl: "https://beta.acme.example/app", isOwner: false, organization: { id: "o2", name: "Design Co", role: "member" }, reviewAccess: "organization", lastActivityAt: 500 },
+    { _id: "p_active_new", name: "Alpha Planner", tags: ["Bug", "UX"], createdAt: 200, reviewUrl: "https://planner.example/review", isOwner: true, organization: { id: "o1", name: "Acme", role: "admin" }, reviewAccess: "anyone", lastActivityAt: 900 },
+    { _id: "p_none_new", name: "Gamma Draft", tags: [], createdAt: 400, reviewUrl: "https://gamma.example", isOwner: true, organization: { id: "o2", name: "Design Co", role: "member" }, reviewAccess: "organization", lastActivityAt: null },
+  ];
+  const activityCalls: string[] = [];
+  const { fetchFn } = team((path, init) => {
+    if (path === "/critiqs/config") return Response.json({ protocol: 5, signInUrl: TEAM_SITE, deviceSignIn: true, deviceSessions: true, workspace: true, sites: true });
+    if (path === "/api/query") {
+      const body = JSON.parse(String(init.body));
+      if (body.path === "projects:workspace") return Response.json({ status: "success", value: { projects: workspaceProjects, complete: true } });
+      if (body.path === "projects:activity") {
+        activityCalls.push(body.args.projectId);
+        if (body.args.projectId === "p_none_old") {
+          return Response.json({ status: "error", errorData: { code: "not-found", message: "This project does not exist." } });
+        }
+        if (body.args.projectId === "p_none_new") {
+          return new Response("Bad Gateway", { status: 502 });
+        }
+        return Response.json({ status: "success", value: { open: body.args.projectId === "p_active_new" ? 3 : 1, unread: 1, partial: false } });
+      }
+    }
+    return undefined;
+  });
+  const tools = createTools({ cwd: config, env, fetchFn, open: () => {} });
+
+  // Signed out gives the same sign-in prompt as critiqs_comments.
+  const signedOut = await tools.call("critiqs_projects", { backend: TEAM });
+  expect(signedOut.isError).toBe(true);
+  expect(signedOut.content[0]!.text).toContain("isn't signed in");
+  expect(signedOut.content[0]!.text).toContain(`npx critiqs sign-in --backend '${TEAM}'`);
+  expect(activityCalls).toEqual([]);
+
+  // Signed in: sorted newest activity first, then projects without activity by newest createdAt.
+  signedIn(config);
+  const all = await tools.call("critiqs_projects", { backend: TEAM });
+  expect(all.isError).toBeUndefined();
+  expect(all.content[0]!.text).toBe("4 projects.");
+  const allData = all.structuredContent as any;
+  expect(allData.projects.map((project: any) => project.id)).toEqual(["p_active_new", "p_active_old", "p_none_new", "p_none_old"]);
+  expect(allData.projects[0]).toMatchObject({
+    id: "p_active_new",
+    name: "Alpha Planner",
+    organization: { id: "o1", name: "Acme", role: "admin" },
+    isOwner: true,
+    reviewAccess: "anyone",
+    reviewUrl: "https://planner.example/review",
+    activity: { open: 3, unread: 1, partial: false },
+  });
+  // Projects whose activity query returns not-found or a transient 502 degrade to activity: null instead of failing the list.
+  expect(allData.projects[2].activity).toBeNull();
+  expect(allData.projects[3].activity).toBeNull();
+
+  // Org filter (by name and by ID), text filter (by name and reviewUrl), and limit (fetches activity only for returned projects).
+  activityCalls.length = 0;
+  const byOrgName = (await tools.call("critiqs_projects", { org: "design co", backend: TEAM })).structuredContent as any;
+  expect(byOrgName.projects.map((project: any) => project.id)).toEqual(["p_active_old", "p_none_new"]);
+  expect(activityCalls).toEqual(["p_active_old", "p_none_new"]);
+
+  const byOrgId = (await tools.call("critiqs_projects", { org: "o1", backend: TEAM })).structuredContent as any;
+  expect(byOrgId.projects.map((project: any) => project.id)).toEqual(["p_active_new", "p_none_old"]);
+
+  const byText = (await tools.call("critiqs_projects", { text: "ACME.EXAMPLE", backend: TEAM })).structuredContent as any;
+  expect(byText.projects.map((project: any) => project.id)).toEqual(["p_active_old"]);
+
+  activityCalls.length = 0;
+  const limited = await tools.call("critiqs_projects", { limit: 1, backend: TEAM });
+  expect(limited.content[0]!.text).toBe("1 of 4 projects.");
+  expect(limited.structuredContent).toMatchObject({ total: 4, returned: 1, truncated: true, complete: true });
+  expect(activityCalls).toEqual(["p_active_new"]);
+
+  const unmatchedOrg = (await tools.call("critiqs_projects", { org: "Unknown Org", backend: TEAM })).structuredContent as any;
+  expect(unmatchedOrg).toMatchObject({ total: 0, returned: 0, truncated: false, projects: [] });
+
+  for (const badLimit of [0, 201, 1.5]) {
+    const refused = await tools.call("critiqs_projects", { limit: badLimit, backend: TEAM });
+    expect(refused.isError).toBe(true);
+    expect(refused.content[0]!.text).toContain("limit must be a whole number from 1 to 200");
+  }
+});
+
+test("critiqs_projects refuses an ambiguous organization name with both IDs and reports incomplete workspaces", async () => {
+  const config = folder();
+  signedIn(config);
+  const { fetchFn } = team((path, init) => {
+    if (path === "/critiqs/config") return Response.json({ protocol: 5, signInUrl: TEAM_SITE, workspace: true });
+    if (path === "/api/query") {
+      const body = JSON.parse(String(init.body));
+      if (body.path === "projects:workspace") {
+        return Response.json({
+          status: "success",
+          value: {
+            projects: [
+              { _id: "p1", name: "One", tags: [], createdAt: 1, reviewUrl: null, isOwner: true, organization: { id: "o1", name: "Acme", role: "admin" }, lastActivityAt: 10 },
+              { _id: "p2", name: "Two", tags: [], createdAt: 2, reviewUrl: null, isOwner: true, organization: { id: "o2", name: "Acme", role: "member" }, lastActivityAt: 20 },
+            ],
+            complete: false,
+          },
+        });
+      }
+      if (body.path === "projects:activity") return Response.json({ status: "success", value: { open: 0, unread: 0, partial: false } });
+    }
+    return undefined;
+  });
+  const tools = createTools({ cwd: config, env: { CRITIQS_CONFIG_DIR: config }, fetchFn, open: () => {} });
+  const ambiguous = await tools.call("critiqs_projects", { org: "acme", backend: TEAM });
+  expect(ambiguous.isError).toBe(true);
+  expect(ambiguous.content[0]!.text).toContain('2 organizations are named "acme"');
+  expect(ambiguous.content[0]!.text).toContain("o1");
+  expect(ambiguous.content[0]!.text).toContain("o2");
+
+  const incomplete = await tools.call("critiqs_projects", { backend: TEAM });
+  expect(incomplete.content[0]!.text).toContain("workspace list reached its limit");
+  expect(incomplete.structuredContent).toMatchObject({ total: 2, returned: 2, truncated: true, complete: false });
+});
+
+test("critiqs_project gracefully degrades restricted or unsupported sub-queries and skips owner-only queries for members", async () => {
+  const config = folder();
+  signedIn(config);
+  const env = { CRITIQS_CONFIG_DIR: config };
+
+  // 1. Member (isOwner: false) does not call projects:addressEntries; restricted sub-queries returning forbidden degrade to null.
+  const memberCalls: string[] = [];
+  const memberBackend = team((path, init) => {
+    if (path === "/critiqs/config") return Response.json({ protocol: 5, signInUrl: TEAM_SITE, workspace: true, sites: true, addressLists: true });
+    if (path === "/api/query") {
+      const body = JSON.parse(String(init.body));
+      memberCalls.push(body.path);
+      if (body.path === "projects:get") {
+        return Response.json({ status: "success", value: { _id: "p1", name: "Member App", tags: ["Bug"], createdAt: 100, reviewUrl: "https://app.example", isOwner: false, organization: { id: "o1", name: "Acme", role: "member" }, reviewAccess: "organization" } });
+      }
+      if (body.path === "projects:activity") return Response.json({ status: "success", value: { open: 2, unread: 1, partial: false } });
+      if (body.path === "projects:sites") return Response.json({ status: "error", errorData: { code: "forbidden", message: "Forbidden" } });
+      if (body.path === "tags:list") return Response.json({ status: "success", value: { tags: [], groups: [], canOrganize: false } });
+      if (body.path === "projects:participants") return Response.json({ status: "success", value: [{ _id: "u2", name: "Lee", imageUrl: null }] });
+    }
+    return undefined;
+  });
+  const memberResult = await readProject({ projectId: "p1", backend: TEAM }, { env, fetchFn: memberBackend.fetchFn });
+  expect(memberCalls).not.toContain("projects:addressEntries");
+  expect(memberCalls).not.toContain("projects:addresses");
+  expect(memberResult).toMatchObject({
+    project: { id: "p1", name: "Member App", isOwner: false, reviewAccess: "organization", defaultSite: null, presetTags: ["Bug"] },
+    activity: { open: 2, unread: 1, partial: false },
+    sites: null,
+    addresses: null,
+    canOrganizeTags: false,
+    participants: [{ id: "u2", name: "Lee" }],
+  });
+
+  // 2. Older backend without workspace/sites flags, with addressLists fallback for owners.
+  const olderCalls: string[] = [];
+  const olderBackend = team((path, init) => {
+    if (path === "/critiqs/config") return Response.json({ protocol: 5, signInUrl: TEAM_SITE, addressLists: true });
+    if (path === "/api/query") {
+      const body = JSON.parse(String(init.body));
+      olderCalls.push(body.path);
+      if (body.path === "projects:get") {
+        return Response.json({ status: "success", value: { _id: "p1", name: "Older App", tags: ["Bug"], createdAt: 100, reviewUrl: null, isOwner: true } });
+      }
+      if (body.path === "projects:addresses") return Response.json({ status: "success", value: ["https://*.example.com"] });
+      if (body.path === "tags:list") return Response.json({ status: "success", value: { tags: [], groups: [], canOrganize: true } });
+      if (body.path === "projects:participants") return Response.json({ status: "success", value: [] });
+    }
+    return undefined;
+  });
+  const olderResult = await readProject({ projectId: "p1", backend: TEAM }, { env, fetchFn: olderBackend.fetchFn });
+  expect(olderCalls).not.toContain("projects:activity");
+  expect(olderCalls).not.toContain("projects:sites");
+  expect(olderCalls).toContain("projects:addresses");
+  expect(olderResult).toMatchObject({
+    project: { id: "p1", name: "Older App", isOwner: true, reviewAccess: "anyone" },
+    activity: null,
+    sites: null,
+    addresses: [{ address: "https://*.example.com", name: null, hidden: false, site: null, forms: null }],
+    canOrganizeTags: true,
+    participants: [],
+  });
+
+  // 3. Partial activity summary formats "+" suffixes and unreachable /critiqs/config on readProject falls back cleanly.
+  const partialTools = createTools({
+    cwd: config,
+    env,
+    open: () => {},
+    fetchFn: team((path, init) => {
+      if (path === "/critiqs/config") return Response.json({ protocol: 5, signInUrl: TEAM_SITE, workspace: true, sites: true });
+      if (path === "/api/query") {
+        const body = JSON.parse(String(init.body));
+        if (body.path === "projects:get") return Response.json({ status: "success", value: { _id: "p1", name: "Busy App", tags: [], createdAt: 1, reviewUrl: null, isOwner: false, reviewAccess: "organization" } });
+        if (body.path === "projects:activity") return Response.json({ status: "success", value: { open: 100, unread: 12, partial: true } });
+        if (body.path === "projects:sites") return Response.json({ status: "success", value: [] });
+        if (body.path === "tags:list") return Response.json({ status: "success", value: { tags: [], groups: [], canOrganize: false } });
+        if (body.path === "projects:participants") return Response.json({ status: "success", value: [] });
+      }
+      return undefined;
+    }).fetchFn,
+  });
+  const partialRes = await partialTools.call("critiqs_project", { projectId: "p1", backend: TEAM });
+  expect(partialRes.isError).toBeUndefined();
+  expect(partialRes.content[0]!.text).toContain("100+ open (12+ unread)");
+
+  let configHits = 0;
+  const flakyConfig = team((path, init) => {
+    if (path === "/critiqs/config") {
+      configHits++;
+      return configHits === 1 ? Response.json({ protocol: 5, signInUrl: TEAM_SITE }) : new Response("Unavailable", { status: 503 });
+    }
+    if (path === "/api/query") {
+      const body = JSON.parse(String(init.body));
+      if (body.path === "projects:get") return Response.json({ status: "success", value: { _id: "p1", name: "Flaky Config App", tags: ["Bug"], createdAt: 1, reviewUrl: null, isOwner: true } });
+      if (body.path === "tags:list") return Response.json({ status: "success", value: { tags: [], groups: [], canOrganize: true } });
+      if (body.path === "projects:participants") return Response.json({ status: "success", value: [] });
+    }
+    return undefined;
+  });
+  const flakyResult = await readProject({ projectId: "p1", backend: TEAM }, { env, fetchFn: flakyConfig.fetchFn });
+  expect(flakyResult).toMatchObject({ project: { id: "p1", name: "Flaky Config App" }, activity: null, sites: null, addresses: null, tags: [], tagGroups: [], participants: [] });
+
+  // 4. Missing projectId points to critiqs_projects.
+  await expect(readProject({ backend: TEAM }, { env, fetchFn: olderBackend.fetchFn })).rejects.toThrow("critiqs_projects");
 });
