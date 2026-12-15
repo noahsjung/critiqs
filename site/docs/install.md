@@ -1,10 +1,24 @@
 # Install Critiqs
 
-> Install the Critiqs package for any of 12 frameworks, from React and Vue to Rails and Django, run npx critiqs init, and verify your setup.
+> Add Critiqs in 2 minutes across 11 packages (12 frameworks) or a script tag, run npx critiqs init, and connect your coding agent.
 
-Critiqs has a package for each of 12 frameworks: React 18 or 19 (Vite, Next.js App Router or Pages Router, Remix, Create React App), Vue, Nuxt, Svelte, SvelteKit, Angular, Astro, Solid, Ruby on Rails, Django, and Flask. One setup command, `npx critiqs init`, finds the framework and adds Critiqs for all of them. The setup command requires Node.js 20 or later, also for Rails, Django, and Flask apps.
+Critiqs ships 11 packages covering 12 frameworks — React 18 or 19 (Vite, Next.js App Router or Pages Router, Remix, Create React App), Vue, Nuxt, Svelte, SvelteKit, Angular, Astro, Solid, Ruby on Rails, Django, and Flask — plus a [single script tag](https://github.com/noahsjung/critiqs/tree/main/packages/critiqs#with-a-script-tag) for any other site (such as WordPress or Laravel). One command, `npx critiqs init`, detects your framework and wires everything up. The CLI requires Node.js 20 or later, including for Rails, Django, and Flask apps.
 
-A site with no Critiqs package, such as WordPress or Laravel, can add Critiqs with [one script tag](https://github.com/noahsjung/critiqs/tree/main/packages/critiqs#with-a-script-tag).
+## 2-minute Quickstart
+
+For a React or Next.js app on Critiqs Cloud (free to start, no API keys):
+
+```sh
+npm install critiqs-react
+npx critiqs init
+```
+
+Then start or restart your dev server, click **Sign in** on the Critiqs toolbar, press `C`, click any element, and post a comment.
+
+- **Using another framework?** Pick your package from [Step 1](#1-install-the-package) below, then run `npx critiqs init`.
+- **Self-hosting with SQLite or Postgres?** Run `npx critiqs init --sqlite` or `npx critiqs init --postgres` instead (see [Self-hosting Critiqs](/docs/self-hosting)).
+- **Connecting Claude Code, Cursor, or Codex?** Run `npx critiqs sign-in` and add `npx critiqs mcp` to your agent's MCP config (see [MCP](/docs/mcp)), or set up [outgoing `@agent` webhooks](/docs/webhooks).
+- **Sharing a built folder without embedding?** Run `npx critiqs share dist/` (see [CLI reference](/docs/cli#critiqs-share)).
 
 ## 1. Install the package
 
@@ -68,6 +82,23 @@ To connect an existing project ID without signing in, pass the ID directly:
 ```sh
 npx critiqs init <projectId>
 ```
+
+### Self-hosting instead of Critiqs Cloud?
+
+Run `init` with a self-hosted flag to keep feedback on your own infrastructure under the MIT license:
+
+```sh
+# Embedded SQLite (Node.js 22.13+ or Bun — add critiqs.sqlite* to .gitignore)
+npx critiqs init --sqlite
+
+# Embedded Postgres (shared across multiple servers; install `pg` under Node.js)
+npx critiqs init --postgres
+
+# Your own Convex deployment
+npx critiqs init --own-convex
+```
+
+> **Note for static Vite apps:** `--sqlite` and `--postgres` scaffold a server handler (`critiqs.server.ts`). Because a plain Vite SPA has no server runtime, mount that handler inside your Node.js or Bun server — or use a full-stack framework (Next.js, SvelteKit, Nuxt, Astro) where `init` creates the `/critiqs` route automatically. See [Self-hosting Critiqs](/docs/self-hosting).
 
 ## What init changes, by framework
 
@@ -181,14 +212,20 @@ Run `doctor` to check Critiqs in the code, the backend connection, project, revi
 npx critiqs doctor
 ```
 
-Each check reports whether it inspected configuration or observed live backend activity. Because `doctor` never sends an email, uploads a capture, or posts a comment, finish by testing the real flow:
+Each check reports whether it inspected configuration or observed live backend activity. Because `doctor` never sends an email, uploads a capture, or posts a comment (and a brand-new **Your organization only** project may show an access notice in `doctor` until checked in a signed-in browser), finish by testing the real flow:
 
 1. Start or restart your dev server and open the app in a browser.
-2. Click **Sign in** on the Critiqs toolbar and sign in with your email code.
+2. Click **Sign in** on the Critiqs toolbar and sign in with your one-time email code.
 3. Press `C`, click an element on the page, and post a test comment.
-4. Commit your source code changes (not `.env.local` or `.env`), set the project ID variable in your staging or preview build settings or environment, and deploy.
-5. Record the deployed review address so notification emails link to it:
+4. **Invite reviewers:** New projects default to **Your organization only**. Invite teammates under **Who has access** in the sidebar, or switch to **Anyone signed in with the link** for external reviewers.
+5. Commit your source code changes (never `.env.local`, `.env`, or `critiqs.sqlite*`), set the project ID variable in your staging or preview build settings, leave it unset in production, and deploy.
+6. Record the deployed review address so notification emails link straight to staging:
 
 ```sh
 npx critiqs init --review-url https://staging.example.com
 ```
+
+### Next: connect your coding agent
+
+- **Pull threads via MCP:** [Connect a coding agent with MCP](/docs/mcp) (`npx critiqs mcp` + `npx critiqs sign-in`) and add the [Critiqs agent skill](/docs/agent-skill).
+- **Push threads via webhooks:** Send signed HTTP POST events on comments, replies, tags, or `@agent` mentions with [Outgoing agent webhooks](/docs/webhooks).

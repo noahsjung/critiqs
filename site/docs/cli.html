@@ -264,6 +264,22 @@
 <td>Use Critiqs Cloud (the default).</td>
 </tr>
 <tr>
+<td><code>--self-hosted[=sqlite|postgres]</code></td>
+<td>Scaffold and wire an embedded SQLite or Postgres server inside your app in one pass (also accepts <code>--self-hosted sqlite</code> or <code>--self-hosted postgres</code>; defaults to <code>sqlite</code>). See <a href="/docs/self-hosting">self-hosting</a>.</td>
+</tr>
+<tr>
+<td><code>--sqlite</code></td>
+<td>Shorthand for <code>--self-hosted=sqlite</code>.</td>
+</tr>
+<tr>
+<td><code>--postgres</code></td>
+<td>Shorthand for <code>--self-hosted=postgres</code>.</td>
+</tr>
+<tr>
+<td><code>--project &lt;p_...&gt;</code></td>
+<td>Use a specific self-hosted project ID (<code>p_</code> + 32 lowercase hex chars) instead of generating one (with <code>--self-hosted</code>, <code>--sqlite</code>, <code>--postgres</code>, or <code>--backend &lt;url&gt;</code> for a running self-hosted server).</td>
+</tr>
+<tr>
 <td><code>--own-convex</code></td>
 <td>Deploy Critiqs&#39;s functions to your team&#39;s own Convex deployment and write <code>backend</code>. See <a href="/docs/self-hosting">self-hosting</a>.</td>
 </tr>
@@ -312,7 +328,7 @@
 </tr>
 </tbody></table>
 </div>
-<div class="callout callout-note" role="note"><p class="callout-label caption-3"><svg class="icon" aria-hidden="true"><use href="/icons.svg#chat"></use></svg>Note</p><p>Flags for creating projects (<code>--cloud</code>, <code>--own-convex</code>, <code>--backend</code>, <code>--name</code>, <code>--org</code>, <code>--review-url</code>, <code>--remote</code>, <code>--browser</code>, <code>--new-project</code>, <code>--json</code>) cannot be combined with a <code>&lt;projectId&gt;</code> argument.</p>
+<div class="callout callout-note" role="note"><p class="callout-label caption-3"><svg class="icon" aria-hidden="true"><use href="/icons.svg#chat"></use></svg>Note</p><p>Flags for creating or connecting projects (<code>--cloud</code>, <code>--self-hosted</code>, <code>--sqlite</code>, <code>--postgres</code>, <code>--own-convex</code>, <code>--backend</code>, <code>--project</code>, <code>--name</code>, <code>--org</code>, <code>--review-url</code>, <code>--remote</code>, <code>--browser</code>, <code>--new-project</code>, <code>--json</code>) cannot be combined with a <code>&lt;projectId&gt;</code> argument.</p>
 </div>
 <h3 id="critiqs-doctor"><code>critiqs doctor</code><a class="anchor" href="#critiqs-doctor"><span class="visually-hidden">Link to this section</span><span aria-hidden="true">#</span></a></h3>
 <p>Checks your local Critiqs setup: the component, backend reachability and protocol version, local project ID, deployment notes, review address, sign-in configuration, screenshot storage, optional AI status, and mention email status.</p>
