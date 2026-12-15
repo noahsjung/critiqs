@@ -14,7 +14,7 @@ import {
 } from "@critiqs/core";
 import { fail } from "./errors.ts";
 import { currentReviewer, projectInfo, requireProject, requireUser } from "./operations.ts";
-import { adoptProject, canReview, projectAccess } from "./organizations.ts";
+import { adoptProject, canReview, inProjectTeam, projectAccess } from "./organizations.ts";
 import { siteForms } from "./site-key.ts";
 import { type SiteOptions, siteOrigin } from "./sites.ts";
 import type { Identity, ProjectAddressRecord, ProjectRecord, Store } from "./store.ts";
@@ -247,7 +247,11 @@ export async function listManageableProjects(store: Store, identity: Identity | 
       membership.role === "admin"
         ? await store.projects.inOrganization(membership.organizationId, MAX_MANAGEABLE_PROJECTS + 1)
         : await store.projects.createdIn(user._id, membership.organizationId, MAX_MANAGEABLE_PROJECTS + 1);
-    for (const project of projects) found.set(project._id, project);
+    for (const project of projects) {
+      if (membership.role === "admin" || (await projectAccess(store, project, user._id)) === "manage") {
+        found.set(project._id, project);
+      }
+    }
   }
   // Projects they created before organizations, until the backfill moves them into one.
   if (!full()) {
@@ -471,5 +475,5 @@ function reviewOrigin(reviewUrl: string): string | null {
 async function mayFind(store: Store, project: ProjectRecord, row: ProjectAddressRecord, userId: string): Promise<"member" | null> {
   if (!isCurrent(project, row)) return null;
   if (!(await canReview(store, project, userId))) return null;
-  return (await store.memberships.find(row.organizationId, userId)) !== null ? "member" : null;
+  return (await inProjectTeam(store, project, userId)) ? "member" : null;
 }

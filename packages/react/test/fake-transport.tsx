@@ -25,6 +25,7 @@ import type {
   ProjectInfo,
   ProjectTags,
   ProjectUsage,
+  ReviewAccess,
   SearchResponse,
   SearchScope,
   ThreadDetail,
@@ -67,7 +68,7 @@ export interface FakeBackend {
   /** The backend's refusal of the project, such as to someone outside an organization it's limited to. */
   projectError?: { code: string; message: string };
   /** Saves who can review the project; resolves by default. */
-  setReviewAccess?: (args: { projectId: string; reviewAccess: "anyone" | "organization" }) => Promise<void>;
+  setReviewAccess?: (args: { projectId: string; reviewAccess: ReviewAccess }) => Promise<void>;
   threads: ThreadSummary[] | undefined;
   thread?: ThreadDetail;
   /** Discussions by thread ID, where tests open more than one; others get `thread`. */

@@ -63,6 +63,10 @@ export function convexStore(ctx: QueryCtx | MutationCtx): Store {
           return db.normalizeId("organizations", raw);
         case "invites":
           return db.normalizeId("invites", raw);
+        case "projectMemberships":
+          return db.normalizeId("projectMemberships", raw);
+        case "projectInvites":
+          return db.normalizeId("projectInvites", raw);
         case "developerSends":
           return db.normalizeId("developerSends", raw);
         case "projectAgents":
@@ -107,7 +111,7 @@ export function convexStore(ctx: QueryCtx | MutationCtx): Store {
           organizationId: membership.organizationId as Id<"organizations">,
           userId: membership.userId as Id<"users">,
         }),
-      patch: async (id, changes) => await writer().patch(id as Id<"memberships">, { role: changes.role }),
+      patch: async (id, changes) => await writer().patch(id as Id<"memberships">, defined(changes)),
       delete: async (id) => await writer().delete(id as Id<"memberships">),
       forUser: async (userId, limit) =>
         await db
@@ -124,6 +128,86 @@ export function convexStore(ctx: QueryCtx | MutationCtx): Store {
           .query("memberships")
           .withIndex("by_organization_user", (q) => q.eq("organizationId", organizationId as Id<"organizations">))
           .take(limit),
+    },
+    projectMemberships: {
+      find: async (projectId, userId) =>
+        await db
+          .query("projectMemberships")
+          .withIndex("by_project_user", (q) => q.eq("projectId", projectId as Id<"projects">).eq("userId", userId as Id<"users">))
+          .unique(),
+      insert: async (membership) =>
+        await writer().insert("projectMemberships", {
+          ...membership,
+          organizationId: membership.organizationId as Id<"organizations">,
+          projectId: membership.projectId as Id<"projects">,
+          userId: membership.userId as Id<"users">,
+          addedBy: membership.addedBy as Id<"users">,
+        }),
+      delete: async (id) => await writer().delete(id as Id<"projectMemberships">),
+      forProject: async (projectId, limit) =>
+        await db
+          .query("projectMemberships")
+          .withIndex("by_project", (q) => q.eq("projectId", projectId as Id<"projects">))
+          .take(limit),
+      forUserInOrganization: async (userId, organizationId, limit) =>
+        await db
+          .query("projectMemberships")
+          .withIndex("by_organization_user", (q) => q.eq("organizationId", organizationId as Id<"organizations">).eq("userId", userId as Id<"users">))
+          .take(limit),
+      forOrganization: async (organizationId, limit) =>
+        await db
+          .query("projectMemberships")
+          .withIndex("by_organization_user", (q) => q.eq("organizationId", organizationId as Id<"organizations">))
+          .take(limit),
+      deleteForUserInOrganization: async (organizationId, userId) => {
+        const rows = await db
+          .query("projectMemberships")
+          .withIndex("by_organization_user", (q) => q.eq("organizationId", organizationId as Id<"organizations">).eq("userId", userId as Id<"users">))
+          .collect();
+        for (const row of rows) await writer().delete(row._id);
+      },
+    },
+    projectInvites: {
+      get: async (id) => await db.get(id as Id<"projectInvites">),
+      findPending: async (projectId, email) =>
+        await db
+          .query("projectInvites")
+          .withIndex("by_project_email", (q) => q.eq("projectId", projectId as Id<"projects">).eq("email", email))
+          .filter((q) => q.eq(q.field("acceptedAt"), undefined))
+          .first(),
+      insert: async (invite) =>
+        await writer().insert("projectInvites", {
+          ...invite,
+          organizationId: invite.organizationId as Id<"organizations">,
+          projectId: invite.projectId as Id<"projects">,
+          invitedBy: invite.invitedBy as Id<"users">,
+        }),
+      patch: async (id, changes) => await writer().patch(id as Id<"projectInvites">, { acceptedAt: changes.acceptedAt }),
+      delete: async (id) => await writer().delete(id as Id<"projectInvites">),
+      pendingForProject: async (projectId, limit) =>
+        await db
+          .query("projectInvites")
+          .withIndex("by_project_pending", (q) => q.eq("projectId", projectId as Id<"projects">).eq("acceptedAt", undefined))
+          .take(limit),
+      pendingForOrganization: async (organizationId, limit) =>
+        await db
+          .query("projectInvites")
+          .withIndex("by_organization_pending", (q) => q.eq("organizationId", organizationId as Id<"organizations">).eq("acceptedAt", undefined))
+          .take(limit),
+      pendingForEmail: async (email, limit) =>
+        await db
+          .query("projectInvites")
+          .withIndex("by_email_pending", (q) => q.eq("email", email).eq("acceptedAt", undefined))
+          .take(limit),
+      deletePendingForOrganizationEmail: async (organizationId, email) => {
+        const rows = await db
+          .query("projectInvites")
+          .withIndex("by_email_pending", (q) => q.eq("email", email).eq("acceptedAt", undefined))
+          .collect();
+        for (const row of rows) {
+          if (row.organizationId === organizationId) await writer().delete(row._id);
+        }
+      },
     },
     invites: {
       get: async (id) => await db.get(id as Id<"invites">),

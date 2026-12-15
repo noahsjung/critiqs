@@ -120,16 +120,29 @@ export interface ProjectActivity {
 
 /**
  * Who can review a project: read, add to, and download its feedback.
- * `organization`: only members of the project's organization (the default for
- * new projects). `anyone`: anyone who signs in, so the project ID alone grants
- * access (opt-in, and the fallback for legacy projects without a stored value).
+ * `organization`: members of the project's organization with access to it (the
+ * default for new projects). `invited`: only organization admins and members
+ * explicitly added to the project. `anyone`: anyone who signs in, so the
+ * project ID alone grants access (opt-in, and the fallback for legacy projects
+ * without a stored value).
  */
-export type ReviewAccess = "anyone" | "organization";
+export type ReviewAccess = "anyone" | "organization" | "invited";
 
-export const REVIEW_ACCESS: readonly ReviewAccess[] = ["anyone", "organization"];
+export const REVIEW_ACCESS: readonly ReviewAccess[] = ["anyone", "organization", "invited"];
 
-/** What a member may do in an organization: admins manage all its projects; members manage the ones they created. */
+/** What a member may do in an organization: admins manage all its projects; members manage the ones they created while in the project team. */
 export type OrganizationRole = "admin" | "member";
+
+/**
+ * Which projects in an organization a non-admin member can access by default:
+ * `all` grants access to non-restricted (`organization` and `anyone`) projects
+ * and allows creating projects; `specific` limits them to projects they are
+ * explicitly added to and prevents creating new projects in that organization.
+ * Organization admins always have `"all"`.
+ */
+export type ProjectScope = "all" | "specific";
+
+export const PROJECT_SCOPES: readonly ProjectScope[] = ["all", "specific"];
 
 /** An organization the signed-in reviewer belongs to. */
 export interface OrganizationSummary {
@@ -150,6 +163,10 @@ export interface OrganizationMember {
   /** Shown to the organization's admins only; null for members. */
   email: string | null;
   role: OrganizationRole;
+  /** Which projects this member can access by default (`"all"` for admins); shown to organization admins and on the caller's own row. */
+  projectScope?: ProjectScope;
+  /** Number of active projects this member is explicitly added to; populated for admin views. */
+  projectCount?: number;
   /** The signed-in reviewer. */
   you: boolean;
 }
@@ -159,6 +176,19 @@ export interface OrganizationInvite {
   _id: string;
   email: string;
   role: OrganizationRole;
+  /** Project scope the invited person receives when they accept (`"all"` for admins); omitted by older backends. */
+  projectScope?: ProjectScope;
+  /** Who sent it, by name. */
+  invitedBy: string;
+  createdAt: number;
+}
+
+/** A pending project-level invitation in an organization, visible to its admins. */
+export interface OrganizationProjectInvite {
+  _id: string;
+  projectId: string;
+  projectName: string;
+  email: string;
   /** Who sent it, by name. */
   invitedBy: string;
   createdAt: number;
@@ -173,8 +203,86 @@ export interface OrganizationDetails {
   plan: string | null;
   members: OrganizationMember[];
   invites: OrganizationInvite[];
+  /** Pending project-level invitations in this organization (for admins; empty for members; absent from older backends). */
+  projectInvites?: OrganizationProjectInvite[];
   /** Where to upgrade the plan, when the deployment names a page; absent from older backends. */
   upgradeUrl?: string;
+}
+
+/** Why a member currently has (or lacks) project team access to a project. */
+export type ProjectAccessReason = "admin" | "all-projects" | "invited" | "none";
+
+/** An organization member explicitly added to a project (`projectMemberships`). */
+export interface ProjectExplicitMember {
+  userId: string;
+  name: string;
+  imageUrl: string | null;
+  /** Shown to organization admins only; null for non-admin project managers and members. */
+  email: string | null;
+  orgRole: OrganizationRole;
+  projectScope: ProjectScope;
+  addedAt: number;
+  effectiveReason: Exclude<ProjectAccessReason, "none">;
+}
+
+/** A pending project-level invitation, visible to project managers and organization admins. */
+export interface ProjectPendingInvite {
+  _id: string;
+  email: string;
+  /** Who sent it, by name. */
+  invitedBy: string;
+  createdAt: number;
+}
+
+/** Another organization member not yet in `explicitMembers`, offered to project managers/admins for autocomplete. */
+export interface ProjectOrgMemberOption {
+  userId: string;
+  name: string;
+  imageUrl: string | null;
+  /** Shown to organization admins only; null for non-admin project managers. */
+  email: string | null;
+  orgRole: OrganizationRole;
+  projectScope: ProjectScope;
+  /** Whether this member already has implicit project access. */
+  hasAccess: boolean;
+}
+
+/** Who has access to a project (`projects:access`), for members of the project's team. */
+export interface ProjectAccessDetails {
+  projectId: string;
+  reviewAccess: ReviewAccess;
+  organizationId: string | null;
+  organizationName: string | null;
+  /** Whether the caller can add/remove existing organization members and change who can review. */
+  canManageAccess: boolean;
+  /** Whether the caller is an organization admin who can invite people by email and withdraw pending project invites. */
+  canInviteExternal: boolean;
+  /** True when the caller is an organization admin viewing or managing an `"invited"` project without an explicit membership row. */
+  actingAsOrgAdmin: boolean;
+  explicitMembers: ProjectExplicitMember[];
+  /** Pending project invites; populated for organization admins only, empty otherwise. */
+  pendingInvites: ProjectPendingInvite[];
+  implicitSummary: {
+    adminCount: number;
+    allProjectsMemberCount: number;
+  };
+  /** Other organization members for autocomplete; populated for managers and organization admins, empty otherwise. */
+  orgMembers: ProjectOrgMemberOption[];
+}
+
+/** Effective access across an organization's active projects for one member (`organizations:memberProjects`), admin-only. */
+export interface MemberProjectsView {
+  userId: string;
+  role: OrganizationRole;
+  projectScope: ProjectScope;
+  projects: {
+    projectId: string;
+    name: string;
+    reviewAccess: ReviewAccess;
+    hasAccess: boolean;
+    explicit: boolean;
+    reason: ProjectAccessReason;
+  }[];
 }
 
 /** An organization's enterprise SSO through WorkOS (Critiqs Cloud), as its admins see it once the operator set it up. */

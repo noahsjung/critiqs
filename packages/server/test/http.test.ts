@@ -86,6 +86,7 @@ test("reports itself as a server in the host app, current with the component", a
     onboardingAnswers: true,
     developerEmails: false,
     reviewAccess: true,
+    projectAccess: true,
     threadPages: true,
     addressLists: true,
     addressEdits: true,
@@ -1623,4 +1624,68 @@ test("createThread validates and preserves optional anchor.trigger while staying
   });
   expect(badFlag.status).toBe(400);
   expect(badFlag.body.error?.code).toBe("invalid");
+});
+
+test("self-hosted HTTP API exposes project-level access, member scope switching, and project-scoped invitations with email delivery", async () => {
+  const { handler, sent } = await server();
+  const dana = await signIn(handler, sent, "dana@example.com", "Dana");
+  const lee = await signIn(handler, sent, "lee@example.com", "Lee");
+  const leeId = (await (await lee.request("/critiqs/me")).json()).reviewer.id as string;
+
+  const projectA = (await dana.api("createProject", { name: "Alpha", reviewUrl: "https://alpha.example", reviewAccess: "invited" })).body.value as string;
+  const orgId = (await dana.api("project", { projectId: projectA })).body.value.organization.id as string;
+  const projectB = (await dana.api("createProject", { name: "Beta", organizationId: orgId, reviewAccess: "organization" })).body.value as string;
+
+  // Extended inviteMember with projectScope: "specific" and projectIds.
+  const orgInvite = await dana.api("inviteMember", {
+    organizationId: orgId,
+    email: "lee@example.com",
+    role: "member",
+    projectScope: "specific",
+    projectIds: [projectA],
+  });
+  expect(orgInvite.status).toBe(200);
+  expect(orgInvite.body.value).toEqual({ status: "invited", email: "sent" });
+
+  // Lee syncs -> joins org as specific member with explicit access to Alpha only.
+  expect((await lee.api("sync", {})).status).toBe(200);
+  expect((await lee.api("project", { projectId: projectA })).status).toBe(200);
+  expect((await lee.api("project", { projectId: projectB })).status).toBe(403);
+
+  // Admin inspects memberProjects & projectAccess.
+  const memberView = await dana.api("memberProjects", { organizationId: orgId, userId: leeId });
+  expect(memberView.status).toBe(200);
+  expect(memberView.body.value).toMatchObject({
+    userId: leeId,
+    role: "member",
+    projectScope: "specific",
+    projects: [
+      { projectId: projectA, hasAccess: true, explicit: true, reason: "invited" },
+      { projectId: projectB, hasAccess: false, explicit: false, reason: "none" },
+    ],
+  });
+
+  // Admin invites external email directly to Alpha -> sends project-specific invite email.
+  const sentBefore = sent.length;
+  const projInvite = await dana.api("inviteToProject", { projectId: projectA, email: "riley@example.com" });
+  expect(projInvite.status).toBe(200);
+  expect(projInvite.body.value).toEqual({ status: "invited", email: "sent" });
+  const inviteMail = sent.slice(sentBefore).find((m) => m.to === "riley@example.com");
+  expect(inviteMail?.subject).toContain("Alpha");
+  expect(inviteMail?.text).not.toContain("Beta");
+
+  // Pending project invite shows in projectAccess and can be withdrawn.
+  const accessBefore = (await dana.api("projectAccess", { projectId: projectA })).body.value;
+  expect(accessBefore.pendingInvites).toHaveLength(1);
+  expect((await dana.api("withdrawProjectInvite", { inviteId: accessBefore.pendingInvites[0]._id })).status).toBe(200);
+  expect((await dana.api("projectAccess", { projectId: projectA })).body.value.pendingInvites).toEqual([]);
+
+  // Admin adds/removes Lee on Beta and switches member project scope.
+  expect((await dana.api("addProjectMember", { projectId: projectB, userId: leeId })).body.value).toEqual({ status: "added" });
+  expect((await lee.api("project", { projectId: projectB })).status).toBe(200);
+  expect((await dana.api("removeProjectMember", { projectId: projectB, userId: leeId })).body.value).toEqual({ status: "removed" });
+  expect((await lee.api("project", { projectId: projectB })).status).toBe(403);
+
+  expect((await dana.api("setMemberProjectScope", { organizationId: orgId, userId: leeId, projectScope: "all" })).status).toBe(200);
+  expect((await lee.api("project", { projectId: projectB })).status).toBe(200);
 });

@@ -8,6 +8,8 @@ import type {
   PlanAlertKind,
   PlanAlertRecord,
   ProjectAgentRecord,
+  ProjectInviteRecord,
+  ProjectMembershipRecord,
   ProjectOnboarding,
   MembershipRecord,
   MessageRecord,
@@ -108,8 +110,10 @@ export const PREFIX = {
   projectAgents: "A",
   webhooks: "W",
   webhookDeliveries: "D",
+  projectMemberships: "M",
+  projectInvites: "I",
 } as const;
-export const ID_PATTERN = /^[uptmrsfacdnqghkxwjyobilvezEAWD]_[0-9a-f]{32}$/;
+export const ID_PATTERN = /^[uptmrsfacdnqghkxwjyobilvezEAWDMI]_[0-9a-f]{32}$/;
 
 export function newId(table: keyof typeof PREFIX): string {
   return `${PREFIX[table]}_${crypto.randomUUID().replace(/-/g, "")}`;
@@ -212,6 +216,7 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
     organizationId: row.organization_id,
     userId: row.user_id,
     role: row.role === "admin" ? "admin" : "member",
+    projectScope: row.project_scope === "specific" ? "specific" : "all",
     createdAt: row.created_at,
   });
   const invite = (row: InviteRow): InviteRecord => ({
@@ -219,6 +224,24 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
     organizationId: row.organization_id,
     email: row.email,
     role: row.role === "admin" ? "admin" : "member",
+    projectScope: row.project_scope === "specific" ? "specific" : "all",
+    invitedBy: row.invited_by,
+    createdAt: row.created_at,
+    ...(row.accepted_at === null ? {} : { acceptedAt: row.accepted_at }),
+  });
+  const projectMembership = (row: ProjectMembershipRow): ProjectMembershipRecord => ({
+    _id: row.id,
+    organizationId: row.organization_id,
+    projectId: row.project_id,
+    userId: row.user_id,
+    addedBy: row.added_by,
+    createdAt: row.created_at,
+  });
+  const projectInvite = (row: ProjectInviteRow): ProjectInviteRecord => ({
+    _id: row.id,
+    organizationId: row.organization_id,
+    projectId: row.project_id,
+    email: row.email,
     invitedBy: row.invited_by,
     createdAt: row.created_at,
     ...(row.accepted_at === null ? {} : { acceptedAt: row.accepted_at }),
@@ -244,7 +267,7 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
     ...(row.review_url === null ? {} : { reviewUrl: row.review_url }),
     ...(row.organization_id === null ? {} : { organizationId: row.organization_id }),
     ...(row.onboarding === null ? {} : { onboarding: JSON.parse(row.onboarding) as ProjectOnboarding }),
-    reviewAccess: row.review_access === "organization" ? "organization" : "anyone",
+    reviewAccess: row.review_access === "organization" ? "organization" : row.review_access === "invited" ? "invited" : "anyone",
     ...(row.connected_at === null ? {} : { connectedAt: row.connected_at }),
     ...(row.connected_origin === null ? {} : { connectedOrigin: row.connected_origin }),
     ...(row.thumbnail_file === null || row.thumbnail_at === null
@@ -585,16 +608,17 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
       },
       insert: async (record) => {
         const id = newId("memberships");
-        (await sql.run("INSERT INTO memberships (id, organization_id, user_id, role, created_at) VALUES (?, ?, ?, ?, ?)", [
+        (await sql.run("INSERT INTO memberships (id, organization_id, user_id, role, project_scope, created_at) VALUES (?, ?, ?, ?, ?, ?)", [
           id,
           record.organizationId,
           record.userId,
           record.role,
+          record.role === "admin" ? "all" : (record.projectScope ?? "all"),
           record.createdAt,
         ]));
         return id;
       },
-      patch: async (id, changes) => patch("memberships", id, { role: changes.role }),
+      patch: async (id, changes) => patch("memberships", id, { role: changes.role, project_scope: changes.projectScope }),
       delete: async (id) => sql.run("DELETE FROM memberships WHERE id = ?", [id]),
       forUser: async (userId, limit) =>
         (await sql.all<MembershipRow>("SELECT * FROM memberships WHERE user_id = ? ORDER BY seq LIMIT ?", [userId, limit])).map(membership),
@@ -604,6 +628,91 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
           .map(membership),
       forOrganization: async (organizationId, limit) =>
         (await sql.all<MembershipRow>("SELECT * FROM memberships WHERE organization_id = ? ORDER BY seq LIMIT ?", [organizationId, limit])).map(membership),
+    },
+    projectMemberships: {
+      find: async (projectId, userId) => {
+        const row = await sql.get<ProjectMembershipRow>("SELECT * FROM project_memberships WHERE project_id = ? AND user_id = ?", [projectId, userId]);
+        return row === undefined ? null : projectMembership(row);
+      },
+      insert: async (record) => {
+        const id = newId("projectMemberships");
+        await sql.run(
+          "INSERT INTO project_memberships (id, organization_id, project_id, user_id, added_by, created_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (project_id, user_id) DO NOTHING",
+          [id, record.organizationId, record.projectId, record.userId, record.addedBy, record.createdAt],
+        );
+        const stored = await sql.get<{ id: string }>("SELECT id FROM project_memberships WHERE project_id = ? AND user_id = ?", [
+          record.projectId,
+          record.userId,
+        ]);
+        return stored?.id ?? id;
+      },
+      delete: async (id) => sql.run("DELETE FROM project_memberships WHERE id = ?", [id]),
+      forProject: async (projectId, limit) =>
+        (await sql.all<ProjectMembershipRow>("SELECT * FROM project_memberships WHERE project_id = ? ORDER BY seq LIMIT ?", [projectId, limit])).map(
+          projectMembership,
+        ),
+      forUserInOrganization: async (userId, organizationId, limit) =>
+        (
+          await sql.all<ProjectMembershipRow>(
+            "SELECT * FROM project_memberships WHERE organization_id = ? AND user_id = ? ORDER BY seq LIMIT ?",
+            [organizationId, userId, limit],
+          )
+        ).map(projectMembership),
+      forOrganization: async (organizationId, limit) =>
+        (
+          await sql.all<ProjectMembershipRow>(
+            "SELECT * FROM project_memberships WHERE organization_id = ? ORDER BY seq LIMIT ?",
+            [organizationId, limit],
+          )
+        ).map(projectMembership),
+      deleteForUserInOrganization: async (organizationId, userId) =>
+        sql.run("DELETE FROM project_memberships WHERE organization_id = ? AND user_id = ?", [organizationId, userId]),
+    },
+    projectInvites: {
+      get: async (id) => {
+        const row = await sql.get<ProjectInviteRow>("SELECT * FROM project_invites WHERE id = ?", [id]);
+        return row === undefined ? null : projectInvite(row);
+      },
+      findPending: async (projectId, email) => {
+        const row = await sql.get<ProjectInviteRow>(
+          "SELECT * FROM project_invites WHERE project_id = ? AND email = ? AND accepted_at IS NULL ORDER BY seq LIMIT 1",
+          [projectId, email],
+        );
+        return row === undefined ? null : projectInvite(row);
+      },
+      insert: async (record) => {
+        const id = newId("projectInvites");
+        await sql.run(
+          "INSERT INTO project_invites (id, organization_id, project_id, email, invited_by, created_at, accepted_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+          [id, record.organizationId, record.projectId, record.email, record.invitedBy, record.createdAt, record.acceptedAt ?? null],
+        );
+        return id;
+      },
+      patch: async (id, changes) => patch("project_invites", id, { accepted_at: changes.acceptedAt }),
+      delete: async (id) => sql.run("DELETE FROM project_invites WHERE id = ?", [id]),
+      pendingForProject: async (projectId, limit) =>
+        (
+          await sql.all<ProjectInviteRow>(
+            "SELECT * FROM project_invites WHERE project_id = ? AND accepted_at IS NULL ORDER BY seq LIMIT ?",
+            [projectId, limit],
+          )
+        ).map(projectInvite),
+      pendingForOrganization: async (organizationId, limit) =>
+        (
+          await sql.all<ProjectInviteRow>(
+            "SELECT * FROM project_invites WHERE organization_id = ? AND accepted_at IS NULL ORDER BY seq LIMIT ?",
+            [organizationId, limit],
+          )
+        ).map(projectInvite),
+      pendingForEmail: async (email, limit) =>
+        (
+          await sql.all<ProjectInviteRow>(
+            "SELECT * FROM project_invites WHERE email = ? AND accepted_at IS NULL ORDER BY seq LIMIT ?",
+            [email, limit],
+          )
+        ).map(projectInvite),
+      deletePendingForOrganizationEmail: async (organizationId, email) =>
+        sql.run("DELETE FROM project_invites WHERE organization_id = ? AND email = ? AND accepted_at IS NULL", [organizationId, email]),
     },
 
     developerSends: {
@@ -666,11 +775,12 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
       },
       insert: async (record) => {
         const id = newId("invites");
-        (await sql.run("INSERT INTO invites (id, organization_id, email, role, invited_by, created_at, accepted_at) VALUES (?, ?, ?, ?, ?, ?, ?)", [
+        (await sql.run("INSERT INTO invites (id, organization_id, email, role, project_scope, invited_by, created_at, accepted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [
           id,
           record.organizationId,
           record.email,
           record.role,
+          record.role === "admin" ? "all" : (record.projectScope ?? "all"),
           record.invitedBy,
           record.createdAt,
           record.acceptedAt ?? null,
@@ -1639,7 +1749,27 @@ interface MembershipRow {
   organization_id: string;
   user_id: string;
   role: string;
+  project_scope: string;
   created_at: number;
+}
+interface ProjectMembershipRow {
+  seq: number;
+  id: string;
+  organization_id: string;
+  project_id: string;
+  user_id: string;
+  added_by: string;
+  created_at: number;
+}
+interface ProjectInviteRow {
+  seq: number;
+  id: string;
+  organization_id: string;
+  project_id: string;
+  email: string;
+  invited_by: string;
+  created_at: number;
+  accepted_at: number | null;
 }
 interface DeveloperSendRow {
   seq: number;
@@ -1660,6 +1790,7 @@ interface InviteRow {
   organization_id: string;
   email: string;
   role: string;
+  project_scope: string;
   invited_by: string;
   created_at: number;
   accepted_at: number | null;
@@ -2040,6 +2171,10 @@ export function sqlServerRecords(sql: Sql, store: Store): ServerRecords {
           projectId,
           expectedOwner,
         ]);
+        await sql.run(
+          "INSERT INTO project_memberships (id, organization_id, project_id, user_id, added_by, created_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (project_id, user_id) DO NOTHING",
+          [newId("projectMemberships"), organizationId, projectId, userId, userId, Date.now()],
+        );
         return true;
       },
     },
@@ -2198,6 +2333,8 @@ export function sqlServerRecords(sql: Sql, store: Store): ServerRecords {
         "ai_settings",
         "project_addresses",
         "opened_projects",
+        "project_memberships",
+        "project_invites",
         "webhook_deliveries",
         "webhooks",
         "project_agents",
