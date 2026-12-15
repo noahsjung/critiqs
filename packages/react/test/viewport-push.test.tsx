@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { Anchor, ThreadDetail, ThreadSummary } from "@critiqs/core";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { App, type ReviewSurface } from "../src/App.tsx";
+import { App, type MockupPlace, type ReviewSurface } from "../src/App.tsx";
 import { attachHost } from "../src/connect.tsx";
 import type { CritiqsProps } from "../src/host.ts";
 import { mountCritiqs } from "../src/mount.tsx";
@@ -140,6 +140,7 @@ interface MountOptions {
   threads?: ThreadSummary[];
   thread?: ThreadDetail;
   mockups?: boolean;
+  mockupPlace?: MockupPlace;
 }
 
 async function mountApp(options: MountOptions = {}) {
@@ -177,6 +178,7 @@ async function mountApp(options: MountOptions = {}) {
             host={attached.host}
             shadow={attached.shadow}
             page={next.page}
+            mockups={next.mockupPlace}
             review={next.review}
             hidden={next.hidden}
           />
@@ -619,7 +621,7 @@ test('sidebarLayout="overlay" opts out of pushing and updates dynamically', asyn
   expect(html.hasAttribute(SIDEBAR_OPEN_ATTR)).toBe(false);
 });
 
-test("excluded surfaces and modes leave <html> untouched or cleanly restored: InReviewPage, extension (!overPage), Mockup, hidden, and destroy()", async () => {
+test("excluded surfaces and modes leave <html> untouched or cleanly restored: InReviewPage, extension (!overPage), hidden, and destroy()", async () => {
   const html = document.documentElement;
 
   // 1. InReviewPage (`review` surface): completely untouched.
@@ -649,23 +651,9 @@ test("excluded surfaces and modes leave <html> untouched or cleanly restored: In
   expect(html.hasAttribute(SIDEBAR_OPEN_ATTR)).toBe(false);
   await r2.unmount();
 
-  // 3. In-page Mockup mode and Cmd/Ctrl+\ hide: cleanly tear down push and restore when leaving.
+  // 3. Cmd/Ctrl+\ hide cleanly tears down push and restores when shown again.
   const r3 = await mountApp({ sidebarOpen: true, mockups: true });
   expect(html.style.paddingRight).toBe(`${SIDEBAR_WIDTH}px`);
-
-  // Enter Mockup mode (M).
-  await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "m", bubbles: true })));
-  await frames();
-  expect(html.style.paddingRight).toBe("");
-  expect(html.style.boxSizing).toBe("");
-  expect(html.style.getPropertyValue(SIDEBAR_WIDTH_VAR)).toBe("0px");
-  expect(html.hasAttribute(SIDEBAR_OPEN_ATTR)).toBe(false);
-
-  // Leave Mockup mode (V): push returns since sidebar is still open.
-  await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "v", bubbles: true })));
-  await frames();
-  expect(html.style.paddingRight).toBe(`${SIDEBAR_WIDTH}px`);
-  expect(html.hasAttribute(SIDEBAR_OPEN_ATTR)).toBe(true);
 
   // Hide with Cmd/Ctrl+\: immediately tears down push.
   await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "\\", code: "Backslash", ctrlKey: true, bubbles: true })));
@@ -831,4 +819,239 @@ test("Cmd/Ctrl+Shift+\\ toggles viewport push independently while toolbar retain
   expect(html.style.paddingRight).toBe(`${SIDEBAR_WIDTH}px`);
   expect(html.hasAttribute(SIDEBAR_OPEN_ATTR)).toBe(true);
   expect(toolbar().hidden).toBe(false);
+});
+
+test("Mockup mode pushes both its canvas and <html> on desktop, toggles cleanly on panel open/close, and cleans up across mode switches without double-push", async () => {
+  setViewport(1280, 800);
+  const html = document.documentElement;
+  const { shadow } = await mountApp({ sidebarOpen: false, mockups: true });
+  const canvas = () => shadow.querySelector<HTMLElement>('[data-testid="mockup-canvas"]');
+  const mockupPanel = () => shadow.querySelector<HTMLElement>('aside[aria-label="Mockup"]:not([hidden])');
+
+  // Start in Browse mode with sidebar closed: no push.
+  expect(html.style.paddingRight).toBe("");
+  expect(html.hasAttribute(SIDEBAR_OPEN_ATTR)).toBe(false);
+
+  // Enter Mockup mode (M): Mockup panel opens -> both canvas and <html> push by SIDEBAR_WIDTH.
+  await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "m", bubbles: true })));
+  await frames();
+  expect(mockupPanel()).not.toBeNull();
+  expect(canvas()?.style.right).toBe(`${SIDEBAR_WIDTH}px`);
+  expect(canvas()?.classList.contains("animated")).toBe(true);
+  expect(html.style.paddingRight).toBe(`${SIDEBAR_WIDTH}px`);
+  expect(html.style.boxSizing).toBe("border-box");
+  expect(html.style.getPropertyValue(SIDEBAR_WIDTH_VAR)).toBe(`${SIDEBAR_WIDTH}px`);
+  expect(html.hasAttribute(SIDEBAR_OPEN_ATTR)).toBe(true);
+
+  // Close Mockup panel (Escape): both canvas and <html> restore to 0px while Mockup mode stays active.
+  await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  await frames();
+  expect(mockupPanel()).toBeNull();
+  expect(canvas()?.style.right).toBe("0px");
+  expect(html.style.paddingRight).toBe("");
+  expect(html.style.boxSizing).toBe("");
+  expect(html.style.getPropertyValue(SIDEBAR_WIDTH_VAR)).toBe("0px");
+  expect(html.hasAttribute(SIDEBAR_OPEN_ATTR)).toBe(false);
+
+  // Reopen Mockup panel via toolbar button: push re-engages without doubling.
+  await act(async () => shadow.querySelector<HTMLButtonElement>('button[aria-label="Mockup"]')!.click());
+  await frames();
+  expect(mockupPanel()).not.toBeNull();
+  expect(canvas()?.style.right).toBe(`${SIDEBAR_WIDTH}px`);
+  expect(html.style.paddingRight).toBe(`${SIDEBAR_WIDTH}px`);
+  expect(html.hasAttribute(SIDEBAR_OPEN_ATTR)).toBe(true);
+
+  // Leave Mockup mode (V) while regular sidebar is still closed: <html> cleanly restores to "".
+  await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "v", bubbles: true })));
+  await frames();
+  expect(canvas()).toBeNull();
+  expect(html.style.paddingRight).toBe("");
+  expect(html.style.boxSizing).toBe("");
+  expect(html.style.getPropertyValue(SIDEBAR_WIDTH_VAR)).toBe("0px");
+  expect(html.hasAttribute(SIDEBAR_OPEN_ATTR)).toBe(false);
+
+  // Open Comment mode + Comments sidebar -> switch to Mockup mode -> switch back to Comment mode:
+  // single 360px push throughout, never doubled to 720px, and fully restored on close.
+  await act(async () => shadow.querySelector<HTMLButtonElement>('button[aria-label="Comment mode"]')!.click());
+  await act(async () => shadow.querySelector<HTMLButtonElement>('button[aria-label="Comments"]')!.click());
+  await frames();
+  expect(html.style.paddingRight).toBe(`${SIDEBAR_WIDTH}px`);
+
+  await act(async () => shadow.querySelector<HTMLButtonElement>('button[aria-label="Mockup mode"]')!.click());
+  await frames();
+  expect(canvas()?.style.right).toBe(`${SIDEBAR_WIDTH}px`);
+  expect(html.style.paddingRight).toBe(`${SIDEBAR_WIDTH}px`);
+  expect(html.style.getPropertyValue(SIDEBAR_WIDTH_VAR)).toBe(`${SIDEBAR_WIDTH}px`);
+
+  // Close Mockup panel inside Mockup mode, then return to Comment mode (whose sidebar is still open):
+  // push turns off while Mockup panel is closed, and re-engages cleanly at 360px on return to Comment mode.
+  await act(async () => mockupPanel()!.querySelector<HTMLButtonElement>('button[aria-label="Close sidebar"]')!.click());
+  await frames();
+  expect(canvas()?.style.right).toBe("0px");
+  expect(html.style.paddingRight).toBe("");
+
+  await act(async () => shadow.querySelector<HTMLButtonElement>('button[aria-label="Comment mode"]')!.click());
+  await frames();
+  expect(html.style.paddingRight).toBe(`${SIDEBAR_WIDTH}px`);
+  expect(html.hasAttribute(SIDEBAR_OPEN_ATTR)).toBe(true);
+
+  // Close Comment sidebar: <html> is completely clean.
+  await act(async () => shadow.querySelector<HTMLButtonElement>('button[aria-label="Close sidebar"]')!.click());
+  await frames();
+  expect(html.style.paddingRight).toBe("");
+  expect(html.style.boxSizing).toBe("");
+  expect(html.hasAttribute(SIDEBAR_OPEN_ATTR)).toBe(false);
+});
+
+test("Mockup mode follows SidebarResizer drag 1:1, respects sidebarLayout='overlay' and narrow viewports, and handles Cmd/Ctrl+Shift+\\ and Cmd/Ctrl+\\", async () => {
+  setViewport(1100, 800);
+  const html = document.documentElement;
+  const { shadow, rerender } = await mountApp({ sidebarOpen: false, mockups: true });
+  const canvas = () => shadow.querySelector<HTMLElement>('[data-testid="mockup-canvas"]')!;
+  const mockupPanel = () => shadow.querySelector<HTMLElement>('aside[aria-label="Mockup"]:not([hidden])');
+
+  await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "m", bubbles: true })));
+  await frames();
+  expect(canvas().style.right).toBe("360px");
+  expect(canvas().classList.contains("animated")).toBe(true);
+  expect(html.style.paddingRight).toBe("360px");
+
+  // Drag SidebarResizer wider to 420px (remaining 680px >= 640px): transition disabled for 1:1 tracking.
+  const handle = mockupPanel()!.querySelector<HTMLElement>(".sidebar-resize")!;
+  await act(async () => {
+    handle.dispatchEvent(new PointerEvent("pointerdown", { button: 0, isPrimary: true, pointerId: 1, clientX: 740, bubbles: true }));
+  });
+  expect(canvas().classList.contains("animated")).toBe(false);
+  expect(html.style.transition).toBe("");
+
+  await act(async () => {
+    handle.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, clientX: 1100 - 420, bubbles: true }));
+  });
+  expect(canvas().style.right).toBe("420px");
+  expect(html.style.paddingRight).toBe("420px");
+
+  // Drag past threshold to 500px (remaining 600px < 640px): both canvas and <html> fall back to overlay.
+  await act(async () => {
+    handle.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, clientX: 1100 - 500, bubbles: true }));
+  });
+  expect(canvas().style.right).toBe("");
+  expect(html.style.paddingRight).toBe("");
+  expect(html.hasAttribute(SIDEBAR_OPEN_ATTR)).toBe(false);
+
+  // Drag back to 400px (remaining 700px >= 640px) and release: push re-engages and transitions return.
+  await act(async () => {
+    handle.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, clientX: 1100 - 400, bubbles: true }));
+  });
+  expect(canvas().style.right).toBe("400px");
+  expect(html.style.paddingRight).toBe("400px");
+
+  await act(async () => {
+    window.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1, bubbles: true }));
+  });
+  expect(canvas().classList.contains("animated")).toBe(true);
+  expect(html.style.transition).toBe(`padding-right ${SIDEBAR_MOTION_MS}ms ${SIDEBAR_MOTION_EASING}`);
+
+  // Narrow viewport (< 1024px): automatic overlay fallback; resizing back up re-engages push.
+  await act(async () => setViewport(900, 800));
+  await frames(2);
+  expect(canvas().style.right).toBe("0px");
+  expect(html.style.paddingRight).toBe("");
+  expect(html.hasAttribute(SIDEBAR_OPEN_ATTR)).toBe(false);
+
+  await act(async () => setViewport(1280, 800));
+  await frames(2);
+  expect(canvas().style.right).toBe("400px");
+  expect(html.style.paddingRight).toBe("400px");
+
+  // sidebarLayout="overlay" disables pushing for both canvas and <html> in Mockup mode; switching back re-engages.
+  await rerender({ sidebarOpen: false, mockups: true, props: { sidebarLayout: "overlay" } });
+  expect(canvas().style.right).toBe("0px");
+  expect(html.style.paddingRight).toBe("");
+  expect(html.hasAttribute(SIDEBAR_OPEN_ATTR)).toBe(false);
+
+  await rerender({ sidebarOpen: false, mockups: true, props: { sidebarLayout: "push" } });
+  expect(canvas().style.right).toBe("400px");
+  expect(html.style.paddingRight).toBe("400px");
+
+  // Cmd/Ctrl+Shift+\ toggles Mockup side panel & push; Cmd/Ctrl+\ hides and immediately tears down push.
+  await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "|", code: "Backslash", metaKey: true, shiftKey: true, bubbles: true })));
+  await frames();
+  expect(mockupPanel()).toBeNull();
+  expect(canvas().style.right).toBe("0px");
+  expect(html.style.paddingRight).toBe("");
+
+  await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "|", code: "Backslash", ctrlKey: true, shiftKey: true, bubbles: true })));
+  await frames();
+  expect(mockupPanel()).not.toBeNull();
+  expect(canvas().style.right).toBe("400px");
+  expect(html.style.paddingRight).toBe("400px");
+
+  await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "\\", code: "Backslash", ctrlKey: true, bubbles: true })));
+  await frames();
+  expect(html.style.paddingRight).toBe("");
+  expect(html.hasAttribute(SIDEBAR_OPEN_ATTR)).toBe(false);
+
+  await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "\\", code: "Backslash", ctrlKey: true, bubbles: true })));
+  await frames();
+  expect(canvas().style.right).toBe("400px");
+  expect(html.style.paddingRight).toBe("400px");
+});
+
+test("Mockup panel animates close cleanly when transitions run and cancels cleanly if reopened mid-close", async () => {
+  let resolvePanel!: () => void;
+  const panelDone = new Promise<void>((resolve) => (resolvePanel = resolve));
+  let panelRunning = true;
+
+  Element.prototype.getAnimations = function (this: Element) {
+    if (this.classList.contains("mockup-panel") && panelRunning) {
+      return [{ playState: "running", transitionProperty: "transform", finished: panelDone } as unknown as Animation];
+    }
+    return [];
+  };
+
+  const { shadow } = await mountApp({ sidebarOpen: false, mockups: true });
+  await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "m", bubbles: true })));
+  await frames();
+
+  // Close Mockup panel: stays mounted offscreen & inert until transform transition settles.
+  await act(async () => shadow.querySelector<HTMLButtonElement>('aside[aria-label="Mockup"]:not([hidden]) button[aria-label="Close sidebar"]')!.click());
+  const closing = shadow.querySelector<HTMLElement>("aside.sidebar.mockup-panel.animated.offscreen:not([hidden])");
+  expect(closing).not.toBeNull();
+  expect(closing?.getAttribute("aria-hidden")).toBe("true");
+  expect(closing?.hasAttribute("inert")).toBe(true);
+
+  // Reopen mid-close: clears offscreen and inert without losing panel.
+  await act(async () => shadow.querySelector<HTMLButtonElement>('button[aria-label="Mockup"]')!.click());
+  expect(shadow.querySelector("aside.sidebar.mockup-panel.animated.offscreen:not([hidden])")).toBeNull();
+  expect(shadow.querySelector('aside[aria-label="Mockup"]:not([hidden])')?.hasAttribute("inert")).toBe(false);
+
+  // Close again and let animation settle -> unmounts.
+  await act(async () => shadow.querySelector<HTMLButtonElement>('aside[aria-label="Mockup"]:not([hidden]) button[aria-label="Close sidebar"]')!.click());
+  expect(shadow.querySelector("aside.sidebar.mockup-panel.animated.offscreen:not([hidden])")).not.toBeNull();
+  panelRunning = false;
+  resolvePanel();
+  await act(async () => panelDone);
+  await frames(2);
+  expect(shadow.querySelector('aside[aria-label="Mockup"]:not([hidden])')).toBeNull();
+});
+
+test("standalone Mockup window (!overPage) pushes its canvas beside the panel while leaving <html> untouched", async () => {
+  setViewport(1280, 800);
+  const html = document.documentElement;
+  const extPage = scriptedPage({ display: async () => pageState("page-b", 1), measure: measured });
+  const extLink = new PageLink(extPage.endpoint, { initial: pageState("page-b", 1) });
+  expect(extLink.overPage).toBe(false);
+
+  const { shadow } = await mountApp({
+    sidebarOpen: false,
+    page: extLink,
+    mockups: true,
+    mockupPlace: { kind: "window", request: null, leave: () => undefined },
+  });
+
+  const canvas = shadow.querySelector<HTMLElement>('[data-testid="mockup-canvas"]')!;
+  expect(canvas.style.right).toBe(`${SIDEBAR_WIDTH}px`);
+  expect(html.style.paddingRight).toBe("");
+  expect(html.style.getPropertyValue(SIDEBAR_WIDTH_VAR)).toBe("");
+  expect(html.hasAttribute(SIDEBAR_OPEN_ATTR)).toBe(false);
 });

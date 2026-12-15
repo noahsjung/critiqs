@@ -1,5 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
 import { freezePage } from "../src/mockup/freeze.ts";
+import { SIDEBAR_OPEN_ATTR, SIDEBAR_WIDTH_VAR, useViewportPush } from "../src/ui/viewport-push.ts";
 
 afterEach(() => {
   document.head.innerHTML = "";
@@ -172,4 +175,45 @@ test("a stylesheet string that spells a closing style tag can't end the copy's s
 
   expect(copy.getElementById("escaped")).toBeNull();
   expect(Array.from(copy.querySelectorAll("style")).map((style) => style.textContent).join("\n")).toContain(".after { margin: 3px; }");
+});
+
+test("strips Critiqs's active viewport-push styles from the frozen copy while preserving the host's original <html> styles and reporting content width", async () => {
+  const originalWidth = window.innerWidth;
+  Object.defineProperty(window, "innerWidth", { value: 1280, configurable: true, writable: true });
+  const rootEl = document.documentElement;
+  rootEl.style.paddingRight = "16px";
+  rootEl.style.boxSizing = "content-box";
+  rootEl.style.transition = "color 150ms linear";
+  document.body.innerHTML = `<main><h1>Dashboard</h1></main>`;
+
+  function PushHost() {
+    useViewportPush({ managed: true, active: true, width: 360, dragging: false, immediate: false });
+    return null;
+  }
+
+  const host = document.body.appendChild(document.createElement("div"));
+  let root: Root | null = createRoot(host);
+  try {
+    await act(async () => root!.render(createElement(PushHost)));
+    expect(rootEl.style.paddingRight).toBe("376px");
+    expect(rootEl.style.boxSizing).toBe("border-box");
+    expect(rootEl.style.getPropertyValue(SIDEBAR_WIDTH_VAR)).toBe("360px");
+    expect(rootEl.hasAttribute(SIDEBAR_OPEN_ATTR)).toBe(true);
+
+    const page = await freezePage();
+    const copy = new DOMParser().parseFromString(page.html, "text/html");
+    expect(page.viewportWidth).toBe(920);
+    expect(copy.documentElement.style.paddingRight).toBe("16px");
+    expect(copy.documentElement.style.boxSizing).toBe("content-box");
+    expect(copy.documentElement.style.transition).toBe("color 150ms linear");
+    expect(copy.documentElement.style.getPropertyValue(SIDEBAR_WIDTH_VAR)).toBe("");
+    expect(copy.documentElement.hasAttribute(SIDEBAR_OPEN_ATTR)).toBe(false);
+  } finally {
+    await act(async () => root?.unmount());
+    root = null;
+    host.remove();
+    rootEl.removeAttribute("style");
+    rootEl.removeAttribute(SIDEBAR_OPEN_ATTR);
+    Object.defineProperty(window, "innerWidth", { value: originalWidth, configurable: true, writable: true });
+  }
 });

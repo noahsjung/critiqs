@@ -117,3 +117,45 @@ test("a copy whose images are still loading counts as shown after 10 seconds, bu
   jest.advanceTimersByTime(10_000);
   await shown;
 });
+
+test("pushRight narrows the canvas beside an open Mockup panel when full-window, and leaves framed areas untouched", async () => {
+  container = document.body.appendChild(document.createElement("div"));
+  root = createRoot(container);
+  const draw = (extra: { pushRight?: number; animatePush?: boolean; area?: { frame: { x: number; y: number; width: number; height: number }; visible: { x: number; y: number; width: number; height: number } } | null }) =>
+    act(() =>
+      root!.render(
+        <Canvas
+          content={content("Pushed")}
+          hidden={false}
+          choosing={false}
+          onChoose={() => undefined}
+          pins={[]}
+          selectedThreadId={null}
+          onPin={() => undefined}
+          exposedRight={920}
+          working={false}
+          handle={createRef<CanvasHandle>()}
+          {...extra}
+        />,
+      ),
+    );
+
+  draw({ pushRight: 360, animatePush: true });
+  const el = () => container!.querySelector<HTMLElement>('[data-testid="mockup-canvas"]')!;
+  expect(el().style.right).toBe("360px");
+  expect(el().classList.contains("animated")).toBe(true);
+
+  draw({ pushRight: 0, animatePush: false });
+  expect(el().style.right).toBe("");
+  expect(el().classList.contains("animated")).toBe(false);
+
+  // Over a framed review-link area, Canvas clips to the frame and never applies an extra right push.
+  draw({
+    pushRight: 360,
+    animatePush: true,
+    area: { frame: { x: 0, y: 52, width: 760, height: 500 }, visible: { x: 0, y: 52, width: 760, height: 500 } },
+  });
+  expect(el().style.right).toBe("");
+  expect(el().style.clipPath).toContain("inset(52px");
+  expect(el().classList.contains("animated")).toBe(false);
+});
