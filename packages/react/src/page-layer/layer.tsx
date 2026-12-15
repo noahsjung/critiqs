@@ -1,7 +1,14 @@
 import {
+  type AnchorTrigger,
+  describeExactTarget,
   type ElementRef,
+  findAnchorTrigger,
+  isAllowedManualTrigger,
+  isSafeAutoOpenTrigger,
+  isTriggerCurrentlyOpen,
   type Located,
   type LocateResult,
+  locateTarget,
   type Occurrence,
   PAGE_PROTOCOL,
   type PageContext,
@@ -11,11 +18,13 @@ import {
   pageLayerEndpoint,
   type PageState,
   type PageTransport,
+  type RecentClickRecord,
   type Rect,
   recordKeyOf,
   removeLink,
   type RevealResult,
   sameScreen,
+  type Target,
   type TargetLocation,
   type ViewState,
   waitForTarget,
@@ -26,9 +35,9 @@ import { captureView } from "../capture.ts";
 import { hasMasks, markSuppliedCapture } from "../capture-supplied.ts";
 import type { CritiqsProps, HostContext } from "../host.ts";
 import { readContext } from "../host.ts";
-import { CritiqsRootContext } from "../root.ts";
+import { CritiqsRootContext, madeUp } from "../root.ts";
 import { freezePage, pageRecordKey } from "../mockup/freeze.ts";
-import { isShown, locateShown } from "../model.ts";
+import { isShown, locateShown, triggerLabelOf } from "../model.ts";
 import { waitForViewMotion } from "../motion.ts";
 import { Highlight, Pins, type PinTarget } from "../ui/Pins.tsx";
 import { type PickedTarget, Picker, useElementRect } from "../ui/Picker.tsx";
@@ -109,7 +118,89 @@ export function createPageLayer({
   let destroyed = false;
   /** Where each watched thread's target is, with the elements kept here. */
   let located = new Map<string, LocateResult | null>();
+  /** Unambiguously visible trigger elements for currently hidden watched threads. */
+  let triggerElements = new Map<string, { element: Element; trigger: AnchorTrigger }>();
   let state: PageState;
+
+  // Passively track the last 3 non-Critiqs interactions on the current page path
+  // so picking inside an ephemeral surface can attribute its trigger control.
+  const MAX_RECENT_CLICKS = 3;
+  const MOUNT_WINDOW_MS = 1000;
+  const MAX_MOUNTED_PER_CLICK = 24;
+  interface TrackedClick {
+    element: WeakRef<Element>;
+    target: Target;
+    at: number;
+    mounted: WeakRef<Element>[];
+  }
+  let recentClicks: TrackedClick[] = [];
+  let trackedPathname = window.location.pathname;
+  /** Lets Critiqs's own synchronous trigger-open click pass through Comment mode's Picker click blocker. */
+  const allowedTriggerClickRef = { current: null as Element | null };
+  const recordInteraction = (event: Event) => {
+    if (destroyed || display.picking !== null || allowedTriggerClickRef.current !== null) return;
+    if (madeUp(event, trustedEventsOnly)) return;
+    if (event.composedPath().includes(host)) return;
+    if (event instanceof PointerEvent && event.button !== 0) return;
+    const raw = event.target instanceof Element ? event.target : null;
+    if (raw === null || raw === document.documentElement || raw === document.body) return;
+    const triggerEl =
+      raw.closest('button, summary, [role="button"], [role="tab"], [role="menuitem"], [aria-controls], [aria-expanded], [aria-haspopup], [popovertarget], a[href]') ??
+      raw;
+    if (!triggerEl.isConnected || triggerEl === host || host.contains(triggerEl)) return;
+    const now = Date.now();
+    const last = recentClicks[recentClicks.length - 1];
+    // Deduplicate pointerdown + click on the same control so mounted nodes stay attached.
+    if (last !== undefined && last.element.deref() === triggerEl && now - last.at < 500) {
+      last.at = now;
+      return;
+    }
+    const target = describeExactTarget(triggerEl, document.body);
+    recentClicks.push({ element: new WeakRef(triggerEl), target, at: now, mounted: [] });
+    if (recentClicks.length > MAX_RECENT_CLICKS) recentClicks.shift();
+  };
+  const liveRecentClicks = (): RecentClickRecord[] =>
+    recentClicks.flatMap((entry) => {
+      const element = entry.element.deref();
+      if (element === undefined || !element.isConnected) return [];
+      const mounted = entry.mounted.flatMap((weak) => {
+        const node = weak.deref();
+        return node !== undefined && node.isConnected ? [node] : [];
+      });
+      return [{ element, target: entry.target, at: entry.at, mounted }];
+    });
+  const noteMutationsForRecentClick = (mutations: MutationRecord[]) => {
+    if (display.picking !== null || recentClicks.length === 0) return;
+    const last = recentClicks[recentClicks.length - 1]!;
+    if (Date.now() - last.at > MOUNT_WINDOW_MS || last.mounted.length >= MAX_MOUNTED_PER_CLICK) return;
+    const seen = new Set(last.mounted.map((weak) => weak.deref()).filter((node): node is Element => node !== undefined));
+    const addNode = (node: Element) => {
+      if (last.mounted.length >= MAX_MOUNTED_PER_CLICK) return;
+      if (node === host || host.contains(node) || node === document.body || node === document.documentElement) return;
+      if (seen.has(node)) return;
+      seen.add(node);
+      last.mounted.push(new WeakRef(node));
+    };
+    for (const mutation of mutations) {
+      if (mutation.type === "childList") {
+        for (const added of mutation.addedNodes) {
+          if (added instanceof Element) addNode(added);
+        }
+      } else if (
+        mutation.type === "attributes" &&
+        mutation.target instanceof Element &&
+        (mutation.attributeName === "hidden" ||
+          mutation.attributeName === "style" ||
+          mutation.attributeName === "class" ||
+          mutation.attributeName === "open" ||
+          mutation.attributeName === "data-state" ||
+          mutation.attributeName === "aria-hidden") &&
+        isShown(mutation.target)
+      ) {
+        addNode(mutation.target);
+      }
+    }
+  };
 
   // Elements become handles the panel can hold; a handle never keeps its element alive.
   let nextRef = 0;
@@ -149,6 +240,20 @@ export function createPageLayer({
   const measure = (): PageState => {
     const now = context();
     located = new Map(display.watch.map(({ threadId, location }) => [threadId, sameScreen(location.screen, now.screen) ? locateShown(location) : null]));
+    triggerElements = new Map();
+    const triggers: Record<string, boolean> = {};
+    for (const { threadId, location, trigger } of display.watch) {
+      if (trigger === undefined || !sameScreen(location.screen, now.screen)) continue;
+      if (located.get(threadId)?.status !== "not-found") continue;
+      const foundTrigger = locateTarget(trigger.target, "shared", document.body, isShown);
+      if (foundTrigger.status === "found" && foundTrigger.elements.length === 1) {
+        const triggerEl = foundTrigger.elements[0]!;
+        if (isAllowedManualTrigger(triggerEl)) {
+          triggerElements.set(threadId, { element: triggerEl, trigger });
+          triggers[threadId] = true;
+        }
+      }
+    }
     prune();
     const shown: Record<string, Located | null> = {};
     for (const [threadId, result] of located) shown[threadId] = result === null ? null : toLocated(result);
@@ -160,6 +265,7 @@ export function createPageLayer({
       viewport: { width: window.innerWidth, height: window.innerHeight },
       restores: current.restoreContext !== undefined,
       located: shown,
+      ...(Object.keys(triggers).length === 0 ? {} : { triggers }),
     };
     return state;
   };
@@ -176,7 +282,20 @@ export function createPageLayer({
     if (destroyed) return;
     const pins: PinTarget[] = display.pins.flatMap((pin) => {
       const result = located.get(pin.threadId);
-      return result?.status === "found" ? [{ ...pin, elements: result.elements }] : [];
+      if (result?.status === "found") return [{ ...pin, elements: result.elements }];
+      const hint = triggerElements.get(pin.threadId);
+      if (hint !== undefined) {
+        return [
+          {
+            ...pin,
+            elements: [hint.element],
+            hint: true,
+            triggerSurface: hint.trigger.surface,
+            triggerLabel: triggerLabelOf(hint.trigger),
+          },
+        ];
+      }
+      return [];
     });
     root.render(
       <CritiqsRootContext.Provider value={inRoot}>
@@ -187,8 +306,19 @@ export function createPageLayer({
         pins={pins}
         selectedElement={elementOf(display.selected?.ref ?? null)}
         picked={elementOf(display.picked)}
-        onPin={(threadId, element) => endpoint.emit("pin", { threadId, occurrence: occurrenceOf(element) })}
-        onPick={(picked) => endpoint.emit("picked", { occurrence: occurrenceOf(picked.element), target: picked.target, context: context() })}
+        allowedClickRef={allowedTriggerClickRef}
+        onPin={(threadId, element, hint) =>
+          endpoint.emit("pin", { threadId, occurrence: occurrenceOf(element), ...(hint ? { hint: true } : {}) })
+        }
+        onPick={(picked) => {
+          const trigger = findAnchorTrigger(picked.element, liveRecentClicks(), document.body, isShown);
+          endpoint.emit("picked", {
+            occurrence: occurrenceOf(picked.element),
+            target: picked.target,
+            context: context(),
+            ...(trigger === null ? {} : { trigger }),
+          });
+        }}
         onOutsideClick={() => endpoint.emit("outsideClick", {})}
       />
       </CritiqsRootContext.Provider>,
@@ -212,7 +342,8 @@ export function createPageLayer({
       changed();
       return state;
     },
-    reveal: ({ threadId, location, chosen }, signal) => reveal(threadId, location, chosen, signal),
+    reveal: ({ threadId, location, chosen, trigger, openTrigger }, signal) =>
+      reveal(threadId, location, chosen, signal, trigger, openTrigger === true),
     showPage: async ({ threadId, screen, viewState, recordKey }, signal) => {
       const { restoreContext } = current;
       if (restoreContext === undefined) return { shown: false };
@@ -283,16 +414,84 @@ export function createPageLayer({
    * state, then the target itself. A matching element in another view doesn't
    * count, so the host restores the view unless it is already shown.
    */
-  async function reveal(_threadId: string, location: TargetLocation, chosen: Occurrence | null, signal: AbortSignal): Promise<RevealResult> {
+  async function reveal(
+    _threadId: string,
+    location: TargetLocation,
+    chosen: Occurrence | null,
+    signal: AbortSignal,
+    trigger?: AnchorTrigger,
+    openTrigger = false,
+  ): Promise<RevealResult> {
     const inSavedView = ({ restored = false }: { restored?: boolean } = {}) => {
       const now = context();
       return sameScreen(now.screen, location.screen) && sameViewState(location.viewState, now.viewState, { restored });
     };
     const inRestoredView = () => inSavedView({ restored: true });
-    const fail = (reason: string, keepOccurrence: boolean): RevealResult => ({ status: "failed", reason, keepOccurrence });
+    const fail = (reason: string, keepOccurrence: boolean, triggerHighlighted?: boolean): RevealResult => ({
+      status: "failed",
+      reason,
+      keepOccurrence,
+      ...(triggerHighlighted === true ? { triggerHighlighted: true } : {}),
+    });
     const aborted = (): RevealResult => fail("The reviewer moved on.", true);
+    const locateUniqueTrigger = (): Element | null => {
+      if (trigger === undefined) return null;
+      const found = locateTarget(trigger.target, "shared", document.body, isShown);
+      return found.status === "found" && found.elements.length === 1 ? found.elements[0]! : null;
+    };
+    const highlightTrigger = (triggerEl: Element): RevealResult => {
+      triggerEl.scrollIntoView({ block: "center", inline: "nearest", behavior: "smooth" });
+      const surface = trigger?.surface ?? "popover";
+      const label = trigger === undefined ? null : triggerLabelOf(trigger);
+      const reason =
+        label === null
+          ? `Open this ${surface} to see the element on the page.`
+          : `Click “${label}” to open this ${surface}, or use Open ${label} below.`;
+      return fail(reason, false, true);
+    };
+    const clickTriggerAndWait = async (triggerEl: Element): Promise<LocateResult> => {
+      if (triggerEl instanceof HTMLElement) {
+        allowedTriggerClickRef.current = triggerEl;
+        try {
+          // Radix DropdownMenu/Select/Tabs open on pointerdown/mousedown; plain buttons and popovertarget open on click.
+          if (typeof PointerEvent === "function") {
+            triggerEl.dispatchEvent(
+              new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, pointerType: "mouse", isPrimary: true }),
+            );
+          }
+          triggerEl.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
+          if (!isTriggerCurrentlyOpen(triggerEl) && locateShown(location).status !== "found") {
+            triggerEl.click();
+          }
+        } finally {
+          allowedTriggerClickRef.current = null;
+        }
+      }
+      return await waitForTarget(location.target, location.scope, document.body, {
+        timeoutMs: RESTORE_TIMEOUT_MS,
+        signal,
+        isCandidate: isShown,
+        ready: inRestoredView,
+      });
+    };
 
     let result: LocateResult = inSavedView() ? locateShown(location) : { status: "not-found" };
+    if (result.status === "not-found" && inSavedView() && trigger !== undefined) {
+      const triggerEl = locateUniqueTrigger();
+      if (triggerEl !== null && isAllowedManualTrigger(triggerEl)) {
+        const shouldClick = openTrigger || (trigger.safeAutoOpen && isSafeAutoOpenTrigger(triggerEl));
+        if (shouldClick) {
+          result = await clickTriggerAndWait(triggerEl);
+          if (signal.aborted) return aborted();
+          if (result.status !== "found" && current.restoreContext === undefined) {
+            return highlightTrigger(triggerEl);
+          }
+        } else if (current.restoreContext === undefined) {
+          return highlightTrigger(triggerEl);
+        }
+      }
+    }
+
     if (result.status !== "found") {
       const { restoreContext } = current;
       if (restoreContext === undefined) return fail(notRestoredReason(location, context()), true);
@@ -320,6 +519,19 @@ export function createPageLayer({
       });
       if (signal.aborted) return aborted();
       if (!inRestoredView()) return fail(wrongViewReason(location, context()), false);
+      if (result.status === "not-found" && trigger !== undefined) {
+        const triggerEl = locateUniqueTrigger();
+        if (triggerEl !== null && isAllowedManualTrigger(triggerEl)) {
+          const shouldClick = openTrigger || (trigger.safeAutoOpen && isSafeAutoOpenTrigger(triggerEl));
+          if (shouldClick) {
+            result = await clickTriggerAndWait(triggerEl);
+            if (signal.aborted) return aborted();
+            if (result.status !== "found") return highlightTrigger(triggerEl);
+          } else {
+            return highlightTrigger(triggerEl);
+          }
+        }
+      }
     }
 
     if (result.status === "found") {
@@ -372,7 +584,10 @@ export function createPageLayer({
       changed();
     });
   };
-  const observer = new MutationObserver(bump);
+  const observer = new MutationObserver((mutations) => {
+    noteMutationsForRecentClick(mutations);
+    bump();
+  });
   // The whole document, not today's <body>: client routers such as Astro's replace the body on navigation.
   observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, characterData: true });
   /**
@@ -382,9 +597,17 @@ export function createPageLayer({
    */
   const addressChanged = () => {
     if (destroyed) return;
+    if (window.location.pathname !== trackedPathname) {
+      trackedPathname = window.location.pathname;
+      recentClicks = [];
+    }
     if (window.location.href !== state.url) changed();
     bump();
   };
+  // Passively capture recent non-Critiqs clicks/pointerdowns on this page so
+  // picking inside an ephemeral surface can attribute the trigger that opened it.
+  window.addEventListener("pointerdown", recordInteraction, true);
+  window.addEventListener("click", recordInteraction, true);
   // pushState and replaceState fire no event of their own. The Navigation API reports them as they happen, and
   // reaches the extension's content script, whose world shares no `history` methods with the page's scripts. Where
   // a browser lacks it, they are noticed by checking.
@@ -432,6 +655,8 @@ export function createPageLayer({
       window.removeEventListener("resize", bump);
       window.removeEventListener("scroll", noteMove, true);
       window.removeEventListener("resize", noteMove);
+      window.removeEventListener("pointerdown", recordInteraction, true);
+      window.removeEventListener("click", recordInteraction, true);
       // Right after the panel's own change finishes: a root can't be unmounted
       // while another is rendering, and Comment mode's listeners on the page
       // must be gone before anything else happens there.
@@ -495,6 +720,7 @@ function Overlay({
   pins,
   selectedElement,
   picked,
+  allowedClickRef,
   onPin,
   onPick,
   onOutsideClick,
@@ -505,7 +731,8 @@ function Overlay({
   pins: PinTarget[];
   selectedElement: Element | null;
   picked: Element | null;
-  onPin: (threadId: string, element: Element) => void;
+  allowedClickRef: { current: Element | null };
+  onPin: (threadId: string, element: Element, hint: boolean) => void;
   onPick: (picked: PickedTarget) => void;
   onOutsideClick: () => void;
 }) {
@@ -527,6 +754,7 @@ function Overlay({
           exposedRight={width ?? undefined}
           hint={display.picking.hint}
           paused={display.picking.paused}
+          allowedClickRef={allowedClickRef}
           onPick={onPick}
           onOutsideClick={onOutsideClick}
         />

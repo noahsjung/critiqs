@@ -16,6 +16,7 @@ const targetValidator = v.object({
     role: v.union(v.string(), v.null()),
     label: v.union(v.string(), v.null()),
     path: v.string(),
+    portalDepth: v.optional(v.number()),
   }),
 });
 
@@ -27,6 +28,19 @@ export const locationValidator = v.object({
   viewState: viewStateValidator,
   target: targetValidator,
   scope: scopeValidator,
+});
+
+const triggerSurfaceValidator = v.union(
+  v.literal("popover"),
+  v.literal("modal"),
+  v.literal("drawer"),
+  v.literal("tab"),
+);
+
+const anchorTriggerValidator = v.object({
+  target: targetValidator,
+  surface: v.optional(triggerSurfaceValidator),
+  safeAutoOpen: v.boolean(),
 });
 
 export const anchorValidator = v.object({
@@ -43,6 +57,7 @@ export const anchorValidator = v.object({
     persona: v.union(v.string(), v.null()),
     userAgent: v.union(v.string(), v.null()),
   }),
+  trigger: v.optional(anchorTriggerValidator),
 });
 
 // Keep the stored anchor and location identical to @critiqs/core's types.

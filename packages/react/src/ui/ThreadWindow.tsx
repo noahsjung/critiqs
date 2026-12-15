@@ -46,6 +46,7 @@ export function ThreadWindow({
   host,
   selectionId,
   returnFocus,
+  keepOpenOnPageClick = false,
   onClose,
   children,
 }: {
@@ -57,6 +58,8 @@ export function ThreadWindow({
   selectionId: number;
   /** Where focus goes when the window closes, such as the pin or list entry that opened it. */
   returnFocus: HTMLElement | null;
+  /** When true (docked for a hidden target on this page), prototype clicks keep the window open so it can auto-snap once the target appears. */
+  keepOpenOnPageClick?: boolean;
   onClose: () => void;
   /** Renders the thread; `targetShown` is false when the target can't be shown beside it. */
   children: (targetShown: boolean) => ReactNode;
@@ -99,13 +102,13 @@ export function ThreadWindow({
   const hidden = useHidden();
   const { trustedEventsOnly } = useCritiqsRoot();
   useEffect(() => {
-    if (hidden) return;
+    if (hidden || keepOpenOnPageClick) return;
     const onPointer = (event: PointerEvent) => {
       if (!madeUp(event, trustedEventsOnly) && !event.composedPath().includes(host)) close.current();
     };
     window.addEventListener("pointerdown", onPointer, true);
     return () => window.removeEventListener("pointerdown", onPointer, true);
-  }, [host, hidden, trustedEventsOnly]);
+  }, [host, hidden, keepOpenOnPageClick, trustedEventsOnly]);
 
   // Take focus each time the thread is opened, without remounting it, so a reply
   // in progress keeps its state. Closing gives focus back to the latest opener,

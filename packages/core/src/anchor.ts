@@ -7,6 +7,19 @@ export const RECORD_ATTRIBUTE = "data-critiqs-record";
 const MAX_LABEL_LENGTH = 80;
 
 /**
+ * Describes an exact element without climbing to an enclosing `data-critiqs-id`
+ * container. Used for trigger controls so a button nested inside a labeled card
+ * never resolves to the card itself.
+ */
+export function describeExactTarget(element: Element, root: Element): Target {
+  return {
+    purposeId: element.getAttribute(PURPOSE_ATTRIBUTE),
+    recordKey: recordKeyOf(element),
+    clues: cluesOf(element, root),
+  };
+}
+
+/**
  * Describes the element a reviewer selected. The target becomes the nearest
  * element with a purpose ID, so a click inside a labelled button targets the
  * button. Returns that element so the interface can highlight what will be stored.
@@ -18,11 +31,7 @@ export function describeTarget(
   const element = selected.closest(`[${PURPOSE_ATTRIBUTE}]`) ?? selected;
   return {
     element,
-    target: {
-      purposeId: element.getAttribute(PURPOSE_ATTRIBUTE),
-      recordKey: recordKeyOf(element),
-      clues: cluesOf(element, root),
-    },
+    target: describeExactTarget(element, root),
   };
 }
 
@@ -51,6 +60,35 @@ export function locateTarget(
   return { status: "found", elements: sameRecord };
 }
 
+/**
+ * Portaled overlay surfaces (dialogs, menus, listboxes, native popovers, and
+ * common portal roots) whose top-level sibling index under `<body>` can shift
+ * when toasts or other portals mount before them.
+ */
+export const PORTAL_SURFACE_SELECTOR = [
+  '[role="dialog"]',
+  '[role="alertdialog"]',
+  '[role="menu"]',
+  '[role="listbox"]',
+  "[popover]",
+  "[data-radix-popper-content-wrapper]",
+  "[data-radix-portal]",
+  "[data-floating-ui-portal]",
+  "[data-headlessui-portal]",
+  "#headlessui-portal-root",
+  "[data-portal]",
+  "[data-vaul-drawer]",
+  '[data-slot="popover-content"]',
+  '[data-slot="dialog-content"]',
+  '[data-slot="drawer-content"]',
+  '[data-slot="dropdown-menu-content"]',
+  ".MuiModal-root",
+  ".MuiPopover-root",
+  ".MuiPopper-root",
+  ".MuiMenu-root",
+  ".MuiDialog-root",
+].join(", ");
+
 function locateByClues(
   target: Target,
   scope: Scope,
@@ -60,11 +98,104 @@ function locateByClues(
   const atPath = resolvePath(target.clues.path, root);
   const element: Element | null =
     atPath !== null && isCandidate(atPath) && cluesAgree(target.clues, cluesOf(atPath, root)) ? atPath : null;
-  if (element === null) return { status: "not-found" };
-  if (scope === "record" && recordKeyOf(element) !== target.recordKey) {
-    return { status: "wrong-record" };
+  if (element !== null) {
+    if (scope === "record" && recordKeyOf(element) !== target.recordKey) {
+      return { status: "wrong-record" };
+    }
+    return { status: "found", elements: [element] };
   }
-  return { status: "found", elements: [element] };
+  return locateInPortalSurface(target, scope, root, isCandidate);
+}
+
+function isPortalSurface(element: Element, root: Element): boolean {
+  if (element === root) return false;
+  if (element.matches(PORTAL_SURFACE_SELECTOR)) return true;
+  if (
+    element.parentElement === root &&
+    root === root.ownerDocument.body &&
+    typeof getComputedStyle === "function" &&
+    getComputedStyle(element).position === "fixed"
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function enclosingPortalDepth(element: Element, root: Element): number | undefined {
+  for (let current: Element | null = element; current !== null && current !== root; current = current.parentElement) {
+    if (isPortalSurface(current, root)) {
+      const surfacePath = pathOf(current, root);
+      return surfacePath === "" ? undefined : surfacePath.split("/").length;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Unambiguous fallback for elements originally picked inside a portaled surface
+ * when another portal or toast shifts sibling indices under the anchor root.
+ * Only runs when `target.clues.portalDepth` was recorded at capture time, keeps
+ * exact depth, exact inner sibling positions, and exact internal path inside the
+ * surface, and never guesses when multiple matches exist.
+ */
+function locateInPortalSurface(
+  target: Target,
+  scope: Scope,
+  root: Element,
+  isCandidate: (element: Element) => boolean,
+): LocateResult {
+  const portalDepth = target.clues.portalDepth;
+  if (portalDepth === undefined || !Number.isInteger(portalDepth) || portalDepth < 1 || target.clues.path === "") {
+    return { status: "not-found" };
+  }
+  const savedSegments = target.clues.path.split("/");
+  if (savedSegments.length < portalDepth) return { status: "not-found" };
+  const savedRootTag = savedSegments[0]!.split(":")[0] ?? "";
+
+  const surfaces = new Set<Element>(root.querySelectorAll(PORTAL_SURFACE_SELECTOR));
+  // Also include direct `position: fixed` overlay portals mounted under <body> (e.g. plain React portals without ARIA roles).
+  if (portalDepth === 1 && root === root.ownerDocument.body && typeof getComputedStyle === "function") {
+    for (const child of Array.from(root.children)) {
+      if (getComputedStyle(child).position === "fixed") surfaces.add(child);
+    }
+  }
+  if (surfaces.size === 0) return { status: "not-found" };
+
+  const matches = new Set<Element>();
+  for (const surface of surfaces) {
+    const surfacePath = pathOf(surface, root);
+    if (surfacePath === "") continue;
+    const surfaceSegments = surfacePath.split("/");
+    if (surfaceSegments.length !== portalDepth) continue;
+    if ((surfaceSegments[0]!.split(":")[0] ?? "") !== savedRootTag) continue;
+
+    // Preserve exact sibling positions for nested wrappers inside the portal root; only segment 0 may shift.
+    let innerMatches = true;
+    for (let i = 1; i < portalDepth; i++) {
+      if (savedSegments[i] !== surfaceSegments[i]) {
+        innerMatches = false;
+        break;
+      }
+    }
+    if (!innerMatches) continue;
+
+    const relativePath = savedSegments.slice(portalDepth).join("/");
+    const candidate = relativePath === "" ? surface : resolvePath(relativePath, surface);
+    if (candidate === null || !isCandidate(candidate)) continue;
+    if (!cluesAgree(target.clues, cluesOf(candidate, root))) continue;
+    matches.add(candidate);
+  }
+
+  if (matches.size === 0) return { status: "not-found" };
+  const candidates = Array.from(matches);
+  if (scope === "record") {
+    const sameRecord = candidates.filter((candidate) => recordKeyOf(candidate) === target.recordKey);
+    if (sameRecord.length === 0) return { status: "wrong-record" };
+    if (sameRecord.length > 1) return { status: "ambiguous", candidates: sameRecord.length };
+    return { status: "found", elements: sameRecord };
+  }
+  if (candidates.length > 1) return { status: "ambiguous", candidates: candidates.length };
+  return { status: "found", elements: candidates };
 }
 
 function cluesAgree(saved: TargetClues, live: TargetClues): boolean {
@@ -77,11 +208,13 @@ export function recordKeyOf(element: Element): string | null {
 }
 
 function cluesOf(element: Element, root: Element): TargetClues {
+  const portalDepth = enclosingPortalDepth(element, root);
   return {
     tagName: element.tagName.toLowerCase(),
     role: element.getAttribute("role"),
     label: labelOf(element),
     path: pathOf(element, root),
+    ...(portalDepth === undefined ? {} : { portalDepth }),
   };
 }
 

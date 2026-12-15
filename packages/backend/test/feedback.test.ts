@@ -278,3 +278,37 @@ test("the Convex functions keep address lists, record opened projects, and find 
   expect(await t.run((ctx) => ctx.db.query("openedProjects").collect())).toHaveLength(0);
   await expect(t.query(api.projects.findForOrigin, { origin: "https://proto.example" })).rejects.toThrow("Sign in");
 });
+
+test("threads:create accepts and preserves optional anchor.trigger and rejects invalid trigger shapes", async () => {
+  const { dana, projectId } = await projectWithThread();
+  const trigger = {
+    target: {
+      purposeId: null,
+      recordKey: null,
+      clues: { tagName: "button", role: null, label: "Quick filters", path: "main:1/button:1" },
+    },
+    surface: "popover" as const,
+    safeAutoOpen: true,
+  };
+  const threadId = await dana.mutation(api.threads.create, {
+    projectId,
+    anchor: { ...anchor, trigger },
+    body: "Popover feedback",
+    tags: [],
+    capture: failedCapture,
+  });
+  const saved = await getThread(dana, { threadId });
+  expect(saved.anchor.trigger).toEqual(trigger);
+  const listed = await list(dana, { projectId });
+  expect(listed.find((entry) => entry._id === threadId)?.anchor.trigger).toEqual(trigger);
+
+  await expect(
+    dana.mutation(api.threads.create, {
+      projectId,
+      anchor: { ...anchor, trigger: { ...trigger, surface: "toast" as never } },
+      body: "Bad trigger",
+      tags: [],
+      capture: failedCapture,
+    }),
+  ).rejects.toThrow();
+});

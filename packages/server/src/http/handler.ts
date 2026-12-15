@@ -1447,6 +1447,7 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
         developerResends: true,
         threadMadeWith: true,
         threadMentions: true,
+        anchorTrigger: true,
         sites: true,
         projectDeletion: true,
         webhooks: { allowLocalUrls: allowLocalWebhooks },

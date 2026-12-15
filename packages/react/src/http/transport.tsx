@@ -1,6 +1,6 @@
 import { type ExportPage, loadExport, type PageRequest, type ProjectSite } from "@critiqs/core";
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { creditsArg, type Deployment, madeWithArg, mentionThreadArg } from "../deployment.ts";
+import { anchorForBackend, creditsArg, type Deployment, locationForBackend, madeWithArg, mentionThreadArg } from "../deployment.ts";
 import { useUtcDay } from "../hooks.ts";
 import { CritiqsRequestError, type CritiqsTransport, describeError, type QueryState } from "../transport.ts";
 import { type CookieSession, REQUEST_HEADER } from "./session.ts";
@@ -170,14 +170,23 @@ export function httpTransport(deployment: Deployment, session: CookieSession, fe
       }
       return body.fileId;
     },
-    createThread: (thread) => change("createThread", { ...thread, ...madeWithArg(deployment) }),
+    createThread: (thread) =>
+      change("createThread", {
+        ...thread,
+        ...(thread.anchor === undefined ? {} : { anchor: anchorForBackend(deployment, thread.anchor) }),
+        ...madeWithArg(deployment),
+      }),
     reply: (args) => change("reply", args),
     editMessage: (args) => change("editMessage", args),
     toggleReaction: (args) => change("toggleReaction", args),
     setStatus: (args) => change("setStatus", args),
     remove: (threadId) => change("remove", { threadId }),
     setTags: (args) => change("setTags", args),
-    reattach: (args) => change("reattach", args),
+    reattach: (args) =>
+      change("reattach", {
+        ...args,
+        ...(args.location === undefined ? {} : { location: locationForBackend(deployment, args.location) }),
+      }),
     attachScreenshot: (args) => change("attachScreenshot", args),
     markRead: (args) => change("markRead", args),
     markUnread: (threadId) => change("markUnread", { threadId }),

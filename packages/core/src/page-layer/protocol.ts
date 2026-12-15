@@ -1,5 +1,6 @@
 import { type TicketBadge, type TicketStatus, TRACKER_LIMITS, type TrackerId } from "../tickets.ts";
-import type { Rect, Scope, Target, TargetLocation, ViewState } from "../types.ts";
+import { TRIGGER_SURFACES } from "../trigger.ts";
+import type { AnchorTrigger, Rect, Scope, Target, TargetLocation, TriggerSurface, ViewState } from "../types.ts";
 import {
   array,
   blob,
@@ -86,12 +87,16 @@ export interface PageState {
   restores: boolean;
   /** Each watched thread by ID; null when the thread is on another screen. */
   located: Record<string, Located | null>;
+  /** Hidden watched threads on this screen whose trigger element is unambiguously visible. */
+  triggers?: Record<string, boolean>;
 }
 
 /** A thread whose target the page layer locates every time the page changes. */
 export interface WatchedThread {
   threadId: string;
   location: TargetLocation;
+  /** Optional trigger clues for drawing a subtle hint pin when the target is hidden. */
+  trigger?: AnchorTrigger;
 }
 
 export interface PinSpec {
@@ -134,6 +139,8 @@ export type RevealResult =
       reason: string;
       /** Whether the occurrence the reviewer chose still applies; otherwise the thread window docks. */
       keepOccurrence: boolean;
+      /** True when the hidden target's trigger button was scrolled to and highlighted instead of auto-clicked. */
+      triggerHighlighted?: boolean;
     };
 
 export interface PageMeasure {
@@ -168,7 +175,17 @@ export interface PageMethods {
   /** Replaces what the page layer draws and watches; returns the page with the new threads located. */
   display: { params: PageDisplay; result: PageState };
   /** Shows a thread's view and target: restores the view if needed, waits for the target, and scrolls to it. Cancellable. */
-  reveal: { params: { threadId: string; location: TargetLocation; chosen: Occurrence | null }; result: RevealResult };
+  reveal: {
+    params: {
+      threadId: string;
+      location: TargetLocation;
+      chosen: Occurrence | null;
+      trigger?: AnchorTrigger;
+      /** When true, the reviewer explicitly clicked the 1-click open-trigger button inside the thread card. */
+      openTrigger?: boolean;
+    };
+    result: RevealResult;
+  };
   /** Asks the host to show a page by its screen, view state, and record, and waits until it does. Cancellable. */
   showPage: { params: { threadId: string; screen: string; viewState: ViewState; recordKey: string | null }; result: { shown: boolean } };
   /** The page's context, address, and size now, and where an element is. */
@@ -190,11 +207,11 @@ export interface PageEvents {
   /** The page changed: its elements, address (navigation), size, or reported context. */
   state: PageState;
   /** The reviewer picked an element in Comment mode. */
-  picked: { occurrence: Occurrence; target: Target; context: PageContext };
+  picked: { occurrence: Occurrence; target: Target; context: PageContext; trigger?: AnchorTrigger };
   /** A click on the page while picking is paused, such as beside an open composer. */
   outsideClick: Record<string, never>;
-  /** The reviewer clicked a pin. */
-  pin: { threadId: string; occurrence: Occurrence };
+  /** The reviewer clicked a pin (or a subtle trigger hint pin when `hint` is true). */
+  pin: { threadId: string; occurrence: Occurrence; hint?: boolean };
 }
 
 export type PageMethod = keyof PageMethods;
@@ -322,11 +339,33 @@ function pageChecks(limits: PageLimits): PageChecks {
   const viewValue = (value: unknown, path: string): string | number | boolean | null =>
     value === null || typeof value === "boolean" ? value : typeof value === "number" ? finite(value, path) : text(MAX_TEXT)(value, path);
   const viewState: Check<ViewState> = record(viewValue, limits.viewStateKeys, limits.keyLength);
+  const targetClues: Check<Target["clues"]> = (value, path) => {
+    if (!isRecord(value)) throw new ProtocolError(`${path} must be an object.`);
+    const { portalDepth, ...rest } = value;
+    const base = object<Omit<Target["clues"], "portalDepth">>({
+      tagName: text(256),
+      role: nullable(text(256)),
+      label: nullable(text(MAX_TEXT)),
+      path: text(MAX_TEXT),
+    })(rest, path);
+    if (portalDepth === undefined) return base;
+    const depth = integer(portalDepth, `${path}.portalDepth`);
+    if (depth < 1) throw new ProtocolError(`${path}.portalDepth must be at least 1.`);
+    return { ...base, portalDepth: depth };
+  };
   const target: Check<Target> = object({
     purposeId: nullable(text(MAX_TEXT)),
     recordKey: nullable(text(MAX_TEXT)),
-    clues: object({ tagName: text(256), role: nullable(text(256)), label: nullable(text(MAX_TEXT)), path: text(MAX_TEXT) }),
+    clues: targetClues,
   });
+  const triggerSurface: Check<TriggerSurface> = oneOf(TRIGGER_SURFACES);
+  const anchorTrigger: Check<AnchorTrigger> = (value, path) => {
+    if (!isRecord(value)) throw new ProtocolError(`${path} must be an object.`);
+    const { surface, ...rest } = value;
+    const base = object<Omit<AnchorTrigger, "surface">>({ target, safeAutoOpen: boolean })(rest, path);
+    if (surface === undefined) return base;
+    return { ...base, surface: triggerSurface(surface, `${path}.surface`) };
+  };
   const location: Check<TargetLocation> = object({ screen: text(MAX_TEXT), viewState, target, scope });
   const context: Check<PageContext> = object({ screen: text(MAX_TEXT), viewState, persona: nullable(text(MAX_TEXT)) });
   const occurrence: Check<Occurrence> = object({ ref, recordKey: nullable(text(MAX_TEXT)) });
@@ -336,21 +375,34 @@ function pageChecks(limits: PageLimits): PageChecks {
     ambiguous: object({ status: literal("ambiguous"), candidates: integer }),
     "wrong-record": object({ status: literal("wrong-record") }),
   });
-  const state: Check<PageState> = object({
-    document: text(256),
-    version: integer,
-    url,
-    context,
-    viewport: size,
-    restores: boolean,
-    located: (value, path) => {
-      const checked = record(nullable(located), limits.located, limits.keyLength)(value, path);
-      let total = 0;
-      for (const entry of Object.values(checked)) if (entry?.status === "found") total += entry.occurrences.length;
-      if (total > limits.totalOccurrences) throw new ProtocolError(`${path} must have at most ${limits.totalOccurrences} occurrences in all.`);
-      return checked;
-    },
-  });
+  const state: Check<PageState> = (value, path) => {
+    if (!isRecord(value)) throw new ProtocolError(`${path} must be an object.`);
+    const { triggers, ...rest } = value;
+    const base = object<Omit<PageState, "triggers">>({
+      document: text(256),
+      version: integer,
+      url,
+      context,
+      viewport: size,
+      restores: boolean,
+      located: (rawLocated, locatedPath) => {
+        const checked = record(nullable(located), limits.located, limits.keyLength)(rawLocated, locatedPath);
+        let total = 0;
+        for (const entry of Object.values(checked)) if (entry?.status === "found") total += entry.occurrences.length;
+        if (total > limits.totalOccurrences) throw new ProtocolError(`${locatedPath} must have at most ${limits.totalOccurrences} occurrences in all.`);
+        return checked;
+      },
+    })(rest, path);
+    if (triggers === undefined) return base;
+    return { ...base, triggers: record(boolean, limits.located, limits.keyLength)(triggers, `${path}.triggers`) };
+  };
+  const watchedThread: Check<WatchedThread> = (value, path) => {
+    if (!isRecord(value)) throw new ProtocolError(`${path} must be an object.`);
+    const { trigger, ...rest } = value;
+    const base = object<Omit<WatchedThread, "trigger">>({ threadId: id, location })(rest, path);
+    if (trigger === undefined) return base;
+    return { ...base, trigger: anchorTrigger(trigger, `${path}.trigger`) };
+  };
   const ticketStatus: Check<TicketStatus> = object({ label: text(MAX_TEXT), category: oneOf(["open", "started", "done", "canceled", "unknown"]) });
   const ticketBadge: Check<TicketBadge> = object({ tracker: oneOf<TrackerId>(["linear", "github", "jira"]), key: text(TRACKER_LIMITS.key), status: nullable(ticketStatus) });
   const pinSpec: Check<PinSpec> = (value, path) => {
@@ -369,19 +421,57 @@ function pageChecks(limits: PageLimits): PageChecks {
   const display: Check<PageDisplay> = object({
     hidden: boolean,
     exposedRight: nullable(finite),
-    watch: array(object<WatchedThread>({ threadId: id, location })),
+    watch: array(watchedThread),
     pins: array(pinSpec),
     selected: nullable(object({ threadId: id, ref: nullable(ref) })),
     highlight: nullable(object({ id: integer, location })),
     picking: nullable(object({ hint: nullable(text(MAX_TEXT)), paused: boolean })),
     picked: nullable(ref),
   });
+  const revealParams: Check<PageParams<"reveal">> = (value, path) => {
+    if (!isRecord(value)) throw new ProtocolError(`${path} must be an object.`);
+    const { trigger, openTrigger, ...rest } = value;
+    const base = object<{ threadId: string; location: TargetLocation; chosen: Occurrence | null }>({
+      threadId: id,
+      location,
+      chosen: nullable(occurrence),
+    })(rest, path);
+    return {
+      ...base,
+      ...(trigger === undefined ? {} : { trigger: anchorTrigger(trigger, `${path}.trigger`) }),
+      ...(openTrigger === undefined ? {} : { openTrigger: boolean(openTrigger, `${path}.openTrigger`) }),
+    };
+  };
+  const revealFailed: Check<Extract<RevealResult, { status: "failed" }>> = (value, path) => {
+    if (!isRecord(value)) throw new ProtocolError(`${path} must be an object.`);
+    const { triggerHighlighted, ...rest } = value;
+    const base = object<{ status: "failed"; reason: string; keepOccurrence: boolean }>({
+      status: literal("failed"),
+      reason: text(MAX_TEXT),
+      keepOccurrence: boolean,
+    })(rest, path);
+    return triggerHighlighted === undefined
+      ? base
+      : { ...base, triggerHighlighted: boolean(triggerHighlighted, `${path}.triggerHighlighted`) };
+  };
+  const pickedEvent: Check<PageEvents["picked"]> = (value, path) => {
+    if (!isRecord(value)) throw new ProtocolError(`${path} must be an object.`);
+    const { trigger, ...rest } = value;
+    const base = object<{ occurrence: Occurrence; target: Target; context: PageContext }>({ occurrence, target, context })(rest, path);
+    return trigger === undefined ? base : { ...base, trigger: anchorTrigger(trigger, `${path}.trigger`) };
+  };
+  const pinEvent: Check<PageEvents["pin"]> = (value, path) => {
+    if (!isRecord(value)) throw new ProtocolError(`${path} must be an object.`);
+    const { hint, ...rest } = value;
+    const base = object<{ threadId: string; occurrence: Occurrence }>({ threadId: id, occurrence })(rest, path);
+    return hint === undefined ? base : { ...base, hint: boolean(hint, `${path}.hint`) };
+  };
   const picture = image(limits.image);
   return {
     params: {
       connect: object({ protocol: literal(PAGE_PROTOCOL) }),
       display,
-      reveal: object({ threadId: id, location, chosen: nullable(occurrence) }),
+      reveal: revealParams,
       showPage: object({ threadId: id, screen: text(MAX_TEXT), viewState, recordKey: nullable(text(MAX_TEXT)) }),
       measure: object({ ref: nullable(ref) }),
       capture: object({ marker: nullable(rect), image: nullable(picture) }),
@@ -394,7 +484,7 @@ function pageChecks(limits: PageLimits): PageChecks {
       display: state,
       reveal: variants<"status", RevealResult>("status", {
         shown: object({ status: literal("shown"), occurrence, rect }),
-        failed: object({ status: literal("failed"), reason: text(MAX_TEXT), keepOccurrence: boolean }),
+        failed: revealFailed,
       }),
       showPage: object({ shown: boolean }),
       measure: object({ context, url, viewport: size, marker: nullable(rect), userAgent: text(MAX_TEXT) }),
@@ -420,9 +510,9 @@ function pageChecks(limits: PageLimits): PageChecks {
     events: {
       ready: object({ protocol: integer }),
       state,
-      picked: object({ occurrence, target, context }),
+      picked: pickedEvent,
       outsideClick: empty,
-      pin: object({ threadId: id, occurrence }),
+      pin: pinEvent,
     },
     message: text(MAX_TEXT),
   };

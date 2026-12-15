@@ -132,3 +132,80 @@ describe("locating by clues after the page around a target changed", () => {
     expect(locateTarget(target, "shared", root)).toEqual({ status: "not-found" });
   });
 });
+
+describe("portal-safe live re-attachment", () => {
+  test("re-attaches inside a portaled dialog when a toast shifts sibling indices under body", () => {
+    document.body.innerHTML = `<div id="app"></div><div data-radix-popper-content-wrapper><div role="dialog"><button>Archive item</button></div></div>`;
+    const { target } = describeTarget(document.body.querySelector('[role="dialog"] button')!, document.body);
+    expect(target.purposeId).toBeNull();
+    expect(target.clues.path).toBe("div:2/div:1/button:1");
+
+    // A toast container mounts before the portal wrapper under <body>.
+    document.body.innerHTML = `<div id="app"></div><div class="toaster"><div><button>Dismiss</button></div></div><div data-radix-popper-content-wrapper><div role="dialog"><button>Archive item</button></div></div>`;
+    const result = locateTarget(target, "shared", document.body);
+    const expected = document.body.querySelector('[role="dialog"] button')!;
+    expect(result.status).toBe("found");
+    expect(result.status === "found" && result.elements.length === 1 && result.elements[0] === expected).toBe(true);
+  });
+
+  test("re-attaches across menu, listbox, native popover, MUI, Floating UI, and Headless UI portals", () => {
+    const cases = [
+      `<div role="menu"><button role="menuitem">Duplicate</button></div>`,
+      `<div role="listbox"><div role="option">Pro plan</div></div>`,
+      `<div popover="auto"><button>Apply filter</button></div>`,
+      `<div class="MuiPopover-root"><div><button>Share</button></div></div>`,
+      `<div data-floating-ui-portal><div><button>Export CSV</button></div></div>`,
+      `<div id="headlessui-portal-root"><div role="dialog"><button>Continue</button></div></div>`,
+    ];
+    for (const portalHtml of cases) {
+      document.body.innerHTML = `<div id="app"></div>${portalHtml}`;
+      const original = document.body.querySelector("button, [role='option']")!;
+      const { target } = describeTarget(original, document.body);
+
+      // Insert two extra siblings before the portal.
+      document.body.innerHTML = `<div id="app"></div><div class="toast-a"></div><div class="toast-b"></div>${portalHtml}`;
+      const expected = document.body.querySelector("button, [role='option']")!;
+      const result = locateTarget(target, "shared", document.body);
+      expect(result.status).toBe("found");
+      expect(result.status === "found" && result.elements[0] === expected).toBe(true);
+    }
+  });
+
+  test("reports ambiguous and never guesses when two portaled dialogs match the same clues", () => {
+    document.body.innerHTML = `<div id="app"></div><div role="dialog"><button>Apply</button></div>`;
+    const { target } = describeTarget(document.body.querySelector('[role="dialog"] button')!, document.body);
+
+    document.body.innerHTML = `<div id="app"></div><div class="toast"></div><div role="dialog"><button>Apply</button></div><div role="dialog"><button>Apply</button></div>`;
+    expect(locateTarget(target, "shared", document.body)).toEqual({ status: "ambiguous", candidates: 2 });
+  });
+
+  test("does not match when the tag hierarchy inside the portal changed", () => {
+    document.body.innerHTML = `<div id="app"></div><div role="dialog"><section><button>Apply</button></section></div>`;
+    const { target } = describeTarget(document.body.querySelector('[role="dialog"] button')!, document.body);
+
+    document.body.innerHTML = `<div id="app"></div><div class="toast"></div><div role="dialog"><article><button>Apply</button></article></div>`;
+    expect(locateTarget(target, "shared", document.body)).toEqual({ status: "not-found" });
+  });
+
+  test("re-attaches inside a plain position: fixed popover portaled under body after a toast shift", () => {
+    document.body.innerHTML = `<div id="app"></div><div class="plain-popover" style="position: fixed"><button>Export CSV</button></div>`;
+    const { target } = describeTarget(document.body.querySelector(".plain-popover button")!, document.body);
+    expect(target.clues.portalDepth).toBe(1);
+
+    document.body.innerHTML = `<div id="app"></div><div class="toast"></div><div class="plain-popover" style="position: fixed"><button>Export CSV</button></div>`;
+    const expected = document.body.querySelector(".plain-popover button")!;
+    const result = locateTarget(target, "shared", document.body);
+    expect(result.status).toBe("found");
+    expect(result.status === "found" && result.elements.length === 1 && result.elements[0] === expected).toBe(true);
+  });
+
+  test("never re-attaches a removed page-level target onto a lookalike inside a newly opened dialog", () => {
+    document.body.innerHTML = `<div id="app"><div><button>Cancel</button></div></div>`;
+    const { target } = describeTarget(document.body.querySelector("button")!, document.body);
+    expect(target.clues.portalDepth).toBeUndefined();
+
+    // Original page button is removed, and a dialog mounts with an identical inner structure & label.
+    document.body.innerHTML = `<div id="app"><p>Empty</p></div><div role="dialog"><div><button>Cancel</button></div></div>`;
+    expect(locateTarget(target, "shared", document.body)).toEqual({ status: "not-found" });
+  });
+});

@@ -98,6 +98,33 @@ describe("checking messages", () => {
     expect(odd({ tracker: "linear", key: "ENG-10", status: null, url: "javascript:alert(1)" })).toMatchObject({ ok: false, code: "bad-request" });
   });
 
+  test("optional trigger fields on watch, reveal, picked, pin, and state validate strictly", () => {
+    const triggerTarget = {
+      purposeId: null,
+      recordKey: null,
+      clues: { tagName: "button", role: null, label: "Quick filters", path: "main:1/button:1" },
+    };
+    const trigger = { target: triggerTarget, surface: "popover" as const, safeAutoOpen: true };
+    const location = { screen: "/items", viewState: {}, target: triggerTarget, scope: "shared" as const };
+    const watchOk = parsePageMessage(request("display", { ...DISPLAY, watch: [{ threadId: "t1", location, trigger }] }), CHANNEL);
+    expect(watchOk.ok).toBe(true);
+    const watchBadSurface = parsePageMessage(
+      request("display", { ...DISPLAY, watch: [{ threadId: "t1", location, trigger: { ...trigger, surface: "toast" } }] }),
+      CHANNEL,
+    );
+    expect(watchBadSurface).toMatchObject({ ok: false, code: "bad-request" });
+    const revealOk = parsePageMessage(
+      request("reveal", { threadId: "t1", location, chosen: null, trigger, openTrigger: true }),
+      CHANNEL,
+    );
+    expect(revealOk.ok).toBe(true);
+    const revealBad = parsePageMessage(
+      request("reveal", { threadId: "t1", location, chosen: null, openTrigger: "yes" }),
+      CHANNEL,
+    );
+    expect(revealBad).toMatchObject({ ok: false, code: "bad-request" });
+  });
+
   test("a pin accepts an optional site label and rejects invalid ones", () => {
     const pin = { threadId: "t1", authorName: "Dana", unread: false, resolved: false, tickets: [], site: "qa.acme.com" };
     const parsed = parsePageMessage(request("display", { ...DISPLAY, pins: [pin] }), CHANNEL);

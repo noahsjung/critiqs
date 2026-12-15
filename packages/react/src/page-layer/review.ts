@@ -86,7 +86,15 @@ export function reviewEndpoint(inner: PagePanelEndpoint, frame: ReviewFrame): Pa
       const threadId = threads.get(key);
       if (threadId !== undefined) located[threadId] = value;
     }
-    const mapped = { ...state, url, located };
+    let triggers: Record<string, boolean> | undefined;
+    if (state.triggers !== undefined) {
+      triggers = {};
+      for (const [key, value] of Object.entries(state.triggers)) {
+        const threadId = threads.get(key);
+        if (threadId !== undefined) triggers[threadId] = value;
+      }
+    }
+    const mapped = { ...state, url, located, ...(triggers === undefined ? {} : { triggers }) };
     frame.onState?.(mapped);
     return mapped;
   };

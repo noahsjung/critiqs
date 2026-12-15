@@ -356,14 +356,15 @@ test("missing-element cross-site threads fall back gracefully without crashing o
 
   expect(pinned(shadow)).toEqual([]);
   expect(section(shadow, "In this view")).toBeNull();
-  const otherViews = section(shadow, "Other views on this screen")!;
-  expect(otherViews).not.toBeNull();
-  expect(authors(otherViews)).toEqual(["Maya"]);
-  expect(otherViews.querySelector(".site-badge")?.textContent).toBe("qa.example.com");
-  expect(otherViews.querySelector(".status-tag")?.textContent).toContain("Not shown in this view");
+  const hiddenOnPage = section(shadow, "Hidden on this page")!;
+  expect(hiddenOnPage).not.toBeNull();
+  expect(authors(hiddenOnPage)).toEqual(["Maya"]);
+  expect(hiddenOnPage.querySelector(".site-badge")?.textContent).toBe("qa.example.com");
+  // Hidden rows without trigger hints omit the long warning copy in the sidebar; full details stay in the thread card.
+  expect(hiddenOnPage.querySelector(".status-tag")).toBeNull();
 
   // Clicking the missing-anchor thread docks the thread window cleanly with Saved context and origin link.
-  await act(async () => otherViews.querySelector<HTMLButtonElement>(".entry")!.click());
+  await act(async () => hiddenOnPage.querySelector<HTMLButtonElement>(".entry")!.click());
   await frames();
 
   const win = threadWindow(shadow)!;
