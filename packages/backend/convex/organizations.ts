@@ -2,6 +2,7 @@ import {
   adoptPlan,
   adoptProject,
   claimInviteEmail as claimInviteEmailOf,
+  getMemberProjects,
   getOrganization,
   getOrganizationUsage,
   inviteMember,
@@ -10,6 +11,7 @@ import {
   removeMember as removeMemberOf,
   renameOrganization,
   revokeInvite as revokeInviteOf,
+  setMemberProjectScope as setMemberProjectScopeOf,
   setMemberRole,
   setOverageCap as setOverageCapOp,
 } from "@critiqs/server";
@@ -21,6 +23,7 @@ import { convexStore, identityOf, run } from "./lib/store";
 import { emailConfigured } from "./lib/email";
 
 const role = v.union(v.literal("admin"), v.literal("member"));
+const projectScope = v.union(v.literal("all"), v.literal("specific"));
 
 /** The organizations the signed-in reviewer belongs to, with their role and plan. */
 export const mine = query({
@@ -49,7 +52,14 @@ export const rename = mutation({
  * failed send can still stop it.
  */
 export const invite = mutation({
-  args: { organizationId: v.string(), email: v.string(), role, projectId: v.optional(v.string()) },
+  args: {
+    organizationId: v.string(),
+    email: v.string(),
+    role,
+    projectScope: v.optional(projectScope),
+    projectIds: v.optional(v.array(v.string())),
+    projectId: v.optional(v.string()),
+  },
   handler: async (ctx, { projectId, ...args }) =>
     run(async () => {
       const result = await inviteMember(convexStore(ctx), await identityOf(ctx), args, Date.now());
@@ -69,6 +79,18 @@ export const revokeInvite = mutation({
 export const setRole = mutation({
   args: { organizationId: v.string(), userId: v.string(), role },
   handler: async (ctx, args) => run(async () => setMemberRole(convexStore(ctx), await identityOf(ctx), args)),
+});
+
+/** Switches a non-admin member's default project scope between `"all"` and `"specific"`. Admins only. */
+export const setMemberProjectScope = mutation({
+  args: { organizationId: v.string(), userId: v.string(), projectScope },
+  handler: async (ctx, args) => run(async () => setMemberProjectScopeOf(convexStore(ctx), await identityOf(ctx), args)),
+});
+
+/** Admin-only view of a member's effective access across every active project in the organization. */
+export const memberProjects = query({
+  args: { organizationId: v.string(), userId: v.string() },
+  handler: async (ctx, args) => run(async () => getMemberProjects(convexStore(ctx), await identityOf(ctx), args)),
 });
 
 /** Removes someone from an organization, or lets them leave; never its last admin. */

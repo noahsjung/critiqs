@@ -13,6 +13,7 @@ import { anchor, type ContractBackend, defineContract, reviewer } from "./contra
 import { defineAddressContract } from "./contract-addresses.ts";
 import { defineAiContract } from "./contract-ai.ts";
 import { defineDeveloperEmailContract, defineOnboardingContract } from "./contract-onboarding.ts";
+import { defineProjectAccessContract } from "./contract-project-access.ts";
 import { defineProjectDeletionContract } from "./contract-project-deletion.ts";
 import { defineSitesContract } from "./contract-sites.ts";
 import { defineThumbnailsContract } from "./contract-thumbnails.ts";
@@ -45,6 +46,7 @@ defineOnboardingContract("SQLite", () => sqliteBackend());
 defineDeveloperEmailContract("SQLite", () => sqliteBackend());
 defineAddressContract("SQLite", () => sqliteBackend());
 defineWorkspaceContract("SQLite", () => sqliteBackend());
+defineProjectAccessContract("SQLite", () => sqliteBackend());
 defineProjectDeletionContract("SQLite", () => sqliteBackend());
 defineSqlProjectPurgeTests("SQLite", (plans) => {
   const driver = bunDriver(new Database(":memory:"));
@@ -748,4 +750,40 @@ test("SQLite: upgrading a version 25 database keeps existing projects active and
   expect((await store.transaction((s) => s.projects.deletedInOrganization(org, 10))).map((p) => p._id)).toEqual([project]);
   await store.transaction((s) => s.projects.patch(project, { deletion: null }));
   expect((await store.transaction((s) => s.projects.inOrganization(org, 10))).map((p) => p._id)).toEqual([project]);
+});
+
+test("SQLite: upgrading a version 28 database defaults existing memberships and invites to all projects and creates project_memberships and project_invites", async () => {
+  const driver = bunDriver(new Database(":memory:"));
+  for (const migration of MIGRATIONS.slice(0, 28)) {
+    if (typeof migration === "string") driver.exec(migration);
+    else migration(driver);
+  }
+  driver.exec("PRAGMA user_version = 28");
+  const dana = `u_${"1".repeat(32)}`;
+  const lee = `u_${"2".repeat(32)}`;
+  const org = `o_${"3".repeat(32)}`;
+  const proj = `p_${"4".repeat(32)}`;
+  const inviteId = `i_${"5".repeat(32)}`;
+  driver.run("INSERT INTO users (id, token, name, email, home_organization_id) VALUES (?, 'https://auth.example|dana', 'Dana', 'dana@example.com', ?)", [dana, org]);
+  driver.run("INSERT INTO users (id, token, name, email) VALUES (?, 'https://auth.example|lee', 'Lee', 'lee@example.com')", [lee]);
+  driver.run("INSERT INTO organizations (id, name, created_by, created_at) VALUES (?, 'Dana Org', ?, 1)", [org, dana]);
+  driver.run("INSERT INTO memberships (id, organization_id, user_id, role, created_at) VALUES (?, ?, ?, 'admin', 1)", [`b_${"6".repeat(32)}`, org, dana]);
+  driver.run("INSERT INTO memberships (id, organization_id, user_id, role, created_at) VALUES (?, ?, ?, 'member', 2)", [`b_${"7".repeat(32)}`, org, lee]);
+  driver.run("INSERT INTO invites (id, organization_id, email, role, invited_by, created_at) VALUES (?, ?, 'riley@example.com', 'member', ?, 3)", [inviteId, org, dana]);
+  driver.run("INSERT INTO projects (id, name, tags, created_by, created_at, organization_id, review_access) VALUES (?, 'Legacy App', '[]', ?, 1, ?, 'organization')", [proj, dana, org]);
+
+  const store = new SqliteStore(driver);
+  expect(driver.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(SCHEMA_VERSION);
+  expect((await store.transaction((s) => s.memberships.find(org, lee)))?.projectScope).toBe("all");
+  expect((await store.transaction((s) => s.invites.get(inviteId)))?.projectScope).toBe("all");
+
+  // New tables and "invited" reviewAccess work after upgrade.
+  await store.transaction(async (s) => {
+    await s.projects.patch(proj, { reviewAccess: "invited" });
+    await s.projectMemberships.insert({ organizationId: org, projectId: proj, userId: lee, addedBy: dana, createdAt: 10 });
+    await s.projectInvites.insert({ organizationId: org, projectId: proj, email: "sam@example.com", invitedBy: dana, createdAt: 11 });
+  });
+  expect((await store.transaction((s) => s.projects.get(proj)))?.reviewAccess).toBe("invited");
+  expect((await store.transaction((s) => s.projectMemberships.find(proj, lee)))?.userId).toBe(lee);
+  expect((await store.transaction((s) => s.projectInvites.findPending(proj, "sam@example.com")))?.email).toBe("sam@example.com");
 });

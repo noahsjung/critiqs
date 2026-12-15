@@ -1,3 +1,4 @@
+import type { ReviewAccess } from "@critiqs/core";
 import type { Store } from "./store.ts";
 
 // What Critiqs's HTTP server (`createCritiqsHandler`) needs from its database,
@@ -61,7 +62,7 @@ export interface BootstrapProjectSpec {
   tags: string[];
   createdBy: string;
   createdAt: number;
-  reviewAccess: "organization" | "anyone";
+  reviewAccess: ReviewAccess;
   reviewUrl?: string;
 }
 

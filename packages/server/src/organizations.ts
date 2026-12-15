@@ -1,5 +1,20 @@
-import type { OrganizationDetails, OrganizationMember, OrganizationRole, OrganizationSummary, OrganizationUsage, ProjectInfo } from "@critiqs/core";
-import { inboxOf } from "@critiqs/core";
+import type {
+  MemberProjectsView,
+  OrganizationDetails,
+  OrganizationMember,
+  OrganizationProjectInvite,
+  OrganizationRole,
+  OrganizationSummary,
+  OrganizationUsage,
+  ProjectAccessDetails,
+  ProjectAccessReason,
+  ProjectExplicitMember,
+  ProjectInfo,
+  ProjectOrgMemberOption,
+  ProjectPendingInvite,
+  ProjectScope,
+} from "@critiqs/core";
+import { inboxOf, PROJECT_SCOPES } from "@critiqs/core";
 import { fail } from "./errors.ts";
 import {
   ALSO_PER_PROJECT,
@@ -19,7 +34,7 @@ import {
   utcDay,
 } from "./limits.ts";
 import { isLocalReviewAddress } from "./notify.ts";
-import { currentReviewer, requireUser } from "./operations.ts";
+import { currentReviewer, requireProject, requireUser } from "./operations.ts";
 import { escapeHtml, type MailMessage, normalizeEmail } from "./signin.ts";
 import type { Identity, MembershipRecord, OrganizationRecord, OverageCapChoice, ProjectRecord, Store, ThreadRecord, UserRecord } from "./store.ts";
 
@@ -71,18 +86,37 @@ export async function projectOrganization(store: Store, project: ProjectRecord):
   return organization !== null ? { account: accountOf(organization), organization } : await homeOf(store, project.createdBy);
 }
 
-async function roleIn(store: Store, project: ProjectRecord, organization: OrganizationRecord | null, userId: string): Promise<OrganizationRole | null> {
-  if (organization === null) return userId === project.createdBy ? "admin" : null;
-  return (await store.memberships.find(organization._id, userId))?.role ?? null;
+/** Effective project scope for an organization membership; admins always have `"all"`. */
+export function effectiveProjectScope(membership: Pick<MembershipRecord, "role" | "projectScope">): ProjectScope {
+  return membership.role === "admin" ? "all" : (membership.projectScope ?? "all");
+}
+
+/**
+ * Whether `userId` belongs to `project`'s team, ignoring `project.deletedAt`
+ * (used by `projectRole` so owners can still see and restore soft-deleted projects).
+ */
+async function inProjectTeamUnchecked(
+  store: Store,
+  project: ProjectRecord,
+  organization: OrganizationRecord | null,
+  membership: MembershipRecord | null,
+  userId: string,
+): Promise<boolean> {
+  if (organization === null) return userId === project.createdBy;
+  if (membership === null) return false;
+  if (membership.role === "admin") return true;
+  if ((await store.projectMemberships.find(project._id, userId)) !== null) return true;
+  return effectiveProjectScope(membership) === "all" && (project.reviewAccess ?? "anyone") !== "invited";
 }
 
 /** Whether a person may manage a project: change its settings, organize its tags, see its usage. */
 export type ProjectAccess = "manage" | null;
 
 /**
- * What a person may do with a project, and its organization when they belong
- * to it. Admins of the project's organization manage it, and so does its
- * creator while still a member.
+ * What a person may do with a project, and its organization when they are part
+ * of the project's team. Admins of the project's organization manage it, and so
+ * does its creator while still in the project team. Uninvited `specific` members
+ * on an `"anyone"` project receive `organization: null` so team details never leak.
  */
 export async function projectRole(
   store: Store,
@@ -91,10 +125,12 @@ export async function projectRole(
 ): Promise<{ access: ProjectAccess; organization: NonNullable<ProjectInfo["organization"]> | null }> {
   if (userId === null) return { access: null, organization: null };
   const { organization } = await projectOrganization(store, project);
-  const role = await roleIn(store, project, organization, userId);
+  const membership = organization === null ? null : await store.memberships.find(organization._id, userId);
+  const role: OrganizationRole | null = organization === null ? (userId === project.createdBy ? "admin" : null) : (membership?.role ?? null);
+  const inTeam = await inProjectTeamUnchecked(store, project, organization, membership, userId);
   return {
-    access: role === "admin" || (role !== null && project.createdBy === userId) ? "manage" : null,
-    organization: organization === null || role === null ? null : { id: organization._id, name: organization.name, role },
+    access: role === "admin" || (project.createdBy === userId && inTeam) ? "manage" : null,
+    organization: organization === null || role === null || !inTeam ? null : { id: organization._id, name: organization.name, role },
   };
 }
 
@@ -102,42 +138,55 @@ export async function projectAccess(store: Store, project: ProjectRecord, userId
   return (await projectRole(store, project, userId)).access;
 }
 
-/** Why someone outside a project's organization is refused when the project is limited to its members. */
+/** Why someone outside a project's team is refused when the project is limited to its organization. */
 export const ORGANIZATION_ONLY = "This project is limited to members of its organization. Ask one of its admins to invite you.";
+/** Why someone outside a project's explicit invite list is refused when the project is limited to invited people. */
+export const INVITED_ONLY = "This project is limited to people invited to it. Ask an organization admin to add you.";
+
+/**
+ * Whether a person is on the project's team:
+ * - `false` if the project is soft-deleted
+ * - `true` for organization admins (or creator of a pre-organization project)
+ * - `true` for organization members with an explicit `projectMemberships` row
+ * - `true` for organization members with `projectScope === "all"` (or absent) when `reviewAccess !== "invited"`
+ * - `false` otherwise
+ */
+export async function inProjectTeam(store: Store, project: ProjectRecord, userId: string): Promise<boolean> {
+  if (isProjectDeleted(project)) return false;
+  const { organization } = await projectOrganization(store, project);
+  const membership = organization === null ? null : await store.memberships.find(organization._id, userId);
+  return await inProjectTeamUnchecked(store, project, organization, membership, userId);
+}
 
 /**
  * Whether a person may review a project: read its feedback, add to it, and
- * download its captures and page copies. New projects persist `reviewAccess:
- * "organization"`, limiting access to members of the project's organization;
- * legacy projects with `reviewAccess: undefined` and projects explicitly set
- * to `"anyone"` allow any signed-in reviewer. Every project-scoped operation
+ * download its captures and page copies. Every project-scoped operation
  * checks this through `requireProject`.
  */
 export async function canReview(store: Store, project: ProjectRecord, userId: string | null): Promise<boolean> {
   if (isProjectDeleted(project)) return false;
-  if ((project.reviewAccess ?? "anyone") === "anyone") return true;
-  return userId !== null && (await inProjectOrganization(store, project, userId));
-}
-
-/** Whether a person belongs to the project's organization; for a project from before organizations, whether they created it. */
-export async function inProjectOrganization(store: Store, project: ProjectRecord, userId: string): Promise<boolean> {
-  return await (await projectTeam(store, project))(userId);
+  if (userId !== null && (await inProjectTeam(store, project, userId))) return true;
+  return (project.reviewAccess ?? "anyone") === "anyone";
 }
 
 /**
  * Whether a person may be given the project's review links and its sites: its
- * owners (`projectAccess`) and its organization's members. Anyone else who may
- * review it, in a project open to anyone, would get a key the owners never
- * gave them, and with it the site's Allow Critiqs allowance.
+ * owners (`projectAccess`) and its project team (`inProjectTeam`). Anyone else
+ * who may review it, in a project open to anyone (including uninvited `specific`
+ * members), would get a key the owners never gave them.
  */
 export async function mayGetReviewLinks(store: Store, project: ProjectRecord, userId: string): Promise<boolean> {
-  return (await projectAccess(store, project, userId)) === "manage" || (await inProjectOrganization(store, project, userId));
+  return (await projectAccess(store, project, userId)) === "manage" || (await inProjectTeam(store, project, userId));
 }
 
-/** `inProjectOrganization` for many people: the project's organization is read once. */
+/** `inProjectTeam` for many people: the project's organization is read once. */
 export async function projectTeam(store: Store, project: ProjectRecord): Promise<(userId: string) => Promise<boolean>> {
+  if (isProjectDeleted(project)) return async () => false;
   const { organization } = await projectOrganization(store, project);
-  return async (userId) => (await roleIn(store, project, organization, userId)) !== null;
+  return async (userId) => {
+    const membership = organization === null ? null : await store.memberships.find(organization._id, userId);
+    return await inProjectTeamUnchecked(store, project, organization, membership, userId);
+  };
 }
 
 /** The plan covering something, and where its organization-wide usage counts. */
@@ -355,6 +404,10 @@ export const MAX_INVITE_EMAILS_PER_INBOX = 5;
 /** Invite emails one deployment sends per hour. */
 export const MAX_INVITE_EMAILS_PER_HOUR = 100;
 const MAX_ACCEPTED = 20;
+const MAX_ACCEPTED_PROJECT_INVITES = 100;
+const MAX_ORG_INVITE_PROJECTS = 100;
+const MAX_ORG_PROJECTS_VIEW = 500;
+const MAX_ORG_PROJECT_MEMBERSHIPS = 5_000;
 export const MAX_ORGANIZATION_NAME = 80;
 const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/;
 
@@ -397,6 +450,19 @@ export async function getOrganization(store: Store, identity: Identity | null, a
   if (user === null) fail("not-found", NOT_IN_IT);
   const { organization, membership } = await requireMembership(store, args.organizationId, user._id);
   const admin = membership.role === "admin";
+  const explicitCounts = new Map<string, number>();
+  const projectCache = new Map<string, ProjectRecord | null>();
+  const getProjectCached = async (projectId: string): Promise<ProjectRecord | null> => {
+    if (!projectCache.has(projectId)) projectCache.set(projectId, await store.projects.get(projectId));
+    return projectCache.get(projectId)!;
+  };
+  if (admin) {
+    for (const row of await store.projectMemberships.forOrganization(organization._id, MAX_ORG_PROJECT_MEMBERSHIPS)) {
+      const project = await getProjectCached(row.projectId);
+      if (project === null || isProjectDeleted(project) || project.organizationId !== organization._id) continue;
+      explicitCounts.set(row.userId, (explicitCounts.get(row.userId) ?? 0) + 1);
+    }
+  }
   const members: OrganizationMember[] = [];
   for (const each of await store.memberships.forOrganization(organization._id, MAX_MEMBERS)) {
     const person = await store.users.get(each.userId);
@@ -407,19 +473,54 @@ export async function getOrganization(store: Store, identity: Identity | null, a
       imageUrl: person.imageUrl,
       email: admin ? person.email : null,
       role: each.role,
+      projectScope: effectiveProjectScope(each),
+      ...(admin ? { projectCount: explicitCounts.get(person._id) ?? 0 } : {}),
       you: person._id === user._id,
     });
   }
   members.sort((a, b) => a.name.localeCompare(b.name));
   const invites = [];
+  const projectInvites: OrganizationProjectInvite[] = [];
   if (admin) {
+    const inviterNames = new Map<string, string>();
+    const inviterName = async (userId: string) => {
+      if (!inviterNames.has(userId)) inviterNames.set(userId, (await store.users.get(userId))?.name ?? "Someone");
+      return inviterNames.get(userId)!;
+    };
     for (const invite of await store.invites.pendingForOrganization(organization._id, MAX_PENDING_INVITES)) {
-      const inviter = await store.users.get(invite.invitedBy);
-      invites.push({ _id: invite._id, email: invite.email, role: invite.role, invitedBy: inviter?.name ?? "Someone", createdAt: invite.createdAt });
+      invites.push({
+        _id: invite._id,
+        email: invite.email,
+        role: invite.role,
+        projectScope: invite.role === "admin" ? ("all" as const) : (invite.projectScope ?? "all"),
+        invitedBy: await inviterName(invite.invitedBy),
+        createdAt: invite.createdAt,
+      });
+    }
+    for (const invite of await store.projectInvites.pendingForOrganization(organization._id, MAX_PENDING_INVITES)) {
+      const project = await getProjectCached(invite.projectId);
+      if (project === null || isProjectDeleted(project) || project.organizationId !== organization._id) continue;
+      projectInvites.push({
+        _id: invite._id,
+        projectId: project._id,
+        projectName: project.name,
+        email: invite.email,
+        invitedBy: await inviterName(invite.invitedBy),
+        createdAt: invite.createdAt,
+      });
     }
   }
   const plan = await planFor(store, organization);
-  return { id: organization._id, name: organization.name, role: membership.role, plan: plan?.label ?? null, members, invites, ...(plan === null ? {} : upgradeOf(store)) };
+  return {
+    id: organization._id,
+    name: organization.name,
+    role: membership.role,
+    plan: plan?.label ?? null,
+    members,
+    invites,
+    projectInvites,
+    ...(plan === null ? {} : upgradeOf(store)),
+  };
 }
 
 export async function renameOrganization(store: Store, identity: Identity | null, args: { organizationId: string; name: string }): Promise<void> {
@@ -435,23 +536,65 @@ export async function renameOrganization(store: Store, identity: Identity | null
 export type InviteResult = { status: "invited"; inviteId: string } | { status: "member" } | { status: "pending" };
 
 /**
- * Invites someone by email to join as `role`. Admins only. Inviting someone
- * who is already a member, or already invited, changes nothing. They join
- * when they next sign in with that address (`acceptInvites`).
+ * Invites someone by email to join as `role` (and `projectScope`, defaulting to
+ * `"all"` for members and always `"all"` for admins). When `projectScope` is
+ * `"specific"`, optional `projectIds` are validated against the organization
+ * and inserted into `projectInvites` in the same transaction. Admins only.
+ * Inviting someone who is already a member, or already invited, changes
+ * nothing. They join when they next sign in with that address (`acceptInvites`).
  */
 export async function inviteMember(
   store: Store,
   identity: Identity | null,
-  args: { organizationId: string; email: string; role: OrganizationRole },
+  args: { organizationId: string; email: string; role: OrganizationRole; projectScope?: ProjectScope; projectIds?: string[] },
   now: number,
 ): Promise<InviteResult> {
   const { user, organization } = await requireAdmin(store, identity, args.organizationId);
   const email = inviteAddress(args.email);
   if (email === null) fail("invalid", "Enter a valid email address.");
+  if (args.projectScope !== undefined && !PROJECT_SCOPES.includes(args.projectScope)) {
+    fail("invalid", 'Project access scope must be "all" or "specific".');
+  }
+  const projectScope: ProjectScope = args.role === "admin" ? "all" : (args.projectScope ?? "all");
+  const validatedProjectIds: string[] = [];
+  if (args.projectIds !== undefined && args.projectIds.length > 0) {
+    const uniqueRaw = [...new Set(args.projectIds)];
+    if (uniqueRaw.length > MAX_ORG_INVITE_PROJECTS) {
+      fail("invalid", `You can select at most ${MAX_ORG_INVITE_PROJECTS} projects per invite.`);
+    }
+    if (projectScope === "specific") {
+      for (const rawProjectId of uniqueRaw) {
+        const projectId = store.normalizeId("projects", rawProjectId);
+        const project = projectId === null ? null : await store.projects.get(projectId);
+        if (project === null || isProjectDeleted(project) || project.organizationId !== organization._id) {
+          fail("invalid", "One or more selected projects do not belong to this organization.");
+        }
+        validatedProjectIds.push(project._id);
+      }
+    }
+  }
   if (await hasMemberAt(store, organization._id, email)) return { status: "member" };
   if ((await store.invites.findPending(organization._id, email)) !== null) return { status: "pending" };
   if (!(await countWithinAll(store, [inviteLimit(organization._id, now)]))) fail("limit", `This organization has sent ${MAX_INVITES_PER_DAY} invites today. Try again tomorrow.`);
-  const inviteId = await store.invites.insert({ organizationId: organization._id, email, role: args.role, invitedBy: user._id, createdAt: now });
+  const inviteId = await store.invites.insert({
+    organizationId: organization._id,
+    email,
+    role: args.role,
+    projectScope,
+    invitedBy: user._id,
+    createdAt: now,
+  });
+  for (const projectId of validatedProjectIds) {
+    if ((await store.projectInvites.findPending(projectId, email)) === null) {
+      await store.projectInvites.insert({
+        organizationId: organization._id,
+        projectId,
+        email,
+        invitedBy: user._id,
+        createdAt: now,
+      });
+    }
+  }
   return { status: "invited", inviteId };
 }
 
@@ -465,13 +608,18 @@ export function inviteAddress(raw: string): string | null {
   return email === null || email.endsWith(".") || email.includes("..") || email.includes(".@") ? null : email;
 }
 
-/** Whether a member of the organization signs in with this normalized address. */
-export async function hasMemberAt(store: Store, organizationId: string, email: string): Promise<boolean> {
+/** Finds the organization member whose normalized email matches `email`, or null. */
+async function findMemberAt(store: Store, organizationId: string, email: string): Promise<MembershipRecord | null> {
   for (const membership of await store.memberships.forOrganization(organizationId, MAX_MEMBERS)) {
     const person = await store.users.get(membership.userId);
-    if (person?.email != null && normalizeEmail(person.email) === email) return true;
+    if (person?.email != null && normalizeEmail(person.email) === email) return membership;
   }
-  return false;
+  return null;
+}
+
+/** Whether a member of the organization signs in with this normalized address. */
+export async function hasMemberAt(store: Store, organizationId: string, email: string): Promise<boolean> {
+  return (await findMemberAt(store, organizationId, email)) !== null;
 }
 
 /** The counter an organization's new invites count against, per UTC day. */
@@ -503,7 +651,7 @@ export async function revokeInvite(store: Store, identity: Identity | null, args
   await store.invites.delete(invite._id);
 }
 
-/** Makes a member an admin, or an admin a member. Admins only; the last admin stays one. */
+/** Makes a member an admin, or an admin a member (defaulting `projectScope` to `"all"`). Admins only; the last admin stays one. */
 export async function setMemberRole(
   store: Store,
   identity: Identity | null,
@@ -513,12 +661,36 @@ export async function setMemberRole(
   const target = await requireMember(store, organization._id, args.userId);
   if (target.role === args.role) return;
   if (target.role === "admin" && (await adminCount(store, organization._id)) <= 1) fail("invalid", LAST_ADMIN);
-  await store.memberships.patch(target._id, { role: args.role });
+  await store.memberships.patch(target._id, { role: args.role, projectScope: "all" });
+}
+
+/**
+ * Switches a non-admin member's project scope between `"all"` and `"specific"`.
+ * Admins only; rejected for organization admins (who always have access to all
+ * projects). Switching from `"all"` to `"specific"` preserves existing explicit
+ * `projectMemberships` rows only.
+ */
+export async function setMemberProjectScope(
+  store: Store,
+  identity: Identity | null,
+  args: { organizationId: string; userId: string; projectScope: ProjectScope },
+): Promise<void> {
+  const { organization } = await requireAdmin(store, identity, args.organizationId);
+  if (!PROJECT_SCOPES.includes(args.projectScope)) {
+    fail("invalid", 'Project access scope must be "all" or "specific".');
+  }
+  const target = await requireMember(store, organization._id, args.userId);
+  if (target.role === "admin") {
+    fail("invalid", "Organization admins always have access to all projects.");
+  }
+  if (effectiveProjectScope(target) === args.projectScope) return;
+  await store.memberships.patch(target._id, { projectScope: args.projectScope });
 }
 
 /**
  * Removes someone from an organization: an admin removes anyone, and anyone
- * may leave, except its last admin. Projects they created stay in the
+ * may leave, except its last admin. Atomically deletes all explicit project
+ * memberships for `(organizationId, userId)`. Projects they created stay in the
  * organization. Someone whose home it was gets a new one with their next
  * project (`homeOrganization`).
  */
@@ -529,6 +701,7 @@ export async function removeMember(store: Store, identity: Identity | null, args
   if (target.userId !== user._id && membership.role !== "admin") fail("forbidden", ONLY_ADMINS);
   if (target.role === "admin" && (await adminCount(store, organization._id)) <= 1) fail("invalid", LAST_ADMIN);
   await store.memberships.delete(target._id);
+  await store.projectMemberships.deleteForUserInOrganization(organization._id, target.userId);
 }
 
 async function requireMember(store: Store, organizationId: string, rawUserId: string): Promise<MembershipRecord> {
@@ -539,17 +712,53 @@ async function requireMember(store: Store, organizationId: string, rawUserId: st
 }
 
 /**
- * Joins every organization that invited the signed-in person's address and
- * marks those invites accepted.
+ * Joins every organization and project that invited the signed-in person's
+ * address and marks those invites accepted. Processes organization invites
+ * first, then pending project invites (skipping missing or soft-deleted
+ * projects).
  */
 export async function acceptInvites(store: Store, user: UserRecord, now: number): Promise<void> {
   const email = user.email === null ? null : normalizeEmail(user.email);
   if (email === null) return;
   for (const invite of await store.invites.pendingForEmail(email, MAX_ACCEPTED)) {
     if ((await store.memberships.find(invite.organizationId, user._id)) === null) {
-      await store.memberships.insert({ organizationId: invite.organizationId, userId: user._id, role: invite.role, createdAt: now });
+      const projectScope: ProjectScope = invite.role === "admin" ? "all" : (invite.projectScope ?? "all");
+      await store.memberships.insert({
+        organizationId: invite.organizationId,
+        userId: user._id,
+        role: invite.role,
+        projectScope,
+        createdAt: now,
+      });
     }
     await store.invites.patch(invite._id, { acceptedAt: now });
+  }
+  for (const invite of await store.projectInvites.pendingForEmail(email, MAX_ACCEPTED_PROJECT_INVITES)) {
+    const project = await store.projects.get(invite.projectId);
+    if (project === null || isProjectDeleted(project) || project.organizationId !== invite.organizationId) {
+      continue;
+    }
+    const organization = await store.organizations.get(invite.organizationId);
+    if (organization === null) continue;
+    if ((await store.memberships.find(invite.organizationId, user._id)) === null) {
+      await store.memberships.insert({
+        organizationId: invite.organizationId,
+        userId: user._id,
+        role: "member",
+        projectScope: "specific",
+        createdAt: now,
+      });
+    }
+    if ((await store.projectMemberships.find(project._id, user._id)) === null) {
+      await store.projectMemberships.insert({
+        organizationId: invite.organizationId,
+        projectId: project._id,
+        userId: user._id,
+        addedBy: invite.invitedBy,
+        createdAt: now,
+      });
+    }
+    await store.projectInvites.patch(invite._id, { acceptedAt: now });
   }
 }
 
@@ -574,8 +783,370 @@ export async function claimInviteEmail(store: Store, args: { inviteId: string; p
   const inviter = (await store.users.get(invite.invitedBy))?.name ?? "Someone";
   const projectId = args.projectId == null ? null : store.normalizeId("projects", args.projectId);
   const project = projectId === null ? null : await store.projects.get(projectId);
-  const link = project !== null && !isProjectDeleted(project) && project.organizationId === organization._id && project.reviewUrl && !isLocalReviewAddress(project.reviewUrl) ? project.reviewUrl : null;
+  const canLinkProject =
+    project !== null &&
+    !isProjectDeleted(project) &&
+    project.organizationId === organization._id &&
+    project.reviewUrl !== undefined &&
+    !isLocalReviewAddress(project.reviewUrl) &&
+    (invite.role === "admin" ||
+      (invite.projectScope ?? "all") === "all" ||
+      (await store.projectInvites.findPending(project._id, invite.email)) !== null);
+  const link = canLinkProject ? project.reviewUrl! : null;
   return inviteMessage({ to: invite.email, organization: organization.name, inviter, role: invite.role, link, idempotencyKey: `critiqs-invite:${invite._id}` });
+}
+
+/**
+ * The email for a project-level invite, counted against its inbox's daily limit
+ * and the deployment's hourly limit. Copy references only that project and never
+ * promises access to other projects in the organization.
+ */
+export async function claimProjectInviteEmail(store: Store, args: { inviteId: string }, now: number): Promise<MailMessage | null> {
+  const invite = await store.projectInvites.get(args.inviteId);
+  if (invite === null || invite.acceptedAt !== undefined) return null;
+  const project = await store.projects.get(invite.projectId);
+  if (project === null || isProjectDeleted(project) || project.organizationId !== invite.organizationId) return null;
+  const organization = await store.organizations.get(invite.organizationId);
+  if (organization === null) return null;
+  const inbox = inboxOf(invite.email);
+  if (await store.emailSuppressions.has(inbox)) return null;
+  const limits = inviteEmailLimits(inbox, now);
+  if (!(await countWithinAll(store, [limits.inbox, limits.hour]))) return null;
+  const inviter = (await store.users.get(invite.invitedBy))?.name ?? "Someone";
+  const link = project.reviewUrl && !isLocalReviewAddress(project.reviewUrl) ? project.reviewUrl : null;
+  return projectInviteMessage({
+    to: invite.email,
+    project: project.name,
+    organization: organization.name,
+    inviter,
+    link,
+    idempotencyKey: `critiqs-project-invite:${invite._id}`,
+  });
+}
+
+function projectInviteMessage(parts: {
+  to: string;
+  project: string;
+  organization: string;
+  inviter: string;
+  link: string | null;
+  idempotencyKey: string;
+}): MailMessage {
+  const project = shorten(parts.project);
+  const organization = shorten(parts.organization);
+  const inviter = shorten(parts.inviter);
+  const join = `Sign in to Critiqs with this address (${parts.to}) and you'll get access to ${project} automatically.`;
+  const ignore = "If you didn't expect this, you can ignore this email.";
+  return {
+    to: parts.to,
+    subject: `${inviter} invited you to ${project} on Critiqs`,
+    text: [`${inviter} invited you to review ${project} (${organization}) on Critiqs.`, join, ...(parts.link === null ? [] : [`Open the prototype: ${parts.link}`]), ignore].join("\n\n"),
+    html: [
+      `<p>${escapeHtml(inviter)} invited you to review <strong>${escapeHtml(project)}</strong> (${escapeHtml(organization)}) on Critiqs.</p>`,
+      `<p>${escapeHtml(join)}</p>`,
+      ...(parts.link === null ? [] : [`<p><a href="${escapeHtml(parts.link)}">Open the prototype</a></p>`]),
+      `<p style="color:#666">${escapeHtml(ignore)}</p>`,
+    ].join("\n"),
+    idempotencyKey: parts.idempotencyKey,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Project-level access & invitations
+
+/** Who has access to a project (`projects:access`), for members of the project's team. */
+export async function getProjectAccess(store: Store, identity: Identity | null, args: { projectId: string }): Promise<ProjectAccessDetails> {
+  const { user } = await currentReviewer(store, identity);
+  const project = await requireProject(store, user, args.projectId);
+  if (user === null || !(await inProjectTeam(store, project, user._id))) {
+    fail("forbidden", "Only members of this project's team can see who has access.");
+  }
+  const { organization } = await projectOrganization(store, project);
+  const reviewAccess = project.reviewAccess ?? "anyone";
+  const callerMembership = organization === null ? null : await store.memberships.find(organization._id, user._id);
+  const isOrgAdmin = organization === null ? user._id === project.createdBy : callerMembership?.role === "admin";
+  const canManageAccess = (await projectAccess(store, project, user._id)) === "manage";
+  const canInviteExternal = organization !== null && isOrgAdmin;
+
+  const orgMemberships = organization === null ? [] : await store.memberships.forOrganization(organization._id, MAX_MEMBERS);
+  const membershipByUser = new Map(orgMemberships.map((m) => [m.userId, m]));
+  const explicitRows = await store.projectMemberships.forProject(project._id, MAX_MEMBERS);
+  const actingAsOrgAdmin = isOrgAdmin && reviewAccess === "invited" && !explicitRows.some((row) => row.userId === user._id);
+
+  const explicitMembers: ProjectExplicitMember[] = [];
+  const explicitUserIds = new Set<string>();
+  for (const row of explicitRows) {
+    const orgMembership = membershipByUser.get(row.userId);
+    if (organization !== null && orgMembership === undefined) continue;
+    const person = await store.users.get(row.userId);
+    if (person === null) continue;
+    explicitUserIds.add(row.userId);
+    const orgRole: OrganizationRole = orgMembership?.role ?? "admin";
+    const projectScope: ProjectScope = orgMembership === undefined ? "all" : effectiveProjectScope(orgMembership);
+    explicitMembers.push({
+      userId: person._id,
+      name: person.name,
+      imageUrl: person.imageUrl,
+      email: isOrgAdmin ? person.email : null,
+      orgRole,
+      projectScope,
+      addedAt: row.createdAt,
+      effectiveReason: orgRole === "admin" ? "admin" : "invited",
+    });
+  }
+  explicitMembers.sort((a, b) => a.name.localeCompare(b.name) || (a.userId < b.userId ? -1 : 1));
+
+  let adminCount = 0;
+  let allProjectsMemberCount = 0;
+  const orgMembers: ProjectOrgMemberOption[] = [];
+  for (const m of orgMemberships) {
+    if (explicitUserIds.has(m.userId)) continue;
+    const scope = effectiveProjectScope(m);
+    const hasAccess = m.role === "admin" || (scope === "all" && reviewAccess !== "invited");
+    if (m.role === "admin") adminCount++;
+    else if (scope === "all" && reviewAccess !== "invited") allProjectsMemberCount++;
+    if (canManageAccess) {
+      const person = await store.users.get(m.userId);
+      if (person === null) continue;
+      orgMembers.push({
+        userId: person._id,
+        name: person.name,
+        imageUrl: person.imageUrl,
+        email: isOrgAdmin ? person.email : null,
+        orgRole: m.role,
+        projectScope: scope,
+        hasAccess,
+      });
+    }
+  }
+  orgMembers.sort((a, b) => a.name.localeCompare(b.name) || (a.userId < b.userId ? -1 : 1));
+
+  const pendingInvites: ProjectPendingInvite[] = [];
+  if (canManageAccess && organization !== null) {
+    const inviterNames = new Map<string, string>();
+    for (const invite of await store.projectInvites.pendingForProject(project._id, MAX_PENDING_INVITES)) {
+      if (!inviterNames.has(invite.invitedBy)) inviterNames.set(invite.invitedBy, (await store.users.get(invite.invitedBy))?.name ?? "Someone");
+      pendingInvites.push({
+        _id: invite._id,
+        email: invite.email,
+        invitedBy: inviterNames.get(invite.invitedBy)!,
+        createdAt: invite.createdAt,
+      });
+    }
+  }
+
+  return {
+    projectId: project._id,
+    reviewAccess,
+    organizationId: organization?._id ?? null,
+    organizationName: organization?.name ?? null,
+    canManageAccess,
+    canInviteExternal,
+    actingAsOrgAdmin,
+    explicitMembers,
+    pendingInvites,
+    implicitSummary: { adminCount, allProjectsMemberCount },
+    orgMembers,
+  };
+}
+
+/** Admin-only view of one member's effective access across every active project in the organization (`organizations:memberProjects`). */
+export async function getMemberProjects(
+  store: Store,
+  identity: Identity | null,
+  args: { organizationId: string; userId: string },
+): Promise<MemberProjectsView> {
+  const { organization } = await requireAdmin(store, identity, args.organizationId);
+  const target = await requireMember(store, organization._id, args.userId);
+  const scope = effectiveProjectScope(target);
+  const explicitRows = await store.projectMemberships.forUserInOrganization(target.userId, organization._id, MAX_ORG_PROJECTS_VIEW);
+  const explicitProjectIds = new Set(explicitRows.map((row) => row.projectId));
+  const orgProjects = await store.projects.inOrganization(organization._id, MAX_ORG_PROJECTS_VIEW);
+  const projects = orgProjects
+    .map((project) => {
+      const reviewAccess = project.reviewAccess ?? "anyone";
+      const explicit = explicitProjectIds.has(project._id);
+      let reason: ProjectAccessReason;
+      if (target.role === "admin") reason = "admin";
+      else if (explicit) reason = "invited";
+      else if (scope === "all" && reviewAccess !== "invited") reason = "all-projects";
+      else reason = "none";
+      return {
+        projectId: project._id,
+        name: project.name,
+        reviewAccess,
+        hasAccess: reason !== "none",
+        explicit,
+        reason,
+      };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name) || (a.projectId < b.projectId ? -1 : 1));
+  return {
+    userId: target.userId,
+    role: target.role,
+    projectScope: scope,
+    projects,
+  };
+}
+
+/** Adds an existing organization member to a project (`projects:addMember`). Allowed for organization admins and non-admin project creators in the project team. */
+export async function addProjectMember(
+  store: Store,
+  identity: Identity | null,
+  args: { projectId: string; userId: string },
+  now = Date.now(),
+): Promise<{ status: "added" | "already-member" }> {
+  const user = await requireUser(store, identity);
+  let project = await requireProject(store, user, args.projectId);
+  if ((await projectAccess(store, project, user._id)) !== "manage") {
+    fail("forbidden", "Only the project's owners can add members to it.");
+  }
+  if (project.organizationId === undefined) {
+    await adoptProject(store, project._id, now);
+    project = (await store.projects.get(project._id)) ?? project;
+  }
+  const organizationId = project.organizationId;
+  if (organizationId === undefined) fail("unavailable", "This project doesn't belong to an organization yet.");
+  const target = await requireMember(store, organizationId, args.userId);
+  if ((await store.projectMemberships.find(project._id, target.userId)) !== null) {
+    return { status: "already-member" };
+  }
+  await store.projectMemberships.insert({
+    organizationId,
+    projectId: project._id,
+    userId: target.userId,
+    addedBy: user._id,
+    createdAt: now,
+  });
+  return { status: "added" };
+}
+
+/**
+ * Removes an explicit project membership row (`projects:removeMember`). Never
+ * removes the user from the organization. Prevents a non-admin project creator
+ * from removing themselves when doing so would lock them out of their own project.
+ */
+export async function removeProjectMember(
+  store: Store,
+  identity: Identity | null,
+  args: { projectId: string; userId: string },
+): Promise<{ status: "removed" | "not-member" }> {
+  const user = await requireUser(store, identity);
+  const project = await requireProject(store, user, args.projectId);
+  if ((await projectAccess(store, project, user._id)) !== "manage") {
+    fail("forbidden", "Only the project's owners can remove members from it.");
+  }
+  const targetUserId = store.normalizeId("users", args.userId);
+  if (targetUserId === null) return { status: "not-member" };
+  const existing = await store.projectMemberships.find(project._id, targetUserId);
+  if (existing === null) return { status: "not-member" };
+  if (targetUserId === user._id && project.organizationId !== undefined) {
+    const callerMembership = await store.memberships.find(project.organizationId, user._id);
+    if (
+      callerMembership !== null &&
+      callerMembership.role !== "admin" &&
+      ((project.reviewAccess ?? "anyone") === "invited" || effectiveProjectScope(callerMembership) === "specific")
+    ) {
+      fail("invalid", "You can't remove yourself from a project you'd lose access to. Ask an organization admin to remove you.");
+    }
+  }
+  await store.projectMemberships.delete(existing._id);
+  return { status: "removed" };
+}
+
+/** What inviting someone to a project did. */
+export type ProjectInviteResult =
+  | { status: "invited"; inviteId: string }
+  | { status: "added" }
+  | { status: "already-member" }
+  | { status: "pending" };
+
+/**
+ * Invites an email address to a project (`projects:invite`):
+ * - If the email belongs to an existing organization member, adds them directly
+ *   to `projectMemberships` (allowed for organization admins and non-admin project creators).
+ * - If the email is external to the organization, only organization admins may
+ *   invite them (creating a pending `projectInvites` row and counting against `MAX_INVITES_PER_DAY`).
+ */
+export async function inviteToProject(
+  store: Store,
+  identity: Identity | null,
+  args: { projectId: string; email: string },
+  now = Date.now(),
+): Promise<ProjectInviteResult> {
+  const user = await requireUser(store, identity);
+  let project = await requireProject(store, user, args.projectId);
+  if ((await projectAccess(store, project, user._id)) !== "manage") {
+    fail("forbidden", "Only the project's owners can invite people to it.");
+  }
+  const email = inviteAddress(args.email);
+  if (email === null) fail("invalid", "Enter a valid email address.");
+  if (project.organizationId === undefined) {
+    await adoptProject(store, project._id, now);
+    project = (await store.projects.get(project._id)) ?? project;
+  }
+  const organizationId = project.organizationId;
+  if (organizationId === undefined) fail("unavailable", "This project doesn't belong to an organization yet.");
+  const existingOrgMember = await findMemberAt(store, organizationId, email);
+  if (existingOrgMember !== null) {
+    if ((await store.projectMemberships.find(project._id, existingOrgMember.userId)) !== null) {
+      return { status: "already-member" };
+    }
+    await store.projectMemberships.insert({
+      organizationId,
+      projectId: project._id,
+      userId: existingOrgMember.userId,
+      addedBy: user._id,
+      createdAt: now,
+    });
+    return { status: "added" };
+  }
+  const callerMembership = await store.memberships.find(organizationId, user._id);
+  if (callerMembership?.role !== "admin") {
+    fail("forbidden", "Only organization admins can invite people outside the organization.");
+  }
+  if ((await store.projectInvites.findPending(project._id, email)) !== null) {
+    return { status: "pending" };
+  }
+  if (!(await countWithinAll(store, [inviteLimit(organizationId, now)]))) {
+    fail("limit", `This organization has sent ${MAX_INVITES_PER_DAY} invites today. Try again tomorrow.`);
+  }
+  const inviteId = await store.projectInvites.insert({
+    organizationId,
+    projectId: project._id,
+    email,
+    invitedBy: user._id,
+    createdAt: now,
+  });
+  return { status: "invited", inviteId };
+}
+
+/**
+ * Withdraws a single pending project invite (`projects:withdrawInvite`) without
+ * affecting other project invites for the same email. Allowed for organization
+ * admins and managers of that project; others get `not-found`.
+ */
+export async function withdrawProjectInvite(
+  store: Store,
+  identity: Identity | null,
+  args: { inviteId: string },
+): Promise<void> {
+  const user = await requireUser(store, identity);
+  const id = store.normalizeId("projectInvites", args.inviteId);
+  const invite = id === null ? null : await store.projectInvites.get(id);
+  if (invite === null || invite.acceptedAt !== undefined) {
+    fail("not-found", "This invite was already accepted or withdrawn.");
+  }
+  const orgMembership = await store.memberships.find(invite.organizationId, user._id);
+  let allowed = orgMembership?.role === "admin";
+  if (!allowed) {
+    const project = await store.projects.get(invite.projectId);
+    if (project !== null && !isProjectDeleted(project) && project.organizationId === invite.organizationId) {
+      allowed = (await projectAccess(store, project, user._id)) === "manage";
+    }
+  }
+  if (!allowed) fail("not-found", "This invite was already accepted or withdrawn.");
+  await store.projectInvites.delete(invite._id);
 }
 
 /** Longest text a sender controls, such as a name, that Critiqs's emails show. */
@@ -615,7 +1186,7 @@ export function shorten(text: string): string {
  */
 export async function canOpenThreadPage(store: Store, project: ProjectRecord, thread: ThreadRecord, userId: string | null): Promise<boolean> {
   if (userId === null || !(await canReview(store, project, userId))) return false;
-  return (await inProjectOrganization(store, project, userId)) || (await inThread(store, thread, userId));
+  return (await inProjectTeam(store, project, userId)) || (await inThread(store, thread, userId));
 }
 
 /**

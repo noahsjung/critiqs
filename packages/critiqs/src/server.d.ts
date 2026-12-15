@@ -78,7 +78,7 @@ export interface CritiqsBootstrapProject {
   /** Optional review address recorded on first creation (ignored once the project already exists). */
   reviewUrl?: string;
   /** Who can review on first creation. Default `"organization"` (ignored once the project already exists). */
-  reviewAccess?: "organization" | "anyone";
+  reviewAccess?: "organization" | "invited" | "anyone";
 }
 
 export interface CritiqsHandlerOptions {

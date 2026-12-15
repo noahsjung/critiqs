@@ -1,13 +1,17 @@
 import { shortenProjectName } from "@critiqs/core";
 import {
   addProjectAddress,
+  addProjectMember,
+  claimProjectInviteEmail as claimProjectInviteEmailOf,
   deleteProject,
   findProjectsForOrigin,
   findProjectsForSite,
+  getProjectAccess,
   getProjectActivity,
   getProjectAddressEntries,
   getProjectAddresses,
   getProjectAddressNotes,
+  inviteToProject,
   listDeletedProjects,
   listManageableProjects,
   listProjectSites,
@@ -16,11 +20,13 @@ import {
   projectDeletionEmails,
   recordProjectOpened,
   removeProjectAddress,
+  removeProjectMember,
   resetProjectThumbnail,
   restoreProject,
   setProjectAddresses,
   setProjectThumbnail,
   updateProjectAddress,
+  withdrawProjectInvite,
 } from "@critiqs/server";
 import { paginationOptsValidator } from "convex/server";
 import { v } from "convex/values";
@@ -28,6 +34,7 @@ import type { Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import { internalMutation, internalQuery, mutation, query } from "./_generated/server";
 import { checkAttachment, markAttached } from "./captures";
+import { emailConfigured } from "./lib/email";
 import { convexStore, identityOf, run } from "./lib/store";
 import { threadPageWebsite } from "./notifications";
 import { linkedOrigins, refusedHosts, revokeProjectReviewResources } from "./reviewLinks";
@@ -51,7 +58,7 @@ export const create = mutation({
     onboarding: v.optional(projectAnswersArgs),
     stack: v.optional(v.string()),
     idempotencyKey: v.optional(v.string()),
-    reviewAccess: v.optional(v.union(v.literal("anyone"), v.literal("organization"))),
+    reviewAccess: v.optional(v.union(v.literal("anyone"), v.literal("organization"), v.literal("invited"))),
   },
   handler: async (ctx, args) =>
     run(async () => (await operations.createProject(convexStore(ctx), await identityOf(ctx), args)) as Id<"projects">),
@@ -98,10 +105,57 @@ export const setReviewUrl = mutation({
   handler: async (ctx, args) => run(async () => operations.setReviewUrl(convexStore(ctx), await identityOf(ctx), args)),
 });
 
-/** Who can review the project: anyone who signs in, or only its organization's members. Only those who manage the project may change it. */
+/** Who can review the project: anyone who signs in, members of its organization, or invited people only. Only those who manage the project may change it. */
 export const setReviewAccess = mutation({
-  args: { projectId: v.id("projects"), reviewAccess: v.union(v.literal("anyone"), v.literal("organization")) },
+  args: { projectId: v.id("projects"), reviewAccess: v.union(v.literal("anyone"), v.literal("organization"), v.literal("invited")) },
   handler: async (ctx, args) => run(async () => operations.setReviewAccess(convexStore(ctx), await identityOf(ctx), args)),
+});
+
+/** Who has access to the project, for members of its project team. */
+export const access = query({
+  args: { projectId: v.string() },
+  handler: async (ctx, args) => run(async () => getProjectAccess(convexStore(ctx), await identityOf(ctx), args)),
+});
+
+/** Adds an existing organization member to the project. Allowed for organization admins and non-admin project creators in the project team. */
+export const addMember = mutation({
+  args: { projectId: v.string(), userId: v.string() },
+  handler: async (ctx, args) => run(async () => addProjectMember(convexStore(ctx), await identityOf(ctx), args, Date.now())),
+});
+
+/** Removes an explicit project membership row (never removes from the organization). */
+export const removeMember = mutation({
+  args: { projectId: v.string(), userId: v.string() },
+  handler: async (ctx, args) => run(async () => removeProjectMember(convexStore(ctx), await identityOf(ctx), args)),
+});
+
+/**
+ * Invites an email address to the project. Existing organization members are
+ * added directly (allowed for admins and non-admin project creators); external
+ * email invitations are organization-admin-only and schedule a project-specific
+ * invite email.
+ */
+export const invite = mutation({
+  args: { projectId: v.string(), email: v.string() },
+  handler: async (ctx, args) =>
+    run(async () => {
+      const result = await inviteToProject(convexStore(ctx), await identityOf(ctx), args, Date.now());
+      if (result.status !== "invited") return { status: result.status };
+      await ctx.scheduler.runAfter(0, internal.organizationEmails.sendProjectInvite, { inviteId: result.inviteId as Id<"projectInvites"> });
+      return { status: result.status, email: emailConfigured() ? ("pending" as const) : ("not-sent" as const) };
+    }),
+});
+
+/** Withdraws a pending project-level invite without touching other project invites for the same email. */
+export const withdrawInvite = mutation({
+  args: { inviteId: v.string() },
+  handler: async (ctx, args) => run(async () => withdrawProjectInvite(convexStore(ctx), await identityOf(ctx), args)),
+});
+
+/** A new project invite's email, counted against invite email limits; null once accepted/withdrawn or past a limit. */
+export const claimProjectInviteEmail = internalMutation({
+  args: { inviteId: v.id("projectInvites") },
+  handler: async (ctx, args) => await claimProjectInviteEmailOf(convexStore(ctx), args, Date.now()),
 });
 
 /** Mention suggestions, by name: whom the reviewer may mention in this thread, or without one in a new thread. */

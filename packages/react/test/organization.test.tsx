@@ -29,10 +29,10 @@ const asAdmin: OrganizationDetails = {
   role: "admin",
   plan: "Free",
   members: [
-    { userId: "dana", name: "Dana", imageUrl: null, email: "dana@example.com", role: "admin", you: true },
-    { userId: "lee", name: "Lee", imageUrl: null, email: "lee@example.com", role: "member", you: false },
+    { userId: "dana", name: "Dana", imageUrl: null, email: "dana@example.com", role: "admin", projectScope: "all", you: true },
+    { userId: "lee", name: "Lee", imageUrl: null, email: "lee@example.com", role: "member", projectScope: "all", you: false },
   ],
-  invites: [{ _id: "invite", email: "riley@example.com", role: "member", invitedBy: "Dana", createdAt: 1 }],
+  invites: [{ _id: "invite", email: "riley@example.com", role: "member", projectScope: "all", invitedBy: "Dana", createdAt: 1 }],
 };
 /** Studio as Dana, a member, sees it. */
 const asMember: OrganizationDetails = {
@@ -41,8 +41,8 @@ const asMember: OrganizationDetails = {
   role: "member",
   plan: "Plus",
   members: [
-    { userId: "sam", name: "Sam", imageUrl: null, email: null, role: "admin", you: false },
-    { userId: "dana", name: "Dana", imageUrl: null, email: null, role: "member", you: true },
+    { userId: "sam", name: "Sam", imageUrl: null, email: null, role: "admin", projectScope: "all", you: false },
+    { userId: "dana", name: "Dana", imageUrl: null, email: null, role: "member", projectScope: "all", you: true },
   ],
   invites: [],
 };
@@ -344,7 +344,7 @@ test("a role change that fails after the admin moved to another member's page re
 });
 
 test("a refused withdrawal shows beside the invite it was for", async () => {
-  const kim = { _id: "invite-kim", email: "kim@example.com", role: "admin" as const, invitedBy: "Dana", createdAt: 2 };
+  const kim = { _id: "invite-kim", email: "kim@example.com", role: "admin" as const, projectScope: "all" as const, invitedBy: "Dana", createdAt: 2 };
   const data = backend({ organizationDetails: { acme: { ...asAdmin, invites: [...asAdmin.invites, kim] } } });
   const page = await render(<Organization />, data);
   data.organizationChange = async () => {

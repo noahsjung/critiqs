@@ -332,6 +332,8 @@ test("Convex purge: erases expired project completely across all tables and _sto
         kind: "mention",
       });
       await ctx.db.insert("openedProjects", { userId: leeUser._id, projectId, openedAt: start });
+      await ctx.db.insert("projectMemberships", { organizationId: orgId, projectId, userId: leeUser._id, addedBy: danaUser._id, createdAt: start });
+      await ctx.db.insert("projectInvites", { organizationId: orgId, projectId, email: `invite-${slug}@example.com`, invitedBy: danaUser._id, createdAt: start });
       await ctx.db.insert("tagGroups", {
         projectId,
         name: `Group ${slug}`,
@@ -449,6 +451,8 @@ test("Convex purge: erases expired project completely across all tables and _sto
       "projectAddresses",
       "projectCreations",
       "openedProjects",
+      "projectMemberships",
+      "projectInvites",
       "aiSettings",
       "ticketSettings",
       "threads",

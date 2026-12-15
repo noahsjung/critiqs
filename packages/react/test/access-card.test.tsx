@@ -28,10 +28,10 @@ const asAdmin: OrganizationDetails = {
   role: "admin",
   plan: "Free",
   members: [
-    { userId: "dana", name: "Dana", imageUrl: null, email: "dana@example.com", role: "admin", you: true },
-    { userId: "lee", name: "Lee", imageUrl: null, email: "lee@example.com", role: "member", you: false },
+    { userId: "dana", name: "Dana", imageUrl: null, email: "dana@example.com", role: "admin", projectScope: "all", you: true },
+    { userId: "lee", name: "Lee", imageUrl: null, email: "lee@example.com", role: "member", projectScope: "all", you: false },
   ],
-  invites: [{ _id: "invite", email: "riley@example.com", role: "member", invitedBy: "Dana", createdAt: 1 }],
+  invites: [{ _id: "invite", email: "riley@example.com", role: "member", projectScope: "all", invitedBy: "Dana", createdAt: 1 }],
 };
 
 /** Acme as Dana, a member, sees it: no addresses, no invites. */
@@ -41,8 +41,8 @@ const asMember: OrganizationDetails = {
   role: "member",
   plan: "Free",
   members: [
-    { userId: "dana", name: "Dana", imageUrl: null, email: null, role: "member", you: true },
-    { userId: "sam", name: "Sam", imageUrl: null, email: null, role: "admin", you: false },
+    { userId: "dana", name: "Dana", imageUrl: null, email: null, role: "member", projectScope: "all", you: true },
+    { userId: "sam", name: "Sam", imageUrl: null, email: null, role: "admin", projectScope: "all", you: false },
   ],
   invites: [],
 };
@@ -122,7 +122,7 @@ function world(details: OrganizationDetails, info: ProjectInfo, options: Options
       if (current.members.some((member) => member.email === address)) return { status: "member" };
       if (current.invites.some((invite) => invite.email === address)) return { status: "pending" };
       if (options.inviteLimit === true) throw new CritiqsRequestError("limit", INVITE_LIMIT);
-      update({ invites: [...current.invites, { _id: `invite:${address}`, email: address, role, invitedBy: "Dana", createdAt: 2 }] });
+      update({ invites: [...current.invites, { _id: `invite:${address}`, email: address, role, projectScope: "all", invitedBy: "Dana", createdAt: 2 }] });
       return { status: "invited", email: options.email ?? "pending" };
     }
     if (name === "removeMember") {
@@ -400,7 +400,7 @@ test("10. the list follows the backend's data: an accepted invitation becomes a 
   await act(async () =>
     update({
       invites: [],
-      members: [...asAdmin.members, { userId: "riley", name: "Riley", imageUrl: null, email: "riley@example.com", role: "member", you: false }],
+      members: [...asAdmin.members, { userId: "riley", name: "Riley", imageUrl: null, email: "riley@example.com", role: "member", projectScope: "all", you: false }],
     }),
   );
   await settle();

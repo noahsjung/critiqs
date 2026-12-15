@@ -16,7 +16,7 @@ export { ID_PATTERN, PREFIX } from "../sql-store.ts";
 // transaction, and operations on one database run one at a time.
 
 /** Schema version this code writes. Each migration below moves one version forward. */
-export const SCHEMA_VERSION = 28;
+export const SCHEMA_VERSION = 29;
 
 /** A migration: SQL, or a step that needs code, such as reading hashtags from existing messages. */
 type Migration = string | ((sql: SqlDriver) => void);
@@ -626,6 +626,38 @@ export const MIGRATIONS: Migration[] = [
   CREATE INDEX webhook_deliveries_by_status_lease ON webhook_deliveries (status, lease_until, seq);
   CREATE INDEX webhook_deliveries_by_project_status ON webhook_deliveries (project_id, status);
   CREATE INDEX webhook_deliveries_by_finished ON webhook_deliveries (finished_at) WHERE finished_at IS NOT NULL;
+  `,
+  // 28 → 29: project-level access scopes, explicit project memberships, and project-scoped invitations.
+  `
+  ALTER TABLE memberships ADD COLUMN project_scope TEXT NOT NULL DEFAULT 'all';
+  ALTER TABLE invites ADD COLUMN project_scope TEXT NOT NULL DEFAULT 'all';
+  CREATE TABLE project_memberships (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT NOT NULL UNIQUE,
+    organization_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    added_by TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE UNIQUE INDEX project_memberships_by_project_user ON project_memberships (project_id, user_id);
+  CREATE INDEX project_memberships_by_project ON project_memberships (project_id, seq);
+  CREATE INDEX project_memberships_by_organization_user ON project_memberships (organization_id, user_id, seq);
+  CREATE INDEX project_memberships_by_user ON project_memberships (user_id, seq);
+  CREATE TABLE project_invites (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT NOT NULL UNIQUE,
+    organization_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    email TEXT NOT NULL,
+    invited_by TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    accepted_at INTEGER
+  );
+  CREATE INDEX project_invites_by_project_email ON project_invites (project_id, email);
+  CREATE INDEX project_invites_by_project_pending ON project_invites (project_id, accepted_at, seq);
+  CREATE INDEX project_invites_by_organization_pending ON project_invites (organization_id, accepted_at, seq);
+  CREATE INDEX project_invites_by_email_pending ON project_invites (email, accepted_at, seq);
   `,
 ];
 

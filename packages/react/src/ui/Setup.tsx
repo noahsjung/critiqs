@@ -903,7 +903,7 @@ function SiteFields({ projectId, entry, notify }: { projectId: string; entry: Pr
   );
 }
 
-const REVIEW_ACCESS_LABELS: Record<ReviewAccess, string> = {
+const REVIEW_ACCESS_LABELS: Record<Exclude<ReviewAccess, "invited">, string> & Partial<Record<ReviewAccess, string>> = {
   organization: "Your organization only",
   anyone: "Anyone signed in with the link",
 };

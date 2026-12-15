@@ -13,7 +13,7 @@ import { type PgDriver, type PgQueryClient, sqlState } from "./driver.ts";
 // other's work and never claim the same background job twice.
 
 /** Schema version this code writes. Each migration below moves one version forward. */
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 /**
  * The tables match SQLite's at its version 28, so the shared store's queries
@@ -511,6 +511,38 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX webhook_deliveries_by_status_lease ON webhook_deliveries (status, lease_until, seq);
   CREATE INDEX webhook_deliveries_by_project_status ON webhook_deliveries (project_id, status);
   CREATE INDEX webhook_deliveries_by_finished ON webhook_deliveries (finished_at) WHERE finished_at IS NOT NULL;
+  `,
+  // Project-level access scopes, explicit project memberships, and project-scoped invitations.
+  `
+  ALTER TABLE memberships ADD COLUMN project_scope TEXT NOT NULL DEFAULT 'all';
+  ALTER TABLE invites ADD COLUMN project_scope TEXT NOT NULL DEFAULT 'all';
+  CREATE TABLE project_memberships (
+    seq BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE,
+    organization_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    added_by TEXT NOT NULL,
+    created_at BIGINT NOT NULL
+  );
+  CREATE UNIQUE INDEX project_memberships_by_project_user ON project_memberships (project_id, user_id);
+  CREATE INDEX project_memberships_by_project ON project_memberships (project_id, seq);
+  CREATE INDEX project_memberships_by_organization_user ON project_memberships (organization_id, user_id, seq);
+  CREATE INDEX project_memberships_by_user ON project_memberships (user_id, seq);
+  CREATE TABLE project_invites (
+    seq BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE,
+    organization_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    email TEXT NOT NULL,
+    invited_by TEXT NOT NULL,
+    created_at BIGINT NOT NULL,
+    accepted_at BIGINT
+  );
+  CREATE INDEX project_invites_by_project_email ON project_invites (project_id, email);
+  CREATE INDEX project_invites_by_project_pending ON project_invites (project_id, accepted_at, seq);
+  CREATE INDEX project_invites_by_organization_pending ON project_invites (organization_id, accepted_at, seq);
+  CREATE INDEX project_invites_by_email_pending ON project_invites (email, accepted_at, seq);
   `,
 ];
 

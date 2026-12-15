@@ -199,6 +199,7 @@ http.route({
         organizationMembers: true,
         overageCap: true,
         reviewAccess: true,
+        projectAccess: true,
         threadPages: true,
         ...(threadPageWebsite() === null ? {} : { website: threadPageWebsite() }),
         panelSignIn: true,

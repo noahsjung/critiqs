@@ -1,11 +1,13 @@
 import { expect, test } from "bun:test";
 import { ID_PATTERN, MIGRATIONS, PREFIX, SCHEMA_VERSION } from "../src/sqlite/store.ts";
+import { MIGRATIONS as PG_MIGRATIONS, SCHEMA_VERSION as PG_SCHEMA_VERSION } from "../src/postgres/store.ts";
 
 // Guards against two branches that each add a migration or an ID prefix
 // merging cleanly into a schema that no longer works.
 
 test("there is exactly one migration per schema version", () => {
   expect(MIGRATIONS.length).toBe(SCHEMA_VERSION);
+  expect(PG_MIGRATIONS.length).toBe(PG_SCHEMA_VERSION);
 });
 
 test("every table has its own ID prefix", () => {

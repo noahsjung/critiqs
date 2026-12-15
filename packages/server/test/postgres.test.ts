@@ -23,6 +23,7 @@ import { anchor, type ContractBackend, defineContract, reviewer } from "./contra
 import { defineAddressContract } from "./contract-addresses.ts";
 import { defineAiContract } from "./contract-ai.ts";
 import { defineDeveloperEmailContract, defineOnboardingContract } from "./contract-onboarding.ts";
+import { defineProjectAccessContract } from "./contract-project-access.ts";
 import { defineProjectDeletionContract } from "./contract-project-deletion.ts";
 import { defineSitesContract } from "./contract-sites.ts";
 import { defineThumbnailsContract } from "./contract-thumbnails.ts";
@@ -284,6 +285,7 @@ function definePostgresTests(adminUrl: string) {
   defineDeveloperEmailContract("Postgres", () => postgresBackend());
   defineAddressContract("Postgres", () => postgresBackend());
   defineWorkspaceContract("Postgres", () => postgresBackend());
+  defineProjectAccessContract("Postgres", () => postgresBackend());
   defineProjectDeletionContract("Postgres", () => postgresBackend());
   defineSqlProjectPurgeTests("Postgres", (plans) => {
     const schema = freshSchema();
@@ -969,6 +971,42 @@ function definePostgresTests(adminUrl: string) {
       reviewAccess: "anyone",
       isOwner: true,
     });
+  });
+
+  test("Postgres: upgrading a version 4 database defaults existing memberships and invites to all projects and creates project_memberships and project_invites", async () => {
+    const schema = freshSchema();
+    const dana = `u_${"1".repeat(32)}`;
+    const lee = `u_${"2".repeat(32)}`;
+    const org = `o_${"3".repeat(32)}`;
+    const proj = `p_${"4".repeat(32)}`;
+    const inviteId = `i_${"5".repeat(32)}`;
+    await shared.transaction(async (client) => {
+      await client.query(`CREATE SCHEMA "${schema}"`);
+      await client.query(`SET LOCAL search_path TO "${schema}", pg_temp`);
+      await client.query("CREATE TABLE critiqs_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+      for (const migration of MIGRATIONS.slice(0, 4)) await client.query(migration);
+      await client.query("INSERT INTO critiqs_meta (key, value) VALUES ('schema_version', '4')");
+      await client.query("INSERT INTO users (id, token, name, email, home_organization_id) VALUES ($1, 'https://auth.example|dana', 'Dana', 'dana@example.com', $2)", [dana, org]);
+      await client.query("INSERT INTO users (id, token, name, email) VALUES ($1, 'https://auth.example|lee', 'Lee', 'lee@example.com')", [lee]);
+      await client.query("INSERT INTO organizations (id, name, created_by, created_at) VALUES ($1, 'Dana Org', $2, 1)", [org, dana]);
+      await client.query("INSERT INTO memberships (id, organization_id, user_id, role, created_at) VALUES ($1, $2, $3, 'admin', 1)", [`b_${"6".repeat(32)}`, org, dana]);
+      await client.query("INSERT INTO memberships (id, organization_id, user_id, role, created_at) VALUES ($1, $2, $3, 'member', 2)", [`b_${"7".repeat(32)}`, org, lee]);
+      await client.query("INSERT INTO invites (id, organization_id, email, role, invited_by, created_at) VALUES ($1, $2, 'riley@example.com', 'member', $3, 3)", [inviteId, org, dana]);
+      await client.query("INSERT INTO projects (id, name, tags, created_by, created_at, organization_id, review_access) VALUES ($1, 'Legacy App', '[]', $2, 1, $3, 'organization')", [proj, dana, org]);
+    });
+
+    const store = await PostgresStore.open(shared, { schema });
+    expect(await shared.query(`SELECT value FROM "${schema}".critiqs_meta WHERE key = 'schema_version'`)).toEqual([{ value: String(SCHEMA_VERSION) }]);
+    expect((await store.transaction((s) => s.memberships.find(org, lee)))?.projectScope).toBe("all");
+    expect((await store.transaction((s) => s.invites.get(inviteId)))?.projectScope).toBe("all");
+    await store.transaction(async (s) => {
+      await s.projects.patch(proj, { reviewAccess: "invited" });
+      await s.projectMemberships.insert({ organizationId: org, projectId: proj, userId: lee, addedBy: dana, createdAt: 10 });
+      await s.projectInvites.insert({ organizationId: org, projectId: proj, email: "sam@example.com", invitedBy: dana, createdAt: 11 });
+    });
+    expect((await store.transaction((s) => s.projects.get(proj)))?.reviewAccess).toBe("invited");
+    expect((await store.transaction((s) => s.projectMemberships.find(proj, lee)))?.userId).toBe(lee);
+    expect((await store.transaction((s) => s.projectInvites.findPending(proj, "sam@example.com")))?.email).toBe("sam@example.com");
   });
 }
 

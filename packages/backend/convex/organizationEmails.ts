@@ -27,6 +27,28 @@ export const sendInvite = internalAction({
 });
 
 /**
+ * Emails a new project-level invite once. A deployment without email, or a
+ * failed send, leaves the invite waiting: the person still gets access when
+ * they sign in with the invited address.
+ */
+export const sendProjectInvite = internalAction({
+  args: { inviteId: v.id("projectInvites") },
+  handler: async (ctx, args) => {
+    if (!emailConfigured()) return;
+    const apiKey = process.env.RESEND_API_KEY!;
+    const from = process.env.CRITIQS_EMAIL_FROM!;
+    const message = await ctx.runMutation(internal.projects.claimProjectInviteEmail, args);
+    if (message === null) return;
+    try {
+      await resendMailer({ apiKey, from }).send(message);
+    } catch (error) {
+      if (!(error instanceof MailError)) throw error;
+      console.error("Critiqs couldn't send a project invite email:", error.message);
+    }
+  },
+});
+
+/**
  * Emails an organization's admins when one of its projects is soft-deleted.
  * A deployment without email, or a failed send to one admin, leaves the
  * deletion itself intact and still emails the remaining admins.

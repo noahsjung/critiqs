@@ -8,6 +8,7 @@ import {
   MAX_PROJECT_NAME_LENGTH,
   type PageRequest,
   type PersonalAiSettingsInput,
+  type ProjectScope,
   type ReactionRow,
   REVIEW_ACCESS,
   type ReviewAccess,
@@ -67,18 +68,26 @@ import {
 import { sendWebhookDelivery, WEBHOOK_BATCH_CONCURRENCY, type WebhookNetwork } from "../webhooks/send.ts";
 import { CritiqsError, fail } from "../errors.ts";
 import {
+  addProjectMember,
   canReview,
   claimInviteEmail,
+  claimProjectInviteEmail,
+  getMemberProjects,
   getOrganization,
+  getProjectAccess,
   homeOrganization,
   inviteMember,
+  inviteToProject,
   isProjectDeleted,
   listMyOrganizations,
   removeMember,
+  removeProjectMember,
   renameOrganization,
   revokeInvite,
+  setMemberProjectScope,
   setMemberRole,
   setOverageCap,
+  withdrawProjectInvite,
 } from "../organizations.ts";
 import { deleteProject, listDeletedProjects, projectDeletionEmails, purgeExpiredProjects, restoreProject } from "../project-deletion.ts";
 import {
@@ -379,7 +388,7 @@ function parseBootstrapProject(project: CritiqsBootstrapProject | undefined): Bo
   }
   const reviewAccess = project.reviewAccess ?? "organization";
   if (!REVIEW_ACCESS.includes(reviewAccess)) {
-    throw new Error('Critiqs\'s project.reviewAccess must be "organization" or "anyone".');
+    throw new Error('Critiqs\'s project.reviewAccess must be "organization", "invited", or "anyone".');
   }
   const rawReviewUrl = project.reviewUrl?.trim();
   const reviewUrl = rawReviewUrl ? validReviewUrl(rawReviewUrl) : null;
@@ -576,6 +585,8 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     myProjects: () => (s, id) => all((page) => ops.listMyProjects(s, id, page)),
     myOrganizations: () => (s, id) => listMyOrganizations(s, id),
     organization: (args) => (s, id) => getOrganization(s, id, args),
+    memberProjects: (args) => (s, id) => getMemberProjects(s, id, args),
+    projectAccess: (args) => (s, id) => getProjectAccess(s, id, args),
     threads: (args) => (s, id) => all((page) => ops.listThreads(s, id, args, page)),
     thread: (args) => (s, id) => loadThread(s, id, args),
     threadPage: (args) => (s, id) => loadThreadPage(s, id, args),
@@ -657,7 +668,11 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     renameOrganization: (args) => (s, id) => renameOrganization(s, id, args),
     revokeInvite: (args) => (s, id) => revokeInvite(s, id, args),
     setMemberRole: (args) => (s, id) => setMemberRole(s, id, args),
+    setMemberProjectScope: (args) => (s, id) => setMemberProjectScope(s, id, args),
     removeMember: (args) => (s, id) => removeMember(s, id, args),
+    addProjectMember: (args) => (s, id) => addProjectMember(s, id, args, Date.now()),
+    removeProjectMember: (args) => (s, id) => removeProjectMember(s, id, args),
+    withdrawProjectInvite: (args) => (s, id) => withdrawProjectInvite(s, id, args),
     restoreProject: (args) => (s, id) => restoreProject(s, id, args, Date.now()),
     createProjectAgent: (args) => (s, id) => createProjectAgent(s, id, args, Date.now()),
     updateProjectAgent: (args) => (s, id) => updateProjectAgent(s, id, args, Date.now()),
@@ -679,7 +694,10 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
       }
       return { deletedAt: result.deletedAt, purgeAfter: result.purgeAfter };
     },
-    inviteMember: async ({ projectId, ...args }: { organizationId: string; email: string; role: "admin" | "member"; projectId?: string }, identity) => {
+    inviteMember: async (
+      { projectId, ...args }: { organizationId: string; email: string; role: "admin" | "member"; projectScope?: ProjectScope; projectIds?: string[]; projectId?: string },
+      identity,
+    ) => {
       const result = await change((s) => inviteMember(s, identity, args, Date.now()), (invite) => invite.status === "invited");
       if (result.status !== "invited") return { status: result.status };
       const message = mailer === null ? null : await store.transaction((s) => claimInviteEmail(s, { inviteId: result.inviteId, projectId }, Date.now()));
@@ -689,6 +707,21 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
         (await mailer!.send(message).then(
           () => true,
           (error) => (console.error("Critiqs couldn't send an invite email:", error instanceof Error ? error.message : "unknown error"), false),
+        ));
+      return { status: "invited", email: sent ? "sent" : "not-sent" } as const;
+    },
+    inviteToProject: async (args: { projectId: string; email: string }, identity) => {
+      const result = await change(
+        (s) => inviteToProject(s, identity, args, Date.now()),
+        (invite) => invite.status === "invited" || invite.status === "added",
+      );
+      if (result.status !== "invited") return { status: result.status };
+      const message = mailer === null ? null : await store.transaction((s) => claimProjectInviteEmail(s, { inviteId: result.inviteId }, Date.now()));
+      const sent =
+        message !== null &&
+        (await mailer!.send(message).then(
+          () => true,
+          (error) => (console.error("Critiqs couldn't send a project invite email:", error instanceof Error ? error.message : "unknown error"), false),
         ));
       return { status: "invited", email: sent ? "sent" : "not-sent" } as const;
     },
@@ -1437,6 +1470,7 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
         onboardingAnswers: true,
         developerEmails: developerEmails !== null,
         reviewAccess: true,
+        projectAccess: true,
         threadPages: true,
         addressLists: true,
         addressEdits: true,

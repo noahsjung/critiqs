@@ -2020,7 +2020,7 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
     expect(await invite(backend, dana, organizationId, "  LEE@Example.com ")).toEqual({ status: "invited", inviteId: expect.any(String) });
     expect(await invite(backend, dana, organizationId, "lee@example.com", "admin")).toEqual({ status: "pending" });
     expect((await details(backend, dana, organizationId)).invites).toEqual([
-      { _id: expect.any(String), email: "lee@example.com", role: "member", invitedBy: "Dana", createdAt: expect.any(Number) },
+      { _id: expect.any(String), email: "lee@example.com", role: "member", projectScope: "all", invitedBy: "Dana", createdAt: expect.any(Number) },
     ]);
     await signIn(backend, lee);
     expect(await invite(backend, dana, organizationId, "Lee@example.com")).toEqual({ status: "member" });
@@ -2071,10 +2071,11 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
       role: "member",
       plan: null,
       members: [
-        { userId: expect.any(String), name: "Dana", imageUrl: null, email: null, role: "admin", you: false },
-        { userId: expect.any(String), name: "Lee", imageUrl: null, email: null, role: "member", you: true },
+        { userId: expect.any(String), name: "Dana", imageUrl: null, email: null, role: "admin", projectScope: "all", you: false },
+        { userId: expect.any(String), name: "Lee", imageUrl: null, email: null, role: "member", projectScope: "all", you: true },
       ],
       invites: [],
+      projectInvites: [],
     });
     const asAdmin = await details(backend, dana, organizationId);
     expect(asAdmin.members.map((member) => [member.email, member.you])).toEqual([
@@ -2945,7 +2946,7 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
     expect((await backend.run((store) => store.projects.get(openId)))!.reviewAccess).toBe("anyone");
     expect((await backend.run((store) => ops.getProject(store, lee, { projectId: openId }))).reviewAccess).toBe("anyone");
     expect(await outcome(backend.run((store) => ops.createProject(store, dana, { name: "Bad", reviewAccess: "everyone" as "anyone" })))).toBe(
-      "invalid: Choose anyone who signs in, or members of the organization.",
+      "invalid: Choose anyone who signs in, members of the organization, or invited people only.",
     );
 
     // Legacy projects stored with reviewAccess: undefined keep falling back to "anyone".
@@ -3058,7 +3059,7 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
     expect(await set(riley, "organization")).toBe(onlyOwners);
     expect(await set(null, "organization")).toBe("unauthenticated: Sign in to view feedback.");
     expect(await outcome(backend.run((store) => ops.setReviewAccess(store, morgan, { projectId, reviewAccess: "everyone" as "anyone" })))).toBe(
-      "invalid: Choose anyone who signs in, or members of the organization.",
+      "invalid: Choose anyone who signs in, members of the organization, or invited people only.",
     );
     expect((await backend.run((store) => ops.getProject(store, riley, { projectId }))).reviewAccess).toBe("anyone");
     expect(await set(morgan, "organization")).toBe("allowed");
