@@ -255,12 +255,12 @@ export interface ProjectAccessDetails {
   organizationName: string | null;
   /** Whether the caller can add/remove existing organization members and change who can review. */
   canManageAccess: boolean;
-  /** Whether the caller can invite brand-new external email addresses to this project (organization admins only). */
+  /** Whether the caller is an organization admin who can invite people by email and withdraw pending project invites. */
   canInviteExternal: boolean;
   /** True when the caller is an organization admin viewing or managing an `"invited"` project without an explicit membership row. */
   actingAsOrgAdmin: boolean;
   explicitMembers: ProjectExplicitMember[];
-  /** Pending project invites; populated for managers and organization admins, empty otherwise. */
+  /** Pending project invites; populated for organization admins only, empty otherwise. */
   pendingInvites: ProjectPendingInvite[];
   implicitSummary: {
     adminCount: number;

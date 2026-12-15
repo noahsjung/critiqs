@@ -130,10 +130,9 @@ export const removeMember = mutation({
 });
 
 /**
- * Invites an email address to the project. Existing organization members are
- * added directly (allowed for admins and non-admin project creators); external
- * email invitations are organization-admin-only and schedule a project-specific
- * invite email.
+ * Invites an email address to the project. Organization admins only: existing
+ * organization members are added directly, and external email addresses get a
+ * pending project invite with a scheduled project-specific email.
  */
 export const invite = mutation({
   args: { projectId: v.string(), email: v.string() },
@@ -162,6 +161,8 @@ export const claimProjectInviteEmail = internalMutation({
  * Backfills explicit creator `projectMemberships` rows for pre-existing projects
  * whose creator is still a member of the project's organization. Safe to run
  * repeatedly; paginates and reschedules itself until complete.
+ *
+ * Run once after deploying: `npx convex run projects:backfillCreatorMemberships '{}'`
  */
 export const backfillCreatorMemberships = internalMutation({
   args: { cursor: v.optional(v.union(v.string(), v.null())) },

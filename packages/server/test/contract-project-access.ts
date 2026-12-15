@@ -216,7 +216,11 @@ export function defineProjectAccessContract(name: string, fresh: () => ContractB
     const invited = await backend.run((store) => organizations.inviteToProject(store, dana, { projectId: leeProject, email: "riley@example.com" }, now));
     expect(invited).toEqual({ status: "invited", inviteId: expect.any(String) });
 
-    // Non-admin project creator CANNOT withdraw an admin's pending external project invite.
+    // Non-admin project creator CANNOT see pending invite emails or withdraw an admin's pending external project invite.
+    const leeAccessWithInvite = await backend.run((store) => organizations.getProjectAccess(store, lee, { projectId: leeProject }));
+    expect(leeAccessWithInvite.pendingInvites).toEqual([]);
+    const danaAccessWithInvite = await backend.run((store) => organizations.getProjectAccess(store, dana, { projectId: leeProject }));
+    expect(danaAccessWithInvite.pendingInvites.map((i) => i.email)).toEqual(["riley@example.com"]);
     const pendingInviteId = invited.status === "invited" ? invited.inviteId : "";
     expect(
       await outcome(backend.run((store) => organizations.withdrawProjectInvite(store, lee, { inviteId: pendingInviteId }))),

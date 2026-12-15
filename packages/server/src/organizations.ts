@@ -930,7 +930,7 @@ export async function getProjectAccess(store: Store, identity: Identity | null, 
   orgMembers.sort((a, b) => a.name.localeCompare(b.name) || (a.userId < b.userId ? -1 : 1));
 
   const pendingInvites: ProjectPendingInvite[] = [];
-  if (canManageAccess && organization !== null) {
+  if (isOrgAdmin && organization !== null) {
     const inviterNames = new Map<string, string>();
     for (const invite of await store.projectInvites.pendingForProject(project._id, MAX_PENDING_INVITES)) {
       if (!inviterNames.has(invite.invitedBy)) inviterNames.set(invite.invitedBy, (await store.users.get(invite.invitedBy))?.name ?? "Someone");
