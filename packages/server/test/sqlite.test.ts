@@ -752,7 +752,7 @@ test("SQLite: upgrading a version 25 database keeps existing projects active and
   expect((await store.transaction((s) => s.projects.inOrganization(org, 10))).map((p) => p._id)).toEqual([project]);
 });
 
-test("SQLite: upgrading a version 28 database defaults existing memberships and invites to all projects and creates project_memberships and project_invites", async () => {
+test("SQLite: upgrading a version 28 database defaults existing memberships and invites to all projects, backfills creator rows, and creates project_memberships and project_invites", async () => {
   const driver = bunDriver(new Database(":memory:"));
   for (const migration of MIGRATIONS.slice(0, 28)) {
     if (typeof migration === "string") driver.exec(migration);
@@ -761,21 +761,31 @@ test("SQLite: upgrading a version 28 database defaults existing memberships and 
   driver.exec("PRAGMA user_version = 28");
   const dana = `u_${"1".repeat(32)}`;
   const lee = `u_${"2".repeat(32)}`;
+  const former = `u_${"8".repeat(32)}`;
   const org = `o_${"3".repeat(32)}`;
   const proj = `p_${"4".repeat(32)}`;
+  const leeProj = `p_${"9".repeat(32)}`;
+  const formerProj = `p_${"a".repeat(32)}`;
   const inviteId = `i_${"5".repeat(32)}`;
   driver.run("INSERT INTO users (id, token, name, email, home_organization_id) VALUES (?, 'https://auth.example|dana', 'Dana', 'dana@example.com', ?)", [dana, org]);
   driver.run("INSERT INTO users (id, token, name, email) VALUES (?, 'https://auth.example|lee', 'Lee', 'lee@example.com')", [lee]);
+  driver.run("INSERT INTO users (id, token, name, email) VALUES (?, 'https://auth.example|former', 'Former', 'former@example.com')", [former]);
   driver.run("INSERT INTO organizations (id, name, created_by, created_at) VALUES (?, 'Dana Org', ?, 1)", [org, dana]);
   driver.run("INSERT INTO memberships (id, organization_id, user_id, role, created_at) VALUES (?, ?, ?, 'admin', 1)", [`b_${"6".repeat(32)}`, org, dana]);
   driver.run("INSERT INTO memberships (id, organization_id, user_id, role, created_at) VALUES (?, ?, ?, 'member', 2)", [`b_${"7".repeat(32)}`, org, lee]);
   driver.run("INSERT INTO invites (id, organization_id, email, role, invited_by, created_at) VALUES (?, ?, 'riley@example.com', 'member', ?, 3)", [inviteId, org, dana]);
   driver.run("INSERT INTO projects (id, name, tags, created_by, created_at, organization_id, review_access) VALUES (?, 'Legacy App', '[]', ?, 1, ?, 'organization')", [proj, dana, org]);
+  driver.run("INSERT INTO projects (id, name, tags, created_by, created_at, organization_id, review_access) VALUES (?, 'Lee App', '[]', ?, 2, ?, 'organization')", [leeProj, lee, org]);
+  driver.run("INSERT INTO projects (id, name, tags, created_by, created_at, organization_id, review_access) VALUES (?, 'Former App', '[]', ?, 3, ?, 'organization')", [formerProj, former, org]);
 
   const store = new SqliteStore(driver);
   expect(driver.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(SCHEMA_VERSION);
   expect((await store.transaction((s) => s.memberships.find(org, lee)))?.projectScope).toBe("all");
   expect((await store.transaction((s) => s.invites.get(inviteId)))?.projectScope).toBe("all");
+  // Creators still in the org receive backfilled explicit rows; former members do not.
+  expect((await store.transaction((s) => s.projectMemberships.find(proj, dana)))?.userId).toBe(dana);
+  expect((await store.transaction((s) => s.projectMemberships.find(leeProj, lee)))?.userId).toBe(lee);
+  expect(await store.transaction((s) => s.projectMemberships.find(formerProj, former))).toBeNull();
 
   // New tables and "invited" reviewAccess work after upgrade.
   await store.transaction(async (s) => {

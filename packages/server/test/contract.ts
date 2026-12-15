@@ -2071,7 +2071,7 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
       role: "member",
       plan: null,
       members: [
-        { userId: expect.any(String), name: "Dana", imageUrl: null, email: null, role: "admin", projectScope: "all", you: false },
+        { userId: expect.any(String), name: "Dana", imageUrl: null, email: null, role: "admin", you: false },
         { userId: expect.any(String), name: "Lee", imageUrl: null, email: null, role: "member", projectScope: "all", you: true },
       ],
       invites: [],

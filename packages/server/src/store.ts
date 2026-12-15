@@ -1017,6 +1017,8 @@ export interface Store {
     pendingForOrganization(organizationId: string, limit: number): Promise<ProjectInviteRecord[]>;
     /** Pending project invites for this normalized address across all organizations, oldest first; at most `limit`. */
     pendingForEmail(email: string, limit: number): Promise<ProjectInviteRecord[]>;
+    /** Removes all pending project invites for `(organizationId, email)`. */
+    deletePendingForOrganizationEmail(organizationId: string, email: string): Promise<void>;
   };
   invites: {
     get(id: string): Promise<InviteRecord | null>;

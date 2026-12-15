@@ -973,12 +973,15 @@ function definePostgresTests(adminUrl: string) {
     });
   });
 
-  test("Postgres: upgrading a version 4 database defaults existing memberships and invites to all projects and creates project_memberships and project_invites", async () => {
+  test("Postgres: upgrading a version 4 database defaults existing memberships and invites to all projects, backfills creator rows, and creates project_memberships and project_invites", async () => {
     const schema = freshSchema();
     const dana = `u_${"1".repeat(32)}`;
     const lee = `u_${"2".repeat(32)}`;
+    const former = `u_${"8".repeat(32)}`;
     const org = `o_${"3".repeat(32)}`;
     const proj = `p_${"4".repeat(32)}`;
+    const leeProj = `p_${"9".repeat(32)}`;
+    const formerProj = `p_${"a".repeat(32)}`;
     const inviteId = `i_${"5".repeat(32)}`;
     await shared.transaction(async (client) => {
       await client.query(`CREATE SCHEMA "${schema}"`);
@@ -988,17 +991,23 @@ function definePostgresTests(adminUrl: string) {
       await client.query("INSERT INTO critiqs_meta (key, value) VALUES ('schema_version', '4')");
       await client.query("INSERT INTO users (id, token, name, email, home_organization_id) VALUES ($1, 'https://auth.example|dana', 'Dana', 'dana@example.com', $2)", [dana, org]);
       await client.query("INSERT INTO users (id, token, name, email) VALUES ($1, 'https://auth.example|lee', 'Lee', 'lee@example.com')", [lee]);
+      await client.query("INSERT INTO users (id, token, name, email) VALUES ($1, 'https://auth.example|former', 'Former', 'former@example.com')", [former]);
       await client.query("INSERT INTO organizations (id, name, created_by, created_at) VALUES ($1, 'Dana Org', $2, 1)", [org, dana]);
       await client.query("INSERT INTO memberships (id, organization_id, user_id, role, created_at) VALUES ($1, $2, $3, 'admin', 1)", [`b_${"6".repeat(32)}`, org, dana]);
       await client.query("INSERT INTO memberships (id, organization_id, user_id, role, created_at) VALUES ($1, $2, $3, 'member', 2)", [`b_${"7".repeat(32)}`, org, lee]);
       await client.query("INSERT INTO invites (id, organization_id, email, role, invited_by, created_at) VALUES ($1, $2, 'riley@example.com', 'member', $3, 3)", [inviteId, org, dana]);
       await client.query("INSERT INTO projects (id, name, tags, created_by, created_at, organization_id, review_access) VALUES ($1, 'Legacy App', '[]', $2, 1, $3, 'organization')", [proj, dana, org]);
+      await client.query("INSERT INTO projects (id, name, tags, created_by, created_at, organization_id, review_access) VALUES ($1, 'Lee App', '[]', $2, 2, $3, 'organization')", [leeProj, lee, org]);
+      await client.query("INSERT INTO projects (id, name, tags, created_by, created_at, organization_id, review_access) VALUES ($1, 'Former App', '[]', $2, 3, $3, 'organization')", [formerProj, former, org]);
     });
 
     const store = await PostgresStore.open(shared, { schema });
     expect(await shared.query(`SELECT value FROM "${schema}".critiqs_meta WHERE key = 'schema_version'`)).toEqual([{ value: String(SCHEMA_VERSION) }]);
     expect((await store.transaction((s) => s.memberships.find(org, lee)))?.projectScope).toBe("all");
     expect((await store.transaction((s) => s.invites.get(inviteId)))?.projectScope).toBe("all");
+    expect((await store.transaction((s) => s.projectMemberships.find(proj, dana)))?.userId).toBe(dana);
+    expect((await store.transaction((s) => s.projectMemberships.find(leeProj, lee)))?.userId).toBe(lee);
+    expect(await store.transaction((s) => s.projectMemberships.find(formerProj, former))).toBeNull();
     await store.transaction(async (s) => {
       await s.projects.patch(proj, { reviewAccess: "invited" });
       await s.projectMemberships.insert({ organizationId: org, projectId: proj, userId: lee, addedBy: dana, createdAt: 10 });

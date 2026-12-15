@@ -163,8 +163,8 @@ export interface OrganizationMember {
   /** Shown to the organization's admins only; null for members. */
   email: string | null;
   role: OrganizationRole;
-  /** Which projects this member can access by default (`"all"` for admins). */
-  projectScope: ProjectScope;
+  /** Which projects this member can access by default (`"all"` for admins); shown to organization admins and on the caller's own row. */
+  projectScope?: ProjectScope;
   /** Number of active projects this member is explicitly added to; populated for admin views. */
   projectCount?: number;
   /** The signed-in reviewer. */
@@ -176,8 +176,8 @@ export interface OrganizationInvite {
   _id: string;
   email: string;
   role: OrganizationRole;
-  /** Project scope the invited person receives when they accept (`"all"` for admins). */
-  projectScope: ProjectScope;
+  /** Project scope the invited person receives when they accept (`"all"` for admins); omitted by older backends. */
+  projectScope?: ProjectScope;
   /** Who sent it, by name. */
   invitedBy: string;
   createdAt: number;

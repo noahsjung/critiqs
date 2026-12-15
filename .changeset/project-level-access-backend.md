@@ -1,6 +1,9 @@
 ---
 "critiqs": minor
 "critiqs-react": minor
+"critiqs-django": minor
+"critiqs-flask": minor
+"critiqs-rails": minor
 ---
 
 Add backend, schema, and cross-storage parity for admin-managed project-level access and invitations:

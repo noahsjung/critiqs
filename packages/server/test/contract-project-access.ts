@@ -179,15 +179,14 @@ export function defineProjectAccessContract(name: string, fresh: () => ContractB
       await outcome(backend.run((store) => organizations.addProjectMember(store, lee, { projectId: leeProject, userId: ids.sam }, now))),
     ).toBe("not-found: That person isn't in this organization.");
 
-    // Inviting an existing org member by email adds them directly (works for non-admin creator too).
-    expect(await backend.run((store) => organizations.inviteToProject(store, lee, { projectId: leeProject, email: "pat@example.com" }, now))).toEqual({
-      status: "already-member",
-    });
-
-    // Lee (non-admin creator) CANNOT invite a brand-new external email.
+    // Lee (non-admin creator) CANNOT use inviteToProject by email — returns identical error for existing member and non-member emails (no email probing).
+    const nonAdminInviteError = "forbidden: Only organization admins can invite people to a project by email.";
+    expect(
+      await outcome(backend.run((store) => organizations.inviteToProject(store, lee, { projectId: leeProject, email: "pat@example.com" }, now))),
+    ).toBe(nonAdminInviteError);
     expect(
       await outcome(backend.run((store) => organizations.inviteToProject(store, lee, { projectId: leeProject, email: "riley@example.com" }, now))),
-    ).toBe("forbidden: Only organization admins can invite people outside the organization.");
+    ).toBe(nonAdminInviteError);
 
     // Lee CANNOT remove themselves on an invited project (would self-lockout).
     expect(
@@ -207,9 +206,21 @@ export function defineProjectAccessContract(name: string, fresh: () => ContractB
     expect(danaAccess.actingAsOrgAdmin).toBe(true);
     expect(danaAccess.explicitMembers.find((m) => m.userId === ids.lee)?.email).toBe("lee@example.com");
 
-    // Org Admin CAN invite a brand-new external email.
+    // Org Admin CAN invite an existing org member by email (adds directly) and a brand-new external email.
+    expect(await backend.run((store) => organizations.inviteToProject(store, dana, { projectId: leeProject, email: "pat@example.com" }, now))).toEqual({
+      status: "added",
+    });
+    expect(await backend.run((store) => organizations.inviteToProject(store, dana, { projectId: leeProject, email: "pat@example.com" }, now))).toEqual({
+      status: "already-member",
+    });
     const invited = await backend.run((store) => organizations.inviteToProject(store, dana, { projectId: leeProject, email: "riley@example.com" }, now));
     expect(invited).toEqual({ status: "invited", inviteId: expect.any(String) });
+
+    // Non-admin project creator CANNOT withdraw an admin's pending external project invite.
+    const pendingInviteId = invited.status === "invited" ? invited.inviteId : "";
+    expect(
+      await outcome(backend.run((store) => organizations.withdrawProjectInvite(store, lee, { inviteId: pendingInviteId }))),
+    ).toBe("not-found: This invite was already accepted or withdrawn.");
 
     // Org Admin CAN remove the non-admin creator (Lee), revoking Lee's access and management rights on that invited project.
     expect(await backend.run((store) => organizations.removeProjectMember(store, dana, { projectId: leeProject, userId: ids.lee }))).toEqual({
@@ -234,6 +245,20 @@ export function defineProjectAccessContract(name: string, fresh: () => ContractB
     const info = await backend.run((store) => ops.getProject(store, lee, { projectId: leeProject }));
     expect(info.isOwner).toBe(true);
     expect(info.reviewAccess).toBe("invited");
+
+    // Regression: if an admin explicitly removes Lee's access (removes row + switches Lee to "specific"),
+    // subsequently setting reviewAccess to "invited" MUST NOT re-add Lee or restore manage rights.
+    await backend.run((store) => ops.setReviewAccess(store, dana, { projectId: leeProject, reviewAccess: "organization" }));
+    await backend.run((store) => organizations.removeProjectMember(store, dana, { projectId: leeProject, userId: ids.lee }));
+    await backend.run((store) => organizations.setMemberProjectScope(store, dana, { organizationId, userId: ids.lee, projectScope: "specific" }));
+    expect(await outcome(backend.run((store) => ops.getProject(store, lee, { projectId: leeProject })))).toBe(
+      `forbidden: ${organizations.ORGANIZATION_ONLY}`,
+    );
+    await backend.run((store) => ops.setReviewAccess(store, dana, { projectId: leeProject, reviewAccess: "invited" }));
+    expect(await backend.run((store) => store.projectMemberships.find(leeProject, ids.lee))).toBeNull();
+    expect(await outcome(backend.run((store) => ops.getProject(store, lee, { projectId: leeProject })))).toBe(
+      `forbidden: ${organizations.INVITED_ONLY}`,
+    );
   });
 
   test(`${name}: Decision 3A & 4A — binary reviewer access, and switching all -> specific preserves explicit rows only`, async () => {
@@ -449,6 +474,23 @@ export function defineProjectAccessContract(name: string, fresh: () => ContractB
     await backend.run((store) => deleteProject(store, dana, { projectId: deletedProj }, now));
     const otherOrgProj = await backend.run((store) => ops.createProject(store, sam, { name: "Sam Other" }));
 
+    // Rejects projectIds when role is "admin" or projectScope is "all"/omitted (never silently drops them).
+    const specificRequiredError = 'invalid: Selected projects can only be specified when inviting a member with "specific" project access.';
+    expect(
+      await outcome(
+        backend.run((store) =>
+          organizations.inviteMember(store, dana, { organizationId, email: "riley@example.com", role: "member", projectScope: "all", projectIds: [projA] }, now),
+        ),
+      ),
+    ).toBe(specificRequiredError);
+    expect(
+      await outcome(
+        backend.run((store) =>
+          organizations.inviteMember(store, dana, { organizationId, email: "riley@example.com", role: "admin", projectScope: "specific", projectIds: [projA] }, now),
+        ),
+      ),
+    ).toBe(specificRequiredError);
+
     // Rejects deleted project or another org's project without creating any invite.
     expect(
       await outcome(
@@ -480,6 +522,22 @@ export function defineProjectAccessContract(name: string, fresh: () => ContractB
       `forbidden: ${organizations.ORGANIZATION_ONLY}`,
     );
 
+    // Revoking a specific-scope org invite ALSO deletes its pending projectInvites so the person does NOT join on sign-in.
+    const revokedUser = reviewer("Casey");
+    const toRevoke = await backend.run((store) =>
+      organizations.inviteMember(store, dana, { organizationId, email: "casey@example.com", role: "member", projectScope: "specific", projectIds: [projA] }, now),
+    );
+    expect(toRevoke).toEqual({ status: "invited", inviteId: expect.any(String) });
+    expect(await backend.run((store) => store.projectInvites.findPending(projA, "casey@example.com"))).not.toBeNull();
+    await backend.run((store) => organizations.revokeInvite(store, dana, { inviteId: toRevoke.status === "invited" ? toRevoke.inviteId : "" }));
+    expect(await backend.run((store) => store.projectInvites.findPending(projA, "casey@example.com"))).toBeNull();
+    await signIn(backend, revokedUser);
+    const caseyId = await idOf(backend, revokedUser);
+    expect(await backend.run((store) => store.memberships.find(organizationId, caseyId))).toBeNull();
+    expect(await outcome(backend.run((store) => ops.getProject(store, revokedUser, { projectId: projA })))).toBe(
+      `forbidden: ${organizations.ORGANIZATION_ONLY}`,
+    );
+
     // Role "admin" always normalizes projectScope to "all".
     const alex = reviewer("Alex");
     await backend.run((store) =>
@@ -500,11 +558,20 @@ export function defineProjectAccessContract(name: string, fresh: () => ContractB
     const projB = await backend.run((store) => ops.createProject(store, dana, { name: "Proj B", organizationId, reviewAccess: "invited" }));
     await backend.run((store) => organizations.addProjectMember(store, dana, { projectId: projA, userId: ids.pat }, now));
     await backend.run((store) => organizations.addProjectMember(store, dana, { projectId: projB, userId: ids.pat }, now));
+    // Also plant a pending projectInvite for Pat's address to confirm removeMember cleans up pending project invites too.
+    await backend.run((store) =>
+      store.projectInvites.insert({ organizationId, projectId: projA, email: "pat@example.com", invitedBy: ids.dana, createdAt: now }),
+    );
     expect((await backend.run((store) => store.projectMemberships.forUserInOrganization(ids.pat, organizationId, 10))).length).toBe(2);
 
     await backend.run((store) => organizations.removeMember(store, dana, { organizationId, userId: ids.pat }));
     expect(await backend.run((store) => store.memberships.find(organizationId, ids.pat))).toBeNull();
     expect(await backend.run((store) => store.projectMemberships.forUserInOrganization(ids.pat, organizationId, 10))).toEqual([]);
+    expect(await backend.run((store) => store.projectInvites.findPending(projA, "pat@example.com"))).toBeNull();
+
+    // Signing in after removal does NOT resurrect org membership from stale project invites.
+    await signIn(backend, pat);
+    expect(await backend.run((store) => store.memberships.find(organizationId, ids.pat))).toBeNull();
 
     // Re-inviting Pat as specific member later does NOT resurrect old project memberships.
     await backend.run((store) => organizations.inviteMember(store, dana, { organizationId, email: "pat@example.com", role: "member", projectScope: "specific" }, now));
@@ -614,11 +681,14 @@ export function defineProjectAccessContract(name: string, fresh: () => ContractB
       ["Pat", false],
     ]);
 
-    // getOrganization reports admin-only projectCount (active explicit rows) and omits it for non-admins.
+    // getOrganization reports admin-only projectCount and every member's projectScope; non-admins see only their own projectScope.
     const orgAdmin = await backend.run((store) => organizations.getOrganization(store, dana, { organizationId }));
     expect(orgAdmin.members.find((m) => m.userId === ids.pat)?.projectCount).toBe(1);
+    expect(orgAdmin.members.find((m) => m.userId === ids.pat)?.projectScope).toBe("specific");
     expect(orgAdmin.members.find((m) => m.userId === ids.dana)?.projectCount).toBe(2);
     const orgMember = await backend.run((store) => organizations.getOrganization(store, lee, { organizationId }));
     expect(orgMember.members.every((m) => m.projectCount === undefined)).toBe(true);
+    expect(orgMember.members.find((m) => m.userId === ids.lee)?.projectScope).toBe("all");
+    expect(orgMember.members.filter((m) => m.userId !== ids.lee).every((m) => m.projectScope === undefined)).toBe(true);
   });
 }

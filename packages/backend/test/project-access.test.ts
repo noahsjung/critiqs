@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { api } from "../convex/_generated/api";
+import { api, internal } from "../convex/_generated/api";
 import { reviewer, setup } from "./harness";
 
 const realFetch = globalThis.fetch;
@@ -125,4 +125,29 @@ test("Convex project-level access functions, split control, member scope, and pr
 
   await danaClient.mutation(api.organizations.setMemberProjectScope, { organizationId, userId: leeMember.userId, projectScope: "all" });
   expect((await leeClient.query(api.projects.get, { projectId: projectB })).name).toBe("Beta");
+});
+
+test("Convex projects:backfillCreatorMemberships idempotently backfills missing creator rows", async () => {
+  const t = setup();
+  const danaClient = t.withIdentity(dana);
+  const projectId = await danaClient.mutation(api.projects.create, { name: "Legacy Project", reviewAccess: "organization" });
+
+  // Simulate a pre-existing project with no projectMemberships row for its creator.
+  await t.run(async (ctx) => {
+    const rows = await ctx.db
+      .query("projectMemberships")
+      .withIndex("by_project", (q) => q.eq("projectId", projectId))
+      .collect();
+    for (const row of rows) await ctx.db.delete(row._id);
+  });
+
+  expect(await t.mutation(internal.projects.backfillCreatorMemberships, {})).toEqual({ added: 1 });
+  expect(await t.mutation(internal.projects.backfillCreatorMemberships, {})).toEqual({ added: 0 });
+  const rowsAfter = await t.run(async (ctx) =>
+    ctx.db
+      .query("projectMemberships")
+      .withIndex("by_project", (q) => q.eq("projectId", projectId))
+      .collect(),
+  );
+  expect(rowsAfter).toHaveLength(1);
 });

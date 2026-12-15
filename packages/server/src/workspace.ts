@@ -10,12 +10,12 @@ import type { Identity, ProjectRecord, Store } from "./store.ts";
 // link's key, never through here.
 
 /**
- * The signed-in person's projects, newest activity first: every project in
- * each organization they belong to, admin or member, and those they created
- * before organizations. Each is a project they may review (`canReview`), with
- * `isOwner` and `organization` as every other read reports them. Signed out,
- * or before their first change, it is empty. At most
- * `MAX_WORKSPACE_PROJECTS`; `complete` is false when there may be more.
+ * The signed-in person's projects, newest activity first: every project they are
+ * on the team for (`inProjectTeam`) across their organizations, and those they
+ * created before organizations. Uninvited `specific` members never see `"anyone"`
+ * org projects here, and query via `projectMemberships.forUserInOrganization` to
+ * avoid truncation. Signed out, or before their first change, it is empty. At
+ * most `MAX_WORKSPACE_PROJECTS`; `complete` is false when there may be more.
  * With `thumbnailUrl`, each project carries its thumbnail: that protected
  * address for its image (the backend's own capture route, given the
  * thumbnail's `thumbnailVersion`), when it was saved and where it came from,

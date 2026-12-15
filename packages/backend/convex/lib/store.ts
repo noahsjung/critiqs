@@ -199,6 +199,15 @@ export function convexStore(ctx: QueryCtx | MutationCtx): Store {
           .query("projectInvites")
           .withIndex("by_email_pending", (q) => q.eq("email", email).eq("acceptedAt", undefined))
           .take(limit),
+      deletePendingForOrganizationEmail: async (organizationId, email) => {
+        const rows = await db
+          .query("projectInvites")
+          .withIndex("by_email_pending", (q) => q.eq("email", email).eq("acceptedAt", undefined))
+          .collect();
+        for (const row of rows) {
+          if (row.organizationId === organizationId) await writer().delete(row._id);
+        }
+      },
     },
     invites: {
       get: async (id) => await db.get(id as Id<"invites">),

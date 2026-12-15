@@ -158,6 +158,45 @@ export const claimProjectInviteEmail = internalMutation({
   handler: async (ctx, args) => await claimProjectInviteEmailOf(convexStore(ctx), args, Date.now()),
 });
 
+/**
+ * Backfills explicit creator `projectMemberships` rows for pre-existing projects
+ * whose creator is still a member of the project's organization. Safe to run
+ * repeatedly; paginates and reschedules itself until complete.
+ */
+export const backfillCreatorMemberships = internalMutation({
+  args: { cursor: v.optional(v.union(v.string(), v.null())) },
+  handler: async (ctx, { cursor = null }) => {
+    const result = await ctx.db.query("projects").paginate({ numItems: 100, cursor });
+    let added = 0;
+    for (const project of result.page) {
+      if (project.organizationId === undefined) continue;
+      const orgId = project.organizationId;
+      const member = await ctx.db
+        .query("memberships")
+        .withIndex("by_organization_user", (q) => q.eq("organizationId", orgId).eq("userId", project.createdBy))
+        .unique();
+      if (member === null) continue;
+      const existing = await ctx.db
+        .query("projectMemberships")
+        .withIndex("by_project_user", (q) => q.eq("projectId", project._id).eq("userId", project.createdBy))
+        .unique();
+      if (existing !== null) continue;
+      await ctx.db.insert("projectMemberships", {
+        organizationId: orgId,
+        projectId: project._id,
+        userId: project.createdBy,
+        addedBy: project.createdBy,
+        createdAt: project.createdAt,
+      });
+      added++;
+    }
+    if (!result.isDone) {
+      await ctx.scheduler.runAfter(0, internal.projects.backfillCreatorMemberships, { cursor: result.continueCursor });
+    }
+    return { added };
+  },
+});
+
 /** Mention suggestions, by name: whom the reviewer may mention in this thread, or without one in a new thread. */
 export const participants = query({
   args: { projectId: v.id("projects"), query: v.string(), threadId: v.optional(v.id("threads")) },

@@ -637,10 +637,14 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
       insert: async (record) => {
         const id = newId("projectMemberships");
         await sql.run(
-          "INSERT INTO project_memberships (id, organization_id, project_id, user_id, added_by, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+          "INSERT INTO project_memberships (id, organization_id, project_id, user_id, added_by, created_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (project_id, user_id) DO NOTHING",
           [id, record.organizationId, record.projectId, record.userId, record.addedBy, record.createdAt],
         );
-        return id;
+        const stored = await sql.get<{ id: string }>("SELECT id FROM project_memberships WHERE project_id = ? AND user_id = ?", [
+          record.projectId,
+          record.userId,
+        ]);
+        return stored?.id ?? id;
       },
       delete: async (id) => sql.run("DELETE FROM project_memberships WHERE id = ?", [id]),
       forProject: async (projectId, limit) =>
@@ -707,6 +711,8 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
             [email, limit],
           )
         ).map(projectInvite),
+      deletePendingForOrganizationEmail: async (organizationId, email) =>
+        sql.run("DELETE FROM project_invites WHERE organization_id = ? AND email = ? AND accepted_at IS NULL", [organizationId, email]),
     },
 
     developerSends: {

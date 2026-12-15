@@ -43,6 +43,7 @@ import {
   canReview,
   effectiveProjectScope,
   homeOrganization,
+  inProjectTeam,
   INVITED_ONLY,
   isProjectDeleted,
   ORGANIZATION_ONLY,
@@ -354,20 +355,24 @@ export async function setReviewAccess(
   store: Store,
   identity: Identity | null,
   args: { projectId: string; reviewAccess: ReviewAccess },
+  now = Date.now(),
 ): Promise<void> {
   const user = await requireUser(store, identity);
   const project = await requireProject(store, user, args.projectId);
   await requireManager(store, project, user._id, "Only the project's owners can change who can review it.");
   if (!REVIEW_ACCESS.includes(args.reviewAccess)) fail("invalid", "Choose anyone who signs in, members of the organization, or invited people only.");
   if (args.reviewAccess === "invited" && project.organizationId !== undefined) {
-    const creatorMembership = await store.memberships.find(project.organizationId, project.createdBy);
-    if (creatorMembership !== null && (await store.projectMemberships.find(project._id, project.createdBy)) === null) {
+    // Only preserve access for a creator who currently belongs to the project team (never re-add a creator whom an admin already removed).
+    if (
+      (await inProjectTeam(store, project, project.createdBy)) &&
+      (await store.projectMemberships.find(project._id, project.createdBy)) === null
+    ) {
       await store.projectMemberships.insert({
         organizationId: project.organizationId,
         projectId: project._id,
         userId: project.createdBy,
         addedBy: user._id,
-        createdAt: Date.now(),
+        createdAt: now,
       });
     }
   }
