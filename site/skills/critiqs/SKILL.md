@@ -48,7 +48,7 @@ command = "npx"
 args = ["critiqs-react", "mcp"]
 ```
 
-If the app uses a team-owned Convex deployment (`<Critiqs backend="..." />`), pass that backend URL as `backend` in every tool call that accepts it: `critiqs_sign_in`, `critiqs_sign_out`, `critiqs_comments`, `critiqs_thread`, `critiqs_screenshot`, `critiqs_mockups`, `critiqs_mockup`, and `critiqs_reply`. Each call resolves its backend on its own and defaults to Critiqs Cloud.
+If the app uses a team-owned Convex deployment (`<Critiqs backend="..." />`), pass that backend URL as `backend` in every tool call that accepts it: `critiqs_sign_in`, `critiqs_sign_out`, `critiqs_projects`, `critiqs_project`, `critiqs_comments`, `critiqs_thread`, `critiqs_screenshot`, `critiqs_mockups`, `critiqs_mockup`, and `critiqs_reply`. Each call resolves its backend on its own and defaults to Critiqs Cloud.
 
 If a read call reports that this computer is not signed in:
 
@@ -58,7 +58,7 @@ If a read call reports that this computer is not signed in:
 
 ## 3. Read open threads and fix the code
 
-Find the app's `projectId` from its `.env.local` (or `<Critiqs projectId="..." />`) and check whether `<Critiqs />` sets a `backend` URL.
+Find the app's `projectId` from its `.env.local` (or `<Critiqs projectId="..." />`) and check whether `<Critiqs />` sets a `backend` URL. If you don't know the `projectId`, call `critiqs_projects` (with optional `org`, `text`, `limit`, and `backend`) to list projects across the user's organizations newest activity first, and `critiqs_project` to inspect a project's review access, sites, open/unread counts, tags/tag groups, and mentionable participants.
 
 1. Call `critiqs_comments` with `projectId` (and `backend` when using a team-owned Convex deployment; defaults to `status: "open"`). Use `tag`, `screen`, `author`, `since`, `until`, or `text` when narrowing scope.
 2. For each thread you will work on, call `critiqs_thread` (with `backend` if non-Cloud) to read the full discussion, mentions, reactions, and screenshot status.
@@ -98,5 +98,6 @@ Mockups are visual proposals reviewers created with Critiqs AI on frozen page co
 
 - Setup: `critiqs_setup_start`, `critiqs_setup_finish`, `critiqs_write_project_id`, `critiqs_doctor`
 - Auth: `critiqs_sign_in`, `critiqs_sign_in_finish`, `critiqs_sign_out`
+- Projects: `critiqs_projects`, `critiqs_project`
 - Feedback: `critiqs_comments`, `critiqs_thread`, `critiqs_screenshot`, `critiqs_reply`
 - Mockups: `critiqs_mockups`, `critiqs_mockup`

@@ -137,6 +137,99 @@ export interface ProjectSummary {
   reviewUrl: string | null;
 }
 
+export interface ProjectOrganization {
+  id: string;
+  name: string;
+  role: "admin" | "member";
+}
+
+export interface ProjectActivitySummary {
+  open: number;
+  unread: number;
+  partial: boolean;
+}
+
+export interface WorkspaceProjectItem {
+  id: string;
+  name: string;
+  organization: ProjectOrganization | null;
+  isOwner: boolean;
+  reviewAccess: "anyone" | "organization";
+  reviewUrl: string | null;
+  tags: string[];
+  createdAt: string | null;
+  lastActivityAt: string | null;
+  activity: ProjectActivitySummary | null;
+}
+
+export declare function listProjects(
+  args?: Record<string, unknown>,
+  services?: Services,
+): Promise<{
+  filters: { org: string | null; text: string | null; limit: number };
+  total: number;
+  returned: number;
+  truncated: boolean;
+  complete: boolean;
+  projects: WorkspaceProjectItem[];
+}>;
+
+export interface ProjectSiteSummary {
+  origin: string;
+  forms: string[];
+  name: string | null;
+  primary: boolean;
+  linked: boolean;
+  installed: boolean | null;
+}
+
+export interface ProjectAddressItem {
+  address: string;
+  name: string | null;
+  hidden: boolean;
+  site: boolean | null;
+  forms: string[] | null;
+}
+
+export interface ProjectTagItem {
+  key: string;
+  label: string;
+  preset: boolean;
+  lastUsedAt: string | null;
+  groupIds: string[];
+  grouping: "pending" | "ai" | "starter" | "human" | "none";
+}
+
+export interface ProjectTagGroupItem {
+  id: string;
+  name: string;
+  origin: "ai" | "human" | "starter";
+}
+
+export declare function readProject(
+  args: Record<string, unknown>,
+  services?: Services,
+): Promise<{
+  project: {
+    id: string;
+    name: string;
+    organization: ProjectOrganization | null;
+    isOwner: boolean;
+    reviewAccess: "anyone" | "organization";
+    reviewUrl: string | null;
+    defaultSite: string | null;
+    presetTags: string[];
+    createdAt: string | null;
+  };
+  activity: ProjectActivitySummary | null;
+  sites: ProjectSiteSummary[] | null;
+  addresses: ProjectAddressItem[] | null;
+  tags: ProjectTagItem[] | null;
+  tagGroups: ProjectTagGroupItem[] | null;
+  canOrganizeTags: boolean;
+  participants: { id: string; name: string }[] | null;
+}>;
+
 export declare function listComments(
   args: Record<string, unknown>,
   services?: Services,

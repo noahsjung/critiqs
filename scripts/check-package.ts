@@ -321,6 +321,8 @@ export const listener = toNodeListener(handler);
     "critiqs_setup_finish",
     "critiqs_write_project_id",
     "critiqs_doctor",
+    "critiqs_projects",
+    "critiqs_project",
     "critiqs_comments",
     "critiqs_thread",
     "critiqs_screenshot",

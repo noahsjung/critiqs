@@ -34,8 +34,9 @@ connects the app to it. When the app doesn't list its framework's Critiqs
 package yet, it says which one to install. `npx critiqs init <projectId>`
 connects a project you already have, and `npx critiqs doctor` checks the
 setup; `npx critiqs --help` lists every option. Coding agents can follow
-[AGENT_SETUP.md](AGENT_SETUP.md), and `npx critiqs mcp` offers the same steps
-to them as MCP tools. `critiqs/server` runs Critiqs inside your app's own Node
+[AGENT_SETUP.md](AGENT_SETUP.md), and `npx critiqs mcp` offers setup, project
+discovery (`critiqs_projects`, `critiqs_project`), feedback, and mockups as MCP
+tools. `critiqs/server` runs Critiqs inside your app's own Node
 or Bun server instead of Critiqs Cloud; see the `critiqs-react` README.
 
 ## Share a build for review
