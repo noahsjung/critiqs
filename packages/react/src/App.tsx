@@ -532,18 +532,21 @@ function PanelApp({
   const pushManaged = page.overPage && reviewPanel === null && !unavailable;
   const pushAllowed = props.sidebarLayout !== "overlay" && shouldPushViewport(windowWidth, sideWidth);
   const pushActive = pushManaged && pushAllowed && panelShown && !hidden;
+  const lastCommitted = useRef({ panelShown, inMockup });
+  const panelWasOpen = lastCommitted.current.panelShown;
+  const mockupModeTransition = lastCommitted.current.inMockup !== inMockup;
+  useLayoutEffect(() => {
+    lastCommitted.current = { panelShown, inMockup };
+  }, [panelShown, inMockup]);
   useViewportPush({
     managed: pushManaged,
     active: pushActive,
     width: sideWidth,
     dragging: sidebarDragging,
     immediate: hidden,
+    // Snap `<html>` across Mockup mode entry/exit so freezing measures the settled width and leaving Mockup never shows a blank strip.
+    snap: mockupModeTransition,
   });
-  const lastCommittedPanelShown = useRef(panelShown);
-  const panelWasOpen = lastCommittedPanelShown.current;
-  useLayoutEffect(() => {
-    lastCommittedPanelShown.current = panelShown;
-  }, [panelShown]);
   const animateSidebar = pushManaged && !inMockup;
   const wantSidebar = sidebarOpen && !inMockup;
   const [sidebarRendered, setSidebarRendered] = useState(wantSidebar);

@@ -6,4 +6,4 @@
 "critiqs-rails": patch
 ---
 
-Fix Mockup mode's side panel covering page content on desktop viewports. Opening the Mockup side panel now pushes both the Mockup canvas and the underlying host page beside the panel on wide desktop viewports (`>= 1024px` with at least `640px` remaining, matching the regular side panel), tracks `SidebarResizer` drags 1:1, falls back to overlay on narrow viewports or when `sidebarLayout="overlay"`, strips Critiqs's viewport-push styles from frozen page copies to avoid double offsets, and cleans up offsets across panel toggles and mode switches.
+Mockup mode's side panel now pushes the page and page copy aside on wide desktop viewports (`>= 1024px` with at least `640px` left for content), matching the regular side panel and falling back to an overlay on narrower screens or when `sidebarLayout="overlay"`.

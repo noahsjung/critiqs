@@ -139,8 +139,10 @@ export interface ViewportPushOptions {
   width: number;
   /** True while the user is actively dragging `SidebarResizer` (disables transition for 1:1 tracking). */
   dragging: boolean;
-  /** True when teardown must happen immediately without animating (e.g. hidden). */
+  /** True when teardown must happen immediately without animating and stay snapped on return (e.g. hidden). */
   immediate: boolean;
+  /** True when this single state transition should snap without animating (e.g. entering or leaving Mockup mode). */
+  snap?: boolean;
 }
 
 /**
@@ -149,7 +151,7 @@ export interface ViewportPushOptions {
  * `data-critiqs-sidebar-open`, animating open/close cleanly, and restoring any
  * pre-existing inline `<html>` styles on close or teardown.
  */
-export function useViewportPush({ managed, active, width, dragging, immediate }: ViewportPushOptions): void {
+export function useViewportPush({ managed, active, width, dragging, immediate, snap = false }: ViewportPushOptions): void {
   const reducedMotion = usePrefersReducedMotion();
   const managedSnapshot = useRef<ManagedSnapshot | null>(null);
   const pushSnapshot = useRef<PushSnapshot | null>(null);
@@ -227,7 +229,7 @@ export function useViewportPush({ managed, active, width, dragging, immediate }:
       }
 
       const saved = pushSnapshot.current;
-      const snapWithoutMotion = wasImmediate.current;
+      const snapWithoutMotion = wasImmediate.current || snap;
       wasImmediate.current = immediate;
       root.style.setProperty("box-sizing", "border-box", saved.boxSizing.priority);
       const pushedPadding = saved.inlinePaddingExpr !== null ? `calc(${saved.inlinePaddingExpr} + ${rounded}px)` : `${saved.basePaddingRightPx + rounded}px`;
@@ -256,7 +258,7 @@ export function useViewportPush({ managed, active, width, dragging, immediate }:
     const saved = pushSnapshot.current;
     if (saved === null) return;
 
-    if (immediate || dragging || reducedMotion) {
+    if (immediate || snap || dragging || reducedMotion) {
       restorePushStyles(root);
       return;
     }
@@ -299,7 +301,7 @@ export function useViewportPush({ managed, active, width, dragging, immediate }:
       clearTimeout(timer);
     };
     void Promise.allSettled(running.map((animation) => animation.finished)).then(finish);
-  }, [managed, active, width, dragging, immediate, reducedMotion]);
+  }, [managed, active, width, dragging, immediate, snap, reducedMotion]);
 
   useLayoutEffect(
     () => () => {

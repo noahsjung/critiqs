@@ -1055,3 +1055,49 @@ test("standalone Mockup window (!overPage) pushes its canvas beside the panel wh
   expect(html.style.getPropertyValue(SIDEBAR_WIDTH_VAR)).toBe("");
   expect(html.hasAttribute(SIDEBAR_OPEN_ATTR)).toBe(false);
 });
+
+test("leaving Mockup mode with regular sidebar closed snaps <html> immediately (no blank strip) without disabling future sidebar animations", async () => {
+  setViewport(1280, 800);
+  const html = document.documentElement;
+  let cancelCalls = 0;
+  let htmlRunning = false;
+  Element.prototype.getAnimations = function (this: Element) {
+    if (this === html && htmlRunning) {
+      return [
+        {
+          playState: "running",
+          transitionProperty: "padding-right",
+          finished: new Promise<void>(() => {}),
+          cancel: () => {
+            cancelCalls += 1;
+            htmlRunning = false;
+          },
+        } as unknown as Animation,
+      ];
+    }
+    return [];
+  };
+
+  const { shadow } = await mountApp({ sidebarOpen: false, mockups: true });
+
+  // Enter Mockup mode from closed sidebar: snaps <html> to 360px synchronously and arms transition.
+  await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "m", bubbles: true })));
+  await frames();
+  expect(html.style.paddingRight).toBe(`${SIDEBAR_WIDTH}px`);
+  expect(html.style.boxSizing).toBe("border-box");
+
+  // Leave Mockup mode (V) while regular sidebar is closed: restores <html> immediately even if an animation exists.
+  htmlRunning = true;
+  await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "v", bubbles: true })));
+  expect(html.style.paddingRight).toBe("");
+  expect(html.style.boxSizing).toBe("");
+  expect(html.style.transition).toBe("");
+  expect(html.hasAttribute(SIDEBAR_OPEN_ATTR)).toBe(false);
+  expect(cancelCalls).toBe(1);
+
+  // Subsequent interactive open of the regular sidebar still animates normally (transition armed).
+  await act(async () => shadow.querySelector<HTMLButtonElement>('button[aria-label="Project"]')!.click());
+  await frames();
+  expect(html.style.paddingRight).toBe(`${SIDEBAR_WIDTH}px`);
+  expect(html.style.transition).toBe(`padding-right ${SIDEBAR_MOTION_MS}ms ${SIDEBAR_MOTION_EASING}`);
+});
