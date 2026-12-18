@@ -13,7 +13,7 @@ import { type PgDriver, type PgQueryClient, sqlState } from "./driver.ts";
 // other's work and never claim the same background job twice.
 
 /** Schema version this code writes. Each migration below moves one version forward. */
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 /**
  * The tables match SQLite's at its version 28, so the shared store's queries
@@ -511,6 +511,10 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX webhook_deliveries_by_status_lease ON webhook_deliveries (status, lease_until, seq);
   CREATE INDEX webhook_deliveries_by_project_status ON webhook_deliveries (project_id, status);
   CREATE INDEX webhook_deliveries_by_finished ON webhook_deliveries (finished_at) WHERE finished_at IS NOT NULL;
+  `,
+  // Project-wide default floating toolbar startup state (null means "remember").
+  `
+  ALTER TABLE projects ADD COLUMN toolbar_default TEXT;
   `,
 ];
 

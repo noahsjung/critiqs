@@ -44,7 +44,7 @@ import {
   webRiskVerdict,
   allowToken,
 } from "@critiqs/server";
-import { canonicalHost, hostOf, isWebSite, shownPathOf } from "@critiqs/core";
+import { canonicalHost, DEFAULT_TOOLBAR_DEFAULT, hostOf, isWebSite, shownPathOf } from "@critiqs/core";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -593,6 +593,7 @@ export const open = mutation({
         entry: { origin: frameOrigin(setup.proxy, label), path: link.startPath, leaseId, renewalSecret, expiresAt, renewEveryMs: RENEW_EVERY_MS },
         projectId: user === null ? null : project!._id,
         projectName: user === null ? null : project!.name,
+        toolbarDefault: project!.toolbarDefault ?? DEFAULT_TOOLBAR_DEFAULT,
         source: build === null ? { kind: "site", origin: link.origin } : { kind: "share", origin: link.origin, expiresAt: build.expiresAt ?? now },
       };
     }),

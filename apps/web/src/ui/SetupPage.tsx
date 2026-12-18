@@ -1,8 +1,8 @@
-import { installCommands, PROJECT_ID_PATTERN } from "@critiqs/core";
-import { useRef, useState } from "react";
-import { type Backend, type SetupInfo, useAcceptInvites, useAuth, useBackend } from "../backend.ts";
+import { installCommands, PROJECT_ID_PATTERN, TOOLBAR_DEFAULT_LABELS, type ToolbarDefault } from "@critiqs/core";
+import { useId, useRef, useState } from "react";
+import { type Backend, failureMessage, type SetupInfo, useAcceptInvites, useAuth, useBackend } from "../backend.ts";
 import { copy } from "../copy.ts";
-import type { QueryState } from "../shared.ts";
+import { Select, type QueryState } from "../shared.ts";
 import { DeleteProjectDialog, stashDeletedToast } from "./DeleteProjectDialog.tsx";
 import { BackendStep, Command, ConnectionStatus, Heading, ScriptTagStep, SendList, SignInButton, waitingForInstall } from "./parts.tsx";
 
@@ -94,8 +94,63 @@ export function SetupView({ state, email, onSignOut }: { state: QueryState<Setup
       )}
       <SetupStatus state={state} setup={setup} />
       <p className="note">{copy.setup.noApproval}</p>
+      <SetupToolbarDefaultSection projectId={setup.projectId} />
       <SetupDeleteSection projectId={setup.projectId} />
     </>
+  );
+}
+
+const TOOLBAR_DEFAULT_OPTIONS = [
+  { value: "remember", label: TOOLBAR_DEFAULT_LABELS.remember, detail: "Each person's last toggle" },
+  { value: "open", label: TOOLBAR_DEFAULT_LABELS.open, detail: "Expanded on every page load" },
+  { value: "collapsed", label: TOOLBAR_DEFAULT_LABELS.collapsed, detail: "Collapsed pill on every page load" },
+] as const;
+
+/** Project-wide default floating toolbar startup setting in Project setup, for project owners. */
+function SetupToolbarDefaultSection({ projectId }: { projectId: string }) {
+  const backend = useBackend();
+  const project = backend.useProject(backend.toolbarDefault ? projectId : null);
+  const labelId = useId();
+  const [saving, setSaving] = useState<ToolbarDefault | null>(null);
+  const [savedLabel, setSavedLabel] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  if (!backend.toolbarDefault || project.status !== "ready" || !project.data.isOwner || project.data.toolbarDefault === undefined) return null;
+  const value = saving ?? project.data.toolbarDefault;
+  const choose = async (next: ToolbarDefault) => {
+    setSaving(next);
+    setError(null);
+    setSavedLabel(null);
+    try {
+      await backend.setToolbarDefault(project.data._id, next);
+      setSavedLabel(TOOLBAR_DEFAULT_LABELS[next]);
+    } catch (failure) {
+      setError(failureMessage(failure, copy.setup.toolbarDefaultFailed));
+    } finally {
+      setSaving(null);
+    }
+  };
+  return (
+    <section className="setup-setting" aria-labelledby={labelId}>
+      <h2 id={labelId}>{copy.setup.toolbarDefaultTitle}</h2>
+      <p className="note">{copy.setup.toolbarDefaultNote}</p>
+      <Select
+        value={value}
+        options={TOOLBAR_DEFAULT_OPTIONS}
+        labelledBy={labelId}
+        disabled={saving !== null}
+        onChange={(next) => void choose(next as ToolbarDefault)}
+      />
+      {savedLabel !== null && (
+        <p className="note" role="status">
+          {copy.setup.toolbarDefaultSaved(savedLabel)}
+        </p>
+      )}
+      {error !== null && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+    </section>
   );
 }
 

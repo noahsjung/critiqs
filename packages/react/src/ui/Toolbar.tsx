@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
-import type { Rect } from "@critiqs/core";
+import { TOOLBAR_PREFERENCES, type Rect, type ToolbarDefault, type ToolbarPreference } from "@critiqs/core";
 import { useStoredState } from "../hooks.ts";
+import { toolbarPreferenceLabel, toolbarPreferenceSummary } from "../toolbar-startup.ts";
 import type { AccountItem } from "../App.tsx";
 import type { Reviewer } from "../session.ts";
 import { Avatar, Menu, MenuItem, useMenu } from "./common.tsx";
 import { useWindowHeight, useWindowWidth } from "./sidebar-width.tsx";
-import { CollapseIcon, CommentIcon, CursorIcon, GripIcon, LogoIcon, MockupIcon, SidebarIcon } from "./icons.tsx";
+import { BackIcon, CollapseIcon, CommentIcon, CursorIcon, GripIcon, LogoIcon, MockupIcon, MoreIcon, SidebarIcon } from "./icons.tsx";
 
 export type Mode = "browse" | "comment" | "mockup";
 
@@ -61,6 +62,16 @@ interface ToolbarProps {
   aboveSheet?: boolean;
   /** Hide the floating toolbar while keeping its state intact (e.g. side panel shown alone). */
   hidden?: boolean;
+  /** Whether the floating toolbar is currently collapsed into the small Critiqs pill (controlled by App; falls back to stored state when omitted). */
+  collapsed?: boolean;
+  /** Called when the user explicitly clicks Collapse or Expand. */
+  onCollapsedChange?: (collapsed: boolean) => void;
+  /** User's personal startup preference for this project. */
+  toolbarPreference?: ToolbarPreference;
+  /** Active project-wide default shown inside "Follow project default (...)". */
+  projectToolbarDefault?: ToolbarDefault;
+  /** Called when the user selects one of the four personal toolbar-startup choices. */
+  onToolbarPreference?: (preference: ToolbarPreference) => void;
 }
 
 const MARGIN = 16;
@@ -73,10 +84,31 @@ const MARGIN = 16;
 export function Toolbar(props: ToolbarProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [offset, setOffset] = useStoredState("critiqs:toolbar-offset", 0);
-  const [collapsed, setCollapsed] = useStoredState("critiqs:toolbar-collapsed", false);
+  const [storedCollapsed, setStoredCollapsed] = useStoredState("critiqs:toolbar-collapsed", false);
+  const collapsed = props.collapsed ?? storedCollapsed;
+  const setCollapsed = props.onCollapsedChange ?? setStoredCollapsed;
+  const toolbarPreference: ToolbarPreference = props.toolbarPreference ?? "follow";
+  const projectToolbarDefault: ToolbarDefault = props.projectToolbarDefault ?? "remember";
+  const onToolbarPreference = props.onToolbarPreference ?? (() => {});
   const [dragging, setDragging] = useState<{ startX: number; startOffset: number } | null>(null);
   const [atTop, setAtTop] = useState(false);
   const account = useMenu();
+  const options = useMenu();
+  const [accountView, setAccountView] = useState<"main" | "toolbar">("main");
+  const closeAccount = () => {
+    setAccountView("main");
+    account.close();
+  };
+  useEffect(() => {
+    if (!account.open) setAccountView("main");
+  }, [account.open]);
+  // Close menus if the toolbar collapses or hides.
+  useEffect(() => {
+    if (collapsed || props.hidden) {
+      closeAccount();
+      options.close();
+    }
+  }, [collapsed, props.hidden]);
 
   // Beside an open sidebar, the toolbar keeps to the page left of it, so a wide sidebar never sits under it.
   // Its size is measured after each layout, collapsed or not, so placing it never uses a stale size.
@@ -257,9 +289,30 @@ export function Toolbar(props: ToolbarProps) {
         )}
         <span className="divider" />
         {props.reviewer === null ? (
-          <button type="button" className="sign-in" onClick={props.onSignIn}>
-            Sign in
-          </button>
+          <>
+            <button
+              type="button"
+              className="sign-in"
+              onClick={() => {
+                options.close();
+                props.onSignIn();
+              }}
+            >
+              Sign in
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              title="Toolbar options"
+              aria-label="Toolbar options"
+              aria-haspopup="menu"
+              aria-expanded={options.open}
+              onMouseDown={keepFocus}
+              onClick={options.toggle}
+            >
+              <MoreIcon />
+            </button>
+          </>
         ) : (
           <button
             type="button"
@@ -267,6 +320,7 @@ export function Toolbar(props: ToolbarProps) {
             title={`Signed in as ${props.reviewer.name}`}
             aria-label={`Signed in as ${props.reviewer.name}`}
             aria-haspopup="menu"
+            aria-expanded={account.open}
             onClick={account.toggle}
           >
             <Avatar name={props.reviewer.name} imageUrl={props.reviewer.pictureUrl} />
@@ -276,111 +330,22 @@ export function Toolbar(props: ToolbarProps) {
           <CollapseIcon />
         </button>
       </div>
-        {!props.hidden && account.open && props.reviewer !== null && (
-          <Menu anchor={account.anchor!} onClose={account.close} placement={atTop ? "below" : "above"}>
-            <div className="identity">
-              <div className="name">{props.reviewer.name}</div>
-              <div className="email">{props.reviewer.email}</div>
-            </div>
-            <hr />
-            {props.projects != null && (
-              <a
-                role="menuitem"
-                className="menu-item"
-                href={props.projects.url}
-                {...(props.projects.sameTab ? {} : { target: "_blank", rel: "noreferrer noopener" })}
-                onClick={() => account.close()}
-              >
-                Your projects
-              </a>
-            )}
-            {!props.needsSetup && (
+        {!props.hidden && options.open && props.reviewer === null && (
+          <Menu anchor={options.anchor!} onClose={options.close} placement={atTop ? "below" : "above"}>
+            <div className="menu-label">Toolbar startup</div>
+            <div className="menu-note">Only affects you on this project.</div>
+            {TOOLBAR_PREFERENCES.map((choice) => (
               <MenuItem
+                key={choice}
+                selected={toolbarPreference === choice}
                 onSelect={() => {
-                  account.close();
-                  props.onSetup();
+                  onToolbarPreference(choice);
+                  options.close();
                 }}
               >
-                {ACCOUNT_ITEMS.setup}
-              </MenuItem>
-            )}
-            <MenuItem
-              onSelect={() => {
-                account.close();
-                props.onRename();
-              }}
-            >
-              {ACCOUNT_ITEMS.rename}
-            </MenuItem>
-            {props.onYourAi !== null && (
-              <MenuItem
-                onSelect={() => {
-                  account.close();
-                  props.onYourAi?.();
-                }}
-              >
-                {ACCOUNT_ITEMS["your-ai"]}
-              </MenuItem>
-            )}
-            {props.onYourTrackers !== null && (
-              <MenuItem
-                onSelect={() => {
-                  account.close();
-                  props.onYourTrackers?.();
-                }}
-              >
-                {ACCOUNT_ITEMS["your-trackers"]}
-              </MenuItem>
-            )}
-            {props.onOrganization !== null && (
-              <MenuItem
-                onSelect={() => {
-                  account.close();
-                  props.onOrganization?.();
-                }}
-              >
-                {ACCOUNT_ITEMS.organization}
-              </MenuItem>
-            )}
-            {props.onBilling !== null && (
-              <MenuItem
-                onSelect={() => {
-                  account.close();
-                  props.onBilling?.();
-                }}
-              >
-                {ACCOUNT_ITEMS.billing}
-              </MenuItem>
-            )}
-            {props.onNotifications !== null && (
-              <MenuItem
-                onSelect={() => {
-                  account.close();
-                  props.onNotifications?.();
-                }}
-              >
-                {ACCOUNT_ITEMS.notifications}
-              </MenuItem>
-            )}
-            {(props.accountItems ?? []).map((item) => (
-              <MenuItem
-                key={item.label}
-                onSelect={() => {
-                  account.close();
-                  item.onSelect();
-                }}
-              >
-                {item.label}
+                {toolbarPreferenceLabel(choice, projectToolbarDefault)}
               </MenuItem>
             ))}
-            <MenuItem
-              onSelect={() => {
-                account.close();
-                props.onSignOut();
-              }}
-            >
-              Sign out
-            </MenuItem>
             <hr />
             <div className="shortcuts" aria-label="Keyboard shortcuts">
               <div className="menu-label">Shortcuts</div>
@@ -405,6 +370,173 @@ export function Toolbar(props: ToolbarProps) {
                 <dd>Hide or show Critiqs</dd>
               </dl>
             </div>
+          </Menu>
+        )}
+        {!props.hidden && account.open && props.reviewer !== null && (
+          <Menu anchor={account.anchor!} onClose={closeAccount} placement={atTop ? "below" : "above"}>
+            {accountView === "toolbar" ? (
+              <>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="menu-item menu-back"
+                  onClick={() => setAccountView("main")}
+                >
+                  <BackIcon />
+                  <span>Toolbar startup</span>
+                </button>
+                <div className="menu-note">Only affects you on this project.</div>
+                <hr />
+                {TOOLBAR_PREFERENCES.map((choice) => (
+                  <MenuItem
+                    key={choice}
+                    selected={toolbarPreference === choice}
+                    onSelect={() => {
+                      onToolbarPreference(choice);
+                      closeAccount();
+                    }}
+                  >
+                    {toolbarPreferenceLabel(choice, projectToolbarDefault)}
+                  </MenuItem>
+                ))}
+              </>
+            ) : (
+              <>
+                <div className="identity">
+                  <div className="name">{props.reviewer.name}</div>
+                  <div className="email">{props.reviewer.email}</div>
+                </div>
+                <hr />
+                {props.projects != null && (
+                  <a
+                    role="menuitem"
+                    className="menu-item"
+                    href={props.projects.url}
+                    {...(props.projects.sameTab ? {} : { target: "_blank", rel: "noreferrer noopener" })}
+                    onClick={closeAccount}
+                  >
+                    Your projects
+                  </a>
+                )}
+                {!props.needsSetup && (
+                  <MenuItem
+                    onSelect={() => {
+                      closeAccount();
+                      props.onSetup();
+                    }}
+                  >
+                    {ACCOUNT_ITEMS.setup}
+                  </MenuItem>
+                )}
+                <MenuItem
+                  onSelect={() => {
+                    closeAccount();
+                    props.onRename();
+                  }}
+                >
+                  {ACCOUNT_ITEMS.rename}
+                </MenuItem>
+                <MenuItem
+                  detail={toolbarPreferenceSummary(toolbarPreference)}
+                  onSelect={() => setAccountView("toolbar")}
+                >
+                  Toolbar startup…
+                </MenuItem>
+                {props.onYourAi !== null && (
+                  <MenuItem
+                    onSelect={() => {
+                      closeAccount();
+                      props.onYourAi?.();
+                    }}
+                  >
+                    {ACCOUNT_ITEMS["your-ai"]}
+                  </MenuItem>
+                )}
+                {props.onYourTrackers !== null && (
+                  <MenuItem
+                    onSelect={() => {
+                      closeAccount();
+                      props.onYourTrackers?.();
+                    }}
+                  >
+                    {ACCOUNT_ITEMS["your-trackers"]}
+                  </MenuItem>
+                )}
+                {props.onOrganization !== null && (
+                  <MenuItem
+                    onSelect={() => {
+                      closeAccount();
+                      props.onOrganization?.();
+                    }}
+                  >
+                    {ACCOUNT_ITEMS.organization}
+                  </MenuItem>
+                )}
+                {props.onBilling !== null && (
+                  <MenuItem
+                    onSelect={() => {
+                      closeAccount();
+                      props.onBilling?.();
+                    }}
+                  >
+                    {ACCOUNT_ITEMS.billing}
+                  </MenuItem>
+                )}
+                {props.onNotifications !== null && (
+                  <MenuItem
+                    onSelect={() => {
+                      closeAccount();
+                      props.onNotifications?.();
+                    }}
+                  >
+                    {ACCOUNT_ITEMS.notifications}
+                  </MenuItem>
+                )}
+                {(props.accountItems ?? []).map((item) => (
+                  <MenuItem
+                    key={item.label}
+                    onSelect={() => {
+                      closeAccount();
+                      item.onSelect();
+                    }}
+                  >
+                    {item.label}
+                  </MenuItem>
+                ))}
+                <MenuItem
+                  onSelect={() => {
+                    closeAccount();
+                    props.onSignOut();
+                  }}
+                >
+                  Sign out
+                </MenuItem>
+                <hr />
+                <div className="shortcuts" aria-label="Keyboard shortcuts">
+                  <div className="menu-label">Shortcuts</div>
+                  <dl>
+                    <dt><kbd>C</kbd></dt>
+                    <dd>Comment mode</dd>
+                    <dt><kbd>V</kbd></dt>
+                    <dd>Browse mode</dd>
+                    {props.mockupAvailable && (
+                      <>
+                        <dt><kbd>M</kbd></dt>
+                        <dd>Mockup mode</dd>
+                        <dt><kbd>O</kbd></dt>
+                        <dd>Hold to compare with the live page, in Mockup mode</dd>
+                      </>
+                    )}
+                    <dt><kbd>Esc</kbd></dt>
+                    <dd>Close or cancel</dd>
+                    <dt><kbd>{apple ? "⌘" : "Ctrl"}</kbd> <kbd>{apple ? "⇧" : "Shift"}</kbd> <kbd>\</kbd></dt>
+                    <dd>Hide or show side panel</dd>
+                    <dt><kbd>{apple ? "⌘" : "Ctrl"}</kbd> <kbd>\</kbd></dt>
+                    <dd>Hide or show Critiqs</dd>
+                  </dl>
+                </div>
+              </>
+            )}
           </Menu>
         )}
     </>

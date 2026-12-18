@@ -4,7 +4,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { type AccountItem, App, type MockupPlace, type ReviewSurface, type SupplyCapture } from "./App.tsx";
 import { convexClient } from "./convex/client.ts";
 import { convexTransport } from "./convex/transport.tsx";
-import { checkProject, type Deployment, HOSTED_BACKEND_URL, type PanelSurface, resolveDeployment } from "./deployment.ts";
+import { type Deployment, HOSTED_BACKEND_URL, type PanelSurface, readPublicProject, resolveDeployment } from "./deployment.ts";
+import { writeCachedToolbarDefault } from "./toolbar-startup.ts";
 import { attachHost } from "./host-element.ts";
 import type { CritiqsProps } from "./host.ts";
 import { CookieSession } from "./http/session.ts";
@@ -91,8 +92,14 @@ export function Connect({ props, host, shadow, readSettings = resolveDeployment,
     (async () => {
       const resolved = await readSettings(backendUrl);
       // Configured through the environment: a project the backend doesn't know stays hidden from visitors.
-      if (projectId !== undefined && (await checkProject(resolved, projectId)) === "missing") {
-        throw new Error(`The project ${projectId} doesn't exist on the Critiqs backend at ${resolved.backendUrl}. Check this app's project ID setting and backend.`);
+      if (projectId !== undefined) {
+        const checked = await readPublicProject(resolved, projectId);
+        if (checked.status === "missing") {
+          throw new Error(`The project ${projectId} doesn't exist on the Critiqs backend at ${resolved.backendUrl}. Check this app's project ID setting and backend.`);
+        }
+        if (checked.toolbarDefault !== undefined) {
+          writeCachedToolbarDefault(projectId, checked.toolbarDefault);
+        }
       }
       return resolved;
     })()

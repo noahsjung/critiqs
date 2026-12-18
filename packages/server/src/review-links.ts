@@ -1,4 +1,4 @@
-import { canonicalHost, encodeBase64Url, hostOf, isHostWithin, isLocalAddress, MAX_REVIEW_URL_LENGTH, parseProjectAddress, siteOf } from "@critiqs/core";
+import { canonicalHost, encodeBase64Url, hostOf, isHostWithin, isLocalAddress, MAX_REVIEW_URL_LENGTH, parseProjectAddress, siteOf, type ToolbarDefault } from "@critiqs/core";
 import { fail } from "./errors.ts";
 import { isPublicAddress } from "./public-web.ts";
 import { isBuildOrigin } from "./review-builds.ts";
@@ -419,6 +419,8 @@ export type ReviewOpen =
       /** Null until the viewer has signed in. */
       projectId: string | null;
       projectName: string | null;
+      /** Project-wide default floating toolbar startup state; absent from older backends. */
+      toolbarDefault?: ToolbarDefault;
       source: ReviewSource;
     };
 

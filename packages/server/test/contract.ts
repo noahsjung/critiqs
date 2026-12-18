@@ -3069,6 +3069,47 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
     expect(await outcome(backend.run((store) => ops.listThreads(store, lee, { projectId }, page)))).toBe("allowed");
   });
 
+  test(`${name}: toolbarDefault defaults to remember, persists across create/set, and only project owners can change it`, async () => {
+    const backend = fresh();
+    const { projectId, organizationId } = await danasOrganization(backend);
+    const riley = reviewer("Riley");
+    const morgan = reviewer("Morgan");
+    await invite(backend, dana, organizationId, "riley@example.com");
+    await invite(backend, dana, organizationId, "morgan@example.com", "admin");
+    await signIn(backend, riley);
+    await signIn(backend, morgan);
+
+    expect((await backend.run((store) => ops.getProject(store, dana, { projectId }))).toolbarDefault).toBe("remember");
+    expect((await backend.run((store) => ops.getProject(store, riley, { projectId }))).toolbarDefault).toBe("remember");
+
+    const set = (who: Identity | null, toolbarDefault: "remember" | "open" | "collapsed") =>
+      outcome(backend.run((store) => ops.setToolbarDefault(store, who, { projectId, toolbarDefault })));
+    const onlyOwners = "forbidden: Only the project's owners can change the default toolbar startup.";
+    expect(await set(lee, "collapsed")).toBe(onlyOwners);
+    expect(await set(riley, "collapsed")).toBe(onlyOwners);
+    expect(await set(null, "collapsed")).toBe("unauthenticated: Sign in to view feedback.");
+    expect(await outcome(backend.run((store) => ops.setToolbarDefault(store, morgan, { projectId, toolbarDefault: "closed" as "collapsed" })))).toBe(
+      "invalid: Choose remember, open, or collapsed.",
+    );
+
+    // Organization admin (Morgan) and project creator (Dana) can change it.
+    expect(await set(morgan, "collapsed")).toBe("allowed");
+    expect((await backend.run((store) => ops.getProject(store, riley, { projectId }))).toolbarDefault).toBe("collapsed");
+    expect(await set(dana, "open")).toBe("allowed");
+    expect((await backend.run((store) => ops.getProject(store, lee, { projectId }))).toolbarDefault).toBe("open");
+    expect(await set(dana, "remember")).toBe("allowed");
+    expect((await backend.run((store) => ops.getProject(store, dana, { projectId }))).toolbarDefault).toBe("remember");
+
+    // Explicit toolbarDefault on create works and invalid values are refused.
+    const collapsedProjectId = await backend.run((store) =>
+      ops.createProject(store, dana, { name: "Collapsed app", toolbarDefault: "collapsed" }),
+    );
+    expect((await backend.run((store) => ops.getProject(store, dana, { projectId: collapsedProjectId }))).toolbarDefault).toBe("collapsed");
+    expect(
+      await outcome(backend.run((store) => ops.createProject(store, dana, { name: "Bad app", toolbarDefault: "closed" as "collapsed" }))),
+    ).toBe("invalid: Choose remember, open, or collapsed.");
+  });
+
   test(`${name}: once a project is limited to its organization, people outside it are neither suggested nor emailed`, async () => {
     const backend = fresh();
     const { projectId, threadId } = await projectWithThread(backend);

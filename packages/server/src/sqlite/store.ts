@@ -16,7 +16,7 @@ export { ID_PATTERN, PREFIX } from "../sql-store.ts";
 // transaction, and operations on one database run one at a time.
 
 /** Schema version this code writes. Each migration below moves one version forward. */
-export const SCHEMA_VERSION = 28;
+export const SCHEMA_VERSION = 29;
 
 /** A migration: SQL, or a step that needs code, such as reading hashtags from existing messages. */
 type Migration = string | ((sql: SqlDriver) => void);
@@ -626,6 +626,10 @@ export const MIGRATIONS: Migration[] = [
   CREATE INDEX webhook_deliveries_by_status_lease ON webhook_deliveries (status, lease_until, seq);
   CREATE INDEX webhook_deliveries_by_project_status ON webhook_deliveries (project_id, status);
   CREATE INDEX webhook_deliveries_by_finished ON webhook_deliveries (finished_at) WHERE finished_at IS NOT NULL;
+  `,
+  // Project-wide default floating toolbar startup state (null means "remember").
+  `
+  ALTER TABLE projects ADD COLUMN toolbar_default TEXT;
   `,
 ];
 

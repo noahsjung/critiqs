@@ -35,14 +35,24 @@ export function Menu({
   useLayoutEffect(() => {
     const menu = ref.current;
     if (menu === null) return;
-    const rect = anchor.getBoundingClientRect();
-    const width = menu.offsetWidth;
-    const height = menu.offsetHeight;
-    // A select's menu lines up with its button; one wider than the button keeps the button's right edge.
-    const start = matchWidth ? Math.min(rect.left, rect.right - width) : rect.right - width;
-    const left = Math.min(Math.max(8, start), window.innerWidth - width - 8);
-    const top = placement === "above" ? rect.top - height - 6 : Math.min(rect.bottom + 6, window.innerHeight - height - 8);
-    setPosition({ left, top: Math.max(8, top) });
+    const place = () => {
+      const rect = anchor.getBoundingClientRect();
+      const width = menu.offsetWidth;
+      const height = menu.offsetHeight;
+      // A select's menu lines up with its button; one wider than the button keeps the button's right edge.
+      const start = matchWidth ? Math.min(rect.left, rect.right - width) : rect.right - width;
+      const left = Math.min(Math.max(8, start), window.innerWidth - width - 8);
+      const top = placement === "above" ? rect.top - height - 6 : Math.min(rect.bottom + 6, window.innerHeight - height - 8);
+      setPosition((current) => {
+        const nextTop = Math.max(8, top);
+        return current !== null && current.left === left && current.top === nextTop ? current : { left, top: nextTop };
+      });
+    };
+    place();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(place);
+    observer.observe(menu);
+    return () => observer.disconnect();
   }, [anchor, placement, matchWidth]);
 
   // Once placed (and so visible), move focus into the menu for keyboard use.

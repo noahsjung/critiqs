@@ -57,6 +57,7 @@ import type {
   TrackerDisconnected,
   TrackerId,
   TrackerSignInStart,
+  ToolbarDefault,
   ProjectAgentInfo,
   WebhookCreateInput,
   WebhookDeliveryView,
@@ -153,6 +154,8 @@ export interface CritiqsTransport {
   setReviewUrl(args: { projectId: string; reviewUrl: string }): Promise<void>;
   /** Sets who can review the project, for its owners; on backends whose projects report `reviewAccess`. */
   setReviewAccess(args: { projectId: string; reviewAccess: ReviewAccess }): Promise<void>;
+  /** Sets the project's default floating toolbar startup state, for its owners; on backends reporting `toolbarDefault`. */
+  setToolbarDefault(args: { projectId: string; toolbarDefault: ToolbarDefault }): Promise<void>;
   /**
    * Records that the signed-in reviewer opened the project through this
    * install, so the browser extension's project lookup finds it for them; on

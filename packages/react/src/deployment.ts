@@ -1,4 +1,4 @@
-import { type Anchor, type Target, type TargetLocation, TRACKERS, type TicketsConfig, type TrackerId, type WebhooksConfig } from "@critiqs/core";
+import { parseToolbarDefault, type Anchor, type Target, type TargetLocation, TRACKERS, type TicketsConfig, type ToolbarDefault, type TrackerId, type WebhooksConfig } from "@critiqs/core";
 
 /**
  * Critiqs Cloud's Convex deployment, used when a prototype names no backend.
@@ -82,6 +82,8 @@ export interface Deployment {
   sso?: boolean;
   /** Outgoing agent webhooks and project `@agent` handles; null or absent on older backends. */
   webhooks?: WebhooksConfig | null;
+  /** Projects store a default floating toolbar startup state (`toolbarDefault`, `setToolbarDefault`); absent from older backends. */
+  toolbarDefault?: boolean;
 }
 
 /** What `/critiqs/config` reports; only `signInUrl` is always there. */
@@ -114,6 +116,7 @@ interface ServiceConfig {
   tickets?: unknown;
   sso?: boolean;
   webhooks?: unknown;
+  toolbarDefault?: boolean;
 }
 
 /** The website a backend reports for its thread pages, when it reports them and the address is a web address. */
@@ -178,6 +181,7 @@ async function readConfig(siteUrl: string, fetchFn: typeof fetch, unreachable: s
     tickets: ticketsOf(config.tickets),
     sso: config.sso === true,
     webhooks: webhooksOf(config.webhooks),
+    toolbarDefault: config.toolbarDefault === true,
   };
 }
 
@@ -239,7 +243,7 @@ export async function resolveDeployment(given: string, fetchFn: typeof fetch = f
     );
     if (!signIn.current) throw new Error(`Critiqs's sign-in service at ${backend.signInUrl} isn't ready for this version of Critiqs yet.`);
   }
-  return { backendUrl, siteUrl, signInUrl: backend.signInUrl, transport: backend.transport, signIn: backend.signIn, mockups: backend.mockups, personalAi: backend.personalAi, modelLists: backend.modelLists, organizations: backend.organizations, organizationMembers: backend.organizationMembers, overageCap: backend.overageCap, billing: backend.billing, addressLists: backend.addressLists, addressEdits: backend.addressEdits, addressNotes: backend.addressNotes, createKeys: backend.createKeys, presetTags: backend.presetTags, connections: backend.connections, threadMadeWith: backend.threadMadeWith, threadMentions: backend.threadMentions, anchorTrigger: backend.anchorTrigger, reviewLinks: backend.reviewLinks, sites: backend.sites, thumbnails: backend.thumbnails, tickets: backend.tickets, ...(backend.webhooks === null ? {} : { webhooks: backend.webhooks }), ...(backend.sso ? { sso: true } : {}), ...(backend.website === undefined ? {} : { website: backend.website }) };
+  return { backendUrl, siteUrl, signInUrl: backend.signInUrl, transport: backend.transport, signIn: backend.signIn, mockups: backend.mockups, personalAi: backend.personalAi, modelLists: backend.modelLists, organizations: backend.organizations, organizationMembers: backend.organizationMembers, overageCap: backend.overageCap, billing: backend.billing, addressLists: backend.addressLists, addressEdits: backend.addressEdits, addressNotes: backend.addressNotes, createKeys: backend.createKeys, presetTags: backend.presetTags, connections: backend.connections, threadMadeWith: backend.threadMadeWith, threadMentions: backend.threadMentions, anchorTrigger: backend.anchorTrigger, reviewLinks: backend.reviewLinks, sites: backend.sites, thumbnails: backend.thumbnails, tickets: backend.tickets, ...(backend.toolbarDefault ? { toolbarDefault: true } : {}), ...(backend.webhooks === null ? {} : { webhooks: backend.webhooks }), ...(backend.sso ? { sso: true } : {}), ...(backend.website === undefined ? {} : { website: backend.website }) };
 }
 
 /** The thread mention suggestions are for, only for backends that take it (`threadMentions`); older ones offer the project's. */
@@ -328,17 +332,33 @@ export function locationForBackend(deployment: Deployment, location: TargetLocat
 export const PROJECT_ID_PATTERN = /^([a-z0-9]{16,64}|p_[0-9a-f]{32})$/;
 
 /**
+ * Public project status from `/critiqs/health?projectId=<id>`, including
+ * `toolbarDefault` when the project is publicly readable (`reviewAccess: "anyone"`)
+ * or the caller is an authenticated member. Private (`organization`-only)
+ * projects return `"unknown"` with no `toolbarDefault` to anonymous callers.
+ */
+export async function readPublicProject(
+  deployment: Deployment,
+  projectId: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<{ status: "found" | "missing" | "unknown"; toolbarDefault?: ToolbarDefault }> {
+  try {
+    const response = await fetchFn(`${deployment.siteUrl}/critiqs/health?projectId=${encodeURIComponent(projectId)}`);
+    if (!response.ok) return { status: "unknown" };
+    const health = (await response.json()) as { project?: unknown; toolbarDefault?: unknown };
+    const status = health.project === "found" || health.project === "missing" ? health.project : "unknown";
+    const toolbarDefault = status === "found" ? parseToolbarDefault(health.toolbarDefault) : undefined;
+    return toolbarDefault === undefined ? { status } : { status, toolbarDefault };
+  } catch {
+    return { status: "unknown" };
+  }
+}
+
+/**
  * Whether the backend knows a project, from its public health report. Only an
  * explicit "missing" counts; anything else (an older backend, a failed request)
  * is "unknown", so Critiqs isn't hidden by a check that couldn't run.
  */
 export async function checkProject(deployment: Deployment, projectId: string, fetchFn: typeof fetch = fetch): Promise<"found" | "missing" | "unknown"> {
-  try {
-    const response = await fetchFn(`${deployment.siteUrl}/critiqs/health?projectId=${encodeURIComponent(projectId)}`);
-    if (!response.ok) return "unknown";
-    const health = (await response.json()) as { project?: string };
-    return health.project === "found" || health.project === "missing" ? health.project : "unknown";
-  } catch {
-    return "unknown";
-  }
+  return (await readPublicProject(deployment, projectId, fetchFn)).status;
 }

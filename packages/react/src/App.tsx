@@ -22,10 +22,11 @@ import {
   type Target,
   type TargetLocation,
   type TicketBadge,
+  type ToolbarDefault,
 } from "@critiqs/core";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { reportConnected } from "./connected.ts";
-import type { Deployment, PanelSurface } from "./deployment.ts";
+import { type Deployment, type PanelSurface, readPublicProject } from "./deployment.ts";
 import { CritiqsRootContext, eventPath, madeUp } from "./root.ts";
 import type { CritiqsProps } from "./host.ts";
 import { errorMessage, useTransport } from "./transport.ts";
@@ -67,6 +68,7 @@ import { type MockupRequest, MockupMode, type ShowPage } from "./ui/mockup/Mocku
 import { InReviewPage, type ReviewPanel } from "./ui/review-panel.ts";
 import { pickingHint as pickingHintFor, touchScreen } from "./hints.ts";
 import { type ThumbnailRequest, useLiveThumbnail, useThumbnailCapture } from "./thumbnail.ts";
+import { toolbarPreferenceToast, useToolbarStartup } from "./toolbar-startup.ts";
 
 interface Selected {
   /** Distinguishes each opening, including reopening the same thread from another pin. */
@@ -202,6 +204,10 @@ export interface ReviewSurface {
    * page and the request is ready (`useThumbnailCapture`).
    */
   captureThumbnail?: ThumbnailRequest;
+  /** Project-wide default floating toolbar startup state for a review link (available even while signed out on public/`anyone` links). */
+  toolbarDefault?: ToolbarDefault;
+  /** Stable per-link localStorage scope used for personal toolbar preferences before sign-in reveals `projectId`. */
+  toolbarScope?: string;
 }
 
 export type { ReviewPanel };
@@ -523,6 +529,36 @@ function PanelApp({
   const inMockup = mode === "mockup" && mockupsAvailable;
   // Whether a panel shows now, Mockup mode's or the sidebar: the toolbar keeps beside it, or above a sheet.
   const panelShown = inMockup ? mockupOpen : sidebarOpen;
+  // For signed-out visitors on public (`anyone`) installed projects, read `toolbarDefault` from `/critiqs/health`
+  // (which reveals nothing for `organization`-only projects to anonymous callers).
+  const [publicToolbarDefault, setPublicToolbarDefault] = useState<{ projectId: string; value: ToolbarDefault } | null>(null);
+  useEffect(() => {
+    if (signedIn || projectId === null || deployment.toolbarDefault !== true || review !== undefined) return;
+    let cancelled = false;
+    void readPublicProject(deployment, projectId).then((result) => {
+      if (!cancelled && result.toolbarDefault !== undefined) {
+        setPublicToolbarDefault({ projectId, value: result.toolbarDefault });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [signedIn, projectId, deployment, review]);
+  const toolbarScope = projectId ?? review?.toolbarScope ?? "default";
+  const fallbackToolbarPrefScope = projectId !== null && review?.toolbarScope !== undefined ? review.toolbarScope : undefined;
+  const serverToolbarDefault =
+    projectQuery.status === "ready"
+      ? projectQuery.data.toolbarDefault
+      : publicToolbarDefault?.projectId === projectId
+        ? publicToolbarDefault.value
+        : review?.toolbarDefault;
+  const toolbarStartup = useToolbarStartup({
+    scope: toolbarScope,
+    fallbackPrefScope: fallbackToolbarPrefScope,
+    serverProjectDefault: serverToolbarDefault,
+    hasDeepLink: pendingLink !== null,
+    sidebarOpen: panelShown,
+  });
   // Panel-only with no open panel (e.g. after leaving Mockup mode or closing from a review bar) is hidden.
   const hidden = visibility === "hidden" || (visibility === "panel-only" && !panelShown);
   const hiddenChanged = useRef(onHiddenChange);
@@ -936,8 +972,9 @@ function PanelApp({
   // Shareable links open their message once the reviewer is signed in (F10).
   useEffect(() => {
     if (pendingLink === null) return;
+    toolbarStartup.expand({ persist: false });
+    setSidebarOpen(true);
     if (!signedIn || projectId === null) {
-      setSidebarOpen(true);
       return;
     }
     select(pendingLink.threadId, { messageId: pendingLink.messageId });
@@ -946,7 +983,7 @@ function PanelApp({
     setPendingLink(null);
     // Only a link in the page's address is taken out of it; a comment the panel was asked to open never touched it.
     if (parseLink(page.getState().url) !== null) void page.request("removeLink", {}).catch((error) => console.warn("Critiqs: the link couldn't be taken out of the page's address", error));
-  }, [pendingLink, signedIn, projectId, select, setSidebarOpen, page]);
+  }, [pendingLink, signedIn, projectId, select, setSidebarOpen, page, toolbarStartup.expand]);
 
   const linkFor = useCallback(
     (pageUrl: string, threadId: string, messageId: string | null) =>
@@ -1321,8 +1358,9 @@ function PanelApp({
     }
   };
   const dismissScopeHelp = useRef<(() => void) | null>(null);
-  const keys = useRef({ mode, reattaching, picked, needsSetup, cancelComment, closeThread, hidden, toggleAllVisibility, toggleSidePanel, unavailable: required && projectMissing, inMockup, mockupsOffered, chooseMode, signedIn, authLoading, signIn, closeMockupPanel });
-  keys.current = { mode, reattaching, picked, needsSetup, cancelComment, closeThread, hidden, toggleAllVisibility, toggleSidePanel, unavailable: required && projectMissing, inMockup, mockupsOffered, chooseMode, signedIn, authLoading, signIn, closeMockupPanel };
+  const expandToolbarOnShortcut = useCallback(() => toolbarStartup.expand({ persist: true }), [toolbarStartup.expand]);
+  const keys = useRef({ mode, reattaching, picked, needsSetup, cancelComment, closeThread, hidden, toggleAllVisibility, toggleSidePanel, unavailable: required && projectMissing, inMockup, mockupsOffered, chooseMode, signedIn, authLoading, signIn, closeMockupPanel, expandToolbarOnShortcut });
+  keys.current = { mode, reattaching, picked, needsSetup, cancelComment, closeThread, hidden, toggleAllVisibility, toggleSidePanel, unavailable: required && projectMissing, inMockup, mockupsOffered, chooseMode, signedIn, authLoading, signIn, closeMockupPanel, expandToolbarOnShortcut };
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (keys.current.unavailable || madeUp(event, trustedEventsOnly)) return;
@@ -1393,12 +1431,14 @@ function PanelApp({
         // Handled, so the key types nothing: C can open a kept draft's comment
         // field, which takes focus before the key's text would arrive.
         event.preventDefault();
+        current.expandToolbarOnShortcut();
         setMode((mode) => (mode === "comment" ? "browse" : "comment"));
         // Signed out, entering Comment mode asks to sign in, as the toolbar's Comment button does; not while the
         // backend is still checking a sign-in, and not in a review link's page, whose reviewer signs in to post.
         if (current.mode !== "comment" && !current.signedIn && !current.authLoading && reviewRef.current === undefined) current.signIn();
       } else if (key === "m" && current.mockupsOffered) {
         event.preventDefault();
+        current.expandToolbarOnShortcut();
         // A review link's page starts in Comment mode, and leaving Mockup mode returns there.
         current.chooseMode(current.mode === "mockup" ? (reviewRef.current === undefined ? "browse" : "comment") : "mockup");
       }
@@ -1639,6 +1679,7 @@ function PanelApp({
             addressEdits={deployment.addressEdits === true}
             addressNotes={deployment.addressNotes === true}
             sites={deployment.sites === true}
+            toolbarDefaultSupported={deployment.toolbarDefault === true}
             onSignIn={signIn}
             configuredProjectId={configuredProject}
             browserProjectId={browserProject}
@@ -1737,6 +1778,7 @@ function PanelApp({
               onSetup={() => setPanel("setup")}
               onDocs={() => setPanel("docs")}
               organizationMembers={organizationMembers}
+              toolbarDefaultSupported={deployment.toolbarDefault === true}
               notify={notify}
             />
           )}
@@ -2050,6 +2092,14 @@ function PanelApp({
         sidebarLeft={panelShown && !sheet ? windowWidth - sideWidth : undefined}
         aboveSheet={panelShown && sheet}
         accountItems={accountItems ?? NO_ACCOUNT_ITEMS}
+        collapsed={toolbarStartup.collapsed}
+        onCollapsedChange={toolbarStartup.setCollapsed}
+        toolbarPreference={toolbarStartup.preference}
+        projectToolbarDefault={toolbarStartup.projectDefault}
+        onToolbarPreference={(pref) => {
+          toolbarStartup.setPreference(pref);
+          notify(toolbarPreferenceToast(pref, toolbarStartup.projectDefault));
+        }}
       />
       {signedIn && bulkTickets && projectId !== null && reviewerId !== null && bulkAccounts.length > 0 && (
         <BulkCreateTicketsDialog

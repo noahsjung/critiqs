@@ -116,6 +116,8 @@ export function convexTransport(client: ConvexReactClient, deployment: Deploymen
       change(mutation(api.projects.setReviewUrl, { projectId: projectId as Id<"projects">, reviewUrl })),
     setReviewAccess: ({ projectId, reviewAccess }) =>
       change(mutation(api.projects.setReviewAccess, { projectId: projectId as Id<"projects">, reviewAccess })),
+    setToolbarDefault: ({ projectId, toolbarDefault }) =>
+      change(mutation(api.projects.setToolbarDefault, { projectId: projectId as Id<"projects">, toolbarDefault })),
     recordProjectOpened: (projectId) => change(mutation(api.projects.recordOpened, { projectId: projectId as Id<"projects"> })),
     useProjectAddresses: (projectId) => useQueryState(api.projects.addresses, projectId === null ? "skip" : { projectId: projectId as Id<"projects"> }),
     useProjectAddressNotes: (projectId) => useQueryState(api.projects.addressNotes, projectId === null ? "skip" : { projectId: projectId as Id<"projects"> }),

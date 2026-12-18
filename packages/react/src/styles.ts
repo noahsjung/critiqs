@@ -100,6 +100,8 @@ a.link-btn:hover { text-decoration: underline; }
 .menu { position: fixed; min-width: 220px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow-y: auto; background: var(--surface); color: var(--text); border: 1px solid var(--border);
   border-radius: 10px; box-shadow: var(--shadow); padding: 6px; z-index: 2; }
 .menu .menu-label { padding: 6px 8px 4px; font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.menu .menu-note { padding: 0 8px 6px; font-size: 12px; color: var(--muted); }
+.menu .menu-item.menu-back { font-weight: 600; }
 .menu .menu-item { display: flex; width: 100%; align-items: center; gap: 8px; border: 0; background: none; text-align: left;
   padding: 6px 8px; border-radius: 6px; overflow-wrap: anywhere; }
 .menu .menu-item:hover { background: var(--hover); }
@@ -384,7 +386,7 @@ button.hashtag { cursor: pointer; }
 .setup-section { display: flex; flex-direction: column; gap: var(--space-1); padding-top: var(--space-3); border-top: 1px solid var(--border); }
 .setup-section .row.between { flex-wrap: wrap; column-gap: var(--space-3); }
 .setup-section .note { overflow-wrap: anywhere; }
-.who-can-review .ds-select { width: 100%; }
+.who-can-review .ds-select, .toolbar-default-setting .ds-select { width: 100%; }
 .site-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .site-rows li { min-height: 28px; }
 .site-rows .site-name { min-width: 0; overflow-wrap: anywhere; }

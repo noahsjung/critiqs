@@ -86,6 +86,7 @@ test("reports itself as a server in the host app, current with the component", a
     onboardingAnswers: true,
     developerEmails: false,
     reviewAccess: true,
+    toolbarDefault: true,
     threadPages: true,
     addressLists: true,
     addressEdits: true,
@@ -656,6 +657,7 @@ test("reports health for critiqs doctor, as Convex backends do", async () => {
     project: "found",
     reviewAddress: false,
     reviewAddressLocal: false,
+    toolbarDefault: "remember",
   });
   expect((await (await handler.fetch(new Request(`${SITE}/critiqs/critiqs/health?projectId=p_0`))).json()).project).toBe("missing");
   const tailnet = (await dana.api("createProject", { name: "Tailnet", reviewUrl: "https://devbox.tail1234.ts.net/app/", reviewAccess: "anyone" })).body.value;
@@ -669,14 +671,17 @@ test("health describes a project limited to its organization only to its members
   const dana = await signIn(handler, sent, "dana@example.com", "Dana");
   const lee = await signIn(handler, sent, "lee@example.com", "Lee");
   const projectId = (await dana.api("createProject", { name: "Pilot", reviewUrl: "https://proto.example/admin" })).body.value;
-  const project = (health: Record<string, unknown>) => ({ project: health.project, reviewAddress: health.reviewAddress, reviewAddressLocal: health.reviewAddressLocal });
-  const nothing = { project: undefined, reviewAddress: undefined, reviewAddressLocal: undefined };
+  await dana.api("setToolbarDefault", { projectId, toolbarDefault: "collapsed" });
+  const project = (health: Record<string, unknown>) => ({ project: health.project, reviewAddress: health.reviewAddress, reviewAddressLocal: health.reviewAddressLocal, toolbarDefault: health.toolbarDefault });
+  const nothing = { project: undefined, reviewAddress: undefined, reviewAddressLocal: undefined, toolbarDefault: undefined };
   const path = `/critiqs/critiqs/health?projectId=${projectId}`;
   const anonymous = await (await handler.fetch(new Request(`${SITE}${path}`))).json();
   expect(project(anonymous)).toEqual(nothing);
   expect(anonymous.mentionEmails).toEqual({ overdue: false, waitingSince: null, last: null });
   expect(project(await (await lee.request(path)).json())).toEqual(nothing);
-  expect(project(await (await dana.request(path)).json())).toEqual({ project: "found", reviewAddress: true, reviewAddressLocal: false });
+  expect(project(await (await dana.request(path)).json())).toEqual({ project: "found", reviewAddress: true, reviewAddressLocal: false, toolbarDefault: "collapsed" });
+  const config = await (await handler.fetch(new Request(`${SITE}/critiqs/critiqs/config`))).json();
+  expect(config.toolbarDefault).toBe(true);
 });
 
 // Regressions from review

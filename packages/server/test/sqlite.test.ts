@@ -749,3 +749,26 @@ test("SQLite: upgrading a version 25 database keeps existing projects active and
   await store.transaction((s) => s.projects.patch(project, { deletion: null }));
   expect((await store.transaction((s) => s.projects.inOrganization(org, 10))).map((p) => p._id)).toEqual([project]);
 });
+
+test("SQLite: upgrading a version 28 database adds toolbar_default with null defaulting to remember", async () => {
+  const driver = bunDriver(new Database(":memory:"));
+  for (const migration of MIGRATIONS.slice(0, 28)) {
+    if (typeof migration === "string") driver.exec(migration);
+    else migration(driver);
+  }
+  driver.exec("PRAGMA user_version = 28");
+  const dana = `u_${"5".repeat(32)}`;
+  const org = `o_${"6".repeat(32)}`;
+  const project = `p_${"7".repeat(32)}`;
+  driver.run("INSERT INTO users (id, token, name, email, home_organization_id) VALUES (?, 'https://auth.example|dana', 'Dana', 'dana@example.com', ?)", [dana, org]);
+  driver.run("INSERT INTO organizations (id, name, created_by, created_at) VALUES (?, 'Dana Org', ?, 1)", [org, dana]);
+  driver.run("INSERT INTO memberships (id, organization_id, user_id, role, created_at) VALUES (?, ?, ?, 'admin', 1)", [`b_${"8".repeat(32)}`, org, dana]);
+  driver.run("INSERT INTO projects (id, name, tags, created_by, created_at, organization_id) VALUES (?, 'Pre-toolbar App', '[]', ?, 1, ?)", [project, dana, org]);
+  const store = new SqliteStore(driver);
+  expect(driver.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(SCHEMA_VERSION);
+  expect((await store.transaction((s) => s.projects.get(project)))?.toolbarDefault).toBeUndefined();
+  const id = { tokenIdentifier: "https://auth.example|dana", name: "Dana", email: "dana@example.com", emailVerified: true, pictureUrl: null, profileVersion: null };
+  expect((await store.transaction((s) => operations.getProject(s, id, { projectId: project }))).toolbarDefault).toBe("remember");
+  await store.transaction((s) => operations.setToolbarDefault(s, id, { projectId: project, toolbarDefault: "collapsed" }));
+  expect((await store.transaction((s) => operations.getProject(s, id, { projectId: project }))).toolbarDefault).toBe("collapsed");
+});

@@ -2,6 +2,7 @@ import type { ProjectInfo } from "@critiqs/core";
 import type { Reviewer } from "../session.ts";
 import { copyText } from "./common.tsx";
 import { PlanUsage } from "./Setup.tsx";
+import { ToolbarDefaultSetting } from "./ToolbarDefaultSetting.tsx";
 import { WhoHasAccess } from "./WhoHasAccess.tsx";
 import { useCritiqsRoot } from "../root.ts";
 
@@ -21,6 +22,7 @@ export function ProjectPanel({
   onSetup,
   onDocs,
   organizationMembers,
+  toolbarDefaultSupported = false,
   notify,
 }: {
   project: ProjectInfo;
@@ -34,6 +36,8 @@ export function ProjectPanel({
   onDocs: () => void;
   /** The backend's configuration reports `organizationMembers`, so admins manage who has access here. */
   organizationMembers: boolean;
+  /** The backend's configuration reports `toolbarDefault`, so owners manage the project-wide toolbar default here. */
+  toolbarDefaultSupported?: boolean;
   notify: (message: string) => void;
 }) {
   const { shadow } = useCritiqsRoot();
@@ -58,6 +62,8 @@ export function ProjectPanel({
       </section>
 
       <WhoHasAccess project={project} reviewer={reviewer} organizationMembers={organizationMembers} notify={notify} />
+
+      <ToolbarDefaultSetting project={project} supported={toolbarDefaultSupported} notify={notify} />
 
       <section className="review-address" aria-label="Your email notifications">
         <strong>Your email notifications</strong>

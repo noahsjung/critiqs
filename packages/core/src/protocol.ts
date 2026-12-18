@@ -1,6 +1,7 @@
 import type { ThreadMockup } from "./mockup.ts";
 import type { ProjectThumbnail } from "./thumbnails.ts";
 import type { ThreadTicket, TicketBadge, TicketLinkView } from "./tickets.ts";
+import type { ToolbarDefault } from "./toolbar.ts";
 import type { Anchor, Revision, TargetLocation } from "./types.ts";
 import type { AgentMentionView } from "./webhooks.ts";
 
@@ -38,6 +39,8 @@ export interface ProjectInfo {
   organization?: { id: string; name: string; role: OrganizationRole };
   /** Who can review the project; absent from backends before the setting, where anyone who signs in can. */
   reviewAccess?: ReviewAccess;
+  /** Default startup state for the floating toolbar; absent from backends before the setting, where `"remember"` applies. */
+  toolbarDefault?: ToolbarDefault;
 }
 
 /** A project in the signed-in person's workspace: one they can review, in an organization they belong to or created before organizations. */
