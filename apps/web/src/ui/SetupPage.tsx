@@ -1,5 +1,5 @@
 import { installCommands, PROJECT_ID_PATTERN, TOOLBAR_DEFAULT_LABELS, type ToolbarDefault } from "@critiqs/core";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { type Backend, failureMessage, type SetupInfo, useAcceptInvites, useAuth, useBackend } from "../backend.ts";
 import { copy } from "../copy.ts";
 import { Select, type QueryState } from "../shared.ts";
@@ -112,17 +112,22 @@ function SetupToolbarDefaultSection({ projectId }: { projectId: string }) {
   const project = backend.useProject(backend.toolbarDefault ? projectId : null);
   const labelId = useId();
   const [saving, setSaving] = useState<ToolbarDefault | null>(null);
-  const [savedLabel, setSavedLabel] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (toast === null) return;
+    const timer = window.setTimeout(() => setToast(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
   if (!backend.toolbarDefault || project.status !== "ready" || !project.data.isOwner || project.data.toolbarDefault === undefined) return null;
   const value = saving ?? project.data.toolbarDefault;
   const choose = async (next: ToolbarDefault) => {
     setSaving(next);
     setError(null);
-    setSavedLabel(null);
+    setToast(null);
     try {
       await backend.setToolbarDefault(project.data._id, next);
-      setSavedLabel(TOOLBAR_DEFAULT_LABELS[next]);
+      setToast(copy.setup.toolbarDefaultSaved(TOOLBAR_DEFAULT_LABELS[next]));
     } catch (failure) {
       setError(failureMessage(failure, copy.setup.toolbarDefaultFailed));
     } finally {
@@ -133,6 +138,11 @@ function SetupToolbarDefaultSection({ projectId }: { projectId: string }) {
     <section className="setup-setting" aria-labelledby={labelId}>
       <h2 id={labelId}>{copy.setup.toolbarDefaultTitle}</h2>
       <p className="note">{copy.setup.toolbarDefaultNote}</p>
+      {error !== null && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
       <Select
         value={value}
         options={TOOLBAR_DEFAULT_OPTIONS}
@@ -140,15 +150,10 @@ function SetupToolbarDefaultSection({ projectId }: { projectId: string }) {
         disabled={saving !== null}
         onChange={(next) => void choose(next as ToolbarDefault)}
       />
-      {savedLabel !== null && (
-        <p className="note" role="status">
-          {copy.setup.toolbarDefaultSaved(savedLabel)}
-        </p>
-      )}
-      {error !== null && (
-        <p className="error" role="alert">
-          {error}
-        </p>
+      {toast !== null && (
+        <div className="workspace-toast" role="status" aria-live="polite">
+          <span className="workspace-toast-text">{toast}</span>
+        </div>
       )}
     </section>
   );

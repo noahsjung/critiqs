@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { TOOLBAR_PREFERENCES, type Rect, type ToolbarDefault, type ToolbarPreference } from "@critiqs/core";
 import { useStoredState } from "../hooks.ts";
 import { toolbarPreferenceLabel, toolbarPreferenceSummary } from "../toolbar-startup.ts";
@@ -95,6 +95,8 @@ export function Toolbar(props: ToolbarProps) {
   const account = useMenu();
   const options = useMenu();
   const [accountView, setAccountView] = useState<"main" | "toolbar">("main");
+  const toolbarPrefHeadingId = useId();
+  const accountToolbarHeadingId = useId();
   const closeAccount = () => {
     setAccountView("main");
     account.close();
@@ -332,20 +334,22 @@ export function Toolbar(props: ToolbarProps) {
       </div>
         {!props.hidden && options.open && props.reviewer === null && (
           <Menu anchor={options.anchor!} onClose={options.close} placement={atTop ? "below" : "above"}>
-            <div className="menu-label">Toolbar startup</div>
+            <div className="menu-label" id={toolbarPrefHeadingId}>Toolbar startup</div>
             <div className="menu-note">Only affects you on this project.</div>
-            {TOOLBAR_PREFERENCES.map((choice) => (
-              <MenuItem
-                key={choice}
-                selected={toolbarPreference === choice}
-                onSelect={() => {
-                  onToolbarPreference(choice);
-                  options.close();
-                }}
-              >
-                {toolbarPreferenceLabel(choice, projectToolbarDefault)}
-              </MenuItem>
-            ))}
+            <div role="group" aria-labelledby={toolbarPrefHeadingId}>
+              {TOOLBAR_PREFERENCES.map((choice) => (
+                <MenuItem
+                  key={choice}
+                  selected={toolbarPreference === choice}
+                  onSelect={() => {
+                    onToolbarPreference(choice);
+                    options.close();
+                  }}
+                >
+                  {toolbarPreferenceLabel(choice, projectToolbarDefault)}
+                </MenuItem>
+              ))}
+            </div>
             <hr />
             <div className="shortcuts" aria-label="Keyboard shortcuts">
               <div className="menu-label">Shortcuts</div>
@@ -373,7 +377,7 @@ export function Toolbar(props: ToolbarProps) {
           </Menu>
         )}
         {!props.hidden && account.open && props.reviewer !== null && (
-          <Menu anchor={account.anchor!} onClose={closeAccount} placement={atTop ? "below" : "above"}>
+          <Menu key={accountView} anchor={account.anchor!} onClose={closeAccount} placement={atTop ? "below" : "above"}>
             {accountView === "toolbar" ? (
               <>
                 <button
@@ -383,22 +387,24 @@ export function Toolbar(props: ToolbarProps) {
                   onClick={() => setAccountView("main")}
                 >
                   <BackIcon />
-                  <span>Toolbar startup</span>
+                  <span id={accountToolbarHeadingId}>Toolbar startup</span>
                 </button>
                 <div className="menu-note">Only affects you on this project.</div>
                 <hr />
-                {TOOLBAR_PREFERENCES.map((choice) => (
-                  <MenuItem
-                    key={choice}
-                    selected={toolbarPreference === choice}
-                    onSelect={() => {
-                      onToolbarPreference(choice);
-                      closeAccount();
-                    }}
-                  >
-                    {toolbarPreferenceLabel(choice, projectToolbarDefault)}
-                  </MenuItem>
-                ))}
+                <div role="group" aria-labelledby={accountToolbarHeadingId}>
+                  {TOOLBAR_PREFERENCES.map((choice) => (
+                    <MenuItem
+                      key={choice}
+                      selected={toolbarPreference === choice}
+                      onSelect={() => {
+                        onToolbarPreference(choice);
+                        closeAccount();
+                      }}
+                    >
+                      {toolbarPreferenceLabel(choice, projectToolbarDefault)}
+                    </MenuItem>
+                  ))}
+                </div>
               </>
             ) : (
               <>

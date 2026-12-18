@@ -353,12 +353,3 @@ export async function readPublicProject(
     return { status: "unknown" };
   }
 }
-
-/**
- * Whether the backend knows a project, from its public health report. Only an
- * explicit "missing" counts; anything else (an older backend, a failed request)
- * is "unknown", so Critiqs isn't hidden by a check that couldn't run.
- */
-export async function checkProject(deployment: Deployment, projectId: string, fetchFn: typeof fetch = fetch): Promise<"found" | "missing" | "unknown"> {
-  return (await readPublicProject(deployment, projectId, fetchFn)).status;
-}

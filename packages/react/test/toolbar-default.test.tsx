@@ -9,6 +9,7 @@ import {
   TOOLBAR_COLLAPSED_KEY,
   toolbarPreferenceKey,
   toolbarProjectDefaultKey,
+  useToolbarStartup,
 } from "../src/toolbar-startup.ts";
 import { CritiqsRequestError, TransportContext } from "../src/transport.ts";
 import { type FakeBackend, fakeTransport } from "./fake-transport.tsx";
@@ -346,4 +347,134 @@ test("signed-out visitor on a public (anyone) project loads toolbarDefault from 
   const priv = await mountApp({ signedIn: false, projectId: "org-1", project: null });
   expect(priv.isCollapsed()).toBe(false);
   expect(localStorage.getItem(toolbarProjectDefaultKey("org-1"))).toBeNull();
+});
+
+test("signing in on a review link preserves the visitor's in-session open/close choice", async () => {
+  let latest!: ReturnType<typeof useToolbarStartup>;
+  function Harness({
+    scope,
+    fallbackPrefScope,
+    serverProjectDefault,
+  }: {
+    scope: string;
+    fallbackPrefScope?: string;
+    serverProjectDefault: ToolbarDefault | undefined;
+  }) {
+    latest = useToolbarStartup({
+      scope,
+      fallbackPrefScope,
+      serverProjectDefault,
+      hasDeepLink: false,
+      sidebarOpen: false,
+    });
+    return null;
+  }
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  host = container;
+  root = createRoot(container);
+
+  await act(async () => {
+    root!.render(<Harness scope="review-link:deadbeef" serverProjectDefault="collapsed" />);
+  });
+  expect(latest.collapsed).toBe(true);
+
+  // Visitor expands the toolbar while signed out, then signs in so scope upgrades to projectId.
+  await act(async () => {
+    latest.setCollapsed(false);
+  });
+  expect(latest.collapsed).toBe(false);
+
+  await act(async () => {
+    root!.render(<Harness scope="proj-1" fallbackPrefScope="review-link:deadbeef" serverProjectDefault="collapsed" />);
+  });
+  expect(latest.collapsed).toBe(false);
+
+  // Switching to a genuinely different project (not an upgrade from fallbackPrefScope) re-initializes.
+  await act(async () => {
+    root!.render(<Harness scope="proj-2" serverProjectDefault="collapsed" />);
+  });
+  expect(latest.collapsed).toBe(true);
+});
+
+test("stale cache reconciles once on reload after remote admin change, without snapping shut on later live updates", async () => {
+  localStorage.setItem(toolbarProjectDefaultKey("proj-1"), JSON.stringify("open"));
+  let latest!: ReturnType<typeof useToolbarStartup>;
+  function Harness({ serverProjectDefault }: { serverProjectDefault: ToolbarDefault | undefined }) {
+    latest = useToolbarStartup({
+      scope: "proj-1",
+      serverProjectDefault,
+      hasDeepLink: false,
+      sidebarOpen: false,
+    });
+    return null;
+  }
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  host = container;
+  root = createRoot(container);
+
+  // Initial paint uses cached "open", then first authoritative server answer ("collapsed") reconciles startup state.
+  await act(async () => {
+    root!.render(<Harness serverProjectDefault={undefined} />);
+  });
+  expect(latest.collapsed).toBe(false);
+
+  await act(async () => {
+    root!.render(<Harness serverProjectDefault="collapsed" />);
+  });
+  expect(latest.collapsed).toBe(true);
+  expect(JSON.parse(localStorage.getItem(toolbarProjectDefaultKey("proj-1"))!)).toBe("collapsed");
+
+  // User opens the toolbar in-session; a later live admin change does NOT snap it closed.
+  await act(async () => {
+    latest.setCollapsed(false);
+  });
+  await act(async () => {
+    root!.render(<Harness serverProjectDefault="open" />);
+  });
+  await act(async () => {
+    root!.render(<Harness serverProjectDefault="collapsed" />);
+  });
+  expect(latest.collapsed).toBe(false);
+});
+
+test("account menu preserves keyboard focus when switching to Toolbar startup and back", async () => {
+  const app = await mountApp({ project: makeProject({ toolbarDefault: "collapsed" }) });
+  await act(async () => {
+    app.shadow.querySelector<HTMLButtonElement>('button[aria-label="Show Critiqs toolbar"]')!.click();
+  });
+  await frames();
+
+  await act(async () => {
+    app.shadow.querySelector<HTMLButtonElement>('button[aria-label="Signed in as Dana"]')!.click();
+  });
+  await frames();
+  const startupItem = [...app.shadow.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')].find((el) =>
+    el.textContent?.includes("Toolbar startup"),
+  )!;
+  await act(async () => startupItem.click());
+  await frames();
+
+  // Focus lands on the checked radio item inside the Toolbar startup sub-view.
+  const activeInSubView = app.shadow.activeElement as HTMLElement | null;
+  expect(activeInSubView?.getAttribute("role")).toBe("menuitemradio");
+  expect(activeInSubView?.getAttribute("aria-checked")).toBe("true");
+  expect(activeInSubView?.textContent).toContain("Follow project default (Always closed)");
+
+  // Going Back keeps focus inside the main account menu.
+  const backBtn = app.shadow.querySelector<HTMLButtonElement>('[role="menu"] button.menu-back')!;
+  await act(async () => backBtn.click());
+  await frames();
+  const activeBackInMain = app.shadow.activeElement as HTMLElement | null;
+  expect(activeBackInMain).not.toBeNull();
+  expect(activeBackInMain?.closest('[role="menu"]')).not.toBeNull();
+});
+
+test("deep link opens sidebar without persisting critiqs:sidebar-open across future ordinary loads", async () => {
+  localStorage.setItem(toolbarProjectDefaultKey("proj-1"), JSON.stringify("collapsed"));
+  const app = await mountApp({ project: makeProject({ toolbarDefault: "collapsed" }), openThread: "thread-1" });
+  expect(app.isCollapsed()).toBe(false);
+  expect(app.shadow.querySelector("aside.sidebar")).not.toBeNull();
+  expect(localStorage.getItem("critiqs:sidebar-open")).toBe("false");
 });

@@ -1,3 +1,4 @@
+import type { ToolbarDefault } from "@critiqs/core";
 import type { ConvexReactClient } from "convex/react";
 import { useEffect, useMemo, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -84,13 +85,16 @@ export function Connect({ props, host, shadow, readSettings = resolveDeployment,
   const required = props.requireProjectId === true;
   // Only a required project is checked against the backend, so only its changes start a new check.
   const projectId = required ? props.projectId : undefined;
-  const [deployment, setDeployment] = useState<Deployment | { error: string } | null>(null);
+  const [deployment, setDeployment] = useState<
+    { deployment: Deployment; initialToolbarDefault?: { projectId: string; value: ToolbarDefault } } | { error: string } | null
+  >(null);
 
   useEffect(() => {
     let cancelled = false;
     setDeployment(null);
     (async () => {
       const resolved = await readSettings(backendUrl);
+      let initialToolbarDefault: { projectId: string; value: ToolbarDefault } | undefined;
       // Configured through the environment: a project the backend doesn't know stays hidden from visitors.
       if (projectId !== undefined) {
         const checked = await readPublicProject(resolved, projectId);
@@ -99,11 +103,12 @@ export function Connect({ props, host, shadow, readSettings = resolveDeployment,
         }
         if (checked.toolbarDefault !== undefined) {
           writeCachedToolbarDefault(projectId, checked.toolbarDefault);
+          initialToolbarDefault = { projectId, value: checked.toolbarDefault };
         }
       }
-      return resolved;
+      return { deployment: resolved, initialToolbarDefault };
     })()
-      .then((resolved) => !cancelled && setDeployment(resolved))
+      .then((result) => !cancelled && setDeployment(result))
       .catch((error) => {
         if (cancelled) return;
         const message = error instanceof Error ? error.message : String(error);
@@ -117,17 +122,29 @@ export function Connect({ props, host, shadow, readSettings = resolveDeployment,
 
   if (deployment === null) return null;
   if ("error" in deployment) return required ? null : <Unavailable message={deployment.error} />;
-  return <Connected props={props} host={host} shadow={shadow} deployment={deployment} {...page} />;
+  return (
+    <Connected
+      props={props}
+      host={host}
+      shadow={shadow}
+      deployment={deployment.deployment}
+      initialToolbarDefault={deployment.initialToolbarDefault}
+      {...page}
+    />
+  );
 }
 
-type ConnectedProps = Placed & { deployment: Deployment } & PanelPage;
+type ConnectedProps = Placed & {
+  deployment: Deployment;
+  initialToolbarDefault?: { projectId: string; value: ToolbarDefault };
+} & PanelPage;
 
 function Connected(args: ConnectedProps) {
   return args.deployment.transport === "http" ? <ConnectedHttp {...args} /> : <ConnectedConvex {...args} />;
 }
 
 /** A server in the host app: cookie sign-in on this site, checked for changes every few seconds. */
-function ConnectedHttp({ props, host, shadow, deployment, page, supplyCapture, review, surface, trustedEventsOnly, accountItems, hidden, onHiddenChange }: ConnectedProps) {
+function ConnectedHttp({ props, host, shadow, deployment, initialToolbarDefault, page, supplyCapture, review, surface, trustedEventsOnly, accountItems, hidden, onHiddenChange }: ConnectedProps) {
   const session = useMemo(() => new CookieSession(deployment.backendUrl, deployment.signIn), [deployment.backendUrl, deployment.signIn]);
   const transport = useMemo(() => httpTransport(deployment, session), [deployment, session]);
   useEffect(() => {
@@ -135,12 +152,12 @@ function ConnectedHttp({ props, host, shadow, deployment, page, supplyCapture, r
   }, [session]);
   return (
     <TransportContext.Provider value={transport}>
-      <App props={props} deployment={deployment} session={session} host={host} shadow={shadow} page={page} supplyCapture={supplyCapture} review={review} surface={surface} trustedEventsOnly={trustedEventsOnly} accountItems={accountItems} hidden={hidden} onHiddenChange={onHiddenChange} />
+      <App props={props} deployment={deployment} initialToolbarDefault={initialToolbarDefault} session={session} host={host} shadow={shadow} page={page} supplyCapture={supplyCapture} review={review} surface={surface} trustedEventsOnly={trustedEventsOnly} accountItems={accountItems} hidden={hidden} onHiddenChange={onHiddenChange} />
     </TransportContext.Provider>
   );
 }
 
-function ConnectedConvex({ props, host, shadow, deployment, session: own, surface, ...panel }: ConnectedProps) {
+function ConnectedConvex({ props, host, shadow, deployment, initialToolbarDefault, session: own, surface, ...panel }: ConnectedProps) {
   const session = useMemo(() => own ?? new Session(deployment.signInUrl), [own, deployment.signInUrl]);
   // Created in an effect so its cleanup closes the same client; StrictMode
   // remounts would otherwise reuse a closed one.
@@ -161,7 +178,7 @@ function ConnectedConvex({ props, host, shadow, deployment, session: own, surfac
   return (
     <TransportContext.Provider value={transport}>
       {transport.wrap(
-        <App props={props} deployment={deployment} session={session} host={host} shadow={shadow} surface={surface} {...panel} />,
+        <App props={props} deployment={deployment} initialToolbarDefault={initialToolbarDefault} session={session} host={host} shadow={shadow} surface={surface} {...panel} />,
       )}
     </TransportContext.Provider>
   );

@@ -153,6 +153,7 @@ describe("apps/web toolbar default setting", () => {
     for (let i = 0; i < 4; i++) await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
     expect(capturedOptions).not.toBeNull();
     expect(capturedOptions!.review?.toolbarDefault).toBe("collapsed");
-    expect(capturedOptions!.review?.toolbarScope).toBe(`review-link:${linkKey}`);
+    expect(capturedOptions!.review?.toolbarScope).toMatch(/^review-link:[0-9a-f]{16}$/);
+    expect(capturedOptions!.review?.toolbarScope).not.toContain(linkKey);
   });
 });

@@ -110,6 +110,7 @@ export function createDemoTransport(
     createProject: async () => { throw readOnlyDemoError("Creating projects"); },
     setReviewUrl: async () => { throw readOnlyDemoError("Review URL settings"); },
     setReviewAccess: async () => { throw readOnlyDemoError("Access settings"); },
+    setToolbarDefault: async () => { throw readOnlyDemoError("Toolbar startup"); },
     recordProjectOpened: async () => undefined,
     useProjectAddresses: () => ({ status: "ready" as const, data: [] }),
     useProjectAddressNotes: () => ({ status: "ready" as const, data: [] }),

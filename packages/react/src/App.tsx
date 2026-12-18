@@ -253,6 +253,8 @@ interface AppProps {
   secretScreens?: SecretScreens;
   /** Keeps a comment being written when the sign-in ends, for the same reviewer, where the panel is drawn anew after signing in again (the browser extension). */
   keptDrafts?: KeptDrafts;
+  /** Pre-fetched public project toolbar default from Connect's initial `/critiqs/health` check, avoiding a duplicate request. */
+  initialToolbarDefault?: { projectId: string; value: ToolbarDefault };
 }
 
 /**
@@ -316,6 +318,7 @@ function PanelApp({
   hidden: hiddenFromSurface,
   onHiddenChange,
   keptDrafts,
+  initialToolbarDefault,
 }: Omit<AppProps, "page"> & { page: PageLink }) {
   const root = useMemo(() => ({ shadow, trustedEventsOnly }), [shadow, trustedEventsOnly]);
   const reviewRef = useRef(review);
@@ -347,19 +350,30 @@ function PanelApp({
     surface.onModeChange(value);
   }, []);
   const [storedSidebarOpen, setStoredSidebarOpen] = useStoredState("critiqs:sidebar-open", false);
+  // Deep links open the side panel for this load without overwriting the user's saved sidebar state.
+  const [sessionSidebarOpen, setSessionSidebarOpen] = useState(false);
   // A review link's page says whether the sidebar is open, beside the frame or as a sheet, and opens or closes it when asked.
   const reviewPanel: ReviewPanel | null = review?.panel ?? null;
   const sheet = reviewPanel?.layout === "sheet";
-  const sidebarOpen = reviewPanel === null ? storedSidebarOpen : reviewPanel.open;
+  const sidebarOpen = reviewPanel === null ? storedSidebarOpen || sessionSidebarOpen : reviewPanel.open;
   const setSidebarOpen = useCallback(
     (open: boolean) => {
       const asked = reviewRef.current?.panel;
-      if (asked === undefined) setStoredSidebarOpen(open);
-      else asked.onOpenChange(open);
+      if (asked === undefined) {
+        setSessionSidebarOpen(false);
+        setStoredSidebarOpen(open);
+      } else {
+        asked.onOpenChange(open);
+      }
       if (!open) setVisibility((current) => (current === "panel-only" ? "hidden" : current));
     },
     [setStoredSidebarOpen],
   );
+  const openSidebarForSession = useCallback(() => {
+    const asked = reviewRef.current?.panel;
+    if (asked === undefined) setSessionSidebarOpen(true);
+    else asked.onOpenChange(true);
+  }, []);
   // How much of the window's right side the sidebar covers: a sheet covers none of it.
   const sidebarBeside = sidebarOpen && !sheet;
   // Pins and the composer stay left of the sidebar, as wide as it is now.
@@ -530,10 +544,16 @@ function PanelApp({
   // Whether a panel shows now, Mockup mode's or the sidebar: the toolbar keeps beside it, or above a sheet.
   const panelShown = inMockup ? mockupOpen : sidebarOpen;
   // For signed-out visitors on public (`anyone`) installed projects, read `toolbarDefault` from `/critiqs/health`
-  // (which reveals nothing for `organization`-only projects to anonymous callers).
-  const [publicToolbarDefault, setPublicToolbarDefault] = useState<{ projectId: string; value: ToolbarDefault } | null>(null);
+  // (which reveals nothing for `organization`-only projects to anonymous callers). Skip if Connect already fetched it.
+  const [publicToolbarDefault, setPublicToolbarDefault] = useState<{ projectId: string; value: ToolbarDefault } | null>(
+    () => initialToolbarDefault ?? null,
+  );
   useEffect(() => {
     if (signedIn || projectId === null || deployment.toolbarDefault !== true || review !== undefined) return;
+    if (initialToolbarDefault?.projectId === projectId) {
+      setPublicToolbarDefault(initialToolbarDefault);
+      return;
+    }
     let cancelled = false;
     void readPublicProject(deployment, projectId).then((result) => {
       if (!cancelled && result.toolbarDefault !== undefined) {
@@ -543,7 +563,7 @@ function PanelApp({
     return () => {
       cancelled = true;
     };
-  }, [signedIn, projectId, deployment, review]);
+  }, [signedIn, projectId, deployment, review, initialToolbarDefault]);
   const toolbarScope = projectId ?? review?.toolbarScope ?? "default";
   const fallbackToolbarPrefScope = projectId !== null && review?.toolbarScope !== undefined ? review.toolbarScope : undefined;
   const serverToolbarDefault =
@@ -973,7 +993,7 @@ function PanelApp({
   useEffect(() => {
     if (pendingLink === null) return;
     toolbarStartup.expand({ persist: false });
-    setSidebarOpen(true);
+    openSidebarForSession();
     if (!signedIn || projectId === null) {
       return;
     }
@@ -983,7 +1003,7 @@ function PanelApp({
     setPendingLink(null);
     // Only a link in the page's address is taken out of it; a comment the panel was asked to open never touched it.
     if (parseLink(page.getState().url) !== null) void page.request("removeLink", {}).catch((error) => console.warn("Critiqs: the link couldn't be taken out of the page's address", error));
-  }, [pendingLink, signedIn, projectId, select, setSidebarOpen, page, toolbarStartup.expand]);
+  }, [pendingLink, signedIn, projectId, select, openSidebarForSession, page, toolbarStartup.expand]);
 
   const linkFor = useCallback(
     (pageUrl: string, threadId: string, messageId: string | null) =>
@@ -2068,7 +2088,10 @@ function PanelApp({
       <Toolbar
         hidden={!toolbarVisible}
         mode={mode === "mockup" && !mockupsOffered ? "browse" : mode}
-        onMode={chooseMode}
+        onMode={(next) => {
+          toolbarStartup.markInteracted();
+          chooseMode(next);
+        }}
         mockupAvailable={mockupsOffered}
         sidebarOpen={inMockup ? mockupOpen : sidebarOpen}
         onToggleSidebar={() => (inMockup ? setMockupOpen(!mockupOpen) : setSidebarOpen(!sidebarOpen))}

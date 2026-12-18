@@ -114,10 +114,10 @@ interface StartupState {
   collapsed: boolean;
   preference: ToolbarPreference;
   cachedProjectDefault: ToolbarDefault | undefined;
-  /** True once the user explicitly collapsed/expanded or pressed C/M during this session. */
+  /** True once the user explicitly interacted with the toolbar during this session. */
   interacted: boolean;
-  /** True when the initial paint already had a known project default (from server prop or localStorage cache). */
-  hadInitialProjectDefault: boolean;
+  /** True once an authoritative server project default has been applied for this scope. */
+  receivedServerDefault: boolean;
 }
 
 function initStartupState(
@@ -147,7 +147,7 @@ function initStartupState(
     preference,
     cachedProjectDefault: serverProjectDefault ?? cachedProjectDefault,
     interacted: false,
-    hadInitialProjectDefault: serverProjectDefault !== undefined || cachedProjectDefault !== undefined,
+    receivedServerDefault: serverProjectDefault !== undefined,
   };
 }
 
@@ -177,8 +177,16 @@ export function useToolbarStartup({
   );
 
   // Switch scope cleanly (e.g. changing projects in Setup or signing in on a review link).
+  // When signing in on the same review link (`fallbackPrefScope === state.scope`) after the visitor
+  // already expanded/collapsed or interacted, keep their in-session open/close state instead of
+  // snapping the toolbar shut mid-comment.
   if (state.scope !== scope) {
-    setState(initStartupState(scope, serverProjectDefault, hasDeepLink, fallbackPrefScope));
+    const next = initStartupState(scope, serverProjectDefault, hasDeepLink, fallbackPrefScope);
+    if (state.interacted && fallbackPrefScope !== undefined && state.scope === fallbackPrefScope) {
+      setState({ ...next, collapsed: state.collapsed, interacted: true });
+    } else {
+      setState(next);
+    }
   }
 
   const projectDefault: ToolbarDefault =
@@ -194,20 +202,22 @@ export function useToolbarStartup({
   const latestRef = useRef({ scope, persistCollapseToggle: resolved.persistCollapseToggle, sidebarOpen, hasDeepLink });
   latestRef.current = { scope, persistCollapseToggle: resolved.persistCollapseToggle, sidebarOpen, hasDeepLink };
 
-  // Persist the resolved project default to localStorage whenever the server supplies one,
-  // and on a brand-new cold visit (no cached value at mount, no user interaction, sidebar closed,
-  // no deep link), reconcile startup state once so first-time visitors see the project default too.
+  // Persist the resolved project default to localStorage whenever the server supplies one.
+  // On the first authoritative server answer for this scope (whether a cold visit with no cache or a
+  // reload whose cache was stale after a remote admin change), reconcile startup state once while the
+  // user hasn't interacted yet, no deep link is active, and the sidebar is closed. Once steady-state
+  // cache matches the server, `nextCollapsed === current.collapsed` so repeat loads have zero flicker.
   useEffect(() => {
     if (serverProjectDefault === undefined) return;
     writeCachedToolbarDefault(scope, serverProjectDefault);
     setState((current) => {
       if (current.scope !== scope) return current;
-      const shouldReconcileColdLoad =
-        !current.hadInitialProjectDefault &&
+      const shouldReconcileStartup =
+        !current.receivedServerDefault &&
         !current.interacted &&
         !latestRef.current.hasDeepLink &&
         !latestRef.current.sidebarOpen;
-      const nextCollapsed = shouldReconcileColdLoad
+      const nextCollapsed = shouldReconcileStartup
         ? resolveToolbarStartup({
             hasDeepLink: false,
             personalPreference: current.preference,
@@ -217,7 +227,7 @@ export function useToolbarStartup({
         : current.collapsed;
       if (
         current.cachedProjectDefault === serverProjectDefault &&
-        current.hadInitialProjectDefault &&
+        current.receivedServerDefault &&
         current.collapsed === nextCollapsed
       ) {
         return current;
@@ -225,7 +235,7 @@ export function useToolbarStartup({
       return {
         ...current,
         cachedProjectDefault: serverProjectDefault,
-        hadInitialProjectDefault: true,
+        receivedServerDefault: true,
         collapsed: nextCollapsed,
       };
     });
@@ -236,6 +246,11 @@ export function useToolbarStartup({
     if (latestRef.current.persistCollapseToggle) {
       writeStoredCollapsed(next);
     }
+  }, []);
+
+  /** Records user interaction (e.g. choosing Comment/Mockup mode) so a late server answer won't close the toolbar. */
+  const markInteracted = useCallback(() => {
+    setState((current) => (current.interacted ? current : { ...current, interacted: true }));
   }, []);
 
   /** Auto-expands the toolbar for deep links (`persist: false`) or `C`/`M` shortcuts (`persist: true`). */
@@ -257,6 +272,7 @@ export function useToolbarStartup({
     projectDefault,
     effectiveMode: resolved.effectiveMode,
     setCollapsed,
+    markInteracted,
     expand,
     setPreference,
   };
