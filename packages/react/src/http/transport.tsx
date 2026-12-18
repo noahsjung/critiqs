@@ -142,7 +142,7 @@ export function httpTransport(deployment: Deployment, session: CookieSession, fe
       change("createProject", { name, reviewUrl, ...(organizationId === undefined ? {} : { organizationId }) }),
     setReviewUrl: (args) => change("setReviewUrl", args),
     setReviewAccess: (args) => change("setReviewAccess", args),
-    setToolbarDefault: (args) => change("setToolbarDefault", args),
+    setStartupVisibility: (args) => change("setStartupVisibility", args),
     // Changes nothing the interface shows, so other queries aren't reloaded.
     recordProjectOpened: async (projectId) => void (await call("recordProjectOpened", { projectId })),
     useProjectAddresses: (projectId) => useQuery("projectAddresses", projectId === null ? "skip" : { projectId }),

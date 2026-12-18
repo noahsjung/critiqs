@@ -18,7 +18,7 @@ import { errorMessage, useTransport } from "../transport.ts";
 import { copyText } from "./common.tsx";
 import { OpenBillingContext } from "./BillingDialog.tsx";
 import { Meter, NavRow, NEAR_LIMIT, Select, type SelectOption } from "./ds.tsx";
-import { ToolbarDefaultSetting } from "./ToolbarDefaultSetting.tsx";
+import { StartupVisibilitySetting } from "./StartupVisibilitySetting.tsx";
 import { amount, ceilingOf, type UsageRow, usageName, usageText } from "./usage.ts";
 import { useCritiqsRoot } from "../root.ts";
 
@@ -34,7 +34,7 @@ export function Setup({
   addressEdits = false,
   addressNotes = false,
   sites = false,
-  toolbarDefaultSupported = false,
+  startupVisibilitySupported = false,
   onSignIn,
   configuredProjectId,
   browserProjectId,
@@ -57,7 +57,7 @@ export function Setup({
   /** The backend lists a project's sites, so its owners can name each one and hide it from Open review. */
   sites?: boolean;
   /** The backend supports project-wide default toolbar startup state. */
-  toolbarDefaultSupported?: boolean;
+  startupVisibilitySupported?: boolean;
   onSignIn: () => void;
   /** Project ID from the prototype's code, if any. */
   configuredProjectId: string | null;
@@ -101,7 +101,7 @@ export function Setup({
       addressEdits={addressEdits}
       addressNotes={addressNotes}
       sites={sites}
-      toolbarDefaultSupported={toolbarDefaultSupported}
+      startupVisibilitySupported={startupVisibilitySupported}
       onChange={() => onUseProject(null)}
       onDone={onDone}
       backLabel={backLabel}
@@ -224,7 +224,7 @@ function ProjectReady({
   addressEdits,
   addressNotes,
   sites,
-  toolbarDefaultSupported,
+  startupVisibilitySupported,
   onChange,
   onDone,
   backLabel,
@@ -237,7 +237,7 @@ function ProjectReady({
   addressEdits: boolean;
   addressNotes: boolean;
   sites: boolean;
-  toolbarDefaultSupported: boolean;
+  startupVisibilitySupported: boolean;
   onChange: () => void;
   onDone: () => void;
   backLabel: string;
@@ -334,7 +334,7 @@ function ProjectReady({
           />
         ))}
       {project.status === "ready" && <WhoCanReview project={project.data} notify={notify} />}
-      {project.status === "ready" && <ToolbarDefaultSetting project={project.data} supported={toolbarDefaultSupported} className="setup-section" notify={notify} />}
+      {project.status === "ready" && <StartupVisibilitySetting project={project.data} supported={startupVisibilitySupported} notify={notify} />}
       {project.status === "ready" && <PlanUsage project={project.data} className="setup-section" />}
       {project.status === "ready" && trackers !== undefined && <YourTrackersRow offered={trackers.offered} onOpen={trackers.onOpen} />}
       <div>

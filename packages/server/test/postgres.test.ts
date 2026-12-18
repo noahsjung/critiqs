@@ -347,9 +347,9 @@ function definePostgresTests(adminUrl: string) {
     expect((await store.transaction((s) => projectDeletion.listDeletedProjects(s, dana))).projects.map((p) => p._id)).toEqual([projectId]);
     await store.transaction((s) => projectDeletion.restoreProject(s, dana, { projectId }));
     expect((await store.transaction((s) => operations.getProject(s, dana, { projectId }))).name).toBe("Legacy");
-    expect((await store.transaction((s) => operations.getProject(s, dana, { projectId }))).toolbarDefault).toBe("remember");
-    await store.transaction((s) => operations.setToolbarDefault(s, dana, { projectId, toolbarDefault: "collapsed" }));
-    expect((await store.transaction((s) => operations.getProject(s, dana, { projectId }))).toolbarDefault).toBe("collapsed");
+    expect((await store.transaction((s) => operations.getProject(s, dana, { projectId }))).startupVisibility).toBe("remember");
+    await store.transaction((s) => operations.setStartupVisibility(s, dana, { projectId, startupVisibility: "hidden" }));
+    expect((await store.transaction((s) => operations.getProject(s, dana, { projectId }))).startupVisibility).toBe("hidden");
   });
 
   test("Postgres: the version clients poll increases with every change, for every store on the database", async () => {

@@ -671,10 +671,10 @@ function ReviewCanvas({
       onHiddenChange,
       onToolbarShown: setToolbarUp,
       captureThumbnail,
-      ...(ready.toolbarDefault === undefined ? {} : { toolbarDefault: ready.toolbarDefault }),
-      toolbarScope: `review-link:${hashReviewLinkScope(linkKey)}`,
+      ...(ready.startupVisibility === undefined ? {} : { startupVisibility: ready.startupVisibility }),
+      visibilityScope: `review-link:${hashReviewLinkScope(linkKey)}`,
     }),
-    [entry.origin, source.origin, onState, chooseMode, ensureReviewer, onThreadOpened, signOut, narrow, sheetOpen, sideOpen, onHiddenChange, captureThumbnail, ready.toolbarDefault, linkKey],
+    [entry.origin, source.origin, onState, chooseMode, ensureReviewer, onThreadOpened, signOut, narrow, sheetOpen, sideOpen, onHiddenChange, captureThumbnail, ready.startupVisibility, linkKey],
   );
 
   // Critiqs's panel, for this lease's frame.

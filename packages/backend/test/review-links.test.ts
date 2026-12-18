@@ -252,10 +252,10 @@ test("a project holds at most 20 open links, and a person creates at most 10 a d
 
 test("AT-17: open to anyone, a link opens signed out without telling the project; the frame host resolves", async () => {
   const f = await fixture();
-  await f.dana.mutation(api.projects.setToolbarDefault, { projectId: f.projectId, toolbarDefault: "collapsed" });
+  await f.dana.mutation(api.projects.setStartupVisibility, { projectId: f.projectId, startupVisibility: "hidden" });
   const { key } = await f.link();
   const opened = await lease(f.anonymous, key);
-  expect(opened).toMatchObject({ kind: "ready", projectId: null, projectName: null, toolbarDefault: "collapsed", source: { kind: "site", origin: "https://app.acme.com" } });
+  expect(opened).toMatchObject({ kind: "ready", projectId: null, projectName: null, startupVisibility: "hidden", source: { kind: "site", origin: "https://app.acme.com" } });
   expect(opened.entry).toMatchObject({ path: "/users/42?tab=1", expiresAt: expect.any(Number), renewEveryMs: 5 * 60_000 });
   expect(opened.entry.origin).toMatch(/^http:\/\/v-[a-z2-7]{26}\.review\.localhost:5260$/);
   expect(JSON.stringify(opened)).not.toContain(f.projectId);

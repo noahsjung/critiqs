@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
-import { TOOLBAR_PREFERENCES, type Rect, type ToolbarDefault, type ToolbarPreference } from "@critiqs/core";
+import { VISIBILITY_PREFERENCES, type Rect, type StartupVisibility, type VisibilityPreference } from "@critiqs/core";
 import { useStoredState } from "../hooks.ts";
-import { toolbarPreferenceLabel, toolbarPreferenceSummary } from "../toolbar-startup.ts";
+import { visibilityPreferenceLabel, visibilityPreferenceSummary } from "../startup-visibility.ts";
 import type { AccountItem } from "../App.tsx";
 import type { Reviewer } from "../session.ts";
 import { Avatar, Menu, MenuItem, useMenu } from "./common.tsx";
@@ -62,16 +62,12 @@ interface ToolbarProps {
   aboveSheet?: boolean;
   /** Hide the floating toolbar while keeping its state intact (e.g. side panel shown alone). */
   hidden?: boolean;
-  /** Whether the floating toolbar is currently collapsed into the small Critiqs pill (controlled by App; falls back to stored state when omitted). */
-  collapsed?: boolean;
-  /** Called when the user explicitly clicks Collapse or Expand. */
-  onCollapsedChange?: (collapsed: boolean) => void;
-  /** User's personal startup preference for this project. */
-  toolbarPreference?: ToolbarPreference;
-  /** Active project-wide default shown inside "Follow project default (...)". */
-  projectToolbarDefault?: ToolbarDefault;
-  /** Called when the user selects one of the four personal toolbar-startup choices. */
-  onToolbarPreference?: (preference: ToolbarPreference) => void;
+  /** User's personal startup visibility preference for this project. */
+  visibilityPreference?: VisibilityPreference;
+  /** Active project-wide startup visibility default shown inside "Follow project default (...)". */
+  projectStartupVisibility?: StartupVisibility;
+  /** Called when the user selects one of the four personal startup visibility choices. */
+  onVisibilityPreference?: (preference: VisibilityPreference) => void;
 }
 
 const MARGIN = 16;
@@ -84,19 +80,17 @@ const MARGIN = 16;
 export function Toolbar(props: ToolbarProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [offset, setOffset] = useStoredState("critiqs:toolbar-offset", 0);
-  const [storedCollapsed, setStoredCollapsed] = useStoredState("critiqs:toolbar-collapsed", false);
-  const collapsed = props.collapsed ?? storedCollapsed;
-  const setCollapsed = props.onCollapsedChange ?? setStoredCollapsed;
-  const toolbarPreference: ToolbarPreference = props.toolbarPreference ?? "follow";
-  const projectToolbarDefault: ToolbarDefault = props.projectToolbarDefault ?? "remember";
-  const onToolbarPreference = props.onToolbarPreference ?? (() => {});
+  const [collapsed, setCollapsed] = useStoredState("critiqs:toolbar-collapsed", false);
+  const visibilityPreference: VisibilityPreference = props.visibilityPreference ?? "follow";
+  const projectStartupVisibility: StartupVisibility = props.projectStartupVisibility ?? "remember";
+  const onVisibilityPreference = props.onVisibilityPreference ?? (() => {});
   const [dragging, setDragging] = useState<{ startX: number; startOffset: number } | null>(null);
   const [atTop, setAtTop] = useState(false);
   const account = useMenu();
   const options = useMenu();
-  const [accountView, setAccountView] = useState<"main" | "toolbar">("main");
-  const toolbarPrefHeadingId = useId();
-  const accountToolbarHeadingId = useId();
+  const [accountView, setAccountView] = useState<"main" | "visibility">("main");
+  const visibilityPrefHeadingId = useId();
+  const accountVisibilityHeadingId = useId();
   const closeAccount = () => {
     setAccountView("main");
     account.close();
@@ -334,19 +328,19 @@ export function Toolbar(props: ToolbarProps) {
       </div>
         {!props.hidden && options.open && props.reviewer === null && (
           <Menu anchor={options.anchor!} onClose={options.close} placement={atTop ? "below" : "above"}>
-            <div className="menu-label" id={toolbarPrefHeadingId}>Toolbar startup</div>
-            <div className="menu-note">Only affects you on this project.</div>
-            <div role="group" aria-labelledby={toolbarPrefHeadingId}>
-              {TOOLBAR_PREFERENCES.map((choice) => (
+            <div className="menu-label" id={visibilityPrefHeadingId}>Startup visibility</div>
+            <div className="menu-note">Only affects you on this project. Press ⌘\ (Ctrl+\) anytime to show or hide Critiqs.</div>
+            <div role="group" aria-labelledby={visibilityPrefHeadingId}>
+              {VISIBILITY_PREFERENCES.map((choice) => (
                 <MenuItem
                   key={choice}
-                  selected={toolbarPreference === choice}
+                  selected={visibilityPreference === choice}
                   onSelect={() => {
-                    onToolbarPreference(choice);
+                    onVisibilityPreference(choice);
                     options.close();
                   }}
                 >
-                  {toolbarPreferenceLabel(choice, projectToolbarDefault)}
+                  {visibilityPreferenceLabel(choice, projectStartupVisibility)}
                 </MenuItem>
               ))}
             </div>
@@ -378,7 +372,7 @@ export function Toolbar(props: ToolbarProps) {
         )}
         {!props.hidden && account.open && props.reviewer !== null && (
           <Menu key={accountView} anchor={account.anchor!} onClose={closeAccount} placement={atTop ? "below" : "above"}>
-            {accountView === "toolbar" ? (
+            {accountView === "visibility" ? (
               <>
                 <button
                   type="button"
@@ -387,21 +381,21 @@ export function Toolbar(props: ToolbarProps) {
                   onClick={() => setAccountView("main")}
                 >
                   <BackIcon />
-                  <span id={accountToolbarHeadingId}>Toolbar startup</span>
+                  <span id={accountVisibilityHeadingId}>Startup visibility</span>
                 </button>
-                <div className="menu-note">Only affects you on this project.</div>
+                <div className="menu-note">Only affects you on this project. Press ⌘\ (Ctrl+\) anytime to show or hide Critiqs.</div>
                 <hr />
-                <div role="group" aria-labelledby={accountToolbarHeadingId}>
-                  {TOOLBAR_PREFERENCES.map((choice) => (
+                <div role="group" aria-labelledby={accountVisibilityHeadingId}>
+                  {VISIBILITY_PREFERENCES.map((choice) => (
                     <MenuItem
                       key={choice}
-                      selected={toolbarPreference === choice}
+                      selected={visibilityPreference === choice}
                       onSelect={() => {
-                        onToolbarPreference(choice);
+                        onVisibilityPreference(choice);
                         closeAccount();
                       }}
                     >
-                      {toolbarPreferenceLabel(choice, projectToolbarDefault)}
+                      {visibilityPreferenceLabel(choice, projectStartupVisibility)}
                     </MenuItem>
                   ))}
                 </div>
@@ -443,10 +437,10 @@ export function Toolbar(props: ToolbarProps) {
                   {ACCOUNT_ITEMS.rename}
                 </MenuItem>
                 <MenuItem
-                  detail={toolbarPreferenceSummary(toolbarPreference)}
-                  onSelect={() => setAccountView("toolbar")}
+                  detail={visibilityPreferenceSummary(visibilityPreference)}
+                  onSelect={() => setAccountView("visibility")}
                 >
-                  Toolbar startup…
+                  Startup visibility…
                 </MenuItem>
                 {props.onYourAi !== null && (
                   <MenuItem

@@ -86,7 +86,7 @@ export function defineWorkspaceContract(name: string, fresh: () => ContractBacke
     expect(byName.get("Lee's own")).toMatchObject({ _id: leesOwn, isOwner: true, organization: { id: leesOrganization, role: "admin" } });
     // It says nothing about review links: only what a project read says, and its activity.
     for (const project of result.projects) {
-      expect(Object.keys(project).every((key) => ["_id", "name", "tags", "createdAt", "reviewUrl", "isOwner", "organization", "reviewAccess", "toolbarDefault", "lastActivityAt"].includes(key))).toBe(true);
+      expect(Object.keys(project).every((key) => ["_id", "name", "tags", "createdAt", "reviewUrl", "isOwner", "organization", "reviewAccess", "startupVisibility", "lastActivityAt"].includes(key))).toBe(true);
     }
 
     // Leaving the organization takes its projects out of the workspace.

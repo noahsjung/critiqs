@@ -139,7 +139,7 @@ export default defineSchema({
     /** Who can review it: anyone who signs in, or only members of its organization. Absent means anyone. */
     reviewAccess: v.optional(v.union(v.literal("anyone"), v.literal("organization"))),
     /** Default startup state for the floating toolbar: remember last state, always open, or always collapsed. Absent means remember. */
-    toolbarDefault: v.optional(v.union(v.literal("remember"), v.literal("open"), v.literal("collapsed"))),
+    startupVisibility: v.optional(v.union(v.literal("remember"), v.literal("visible"), v.literal("hidden"))),
     /** When Critiqs first loaded on a page with this project's ID, and that page's origin (`projects:reportConnected`). */
     connectedAt: v.optional(v.number()),
     connectedOrigin: v.optional(v.string()),

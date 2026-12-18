@@ -19,10 +19,10 @@ import {
   type SearchScope,
   threadPageLink,
   type SidebarFilters,
+  type StartupVisibility,
   type Target,
   type TargetLocation,
   type TicketBadge,
-  type ToolbarDefault,
 } from "@critiqs/core";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { reportConnected } from "./connected.ts";
@@ -68,7 +68,7 @@ import { type MockupRequest, MockupMode, type ShowPage } from "./ui/mockup/Mocku
 import { InReviewPage, type ReviewPanel } from "./ui/review-panel.ts";
 import { pickingHint as pickingHintFor, touchScreen } from "./hints.ts";
 import { type ThumbnailRequest, useLiveThumbnail, useThumbnailCapture } from "./thumbnail.ts";
-import { toolbarPreferenceToast, useToolbarStartup } from "./toolbar-startup.ts";
+import { type CritiqsVisibility, useStartupVisibility, visibilityPreferenceToast } from "./startup-visibility.ts";
 
 interface Selected {
   /** Distinguishes each opening, including reopening the same thread from another pin. */
@@ -204,10 +204,10 @@ export interface ReviewSurface {
    * page and the request is ready (`useThumbnailCapture`).
    */
   captureThumbnail?: ThumbnailRequest;
-  /** Project-wide default floating toolbar startup state for a review link (available even while signed out on public/`anyone` links). */
-  toolbarDefault?: ToolbarDefault;
-  /** Stable per-link localStorage scope used for personal toolbar preferences before sign-in reveals `projectId`. */
-  toolbarScope?: string;
+  /** Project-wide default Critiqs startup visibility for a review link (available even while signed out on public/`anyone` links). */
+  startupVisibility?: StartupVisibility;
+  /** Stable per-link hashed localStorage scope used for personal visibility preferences before sign-in reveals `projectId`. */
+  visibilityScope?: string;
 }
 
 export type { ReviewPanel };
@@ -253,8 +253,8 @@ interface AppProps {
   secretScreens?: SecretScreens;
   /** Keeps a comment being written when the sign-in ends, for the same reviewer, where the panel is drawn anew after signing in again (the browser extension). */
   keptDrafts?: KeptDrafts;
-  /** Pre-fetched public project toolbar default from Connect's initial `/critiqs/health` check, avoiding a duplicate request. */
-  initialToolbarDefault?: { projectId: string; value: ToolbarDefault };
+  /** Pre-fetched public project startup visibility from Connect's initial `/critiqs/health` check, avoiding a duplicate request. */
+  initialStartupVisibility?: { projectId: string; value: StartupVisibility };
 }
 
 /**
@@ -318,7 +318,7 @@ function PanelApp({
   hidden: hiddenFromSurface,
   onHiddenChange,
   keptDrafts,
-  initialToolbarDefault,
+  initialStartupVisibility,
 }: Omit<AppProps, "page"> & { page: PageLink }) {
   const root = useMemo(() => ({ shadow, trustedEventsOnly }), [shadow, trustedEventsOnly]);
   const reviewRef = useRef(review);
@@ -349,6 +349,9 @@ function PanelApp({
     modeRef.current = value;
     surface.onModeChange(value);
   }, []);
+  const setVisibilityRef = useRef<
+    ((next: CritiqsVisibility | ((current: CritiqsVisibility) => CritiqsVisibility)) => void) | null
+  >(null);
   const [storedSidebarOpen, setStoredSidebarOpen] = useStoredState("critiqs:sidebar-open", false);
   // Deep links open the side panel for this load without overwriting the user's saved sidebar state.
   const [sessionSidebarOpen, setSessionSidebarOpen] = useState(false);
@@ -365,7 +368,7 @@ function PanelApp({
       } else {
         asked.onOpenChange(open);
       }
-      if (!open) setVisibility((current) => (current === "panel-only" ? "hidden" : current));
+      if (!open) setVisibilityRef.current?.((current) => (current === "panel-only" ? "hidden" : current));
     },
     [setStoredSidebarOpen],
   );
@@ -428,22 +431,6 @@ function PanelApp({
   const [billing, setBilling] = useState<{ organizationId: string | null; awaiting: Awaiting } | null>(null);
   const [tagsDialog, setTagsDialog] = useState<"groups" | "ai" | "tickets" | "webhooks" | null>(null);
   const [search, setSearch] = useState<SearchState>({ status: "idle" });
-  /**
-   * Session-only visibility of Critiqs (not kept across reloads):
-   * - `"visible"`: floating toolbar shown; side panel follows `panelShown`.
-   * - `"panel-only"`: floating toolbar hidden; side panel shown (treated as hidden whenever no panel is open).
-   * - `"hidden"`: everything hidden (Ctrl or Cmd + `\`), keeping drafts and open windows for when it returns.
-   */
-  const [visibility, setVisibility] = useState<"visible" | "panel-only" | "hidden">(hiddenFromSurface ? "hidden" : "visible");
-  const toolbarVisible = visibility === "visible";
-  // The panel's surface may hide or show Critiqs too, and hears of every change, the shortcut's included.
-  useEffect(() => {
-    if (hiddenFromSurface === undefined) return;
-    setVisibility((current) => {
-      if (hiddenFromSurface) return "hidden";
-      return current === "hidden" ? "visible" : current;
-    });
-  }, [hiddenFromSurface]);
   const [pendingLink, setPendingLink] = useState(() => parseLink(page.getState().url) ?? (openThread === undefined ? null : { threadId: openThread, messageId: null }));
   // Mockup mode: a mockup to open on entering it, its panel (in the sidebar's place), and what Escape closes there.
   const [mockupRequest, setMockupRequest] = useState<MockupRequest | null>(() =>
@@ -457,7 +444,7 @@ function PanelApp({
     const asked = reviewRef.current?.panel;
     if (asked === undefined) setMockupPanelOpen(open);
     else asked.onOpenChange(open);
-    if (!open) setVisibility((current) => (current === "panel-only" ? "hidden" : current));
+    if (!open) setVisibilityRef.current?.((current) => (current === "panel-only" ? "hidden" : current));
   }, []);
   // Its Close button and Escape close it the same way.
   const closeMockupPanel = () => setMockupOpen(false);
@@ -543,42 +530,45 @@ function PanelApp({
   const inMockup = mode === "mockup" && mockupsAvailable;
   // Whether a panel shows now, Mockup mode's or the sidebar: the toolbar keeps beside it, or above a sheet.
   const panelShown = inMockup ? mockupOpen : sidebarOpen;
-  // For signed-out visitors on public (`anyone`) installed projects, read `toolbarDefault` from `/critiqs/health`
+  // For signed-out visitors on public (`anyone`) installed projects, read `startupVisibility` from `/critiqs/health`
   // (which reveals nothing for `organization`-only projects to anonymous callers). Skip if Connect already fetched it.
-  const [publicToolbarDefault, setPublicToolbarDefault] = useState<{ projectId: string; value: ToolbarDefault } | null>(
-    () => initialToolbarDefault ?? null,
+  const [publicStartupVisibility, setPublicStartupVisibility] = useState<{ projectId: string; value: StartupVisibility } | null>(
+    () => initialStartupVisibility ?? null,
   );
   useEffect(() => {
-    if (signedIn || projectId === null || deployment.toolbarDefault !== true || review !== undefined) return;
-    if (initialToolbarDefault?.projectId === projectId) {
-      setPublicToolbarDefault(initialToolbarDefault);
+    if (signedIn || projectId === null || deployment.startupVisibility !== true || review !== undefined) return;
+    if (initialStartupVisibility?.projectId === projectId) {
+      setPublicStartupVisibility(initialStartupVisibility);
       return;
     }
     let cancelled = false;
     void readPublicProject(deployment, projectId).then((result) => {
-      if (!cancelled && result.toolbarDefault !== undefined) {
-        setPublicToolbarDefault({ projectId, value: result.toolbarDefault });
+      if (!cancelled && result.startupVisibility !== undefined) {
+        setPublicStartupVisibility({ projectId, value: result.startupVisibility });
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [signedIn, projectId, deployment, review, initialToolbarDefault]);
-  const toolbarScope = projectId ?? review?.toolbarScope ?? "default";
-  const fallbackToolbarPrefScope = projectId !== null && review?.toolbarScope !== undefined ? review.toolbarScope : undefined;
-  const serverToolbarDefault =
+  }, [signedIn, projectId, deployment, review, initialStartupVisibility]);
+  const visibilityScope = projectId ?? review?.visibilityScope ?? "default";
+  const fallbackVisibilityScope = projectId !== null && review?.visibilityScope !== undefined ? review.visibilityScope : undefined;
+  const serverStartupVisibility =
     projectQuery.status === "ready"
-      ? projectQuery.data.toolbarDefault
-      : publicToolbarDefault?.projectId === projectId
-        ? publicToolbarDefault.value
-        : review?.toolbarDefault;
-  const toolbarStartup = useToolbarStartup({
-    scope: toolbarScope,
-    fallbackPrefScope: fallbackToolbarPrefScope,
-    serverProjectDefault: serverToolbarDefault,
+      ? projectQuery.data.startupVisibility
+      : publicStartupVisibility?.projectId === projectId
+        ? publicStartupVisibility.value
+        : review?.startupVisibility;
+  const startupVisibility = useStartupVisibility({
+    scope: visibilityScope,
+    fallbackPrefScope: fallbackVisibilityScope,
+    serverProjectDefault: serverStartupVisibility,
     hasDeepLink: pendingLink !== null,
-    sidebarOpen: panelShown,
+    hiddenFromSurface,
   });
+  setVisibilityRef.current = startupVisibility.setVisibility;
+  const visibility = startupVisibility.visibility;
+  const toolbarVisible = visibility === "visible";
   // Panel-only with no open panel (e.g. after leaving Mockup mode or closing from a review bar) is hidden.
   const hidden = visibility === "hidden" || (visibility === "panel-only" && !panelShown);
   const hiddenChanged = useRef(onHiddenChange);
@@ -992,7 +982,7 @@ function PanelApp({
   // Shareable links open their message once the reviewer is signed in (F10).
   useEffect(() => {
     if (pendingLink === null) return;
-    toolbarStartup.expand({ persist: false });
+    startupVisibility.revealForDeepLink();
     openSidebarForSession();
     if (!signedIn || projectId === null) {
       return;
@@ -1003,7 +993,7 @@ function PanelApp({
     setPendingLink(null);
     // Only a link in the page's address is taken out of it; a comment the panel was asked to open never touched it.
     if (parseLink(page.getState().url) !== null) void page.request("removeLink", {}).catch((error) => console.warn("Critiqs: the link couldn't be taken out of the page's address", error));
-  }, [pendingLink, signedIn, projectId, select, openSidebarForSession, page, toolbarStartup.expand]);
+  }, [pendingLink, signedIn, projectId, select, openSidebarForSession, page, startupVisibility.revealForDeepLink]);
 
   const linkFor = useCallback(
     (pageUrl: string, threadId: string, messageId: string | null) =>
@@ -1361,26 +1351,26 @@ function PanelApp({
   );
   const toggleAllVisibility = () => {
     if (hidden) {
-      setVisibility("visible");
+      startupVisibility.toggleHidden(false);
       setPanelOpen(true);
     } else {
-      setVisibility("hidden");
+      startupVisibility.toggleHidden(true);
     }
   };
   const toggleSidePanel = () => {
     if (hidden) {
-      setVisibility("panel-only");
+      startupVisibility.setVisibility("panel-only", { interacted: true });
       setPanelOpen(true);
     } else if (visibility === "panel-only") {
       setPanelOpen(false);
     } else {
+      startupVisibility.markInteracted();
       setPanelOpen(!panelShown);
     }
   };
   const dismissScopeHelp = useRef<(() => void) | null>(null);
-  const expandToolbarOnShortcut = useCallback(() => toolbarStartup.expand({ persist: true }), [toolbarStartup.expand]);
-  const keys = useRef({ mode, reattaching, picked, needsSetup, cancelComment, closeThread, hidden, toggleAllVisibility, toggleSidePanel, unavailable: required && projectMissing, inMockup, mockupsOffered, chooseMode, signedIn, authLoading, signIn, closeMockupPanel, expandToolbarOnShortcut });
-  keys.current = { mode, reattaching, picked, needsSetup, cancelComment, closeThread, hidden, toggleAllVisibility, toggleSidePanel, unavailable: required && projectMissing, inMockup, mockupsOffered, chooseMode, signedIn, authLoading, signIn, closeMockupPanel, expandToolbarOnShortcut };
+  const keys = useRef({ mode, reattaching, picked, needsSetup, cancelComment, closeThread, hidden, toggleAllVisibility, toggleSidePanel, unavailable: required && projectMissing, inMockup, mockupsOffered, chooseMode, signedIn, authLoading, signIn, closeMockupPanel });
+  keys.current = { mode, reattaching, picked, needsSetup, cancelComment, closeThread, hidden, toggleAllVisibility, toggleSidePanel, unavailable: required && projectMissing, inMockup, mockupsOffered, chooseMode, signedIn, authLoading, signIn, closeMockupPanel };
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (keys.current.unavailable || madeUp(event, trustedEventsOnly)) return;
@@ -1451,14 +1441,12 @@ function PanelApp({
         // Handled, so the key types nothing: C can open a kept draft's comment
         // field, which takes focus before the key's text would arrive.
         event.preventDefault();
-        current.expandToolbarOnShortcut();
         setMode((mode) => (mode === "comment" ? "browse" : "comment"));
         // Signed out, entering Comment mode asks to sign in, as the toolbar's Comment button does; not while the
         // backend is still checking a sign-in, and not in a review link's page, whose reviewer signs in to post.
         if (current.mode !== "comment" && !current.signedIn && !current.authLoading && reviewRef.current === undefined) current.signIn();
       } else if (key === "m" && current.mockupsOffered) {
         event.preventDefault();
-        current.expandToolbarOnShortcut();
         // A review link's page starts in Comment mode, and leaving Mockup mode returns there.
         current.chooseMode(current.mode === "mockup" ? (reviewRef.current === undefined ? "browse" : "comment") : "mockup");
       }
@@ -1699,7 +1687,7 @@ function PanelApp({
             addressEdits={deployment.addressEdits === true}
             addressNotes={deployment.addressNotes === true}
             sites={deployment.sites === true}
-            toolbarDefaultSupported={deployment.toolbarDefault === true}
+            startupVisibilitySupported={deployment.startupVisibility === true}
             onSignIn={signIn}
             configuredProjectId={configuredProject}
             browserProjectId={browserProject}
@@ -1798,7 +1786,7 @@ function PanelApp({
               onSetup={() => setPanel("setup")}
               onDocs={() => setPanel("docs")}
               organizationMembers={organizationMembers}
-              toolbarDefaultSupported={deployment.toolbarDefault === true}
+              startupVisibilitySupported={deployment.startupVisibility === true}
               notify={notify}
             />
           )}
@@ -2089,12 +2077,16 @@ function PanelApp({
         hidden={!toolbarVisible}
         mode={mode === "mockup" && !mockupsOffered ? "browse" : mode}
         onMode={(next) => {
-          toolbarStartup.markInteracted();
+          startupVisibility.markInteracted();
           chooseMode(next);
         }}
         mockupAvailable={mockupsOffered}
         sidebarOpen={inMockup ? mockupOpen : sidebarOpen}
-        onToggleSidebar={() => (inMockup ? setMockupOpen(!mockupOpen) : setSidebarOpen(!sidebarOpen))}
+        onToggleSidebar={() => {
+          startupVisibility.markInteracted();
+          if (inMockup) setMockupOpen(!mockupOpen);
+          else setSidebarOpen(!sidebarOpen);
+        }}
         unreadCount={unreadCount}
         reviewer={reviewer}
         onSignIn={signIn}
@@ -2115,13 +2107,11 @@ function PanelApp({
         sidebarLeft={panelShown && !sheet ? windowWidth - sideWidth : undefined}
         aboveSheet={panelShown && sheet}
         accountItems={accountItems ?? NO_ACCOUNT_ITEMS}
-        collapsed={toolbarStartup.collapsed}
-        onCollapsedChange={toolbarStartup.setCollapsed}
-        toolbarPreference={toolbarStartup.preference}
-        projectToolbarDefault={toolbarStartup.projectDefault}
-        onToolbarPreference={(pref) => {
-          toolbarStartup.setPreference(pref);
-          notify(toolbarPreferenceToast(pref, toolbarStartup.projectDefault));
+        visibilityPreference={startupVisibility.preference}
+        projectStartupVisibility={startupVisibility.projectDefault}
+        onVisibilityPreference={(pref) => {
+          startupVisibility.setPreference(pref);
+          notify(visibilityPreferenceToast(pref, startupVisibility.projectDefault));
         }}
       />
       {signedIn && bulkTickets && projectId !== null && reviewerId !== null && bulkAccounts.length > 0 && (

@@ -386,7 +386,7 @@ button.hashtag { cursor: pointer; }
 .setup-section { display: flex; flex-direction: column; gap: var(--space-1); padding-top: var(--space-3); border-top: 1px solid var(--border); }
 .setup-section .row.between { flex-wrap: wrap; column-gap: var(--space-3); }
 .setup-section .note { overflow-wrap: anywhere; }
-.who-can-review .ds-select, .toolbar-default-setting .ds-select { width: 100%; }
+.who-can-review .ds-select, .startup-visibility-setting .ds-select { width: 100%; }
 .site-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .site-rows li { min-height: 28px; }
 .site-rows .site-name { min-width: 0; overflow-wrap: anywhere; }

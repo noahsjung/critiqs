@@ -69,7 +69,7 @@ export interface FakeBackend {
   /** Saves who can review the project; resolves by default. */
   setReviewAccess?: (args: { projectId: string; reviewAccess: "anyone" | "organization" }) => Promise<void>;
   /** Saves the project's default floating toolbar startup state; resolves by default. */
-  setToolbarDefault?: (args: { projectId: string; toolbarDefault: "remember" | "open" | "collapsed" }) => Promise<void>;
+  setStartupVisibility?: (args: { projectId: string; startupVisibility: "remember" | "visible" | "hidden" }) => Promise<void>;
   threads: ThreadSummary[] | undefined;
   thread?: ThreadDetail;
   /** Discussions by thread ID, where tests open more than one; others get `thread`. */
@@ -244,9 +244,9 @@ export function fakeTransport(backend: FakeBackend): CritiqsTransport {
       backend.calls?.push({ name: "setReviewAccess", args });
       if (backend.setReviewAccess !== undefined) await backend.setReviewAccess(args);
     },
-    setToolbarDefault: async (args) => {
-      backend.calls?.push({ name: "setToolbarDefault", args });
-      if (backend.setToolbarDefault !== undefined) await backend.setToolbarDefault(args);
+    setStartupVisibility: async (args) => {
+      backend.calls?.push({ name: "setStartupVisibility", args });
+      if (backend.setStartupVisibility !== undefined) await backend.setStartupVisibility(args);
     },
     recordProjectOpened: async (projectId) => void backend.calls?.push({ name: "recordProjectOpened", args: { projectId } }),
     useProjectAddresses: (projectId) => (projectId === null ? { status: "loading" } : backend.addressesError !== undefined ? { status: "error", ...backend.addressesError } : ready(backend.addresses ?? [])),

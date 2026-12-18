@@ -52,7 +52,7 @@ export const create = mutation({
     stack: v.optional(v.string()),
     idempotencyKey: v.optional(v.string()),
     reviewAccess: v.optional(v.union(v.literal("anyone"), v.literal("organization"))),
-    toolbarDefault: v.optional(v.union(v.literal("remember"), v.literal("open"), v.literal("collapsed"))),
+    startupVisibility: v.optional(v.union(v.literal("remember"), v.literal("visible"), v.literal("hidden"))),
   },
   handler: async (ctx, args) =>
     run(async () => (await operations.createProject(convexStore(ctx), await identityOf(ctx), args)) as Id<"projects">),
@@ -106,9 +106,9 @@ export const setReviewAccess = mutation({
 });
 
 /** Default startup state for the floating toolbar on this project. Only those who manage the project may change it. */
-export const setToolbarDefault = mutation({
-  args: { projectId: v.id("projects"), toolbarDefault: v.union(v.literal("remember"), v.literal("open"), v.literal("collapsed")) },
-  handler: async (ctx, args) => run(async () => operations.setToolbarDefault(convexStore(ctx), await identityOf(ctx), args)),
+export const setStartupVisibility = mutation({
+  args: { projectId: v.id("projects"), startupVisibility: v.union(v.literal("remember"), v.literal("visible"), v.literal("hidden")) },
+  handler: async (ctx, args) => run(async () => operations.setStartupVisibility(convexStore(ctx), await identityOf(ctx), args)),
 });
 
 /** Mention suggestions, by name: whom the reviewer may mention in this thread, or without one in a new thread. */

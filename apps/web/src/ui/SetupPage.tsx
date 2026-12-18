@@ -1,4 +1,4 @@
-import { installCommands, PROJECT_ID_PATTERN, TOOLBAR_DEFAULT_LABELS, type ToolbarDefault } from "@critiqs/core";
+import { installCommands, PROJECT_ID_PATTERN, STARTUP_VISIBILITY_LABELS, type StartupVisibility } from "@critiqs/core";
 import { useEffect, useId, useRef, useState } from "react";
 import { type Backend, failureMessage, type SetupInfo, useAcceptInvites, useAuth, useBackend } from "../backend.ts";
 import { copy } from "../copy.ts";
@@ -94,24 +94,24 @@ export function SetupView({ state, email, onSignOut }: { state: QueryState<Setup
       )}
       <SetupStatus state={state} setup={setup} />
       <p className="note">{copy.setup.noApproval}</p>
-      <SetupToolbarDefaultSection projectId={setup.projectId} />
+      <SetupStartupVisibilitySection projectId={setup.projectId} />
       <SetupDeleteSection projectId={setup.projectId} />
     </>
   );
 }
 
-const TOOLBAR_DEFAULT_OPTIONS = [
-  { value: "remember", label: TOOLBAR_DEFAULT_LABELS.remember, detail: "Each person's last toggle" },
-  { value: "open", label: TOOLBAR_DEFAULT_LABELS.open, detail: "Expanded on every page load" },
-  { value: "collapsed", label: TOOLBAR_DEFAULT_LABELS.collapsed, detail: "Collapsed pill on every page load" },
+const STARTUP_VISIBILITY_OPTIONS = [
+  { value: "remember", label: STARTUP_VISIBILITY_LABELS.remember, detail: "Each person's last show/hide state" },
+  { value: "visible", label: STARTUP_VISIBILITY_LABELS.visible, detail: "Shown on every page load" },
+  { value: "hidden", label: STARTUP_VISIBILITY_LABELS.hidden, detail: "Nothing shown until ⌘\\ or Ctrl+\\" },
 ] as const;
 
-/** Project-wide default floating toolbar startup setting in Project setup, for project owners. */
-function SetupToolbarDefaultSection({ projectId }: { projectId: string }) {
+/** Project-wide default Critiqs startup visibility in Project setup, for project owners. */
+function SetupStartupVisibilitySection({ projectId }: { projectId: string }) {
   const backend = useBackend();
-  const project = backend.useProject(backend.toolbarDefault ? projectId : null);
+  const project = backend.useProject(backend.startupVisibility ? projectId : null);
   const labelId = useId();
-  const [saving, setSaving] = useState<ToolbarDefault | null>(null);
+  const [saving, setSaving] = useState<StartupVisibility | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -119,25 +119,25 @@ function SetupToolbarDefaultSection({ projectId }: { projectId: string }) {
     const timer = window.setTimeout(() => setToast(null), 4000);
     return () => window.clearTimeout(timer);
   }, [toast]);
-  if (!backend.toolbarDefault || project.status !== "ready" || !project.data.isOwner || project.data.toolbarDefault === undefined) return null;
-  const value = saving ?? project.data.toolbarDefault;
-  const choose = async (next: ToolbarDefault) => {
+  if (!backend.startupVisibility || project.status !== "ready" || !project.data.isOwner || project.data.startupVisibility === undefined) return null;
+  const value = saving ?? project.data.startupVisibility;
+  const choose = async (next: StartupVisibility) => {
     setSaving(next);
     setError(null);
     setToast(null);
     try {
-      await backend.setToolbarDefault(project.data._id, next);
-      setToast(copy.setup.toolbarDefaultSaved(TOOLBAR_DEFAULT_LABELS[next]));
+      await backend.setStartupVisibility(project.data._id, next);
+      setToast(copy.setup.startupVisibilitySaved(STARTUP_VISIBILITY_LABELS[next]));
     } catch (failure) {
-      setError(failureMessage(failure, copy.setup.toolbarDefaultFailed));
+      setError(failureMessage(failure, copy.setup.startupVisibilityFailed));
     } finally {
       setSaving(null);
     }
   };
   return (
     <section className="setup-setting" aria-labelledby={labelId}>
-      <h2 id={labelId}>{copy.setup.toolbarDefaultTitle}</h2>
-      <p className="note">{copy.setup.toolbarDefaultNote}</p>
+      <h2 id={labelId}>{copy.setup.startupVisibilityTitle}</h2>
+      <p className="note">{copy.setup.startupVisibilityNote}</p>
       {error !== null && (
         <p className="error" role="alert">
           {error}
@@ -145,16 +145,18 @@ function SetupToolbarDefaultSection({ projectId }: { projectId: string }) {
       )}
       <Select
         value={value}
-        options={TOOLBAR_DEFAULT_OPTIONS}
+        options={STARTUP_VISIBILITY_OPTIONS}
         labelledBy={labelId}
         disabled={saving !== null}
-        onChange={(next) => void choose(next as ToolbarDefault)}
+        onChange={(next) => void choose(next as StartupVisibility)}
       />
-      {toast !== null && (
-        <div className="workspace-toast" role="status" aria-live="polite">
-          <span className="workspace-toast-text">{toast}</span>
-        </div>
-      )}
+      <div className="workspace-toast-region" role="status" aria-live="polite">
+        {toast !== null && (
+          <div className="workspace-toast">
+            <span className="workspace-toast-text">{toast}</span>
+          </div>
+        )}
+      </div>
     </section>
   );
 }

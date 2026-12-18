@@ -627,9 +627,9 @@ export const MIGRATIONS: Migration[] = [
   CREATE INDEX webhook_deliveries_by_project_status ON webhook_deliveries (project_id, status);
   CREATE INDEX webhook_deliveries_by_finished ON webhook_deliveries (finished_at) WHERE finished_at IS NOT NULL;
   `,
-  // Project-wide default floating toolbar startup state (null means "remember").
+  // Project-wide default Critiqs startup visibility (null means "remember").
   `
-  ALTER TABLE projects ADD COLUMN toolbar_default TEXT;
+  ALTER TABLE projects ADD COLUMN startup_visibility TEXT;
   `,
 ];
 

@@ -28,7 +28,7 @@ test("health reports how a deployment that trusts Critiqs Cloud's sign-in is set
     project: "found",
     reviewAddress: false,
     reviewAddressLocal: false,
-    toolbarDefault: "remember",
+    startupVisibility: "remember",
   });
   expect((await (await t.fetch("/critiqs/health?projectId=not-an-id")).json()).project).toBe("missing");
 });
@@ -39,21 +39,21 @@ test("health describes a project limited to its organization only to its members
   const lee = t.withIdentity(reviewer("Lee"));
   const projectId = await dana.mutation(api.projects.create, { name: "Pilot", reviewUrl: "https://proto.example/admin" });
   await dana.mutation(api.projects.setReviewAccess, { projectId, reviewAccess: "organization" });
-  await dana.mutation(api.projects.setToolbarDefault, { projectId, toolbarDefault: "collapsed" });
+  await dana.mutation(api.projects.setStartupVisibility, { projectId, startupVisibility: "hidden" });
   await lee.mutation(api.users.sync, {});
-  const project = (health: Record<string, unknown>) => ({ project: health.project, reviewAddress: health.reviewAddress, reviewAddressLocal: health.reviewAddressLocal, toolbarDefault: health.toolbarDefault });
-  const nothing = { project: undefined, reviewAddress: undefined, reviewAddressLocal: undefined, toolbarDefault: undefined };
+  const project = (health: Record<string, unknown>) => ({ project: health.project, reviewAddress: health.reviewAddress, reviewAddressLocal: health.reviewAddressLocal, startupVisibility: health.startupVisibility });
+  const nothing = { project: undefined, reviewAddress: undefined, reviewAddressLocal: undefined, startupVisibility: undefined };
   const anonymous = await (await t.fetch(`/critiqs/health?projectId=${projectId}`)).json();
   expect(project(anonymous)).toEqual(nothing);
   // The deployment's own diagnostics stay public.
   expect(anonymous.mentionEmails).toEqual({ overdue: false, waitingSince: null, last: null });
   expect(project(await (await lee.fetch(`/critiqs/health?projectId=${projectId}`)).json())).toEqual(nothing);
-  expect(project(await (await dana.fetch(`/critiqs/health?projectId=${projectId}`)).json())).toEqual({ project: "found", reviewAddress: true, reviewAddressLocal: false, toolbarDefault: "collapsed" });
-  // When opened to anyone, signed-out visitors receive toolbarDefault safely without auth.
+  expect(project(await (await dana.fetch(`/critiqs/health?projectId=${projectId}`)).json())).toEqual({ project: "found", reviewAddress: true, reviewAddressLocal: false, startupVisibility: "hidden" });
+  // When opened to anyone, signed-out visitors receive startupVisibility safely without auth.
   await dana.mutation(api.projects.setReviewAccess, { projectId, reviewAccess: "anyone" });
-  expect(project(await (await t.fetch(`/critiqs/health?projectId=${projectId}`)).json())).toEqual({ project: "found", reviewAddress: true, reviewAddressLocal: false, toolbarDefault: "collapsed" });
+  expect(project(await (await t.fetch(`/critiqs/health?projectId=${projectId}`)).json())).toEqual({ project: "found", reviewAddress: true, reviewAddressLocal: false, startupVisibility: "hidden" });
   process.env.CRITIQS_AUTH_ISSUER = "https://cloud.convex.site";
-  expect((await (await t.fetch("/critiqs/config")).json()).toolbarDefault).toBe(true);
+  expect((await (await t.fetch("/critiqs/config")).json()).startupVisibility).toBe(true);
 });
 
 test("health notices mention emails that scheduled sending left waiting", async () => {

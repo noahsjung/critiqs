@@ -2,7 +2,7 @@ import {
   type Anchor,
   type CaptureState,
   DEFAULT_TAGS as CORE_DEFAULT_TAGS,
-  DEFAULT_TOOLBAR_DEFAULT,
+  DEFAULT_STARTUP_VISIBILITY,
   extractAgentMentions,
   type NotificationSettings,
   type ParticipantInfo,
@@ -30,8 +30,8 @@ import {
   startingTags,
   type ThreadTicket,
   type TicketLinkView,
-  TOOLBAR_DEFAULTS,
-  type ToolbarDefault,
+  STARTUP_VISIBILITIES,
+  type StartupVisibility,
   validReviewUrl,
 } from "@critiqs/core";
 import { fail } from "./errors.ts";
@@ -247,7 +247,7 @@ const CREATE_KEY = /^[A-Za-z0-9_-]{8,100}$/;
 export async function createProject(
   store: Store,
   identity: Identity | null,
-  args: { name: string; reviewUrl?: string | null; organizationId?: string; onboarding?: ProjectAnswersInput; stack?: string; idempotencyKey?: string; reviewAccess?: ReviewAccess; toolbarDefault?: ToolbarDefault },
+  args: { name: string; reviewUrl?: string | null; organizationId?: string; onboarding?: ProjectAnswersInput; stack?: string; idempotencyKey?: string; reviewAccess?: ReviewAccess; startupVisibility?: StartupVisibility },
 ): Promise<string> {
   const user = await requireUser(store, identity);
   const key = args.idempotencyKey;
@@ -263,8 +263,8 @@ export async function createProject(
   if (name.length > MAX_PROJECT_NAME_LENGTH) fail("invalid", `A project's name can have at most ${MAX_PROJECT_NAME_LENGTH} characters.`);
   const reviewAccess = args.reviewAccess ?? "organization";
   if (!REVIEW_ACCESS.includes(reviewAccess)) fail("invalid", "Choose anyone who signs in, or members of the organization.");
-  if (args.toolbarDefault !== undefined && !TOOLBAR_DEFAULTS.includes(args.toolbarDefault)) {
-    fail("invalid", "Choose remember, open, or collapsed.");
+  if (args.startupVisibility !== undefined && !STARTUP_VISIBILITIES.includes(args.startupVisibility)) {
+    fail("invalid", "Choose remember, visible, or hidden.");
   }
   const reviewUrl = args.reviewUrl == null ? null : validReviewUrl(args.reviewUrl.trim());
   const onboarding = projectOnboarding(args.onboarding, args.stack);
@@ -277,7 +277,7 @@ export async function createProject(
     createdAt: now,
     organizationId: organization._id,
     reviewAccess,
-    ...(args.toolbarDefault === undefined ? {} : { toolbarDefault: args.toolbarDefault }),
+    ...(args.startupVisibility === undefined ? {} : { startupVisibility: args.startupVisibility }),
     ...(reviewUrl === null ? {} : { reviewUrl }),
     ...(onboarding === null ? {} : { onboarding }),
   });
@@ -341,22 +341,22 @@ export async function setReviewAccess(
 }
 
 /**
- * Default startup state for the floating toolbar on this project: `"remember"`
- * (each person's last toggle), `"open"` (always expanded on load), or
- * `"collapsed"` (always collapsed pill on load). Only those who manage the
- * project may change it.
+ * Default startup visibility for Critiqs on this project: `"remember"` (each
+ * person's last show/hide state), `"visible"` (always shown on load), or
+ * `"hidden"` (nothing shown on load until Cmd/Ctrl + `\`). Only those who
+ * manage the project may change it.
  */
-export async function setToolbarDefault(
+export async function setStartupVisibility(
   store: Store,
   identity: Identity | null,
-  args: { projectId: string; toolbarDefault: ToolbarDefault },
+  args: { projectId: string; startupVisibility: StartupVisibility },
 ): Promise<void> {
   const user = await requireUser(store, identity);
   const project = await requireProject(store, user, args.projectId);
-  await requireManager(store, project, user._id, "Only the project's owners can change the default toolbar startup.");
-  if (!TOOLBAR_DEFAULTS.includes(args.toolbarDefault)) fail("invalid", "Choose remember, open, or collapsed.");
-  if ((project.toolbarDefault ?? DEFAULT_TOOLBAR_DEFAULT) !== args.toolbarDefault) {
-    await store.projects.patch(project._id, { toolbarDefault: args.toolbarDefault });
+  await requireManager(store, project, user._id, "Only the project's owners can change startup visibility.");
+  if (!STARTUP_VISIBILITIES.includes(args.startupVisibility)) fail("invalid", "Choose remember, visible, or hidden.");
+  if ((project.startupVisibility ?? DEFAULT_STARTUP_VISIBILITY) !== args.startupVisibility) {
+    await store.projects.patch(project._id, { startupVisibility: args.startupVisibility });
   }
 }
 
@@ -395,7 +395,7 @@ export async function projectInfo(store: Store, project: ProjectRecord, userId: 
     isOwner: access === "manage",
     ...(organization === null ? {} : { organization }),
     reviewAccess: project.reviewAccess ?? "anyone",
-    toolbarDefault: project.toolbarDefault ?? DEFAULT_TOOLBAR_DEFAULT,
+    startupVisibility: project.startupVisibility ?? DEFAULT_STARTUP_VISIBILITY,
   };
 }
 

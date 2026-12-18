@@ -277,10 +277,10 @@ export const copy = {
 
   setup: {
     title: (projectName: string) => `Add Critiqs to ${projectName}`,
-    toolbarDefaultTitle: "Toolbar startup",
-    toolbarDefaultNote: "Default for everyone on this project. People can override it for themselves in the toolbar menu.",
-    toolbarDefaultSaved: (label: string) => `Saved. Default toolbar startup is now ${label}.`,
-    toolbarDefaultFailed: "The toolbar startup setting couldn't be saved. Try again.",
+    startupVisibilityTitle: "Startup visibility",
+    startupVisibilityNote: "Whether Critiqs starts visible or completely hidden on this project. Press ⌘\\ (Ctrl+\\) anytime to show or hide it. People can override this for themselves in the toolbar menu.",
+    startupVisibilitySaved: (label: string) => `Saved. Startup visibility is now ${label}.`,
+    startupVisibilityFailed: "The startup visibility setting couldn't be saved. Try again.",
     deleteSectionTitle: "Delete project",
     deleteSectionNote: "Moves this project to Recently deleted for 30 days. You or an admin can restore it before then.",
     deleteButton: "Delete project",

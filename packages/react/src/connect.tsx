@@ -1,4 +1,4 @@
-import type { ToolbarDefault } from "@critiqs/core";
+import type { StartupVisibility } from "@critiqs/core";
 import type { ConvexReactClient } from "convex/react";
 import { useEffect, useMemo, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -6,7 +6,7 @@ import { type AccountItem, App, type MockupPlace, type ReviewSurface, type Suppl
 import { convexClient } from "./convex/client.ts";
 import { convexTransport } from "./convex/transport.tsx";
 import { type Deployment, HOSTED_BACKEND_URL, type PanelSurface, readPublicProject, resolveDeployment } from "./deployment.ts";
-import { writeCachedToolbarDefault } from "./toolbar-startup.ts";
+import { writeCachedStartupVisibility } from "./startup-visibility.ts";
 import { attachHost } from "./host-element.ts";
 import type { CritiqsProps } from "./host.ts";
 import { CookieSession } from "./http/session.ts";
@@ -86,7 +86,7 @@ export function Connect({ props, host, shadow, readSettings = resolveDeployment,
   // Only a required project is checked against the backend, so only its changes start a new check.
   const projectId = required ? props.projectId : undefined;
   const [deployment, setDeployment] = useState<
-    { deployment: Deployment; initialToolbarDefault?: { projectId: string; value: ToolbarDefault } } | { error: string } | null
+    { deployment: Deployment; initialStartupVisibility?: { projectId: string; value: StartupVisibility } } | { error: string } | null
   >(null);
 
   useEffect(() => {
@@ -94,19 +94,19 @@ export function Connect({ props, host, shadow, readSettings = resolveDeployment,
     setDeployment(null);
     (async () => {
       const resolved = await readSettings(backendUrl);
-      let initialToolbarDefault: { projectId: string; value: ToolbarDefault } | undefined;
+      let initialStartupVisibility: { projectId: string; value: StartupVisibility } | undefined;
       // Configured through the environment: a project the backend doesn't know stays hidden from visitors.
       if (projectId !== undefined) {
         const checked = await readPublicProject(resolved, projectId);
         if (checked.status === "missing") {
           throw new Error(`The project ${projectId} doesn't exist on the Critiqs backend at ${resolved.backendUrl}. Check this app's project ID setting and backend.`);
         }
-        if (checked.toolbarDefault !== undefined) {
-          writeCachedToolbarDefault(projectId, checked.toolbarDefault);
-          initialToolbarDefault = { projectId, value: checked.toolbarDefault };
+        if (checked.startupVisibility !== undefined) {
+          writeCachedStartupVisibility(projectId, checked.startupVisibility);
+          initialStartupVisibility = { projectId, value: checked.startupVisibility };
         }
       }
-      return { deployment: resolved, initialToolbarDefault };
+      return { deployment: resolved, initialStartupVisibility };
     })()
       .then((result) => !cancelled && setDeployment(result))
       .catch((error) => {
@@ -128,7 +128,7 @@ export function Connect({ props, host, shadow, readSettings = resolveDeployment,
       host={host}
       shadow={shadow}
       deployment={deployment.deployment}
-      initialToolbarDefault={deployment.initialToolbarDefault}
+      initialStartupVisibility={deployment.initialStartupVisibility}
       {...page}
     />
   );
@@ -136,7 +136,7 @@ export function Connect({ props, host, shadow, readSettings = resolveDeployment,
 
 type ConnectedProps = Placed & {
   deployment: Deployment;
-  initialToolbarDefault?: { projectId: string; value: ToolbarDefault };
+  initialStartupVisibility?: { projectId: string; value: StartupVisibility };
 } & PanelPage;
 
 function Connected(args: ConnectedProps) {
@@ -144,7 +144,7 @@ function Connected(args: ConnectedProps) {
 }
 
 /** A server in the host app: cookie sign-in on this site, checked for changes every few seconds. */
-function ConnectedHttp({ props, host, shadow, deployment, initialToolbarDefault, page, supplyCapture, review, surface, trustedEventsOnly, accountItems, hidden, onHiddenChange }: ConnectedProps) {
+function ConnectedHttp({ props, host, shadow, deployment, initialStartupVisibility, page, supplyCapture, review, surface, trustedEventsOnly, accountItems, hidden, onHiddenChange }: ConnectedProps) {
   const session = useMemo(() => new CookieSession(deployment.backendUrl, deployment.signIn), [deployment.backendUrl, deployment.signIn]);
   const transport = useMemo(() => httpTransport(deployment, session), [deployment, session]);
   useEffect(() => {
@@ -152,12 +152,12 @@ function ConnectedHttp({ props, host, shadow, deployment, initialToolbarDefault,
   }, [session]);
   return (
     <TransportContext.Provider value={transport}>
-      <App props={props} deployment={deployment} initialToolbarDefault={initialToolbarDefault} session={session} host={host} shadow={shadow} page={page} supplyCapture={supplyCapture} review={review} surface={surface} trustedEventsOnly={trustedEventsOnly} accountItems={accountItems} hidden={hidden} onHiddenChange={onHiddenChange} />
+      <App props={props} deployment={deployment} initialStartupVisibility={initialStartupVisibility} session={session} host={host} shadow={shadow} page={page} supplyCapture={supplyCapture} review={review} surface={surface} trustedEventsOnly={trustedEventsOnly} accountItems={accountItems} hidden={hidden} onHiddenChange={onHiddenChange} />
     </TransportContext.Provider>
   );
 }
 
-function ConnectedConvex({ props, host, shadow, deployment, initialToolbarDefault, session: own, surface, ...panel }: ConnectedProps) {
+function ConnectedConvex({ props, host, shadow, deployment, initialStartupVisibility, session: own, surface, ...panel }: ConnectedProps) {
   const session = useMemo(() => own ?? new Session(deployment.signInUrl), [own, deployment.signInUrl]);
   // Created in an effect so its cleanup closes the same client; StrictMode
   // remounts would otherwise reuse a closed one.
@@ -178,7 +178,7 @@ function ConnectedConvex({ props, host, shadow, deployment, initialToolbarDefaul
   return (
     <TransportContext.Provider value={transport}>
       {transport.wrap(
-        <App props={props} deployment={deployment} initialToolbarDefault={initialToolbarDefault} session={session} host={host} shadow={shadow} surface={surface} {...panel} />,
+        <App props={props} deployment={deployment} initialStartupVisibility={initialStartupVisibility} session={session} host={host} shadow={shadow} surface={surface} {...panel} />,
       )}
     </TransportContext.Provider>
   );
