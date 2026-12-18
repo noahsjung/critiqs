@@ -497,3 +497,23 @@ test("account menu preserves keyboard focus when switching to Startup visibility
   expect(activeBackInMain).not.toBeNull();
   expect(activeBackInMain?.closest('[role="menu"]')).not.toBeNull();
 });
+
+test("deep link stays visible even when useProject finishes loading after pendingLink is consumed", async () => {
+  localStorage.setItem(projectVisibilityDefaultKey("proj-1"), JSON.stringify("hidden"));
+  localStorage.setItem(visibilityPreferenceKey("proj-1"), JSON.stringify("hidden"));
+
+  // Start with project=null (useProject returns status: "loading"), so pendingLink is consumed while loading.
+  const app = await mountApp({
+    url: "https://prototype.example/pilot?critiqs=thread-1",
+    project: null,
+  });
+  expect(app.isHidden()).toBe(false);
+  expect(app.shadow.querySelector("aside.sidebar")).not.toBeNull();
+  expect(window.location.search).toBe("");
+
+  // Now the async backend resolves useProject with startupVisibility: "hidden" — Critiqs must stay visible!
+  app.data.project = makeProject({ startupVisibility: "hidden" });
+  await app.rerender();
+  expect(app.isHidden()).toBe(false);
+  expect(app.shadow.querySelector("aside.sidebar")).not.toBeNull();
+});

@@ -118,8 +118,11 @@ interface StartupVisibilityState {
   visibility: CritiqsVisibility;
   preference: VisibilityPreference;
   cachedProjectDefault: StartupVisibility | undefined;
+  lastHidden: boolean;
   /** True once the user explicitly interacted with Critiqs during this session. */
   interacted: boolean;
+  /** True once a shared comment deep link revealed Critiqs during this session (prevents late project loads from hiding it). */
+  deepLinkRevealed: boolean;
   /** True once an authoritative server project default has been applied for this scope. */
   receivedServerDefault: boolean;
 }
@@ -146,6 +149,7 @@ function initVisibilityState(
       : fallbackPrefScope !== undefined
         ? readVisibilityPreference(fallbackPrefScope)
         : DEFAULT_VISIBILITY_PREFERENCE;
+  const lastHidden = readHiddenWithFallback(scope, fallbackPrefScope);
   const effectiveProjectDefault = serverProjectDefault ?? cachedProjectDefault ?? DEFAULT_STARTUP_VISIBILITY;
   const visibility: CritiqsVisibility =
     hiddenFromSurface !== undefined
@@ -156,7 +160,7 @@ function initVisibilityState(
             hasDeepLink,
             personalPreference: preference,
             projectDefault: effectiveProjectDefault,
-            lastHidden: readHiddenWithFallback(scope, fallbackPrefScope),
+            lastHidden,
           }).hidden
         ? "hidden"
         : "visible";
@@ -165,7 +169,9 @@ function initVisibilityState(
     visibility,
     preference,
     cachedProjectDefault: serverProjectDefault ?? cachedProjectDefault,
+    lastHidden,
     interacted: false,
+    deepLinkRevealed: hasDeepLink,
     receivedServerDefault: serverProjectDefault !== undefined,
   };
 }
@@ -201,8 +207,13 @@ export function useStartupVisibility({
   // already revealed/hid or interacted, preserve their in-session visibility instead of hiding mid-comment.
   if (state.scope !== scope) {
     const next = initVisibilityState(scope, serverProjectDefault, hasDeepLink, hiddenFromSurface, fallbackPrefScope);
-    if (state.interacted && fallbackPrefScope !== undefined && state.scope === fallbackPrefScope) {
-      setState({ ...next, visibility: state.visibility, interacted: true });
+    if ((state.interacted || state.deepLinkRevealed) && fallbackPrefScope !== undefined && state.scope === fallbackPrefScope) {
+      setState({
+        ...next,
+        visibility: state.visibility,
+        interacted: state.interacted,
+        deepLinkRevealed: state.deepLinkRevealed || next.deepLinkRevealed,
+      });
     } else {
       setState(next);
     }
@@ -228,19 +239,17 @@ export function useStartupVisibility({
     hasDeepLink,
     personalPreference: state.preference,
     projectDefault,
-    lastHidden: readHiddenWithFallback(scope, fallbackPrefScope),
+    lastHidden: state.lastHidden,
   });
 
   const latestRef = useRef({
     scope,
-    fallbackPrefScope,
     persistVisibilityToggle: resolved.persistVisibilityToggle,
     hasDeepLink,
     hiddenFromSurface,
   });
   latestRef.current = {
     scope,
-    fallbackPrefScope,
     persistVisibilityToggle: resolved.persistVisibilityToggle,
     hasDeepLink,
     hiddenFromSurface,
@@ -249,7 +258,7 @@ export function useStartupVisibility({
   // Cache the resolved project default whenever the server supplies one.
   // On the first authoritative server answer for this scope (cold visit or reload with stale cache after a
   // remote admin change), reconcile startup visibility once while the user hasn't interacted and no deep link
-  // is active. When steady-state cache matches the server, `nextVisibility === current.visibility` (zero flash).
+  // has revealed Critiqs during this session. When steady-state cache matches the server, `nextVisibility === current.visibility` (zero flash).
   useEffect(() => {
     if (serverProjectDefault === undefined) return;
     writeCachedStartupVisibility(scope, serverProjectDefault);
@@ -259,13 +268,14 @@ export function useStartupVisibility({
         latestRef.current.hiddenFromSurface === undefined &&
         !current.receivedServerDefault &&
         !current.interacted &&
+        !current.deepLinkRevealed &&
         !latestRef.current.hasDeepLink;
       const nextVisibility: CritiqsVisibility = shouldReconcileStartup
         ? resolveStartupVisibility({
             hasDeepLink: false,
             personalPreference: current.preference,
             projectDefault: serverProjectDefault,
-            lastHidden: readHiddenWithFallback(scope, latestRef.current.fallbackPrefScope),
+            lastHidden: current.lastHidden,
           }).hidden
           ? "hidden"
           : "visible"
@@ -288,12 +298,14 @@ export function useStartupVisibility({
 
   /** Toggles between visible and completely hidden (Cmd/Ctrl + `\`). Persists only under `"remember"`. */
   const toggleHidden = useCallback((nextHidden: boolean) => {
+    const shouldPersist = latestRef.current.persistVisibilityToggle;
     setState((current) => ({
       ...current,
       visibility: nextHidden ? "hidden" : "visible",
+      lastHidden: shouldPersist ? nextHidden : current.lastHidden,
       interacted: true,
     }));
-    if (latestRef.current.persistVisibilityToggle) {
+    if (shouldPersist) {
       writeStoredHidden(latestRef.current.scope, nextHidden);
     }
   }, []);
@@ -316,7 +328,11 @@ export function useStartupVisibility({
 
   /** Reveals Critiqs for a shared comment deep link without overwriting persisted show/hide state. */
   const revealForDeepLink = useCallback(() => {
-    setState((current) => (current.visibility === "hidden" ? { ...current, visibility: "visible" } : current));
+    setState((current) =>
+      current.visibility === "hidden" || !current.deepLinkRevealed
+        ? { ...current, visibility: current.visibility === "hidden" ? "visible" : current.visibility, deepLinkRevealed: true }
+        : current,
+    );
   }, []);
 
   /** Marks user interaction so a late server answer won't hide Critiqs mid-action. */

@@ -1,5 +1,5 @@
 import { STARTUP_VISIBILITY_LABELS, type ProjectInfo, type StartupVisibility } from "@critiqs/core";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { errorMessage, useTransport } from "../transport.ts";
 import { Select, type SelectOption } from "./ds.tsx";
 
@@ -24,6 +24,8 @@ export function StartupVisibilitySetting({
 }) {
   const transport = useTransport();
   const labelId = useId();
+  const mounted = useRef(true);
+  useEffect(() => () => void (mounted.current = false), []);
   const [saving, setSaving] = useState<StartupVisibility | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -37,9 +39,9 @@ export function StartupVisibilitySetting({
       await transport.setStartupVisibility({ projectId: project._id, startupVisibility: next });
       notify(`Startup visibility set to ${STARTUP_VISIBILITY_LABELS[next]}`);
     } catch (failure) {
-      setError(errorMessage(failure));
+      if (mounted.current) setError(errorMessage(failure));
     } finally {
-      setSaving(null);
+      if (mounted.current) setSaving(null);
     }
   };
 

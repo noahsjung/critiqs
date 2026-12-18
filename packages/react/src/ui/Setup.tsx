@@ -56,7 +56,7 @@ export function Setup({
   addressNotes?: boolean;
   /** The backend lists a project's sites, so its owners can name each one and hide it from Open review. */
   sites?: boolean;
-  /** The backend supports project-wide default toolbar startup state. */
+  /** The backend supports project-wide default Critiqs startup visibility. */
   startupVisibilitySupported?: boolean;
   onSignIn: () => void;
   /** Project ID from the prototype's code, if any. */

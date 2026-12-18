@@ -105,7 +105,7 @@ export const setReviewAccess = mutation({
   handler: async (ctx, args) => run(async () => operations.setReviewAccess(convexStore(ctx), await identityOf(ctx), args)),
 });
 
-/** Default startup state for the floating toolbar on this project. Only those who manage the project may change it. */
+/** Default Critiqs startup visibility on this project. Only those who manage the project may change it. */
 export const setStartupVisibility = mutation({
   args: { projectId: v.id("projects"), startupVisibility: v.union(v.literal("remember"), v.literal("visible"), v.literal("hidden")) },
   handler: async (ctx, args) => run(async () => operations.setStartupVisibility(convexStore(ctx), await identityOf(ctx), args)),

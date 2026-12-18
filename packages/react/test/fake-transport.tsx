@@ -68,7 +68,7 @@ export interface FakeBackend {
   projectError?: { code: string; message: string };
   /** Saves who can review the project; resolves by default. */
   setReviewAccess?: (args: { projectId: string; reviewAccess: "anyone" | "organization" }) => Promise<void>;
-  /** Saves the project's default floating toolbar startup state; resolves by default. */
+  /** Saves the project's default Critiqs startup visibility; resolves by default. */
   setStartupVisibility?: (args: { projectId: string; startupVisibility: "remember" | "visible" | "hidden" }) => Promise<void>;
   threads: ThreadSummary[] | undefined;
   thread?: ThreadDetail;
