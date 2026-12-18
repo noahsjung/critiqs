@@ -1,5 +1,26 @@
 # critiqs
 
+## 0.8.0
+
+### Minor Changes
+
+- 16b16e5: Calm the sidebar's hidden-thread rows and improve live re-attachment for portaled overlays:
+  
+  - Rename the sidebar's "Other views on this screen" section to **Hidden on this page** with compact muted metadata instead of amber warning rows, keeping full status details inside the open thread card.
+  - Add an unambiguous portal fallback in `@critiqs/core` so comments inside portaled dialogs, menus, listboxes, and popovers re-attach when toasts or sibling portals shift DOM indices under `<body>`, fix `visibleRect` clipping for `position: fixed` targets, and auto-snap open docked thread windows onto newly visible pins.
+  - Passively capture optional `anchor.trigger` clues for comments left inside ephemeral surfaces, render subtle dashed trigger hint pins when closed, and add hybrid safe auto-open for verified closed non-destructive ARIA/HTML triggers with a 1-click **Open \<Trigger\>** / **Go to /path** fallback otherwise. Backends report `anchorTrigger: true` in `/critiqs/config`; clients omit `anchor.trigger` when talking to older backends.
+- e4551da: Add a two-layer default startup visibility setting for Critiqs (controlling whether Critiqs starts visible or completely hidden with nothing shown on screen, matching `Cmd/Ctrl + \`):
+  
+  - **Project-wide default (owners/admins):** Choose **Remember last state** (default), **Always visible**, or **Always hidden** in Project Settings (the in-app Project panel, Project setup, and `apps/web` Project setup). Persisted with full parity across Convex, SQLite (migration 29), and Postgres (migration 5), advertised via `startupVisibility: true` in `/critiqs/config` so older backends degrade safely, exposed without auth leaks for public (`anyone`) projects and review links, and cached per project in `localStorage` so starting hidden paints with zero flash.
+  - **Personal override (every reviewer, signed in or signed out):** Choose **Follow project default (<active default>)**, **Remember my last state**, **Always start visible**, or **Always start hidden** from the toolbar menu, stored per project (or per hashed review-link scope) in `localStorage`.
+  - **Precedence & keyboard behavior:** Shared comment deep links (`?critiqs=<threadId>` / `openThread`) always reveal Critiqs and open the side panel for the session; pressing `Cmd/Ctrl + \` toggles visibility in-session without silently overriding fixed `"visible"` / `"hidden"` rules on reload (and persists per project under `"remember"`); single-key shortcuts (`C`, `M`, etc.) stay disabled while hidden; the floating toolbar's collapsed pill state (`critiqs:toolbar-collapsed`) remains completely independent.
+
+### Patch Changes
+
+- 05caec5: Fix automatic captures failing after 10 seconds on pages with a lazy-loaded image out of view or a `<video preload="none">`, whether or not it has played. Captures no longer wait for media the page itself hasn't loaded: a video without a frame shows its poster, or an empty box, as the page does.
+- 8be9902: Mockup mode's side panel now pushes the page and page copy aside on wide desktop viewports (`>= 1024px` with at least `640px` left for content), matching the regular side panel and falling back to an overlay on narrower screens or when `sidebarLayout="overlay"`.
+- 2e5f71b: Refresh the Public Suffix List used to validate address patterns to version `2026-12-18_13-31-53_UTC` (9,173 rules, 99 more than before), so address patterns matching newly listed shared hosts are refused as too broad.
+
 ## 0.7.0
 
 ### Minor Changes

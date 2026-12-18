@@ -1,5 +1,16 @@
 # critiqs-solid
 
+## 0.8.0
+
+### Patch Changes
+
+- Updated dependencies [05caec5]
+- Updated dependencies [16b16e5]
+- Updated dependencies [8be9902]
+- Updated dependencies [2e5f71b]
+- Updated dependencies [e4551da]
+  - critiqs@0.8.0
+
 ## 0.7.0
 
 ### Minor Changes
