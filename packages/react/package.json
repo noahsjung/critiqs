@@ -38,7 +38,7 @@
   },
   "dependencies": {
     "critiqs": "0.8.0",
-    "convex": "^1.51.0",
+    "convex": "^1.51.2",
     "modern-screenshot": "^4.6.0"
   },
   "peerDependencies": {
@@ -50,7 +50,7 @@
     "@types/bun": "^1.4.5",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
-    "fake-indexeddb": "^6.2.8",
+    "fake-indexeddb": "^6.2.9",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "@critiqs/core": "workspace:*",
