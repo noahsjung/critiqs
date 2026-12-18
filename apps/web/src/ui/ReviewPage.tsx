@@ -671,8 +671,10 @@ function ReviewCanvas({
       onHiddenChange,
       onToolbarShown: setToolbarUp,
       captureThumbnail,
+      ...(ready.startupVisibility === undefined ? {} : { startupVisibility: ready.startupVisibility }),
+      visibilityScope: `review-link:${hashReviewLinkScope(linkKey)}`,
     }),
-    [entry.origin, source.origin, onState, chooseMode, ensureReviewer, onThreadOpened, signOut, narrow, sheetOpen, sideOpen, onHiddenChange, captureThumbnail],
+    [entry.origin, source.origin, onState, chooseMode, ensureReviewer, onThreadOpened, signOut, narrow, sheetOpen, sideOpen, onHiddenChange, captureThumbnail, ready.startupVisibility, linkKey],
   );
 
   // Critiqs's panel, for this lease's frame.
@@ -939,4 +941,16 @@ function ReviewCanvas({
       <div ref={panelBox} className="review-panel" />
     </div>
   );
+}
+
+/** Non-reversible 64-bit FNV-1a hex digest so the secret review-link key is never persisted in localStorage keys. */
+function hashReviewLinkScope(linkKey: string): string {
+  let hi = 0x811c9dc5;
+  let lo = 0x9e3779b9;
+  for (let i = 0; i < linkKey.length; i += 1) {
+    const c = linkKey.charCodeAt(i);
+    hi = Math.imul(hi ^ c, 0x01000193);
+    lo = Math.imul(lo ^ (c + i), 0x85ebca6b);
+  }
+  return `${(hi >>> 0).toString(16).padStart(8, "0")}${(lo >>> 0).toString(16).padStart(8, "0")}`;
 }

@@ -25,6 +25,7 @@ import type {
   ThreadPageDetail,
   ThreadSummary,
   TicketsConfig,
+  StartupVisibility,
   TrackerAccountView,
   TrackerId,
   TrackerSignInStart,
@@ -113,6 +114,10 @@ export interface Backend {
   selfHosted?: boolean;
   /** The backend supports soft-deleting and restoring projects (`projects:remove`, `projects:restore`, `projects:recentlyDeleted`). */
   projectDeletion: boolean;
+  /** The backend supports project-wide Critiqs startup visibility (`projects:setStartupVisibility`). */
+  startupVisibility: boolean;
+  /** Sets the project's default startup visibility; owners only. */
+  setStartupVisibility(projectId: string, startupVisibility: StartupVisibility): Promise<void>;
   /** Soft-deletes a project immediately (restorable for 30 days); owners only. */
   deleteProject(projectId: string): Promise<{ deletedAt: number; purgeAfter: number }>;
   /** Restores a soft-deleted project within its 30-day restore window; owners only. */
@@ -368,7 +373,7 @@ export type InviteAnswer = { status: "invited"; email?: "pending" | "not-sent" }
 /** What a backend reports it can do, beyond what every backend the website works with does. */
 export type BackendFeatures = Pick<
   Backend,
-  "createKeys" | "addressEdits" | "developerResends" | "workspace" | "sites" | "thumbnails" | "customThumbnails" | "mockups" | "insights" | "projectDeletion" | "reviewLinks"
+  "createKeys" | "addressEdits" | "developerResends" | "workspace" | "sites" | "thumbnails" | "customThumbnails" | "mockups" | "insights" | "projectDeletion" | "startupVisibility" | "reviewLinks"
 > & {
   /** The backend finds a pasted link's projects by every form of its site (`projects:findForSite`). */
   siteLookup: boolean;
@@ -404,6 +409,7 @@ export async function resolveBackend(given: string, fetchFn: typeof fetch = fetc
     mockups: config?.mockups === true,
     insights: config?.insights === true,
     projectDeletion: config?.projectDeletion === true,
+    startupVisibility: config?.startupVisibility === true,
     reviewLinks: reviewLinksOf(config?.reviewLinks),
   };
 }
@@ -534,6 +540,9 @@ export function convexBackend(client: ConvexReactClient, componentBackend: strin
     removeProjectAddress: (projectId, address) => client.mutation(api.projects.removeAddress, { projectId: projectId as Id<"projects">, address }),
     setReviewUrl: async (projectId, reviewUrl) => {
       await client.mutation(api.projects.setReviewUrl, { projectId: projectId as Id<"projects">, reviewUrl });
+    },
+    setStartupVisibility: async (projectId, startupVisibility) => {
+      await client.mutation(api.projects.setStartupVisibility, { projectId: projectId as Id<"projects">, startupVisibility });
     },
     findProjectsForOrigin: (origin) => (features.siteLookup ? client.query(api.projects.findForSite, { origin }) : client.query(api.projects.findForOrigin, { origin })),
     useUpgradeUrl: (enabled) => {

@@ -68,6 +68,8 @@ export interface FakeBackend {
   projectError?: { code: string; message: string };
   /** Saves who can review the project; resolves by default. */
   setReviewAccess?: (args: { projectId: string; reviewAccess: "anyone" | "organization" }) => Promise<void>;
+  /** Saves the project's default Critiqs startup visibility; resolves by default. */
+  setStartupVisibility?: (args: { projectId: string; startupVisibility: "remember" | "visible" | "hidden" }) => Promise<void>;
   threads: ThreadSummary[] | undefined;
   thread?: ThreadDetail;
   /** Discussions by thread ID, where tests open more than one; others get `thread`. */
@@ -241,6 +243,10 @@ export function fakeTransport(backend: FakeBackend): CritiqsTransport {
     setReviewAccess: async (args) => {
       backend.calls?.push({ name: "setReviewAccess", args });
       if (backend.setReviewAccess !== undefined) await backend.setReviewAccess(args);
+    },
+    setStartupVisibility: async (args) => {
+      backend.calls?.push({ name: "setStartupVisibility", args });
+      if (backend.setStartupVisibility !== undefined) await backend.setStartupVisibility(args);
     },
     recordProjectOpened: async (projectId) => void backend.calls?.push({ name: "recordProjectOpened", args: { projectId } }),
     useProjectAddresses: (projectId) => (projectId === null ? { status: "loading" } : backend.addressesError !== undefined ? { status: "error", ...backend.addressesError } : ready(backend.addresses ?? [])),

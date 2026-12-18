@@ -132,6 +132,8 @@ http.route({
       // `overageCap`: an organization's admins set its cap on extra Critiqs AI credits (`organizations:setOverageCap`).
       // `reviewAccess`: projects report who can review them (`reviewAccess` on projects), and their owners
       // limit them to their organization's members (`projects:setReviewAccess`).
+      // `startupVisibility`: projects report their default Critiqs startup visibility (`startupVisibility` on projects,
+      // `/critiqs/health`, and `reviewLinks:open`), and their owners change it (`projects:setStartupVisibility`).
       // `threadPages`: thread pages (`threads:page`, `threads:pageKey`, `threadPage` on `threads:reply`, and
       // `/capture?threadPage=<key>`). `website`: the Critiqs website that serves them for this deployment, where
       // **Share** and emails link (`<website>/t/<key>`); absent without `CRITIQS_WEB_URL`, where they link to the prototype.
@@ -199,6 +201,7 @@ http.route({
         organizationMembers: true,
         overageCap: true,
         reviewAccess: true,
+        startupVisibility: true,
         threadPages: true,
         ...(threadPageWebsite() === null ? {} : { website: threadPageWebsite() }),
         panelSignIn: true,

@@ -1,4 +1,4 @@
-import type { PageRequest, Role, TeamSize, WebhookDeliveryStatus, WebhookEventType, WebhookTriggers } from "@critiqs/core";
+import { parseStartupVisibility, type PageRequest, type Role, type TeamSize, type WebhookDeliveryStatus, type WebhookEventType, type WebhookTriggers } from "@critiqs/core";
 import type {
   DeliveryRecord,
   DeveloperAttempt,
@@ -245,6 +245,7 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
     ...(row.organization_id === null ? {} : { organizationId: row.organization_id }),
     ...(row.onboarding === null ? {} : { onboarding: JSON.parse(row.onboarding) as ProjectOnboarding }),
     reviewAccess: row.review_access === "organization" ? "organization" : "anyone",
+    ...(parseStartupVisibility(row.startup_visibility) === undefined ? {} : { startupVisibility: parseStartupVisibility(row.startup_visibility)! }),
     ...(row.connected_at === null ? {} : { connectedAt: row.connected_at }),
     ...(row.connected_origin === null ? {} : { connectedOrigin: row.connected_origin }),
     ...(row.thumbnail_file === null || row.thumbnail_at === null
@@ -693,7 +694,7 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
       insert: async (record) => {
         const id = newId("projects");
         (await sql.run(
-          "INSERT INTO projects (id, name, tags, created_by, created_at, review_url, organization_id, onboarding, review_access, deleted_at, deleted_by, purge_after) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          "INSERT INTO projects (id, name, tags, created_by, created_at, review_url, organization_id, onboarding, review_access, startup_visibility, deleted_at, deleted_by, purge_after) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
           [
             id,
             record.name,
@@ -704,6 +705,7 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
             record.organizationId ?? null,
             record.onboarding === undefined ? null : json(record.onboarding),
             record.reviewAccess ?? "anyone",
+            record.startupVisibility ?? null,
             record.deletedAt ?? null,
             record.deletedBy ?? null,
             record.purgeAfter ?? null,
@@ -716,6 +718,7 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
           review_url: changes.reviewUrl,
           organization_id: changes.organizationId,
           review_access: changes.reviewAccess,
+          startup_visibility: changes.startupVisibility,
           tags: changes.tags === undefined ? undefined : JSON.stringify(changes.tags),
           connected_at: changes.connection === undefined ? undefined : (changes.connection?.at ?? null),
           connected_origin: changes.connection === undefined ? undefined : (changes.connection?.origin ?? null),
@@ -1675,6 +1678,7 @@ interface ProjectRow {
   organization_id: string | null;
   onboarding: string | null;
   review_access: string;
+  startup_visibility: string | null;
   connected_at: number | null;
   connected_origin: string | null;
   thumbnail_file: string | null;

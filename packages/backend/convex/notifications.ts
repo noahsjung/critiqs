@@ -1,3 +1,4 @@
+import { DEFAULT_STARTUP_VISIBILITY } from "@critiqs/core";
 import {
   advanceReplyEmails,
   applyPreferenceLink,
@@ -199,7 +200,7 @@ export const health = internalQuery({
       },
       ...(projectId === undefined || project === undefined
         ? {}
-        : { project: project === null ? "missing" : "found", ...(project === null ? {} : { reviewAddress: project.reviewUrl !== undefined, reviewAddressLocal: isLocalReviewAddress(project.reviewUrl) }) }),
+        : { project: project === null ? "missing" : "found", ...(project === null ? {} : { reviewAddress: project.reviewUrl !== undefined, reviewAddressLocal: isLocalReviewAddress(project.reviewUrl), startupVisibility: project.startupVisibility ?? DEFAULT_STARTUP_VISIBILITY }) }),
     };
   },
 });

@@ -1,10 +1,12 @@
+import type { StartupVisibility } from "@critiqs/core";
 import type { ConvexReactClient } from "convex/react";
 import { useEffect, useMemo, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { type AccountItem, App, type MockupPlace, type ReviewSurface, type SupplyCapture } from "./App.tsx";
 import { convexClient } from "./convex/client.ts";
 import { convexTransport } from "./convex/transport.tsx";
-import { checkProject, type Deployment, HOSTED_BACKEND_URL, type PanelSurface, resolveDeployment } from "./deployment.ts";
+import { type Deployment, HOSTED_BACKEND_URL, type PanelSurface, readPublicProject, resolveDeployment } from "./deployment.ts";
+import { writeCachedStartupVisibility } from "./startup-visibility.ts";
 import { attachHost } from "./host-element.ts";
 import type { CritiqsProps } from "./host.ts";
 import { CookieSession } from "./http/session.ts";
@@ -83,20 +85,30 @@ export function Connect({ props, host, shadow, readSettings = resolveDeployment,
   const required = props.requireProjectId === true;
   // Only a required project is checked against the backend, so only its changes start a new check.
   const projectId = required ? props.projectId : undefined;
-  const [deployment, setDeployment] = useState<Deployment | { error: string } | null>(null);
+  const [deployment, setDeployment] = useState<
+    { deployment: Deployment; initialStartupVisibility?: { projectId: string; value: StartupVisibility } } | { error: string } | null
+  >(null);
 
   useEffect(() => {
     let cancelled = false;
     setDeployment(null);
     (async () => {
       const resolved = await readSettings(backendUrl);
+      let initialStartupVisibility: { projectId: string; value: StartupVisibility } | undefined;
       // Configured through the environment: a project the backend doesn't know stays hidden from visitors.
-      if (projectId !== undefined && (await checkProject(resolved, projectId)) === "missing") {
-        throw new Error(`The project ${projectId} doesn't exist on the Critiqs backend at ${resolved.backendUrl}. Check this app's project ID setting and backend.`);
+      if (projectId !== undefined) {
+        const checked = await readPublicProject(resolved, projectId);
+        if (checked.status === "missing") {
+          throw new Error(`The project ${projectId} doesn't exist on the Critiqs backend at ${resolved.backendUrl}. Check this app's project ID setting and backend.`);
+        }
+        if (checked.startupVisibility !== undefined) {
+          writeCachedStartupVisibility(projectId, checked.startupVisibility);
+          initialStartupVisibility = { projectId, value: checked.startupVisibility };
+        }
       }
-      return resolved;
+      return { deployment: resolved, initialStartupVisibility };
     })()
-      .then((resolved) => !cancelled && setDeployment(resolved))
+      .then((result) => !cancelled && setDeployment(result))
       .catch((error) => {
         if (cancelled) return;
         const message = error instanceof Error ? error.message : String(error);
@@ -110,17 +122,29 @@ export function Connect({ props, host, shadow, readSettings = resolveDeployment,
 
   if (deployment === null) return null;
   if ("error" in deployment) return required ? null : <Unavailable message={deployment.error} />;
-  return <Connected props={props} host={host} shadow={shadow} deployment={deployment} {...page} />;
+  return (
+    <Connected
+      props={props}
+      host={host}
+      shadow={shadow}
+      deployment={deployment.deployment}
+      initialStartupVisibility={deployment.initialStartupVisibility}
+      {...page}
+    />
+  );
 }
 
-type ConnectedProps = Placed & { deployment: Deployment } & PanelPage;
+type ConnectedProps = Placed & {
+  deployment: Deployment;
+  initialStartupVisibility?: { projectId: string; value: StartupVisibility };
+} & PanelPage;
 
 function Connected(args: ConnectedProps) {
   return args.deployment.transport === "http" ? <ConnectedHttp {...args} /> : <ConnectedConvex {...args} />;
 }
 
 /** A server in the host app: cookie sign-in on this site, checked for changes every few seconds. */
-function ConnectedHttp({ props, host, shadow, deployment, page, supplyCapture, review, surface, trustedEventsOnly, accountItems, hidden, onHiddenChange }: ConnectedProps) {
+function ConnectedHttp({ props, host, shadow, deployment, initialStartupVisibility, page, supplyCapture, review, surface, trustedEventsOnly, accountItems, hidden, onHiddenChange }: ConnectedProps) {
   const session = useMemo(() => new CookieSession(deployment.backendUrl, deployment.signIn), [deployment.backendUrl, deployment.signIn]);
   const transport = useMemo(() => httpTransport(deployment, session), [deployment, session]);
   useEffect(() => {
@@ -128,12 +152,12 @@ function ConnectedHttp({ props, host, shadow, deployment, page, supplyCapture, r
   }, [session]);
   return (
     <TransportContext.Provider value={transport}>
-      <App props={props} deployment={deployment} session={session} host={host} shadow={shadow} page={page} supplyCapture={supplyCapture} review={review} surface={surface} trustedEventsOnly={trustedEventsOnly} accountItems={accountItems} hidden={hidden} onHiddenChange={onHiddenChange} />
+      <App props={props} deployment={deployment} initialStartupVisibility={initialStartupVisibility} session={session} host={host} shadow={shadow} page={page} supplyCapture={supplyCapture} review={review} surface={surface} trustedEventsOnly={trustedEventsOnly} accountItems={accountItems} hidden={hidden} onHiddenChange={onHiddenChange} />
     </TransportContext.Provider>
   );
 }
 
-function ConnectedConvex({ props, host, shadow, deployment, session: own, surface, ...panel }: ConnectedProps) {
+function ConnectedConvex({ props, host, shadow, deployment, initialStartupVisibility, session: own, surface, ...panel }: ConnectedProps) {
   const session = useMemo(() => own ?? new Session(deployment.signInUrl), [own, deployment.signInUrl]);
   // Created in an effect so its cleanup closes the same client; StrictMode
   // remounts would otherwise reuse a closed one.
@@ -154,7 +178,7 @@ function ConnectedConvex({ props, host, shadow, deployment, session: own, surfac
   return (
     <TransportContext.Provider value={transport}>
       {transport.wrap(
-        <App props={props} deployment={deployment} session={session} host={host} shadow={shadow} surface={surface} {...panel} />,
+        <App props={props} deployment={deployment} initialStartupVisibility={initialStartupVisibility} session={session} host={host} shadow={shadow} surface={surface} {...panel} />,
       )}
     </TransportContext.Provider>
   );

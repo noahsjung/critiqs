@@ -4,6 +4,7 @@ import https from "node:https";
 import {
   type AiModelListDraft,
   type AiSettingsInput,
+  DEFAULT_STARTUP_VISIBILITY,
   encodeBase64Url,
   MAX_PROJECT_NAME_LENGTH,
   type PageRequest,
@@ -626,6 +627,7 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     clearConnected: (args) => (s, id) => clearConnected(s, id, args),
     setReviewUrl: (args) => (s, id) => ops.setReviewUrl(s, id, args),
     setReviewAccess: (args) => (s, id) => ops.setReviewAccess(s, id, args),
+    setStartupVisibility: (args) => (s, id) => ops.setStartupVisibility(s, id, args),
     setProjectAddresses: (args) => (s, id) => setProjectAddresses(s, id, args),
     addProjectAddress: (args) => (s, id) => addProjectAddress(s, id, args),
     removeProjectAddress: (args) => (s, id) => removeProjectAddress(s, id, args),
@@ -1367,7 +1369,7 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
           waitingSince: stuck === undefined ? null : stuck.status === "sending" ? (stuck.leaseUntil ?? stuck.dueAt) : stuck.dueAt,
           last: last === null ? null : { status: last.status, at: last.finishedAt },
         },
-        ...(project === undefined ? {} : project === null ? { project: "missing" } : { project: "found", reviewAddress: project.reviewUrl !== undefined, reviewAddressLocal: isLocalReviewAddress(project.reviewUrl) }),
+        ...(project === undefined ? {} : project === null ? { project: "missing" } : { project: "found", reviewAddress: project.reviewUrl !== undefined, reviewAddressLocal: isLocalReviewAddress(project.reviewUrl), startupVisibility: project.startupVisibility ?? DEFAULT_STARTUP_VISIBILITY }),
       };
     });
     return json({ protocol: PROTOCOL, signIn: signInMode(request), email: mailer !== null, plans: false, ai: aiHealth(), ...state });
@@ -1437,6 +1439,7 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
         onboardingAnswers: true,
         developerEmails: developerEmails !== null,
         reviewAccess: true,
+        startupVisibility: true,
         threadPages: true,
         addressLists: true,
         addressEdits: true,

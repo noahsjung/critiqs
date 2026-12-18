@@ -139,6 +139,8 @@ export function fakeBackend(
     mockups: overrides.mockups ?? false,
     insights: overrides.insights ?? true,
     projectDeletion: overrides.projectDeletion ?? false,
+    startupVisibility: overrides.startupVisibility ?? false,
+    setStartupVisibility: record("setStartupVisibility", overrides.setStartupVisibility ?? (async () => {})),
     deleteProject: record("deleteProject", overrides.deleteProject ?? (async () => ({ deletedAt: Date.now(), purgeAfter: Date.now() + 30 * 24 * 60 * 60 * 1000 }))),
     restoreProject: record("restoreProject", overrides.restoreProject ?? (async (projectId: string) => ({ _id: projectId, name: "Restored", tags: [], createdAt: 1, reviewUrl: null, isOwner: true }))),
     useDeletedProjects: overrides.useDeletedProjects ?? ((enabled) => (enabled ? (overrides.deletedProjectsState ?? { status: "ready", data: { projects: [], complete: true } }) : loading)),

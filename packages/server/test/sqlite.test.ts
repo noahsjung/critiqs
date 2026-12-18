@@ -749,3 +749,26 @@ test("SQLite: upgrading a version 25 database keeps existing projects active and
   await store.transaction((s) => s.projects.patch(project, { deletion: null }));
   expect((await store.transaction((s) => s.projects.inOrganization(org, 10))).map((p) => p._id)).toEqual([project]);
 });
+
+test("SQLite: upgrading a version 28 database adds startup_visibility with null defaulting to remember", async () => {
+  const driver = bunDriver(new Database(":memory:"));
+  for (const migration of MIGRATIONS.slice(0, 28)) {
+    if (typeof migration === "string") driver.exec(migration);
+    else migration(driver);
+  }
+  driver.exec("PRAGMA user_version = 28");
+  const dana = `u_${"5".repeat(32)}`;
+  const org = `o_${"6".repeat(32)}`;
+  const project = `p_${"7".repeat(32)}`;
+  driver.run("INSERT INTO users (id, token, name, email, home_organization_id) VALUES (?, 'https://auth.example|dana', 'Dana', 'dana@example.com', ?)", [dana, org]);
+  driver.run("INSERT INTO organizations (id, name, created_by, created_at) VALUES (?, 'Dana Org', ?, 1)", [org, dana]);
+  driver.run("INSERT INTO memberships (id, organization_id, user_id, role, created_at) VALUES (?, ?, ?, 'admin', 1)", [`b_${"8".repeat(32)}`, org, dana]);
+  driver.run("INSERT INTO projects (id, name, tags, created_by, created_at, organization_id) VALUES (?, 'Pre-visibility App', '[]', ?, 1, ?)", [project, dana, org]);
+  const store = new SqliteStore(driver);
+  expect(driver.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(SCHEMA_VERSION);
+  expect((await store.transaction((s) => s.projects.get(project)))?.startupVisibility).toBeUndefined();
+  const id = { tokenIdentifier: "https://auth.example|dana", name: "Dana", email: "dana@example.com", emailVerified: true, pictureUrl: null, profileVersion: null };
+  expect((await store.transaction((s) => operations.getProject(s, id, { projectId: project }))).startupVisibility).toBe("remember");
+  await store.transaction((s) => operations.setStartupVisibility(s, id, { projectId: project, startupVisibility: "hidden" }));
+  expect((await store.transaction((s) => operations.getProject(s, id, { projectId: project }))).startupVisibility).toBe("hidden");
+});

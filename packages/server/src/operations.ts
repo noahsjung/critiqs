@@ -2,6 +2,7 @@ import {
   type Anchor,
   type CaptureState,
   DEFAULT_TAGS as CORE_DEFAULT_TAGS,
+  DEFAULT_STARTUP_VISIBILITY,
   extractAgentMentions,
   type NotificationSettings,
   type ParticipantInfo,
@@ -29,6 +30,8 @@ import {
   startingTags,
   type ThreadTicket,
   type TicketLinkView,
+  STARTUP_VISIBILITIES,
+  type StartupVisibility,
   validReviewUrl,
 } from "@critiqs/core";
 import { fail } from "./errors.ts";
@@ -244,7 +247,7 @@ const CREATE_KEY = /^[A-Za-z0-9_-]{8,100}$/;
 export async function createProject(
   store: Store,
   identity: Identity | null,
-  args: { name: string; reviewUrl?: string | null; organizationId?: string; onboarding?: ProjectAnswersInput; stack?: string; idempotencyKey?: string; reviewAccess?: ReviewAccess },
+  args: { name: string; reviewUrl?: string | null; organizationId?: string; onboarding?: ProjectAnswersInput; stack?: string; idempotencyKey?: string; reviewAccess?: ReviewAccess; startupVisibility?: StartupVisibility },
 ): Promise<string> {
   const user = await requireUser(store, identity);
   const key = args.idempotencyKey;
@@ -260,6 +263,9 @@ export async function createProject(
   if (name.length > MAX_PROJECT_NAME_LENGTH) fail("invalid", `A project's name can have at most ${MAX_PROJECT_NAME_LENGTH} characters.`);
   const reviewAccess = args.reviewAccess ?? "organization";
   if (!REVIEW_ACCESS.includes(reviewAccess)) fail("invalid", "Choose anyone who signs in, or members of the organization.");
+  if (args.startupVisibility !== undefined && !STARTUP_VISIBILITIES.includes(args.startupVisibility)) {
+    fail("invalid", "Choose remember, visible, or hidden.");
+  }
   const reviewUrl = args.reviewUrl == null ? null : validReviewUrl(args.reviewUrl.trim());
   const onboarding = projectOnboarding(args.onboarding, args.stack);
   const organization = args.organizationId === undefined ? await homeOrganization(store, user, now) : await chosenOrganization(store, user, args.organizationId);
@@ -271,6 +277,7 @@ export async function createProject(
     createdAt: now,
     organizationId: organization._id,
     reviewAccess,
+    ...(args.startupVisibility === undefined ? {} : { startupVisibility: args.startupVisibility }),
     ...(reviewUrl === null ? {} : { reviewUrl }),
     ...(onboarding === null ? {} : { onboarding }),
   });
@@ -333,6 +340,26 @@ export async function setReviewAccess(
   if ((project.reviewAccess ?? "anyone") !== args.reviewAccess) await store.projects.patch(project._id, { reviewAccess: args.reviewAccess });
 }
 
+/**
+ * Default startup visibility for Critiqs on this project: `"remember"` (each
+ * person's last show/hide state), `"visible"` (always shown on load), or
+ * `"hidden"` (nothing shown on load until Cmd/Ctrl + `\`). Only those who
+ * manage the project may change it.
+ */
+export async function setStartupVisibility(
+  store: Store,
+  identity: Identity | null,
+  args: { projectId: string; startupVisibility: StartupVisibility },
+): Promise<void> {
+  const user = await requireUser(store, identity);
+  const project = await requireProject(store, user, args.projectId);
+  await requireManager(store, project, user._id, "Only the project's owners can change startup visibility.");
+  if (!STARTUP_VISIBILITIES.includes(args.startupVisibility)) fail("invalid", "Choose remember, visible, or hidden.");
+  if ((project.startupVisibility ?? DEFAULT_STARTUP_VISIBILITY) !== args.startupVisibility) {
+    await store.projects.patch(project._id, { startupVisibility: args.startupVisibility });
+  }
+}
+
 /** Projects the reviewer created, so setup can reconnect an existing project. */
 export async function listMyProjects(
   store: Store,
@@ -368,6 +395,7 @@ export async function projectInfo(store: Store, project: ProjectRecord, userId: 
     isOwner: access === "manage",
     ...(organization === null ? {} : { organization }),
     reviewAccess: project.reviewAccess ?? "anyone",
+    startupVisibility: project.startupVisibility ?? DEFAULT_STARTUP_VISIBILITY,
   };
 }
 

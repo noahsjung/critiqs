@@ -1,8 +1,8 @@
-import { installCommands, PROJECT_ID_PATTERN } from "@critiqs/core";
-import { useRef, useState } from "react";
-import { type Backend, type SetupInfo, useAcceptInvites, useAuth, useBackend } from "../backend.ts";
+import { installCommands, PROJECT_ID_PATTERN, STARTUP_VISIBILITY_LABELS, type StartupVisibility } from "@critiqs/core";
+import { useEffect, useId, useRef, useState } from "react";
+import { type Backend, failureMessage, type SetupInfo, useAcceptInvites, useAuth, useBackend } from "../backend.ts";
 import { copy } from "../copy.ts";
-import type { QueryState } from "../shared.ts";
+import { Select, type QueryState } from "../shared.ts";
 import { DeleteProjectDialog, stashDeletedToast } from "./DeleteProjectDialog.tsx";
 import { BackendStep, Command, ConnectionStatus, Heading, ScriptTagStep, SendList, SignInButton, waitingForInstall } from "./parts.tsx";
 
@@ -94,8 +94,70 @@ export function SetupView({ state, email, onSignOut }: { state: QueryState<Setup
       )}
       <SetupStatus state={state} setup={setup} />
       <p className="note">{copy.setup.noApproval}</p>
+      <SetupStartupVisibilitySection projectId={setup.projectId} />
       <SetupDeleteSection projectId={setup.projectId} />
     </>
+  );
+}
+
+const STARTUP_VISIBILITY_OPTIONS = [
+  { value: "remember", label: STARTUP_VISIBILITY_LABELS.remember, detail: "Each person's last show/hide state" },
+  { value: "visible", label: STARTUP_VISIBILITY_LABELS.visible, detail: "Shown on every page load" },
+  { value: "hidden", label: STARTUP_VISIBILITY_LABELS.hidden, detail: "Nothing shown until ⌘\\ or Ctrl+\\" },
+] as const;
+
+/** Project-wide default Critiqs startup visibility in Project setup, for project owners. */
+function SetupStartupVisibilitySection({ projectId }: { projectId: string }) {
+  const backend = useBackend();
+  const project = backend.useProject(backend.startupVisibility ? projectId : null);
+  const labelId = useId();
+  const [saving, setSaving] = useState<StartupVisibility | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (toast === null) return;
+    const timer = window.setTimeout(() => setToast(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+  if (!backend.startupVisibility || project.status !== "ready" || !project.data.isOwner || project.data.startupVisibility === undefined) return null;
+  const value = saving ?? project.data.startupVisibility;
+  const choose = async (next: StartupVisibility) => {
+    setSaving(next);
+    setError(null);
+    setToast(null);
+    try {
+      await backend.setStartupVisibility(project.data._id, next);
+      setToast(copy.setup.startupVisibilitySaved(STARTUP_VISIBILITY_LABELS[next]));
+    } catch (failure) {
+      setError(failureMessage(failure, copy.setup.startupVisibilityFailed));
+    } finally {
+      setSaving(null);
+    }
+  };
+  return (
+    <section className="setup-setting" aria-labelledby={labelId}>
+      <h2 id={labelId}>{copy.setup.startupVisibilityTitle}</h2>
+      <p className="note">{copy.setup.startupVisibilityNote}</p>
+      {error !== null && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+      <Select
+        value={value}
+        options={STARTUP_VISIBILITY_OPTIONS}
+        labelledBy={labelId}
+        disabled={saving !== null}
+        onChange={(next) => void choose(next as StartupVisibility)}
+      />
+      <div className="workspace-toast-region" role="status" aria-live="polite">
+        {toast !== null && (
+          <div className="workspace-toast">
+            <span className="workspace-toast-text">{toast}</span>
+          </div>
+        )}
+      </div>
+    </section>
   );
 }
 

@@ -441,6 +441,10 @@ a.menu-item { box-sizing: border-box; color: var(--text); text-decoration: none;
 .delete-dialog .ds-actions { margin-top: var(--space-1); }
 .restore-limit-dialog { display: flex; flex-direction: column; gap: var(--space-3); margin-top: var(--space-3); }
 .restore-limit-dialog p { margin: 0; }
+.setup-setting { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); margin-top: var(--space-6); padding-top: var(--space-6); border-top: 1px solid var(--line); }
+.setup-setting h2 { margin: 0; font-size: 16px; line-height: 24px; font-weight: 600; }
+.setup-setting p { margin: 0; }
+.setup-setting .ds-select { min-width: 240px; }
 .setup-danger { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); margin-top: var(--space-6); padding-top: var(--space-6); border-top: 1px solid var(--line); }
 .setup-danger h2 { margin: 0; font-size: 16px; line-height: 24px; font-weight: 600; }
 .setup-danger p { margin: 0; }
