@@ -327,6 +327,21 @@ async function run(): Promise<void> {
     });
     console.log("Shell UI ready.");
 
+    // M3: Verify native preview WebContentsView starts hidden while state.url === "" so the welcome screen stays visible.
+    const initialViewVisible = await electronApp.evaluate(({ BaseWindow }) => {
+      const win = BaseWindow.getAllWindows()[0];
+      const views = (win?.contentView.children ?? []) as unknown as Array<{
+        getVisible?(): boolean;
+        webContents?: unknown;
+      }>;
+      const previewView = views.find((child) => child.webContents !== undefined);
+      return previewView?.getVisible?.() ?? null;
+    });
+    if (initialViewVisible !== false) {
+      throw new Error(`Expected preview WebContentsView to stay hidden before navigation, got ${String(initialViewVisible)}`);
+    }
+    console.log("Initial empty-state visibility check passed (preview hidden).");
+
     // 1. Device Sign-In view screenshot (real IPC -> local mock /auth/device/start -> live 8-letter code).
     const signInButton = shellPage.getByRole("button", { name: /sign in to critiqs cloud/i }).first();
     await signInButton.click();
@@ -404,14 +419,21 @@ async function run(): Promise<void> {
       };
 
       const captured = await previewWc.capturePage();
+      const previewView = views.find((child) => child.webContents !== undefined) as
+        | { getVisible?(): boolean }
+        | undefined;
       return {
         previewUrl: previewWc.getURL(),
+        previewVisible: previewView?.getVisible?.() ?? null,
         mainWorld,
         captureEmpty: captured.isEmpty(),
         captureSize: captured.getSize(),
       };
     });
     console.log("Security & capture report:", JSON.stringify(securityReport));
+    if (securityReport.previewVisible !== true) {
+      throw new Error(`Expected preview WebContentsView to be visible after navigation, got ${String(securityReport.previewVisible)}`);
+    }
     if (securityReport.mainWorld.hasCritiqsDesktop || securityReport.mainWorld.hasRequire || securityReport.mainWorld.hasProcess) {
       throw new Error(`Preview isolation violated: ${JSON.stringify(securityReport.mainWorld)}`);
     }
@@ -467,7 +489,9 @@ async function run(): Promise<void> {
     const captureWindow = async (filename: string) => {
       await shellPage.waitForTimeout(500);
       const shellBytes = await shellPage.screenshot();
-      const overlayCapture = await electronApp.evaluate(async ({ BaseWindow }) => {
+      const launchedApp = electronApp;
+      if (!launchedApp) throw new Error("Electron app is not running.");
+      const overlayCapture = await launchedApp.evaluate(async ({ BaseWindow }) => {
         const win = BaseWindow.getAllWindows()[0];
         if (!win) throw new Error("Missing window for capture.");
         const views = win.contentView.children as unknown as Array<{
@@ -564,6 +588,24 @@ async function run(): Promise<void> {
       throw new Error(`Double-mount guard failed: ${JSON.stringify(builtinCheck)}`);
     }
     await captureWindow("05-external-browser-and-builtin-guard.png");
+
+    // B1: Verify shell window refuses navigation away from packaged renderer HTML (run last so
+    // Playwright's actionability tracker does not wait on a cancelled navigation).
+    await shellPage.evaluate((attackerUrl) => {
+      window.location.href = attackerUrl;
+    }, `${sample.baseUrl}/app`);
+    await shellPage.waitForTimeout(300);
+    if (!shellPage.url().includes("dist/renderer/index.html")) {
+      throw new Error(`Shell navigation guard failed; navigated to ${shellPage.url()}`);
+    }
+    const stillPackaged = await electronApp.evaluate(({ BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows()[0];
+      return win?.webContents.getURL() ?? "";
+    });
+    if (!stillPackaged.includes("dist/renderer/index.html")) {
+      throw new Error(`Main BrowserWindow navigated away from packaged renderer: ${stillPackaged}`);
+    }
+    console.log("Shell navigation guard check passed (stayed on packaged renderer).");
 
     console.log("All Electron E2E assertions and 5 screenshot captures passed.");
   } finally {

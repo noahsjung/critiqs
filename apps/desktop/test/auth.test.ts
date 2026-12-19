@@ -665,4 +665,195 @@ describe("DesktopAuthManager", () => {
     expect(signedIn).toMatchObject({ status: "signed-in", persisted: false, encryptionAvailable: false });
     expect(existsSync(join(dir, "auth-session.enc"))).toBe(false);
   });
+
+  test("cancelling during /auth/device/start never emits awaiting-approval, opens browser, or polls", async () => {
+    let browserOpened = false;
+    let pollHits = 0;
+    let resolveStart!: () => void;
+    const startEntered = new Promise<void>((resolve) => {
+      resolveStart = resolve;
+    });
+    let releaseStart!: () => void;
+    const startGate = new Promise<void>((resolve) => {
+      releaseStart = resolve;
+    });
+    const pair = await startPairedMockBackend(async (req, res, backendOrigin, siteOrigin) => {
+      if (req.url === "/critiqs/config") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ protocol: 5, signInUrl: siteOrigin, deviceSignIn: true, deviceSessions: true }));
+        return;
+      }
+      if (req.url === "/auth/device/start") {
+        resolveStart();
+        await startGate;
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            deviceCode: "late-code",
+            userCode: "BCDF-GHJK",
+            expiresIn: 600,
+            interval: 1,
+            backend: backendOrigin,
+            site: siteOrigin,
+          }),
+        );
+        return;
+      }
+      if (req.url === "/auth/device/token") {
+        pollHits += 1;
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "authorization_pending" }));
+      }
+    });
+
+    const states: DesktopAuthState[] = [];
+    const manager = new DesktopAuthManager({
+      backendUrl: pair.backendUrl,
+      store: new EncryptedAuthStore(makeTempDir(), xorSecretBox(true)),
+      openVerificationUrl: () => {
+        browserOpened = true;
+      },
+      onStateChanged: (state) => states.push(state),
+      sleep: async () => {},
+    });
+
+    const startPromise = manager.startDeviceSignIn();
+    await startEntered;
+    manager.cancelDeviceSignIn();
+    releaseStart();
+    const result = await startPromise;
+
+    expect(result.status).toBe("signed-out");
+    expect(states.some((state) => state.status === "awaiting-approval")).toBe(false);
+    expect(browserOpened).toBe(false);
+    expect(pollHits).toBe(0);
+  });
+
+  test("setDisplayName completes pending nextRefreshToken, waits for refresh, and ignores stale 401", async () => {
+    const refreshNextTokens: string[] = [];
+    const profileTokens: string[] = [];
+    let refreshAttempt = 0;
+    const pair = await startPairedMockBackend(async (req, res, backendOrigin, siteOrigin) => {
+      if (req.url === "/critiqs/config") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ protocol: 5, signInUrl: siteOrigin, deviceSignIn: true, deviceSessions: true }));
+        return;
+      }
+      if (req.url === "/auth/refresh") {
+        const body = await readJsonBody(req);
+        refreshNextTokens.push(String(body.nextRefreshToken));
+        refreshAttempt += 1;
+        if (refreshAttempt === 1) {
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "invalid_request" }));
+          return;
+        }
+        const next = String(body.nextRefreshToken);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            accessToken: fakeJwt({ sub: "rev_rn", name: "Renamed", email: "rn@example.com" }),
+            refreshToken: next,
+            expiresAt: Date.now() + 600_000,
+            backend: backendOrigin,
+            site: siteOrigin,
+          }),
+        );
+        return;
+      }
+      if (req.url === "/auth/profile") {
+        const body = await readJsonBody(req);
+        profileTokens.push(String(body.refreshToken));
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: true }));
+      }
+    });
+
+    const dir = makeTempDir();
+    const box = xorSecretBox(true);
+    const seedStore = new EncryptedAuthStore(dir, box);
+    seedStore.save({
+      accessToken: fakeJwt({ sub: "rev_rn", name: "Old", email: "rn@example.com" }),
+      refreshToken: "rt-1",
+      nextRefreshToken: "stale-next",
+      expiresAt: Date.now() - 1000,
+      sessionEndsAt: Date.now() + 86_400_000,
+      reviewer: { id: "rev_rn", name: "Old", email: "rn@example.com", pictureUrl: null },
+      backendUrl: pair.backendUrl,
+      signInUrl: pair.siteUrl,
+    });
+
+    const manager = new DesktopAuthManager({
+      backendUrl: pair.backendUrl,
+      store: new EncryptedAuthStore(dir, box),
+      openVerificationUrl: () => {},
+    });
+
+    // First refresh receives HTTP 400 -> must drop "stale-next".
+    expect(await manager.getAccessToken({ forceRefresh: true })).toBeNull();
+    expect(refreshNextTokens[0]).toBe("stale-next");
+
+    // Second refresh generates a new nextRefreshToken and succeeds.
+    expect(await manager.getAccessToken({ forceRefresh: true })).toBeString();
+    expect(refreshNextTokens[1]).toBeDefined();
+    expect(refreshNextTokens[1]).not.toBe("stale-next");
+
+    // Rename succeeds using the rotated token.
+    expect(await manager.setDisplayName("Renamed")).toBe(true);
+    expect(profileTokens[0]).toBe(refreshNextTokens[1]);
+
+    // Stale 401 when refreshToken rotates mid-request must NOT sign the user out.
+    let releaseProfile!: () => void;
+    let profileStarted!: () => void;
+    const profileEntered = new Promise<void>((resolve) => {
+      profileStarted = resolve;
+    });
+    const profileGate = new Promise<void>((resolve) => {
+      releaseProfile = resolve;
+    });
+    const racePair = await startPairedMockBackend(async (req, res, backendOrigin, siteOrigin) => {
+      if (req.url === "/auth/profile") {
+        profileStarted();
+        await profileGate;
+        res.writeHead(401, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "unauthorized" }));
+        return;
+      }
+      if (req.url === "/auth/refresh") {
+        const body = await readJsonBody(req);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            accessToken: fakeJwt({ sub: "rev_race", name: "Race", email: "race@example.com" }),
+            refreshToken: String(body.nextRefreshToken),
+            expiresAt: Date.now() + 600_000,
+            backend: backendOrigin,
+            site: siteOrigin,
+          }),
+        );
+      }
+    });
+    const raceDir = makeTempDir();
+    const raceStore = new EncryptedAuthStore(raceDir, box);
+    raceStore.save({
+      accessToken: fakeJwt({ sub: "rev_race", name: "Race", email: "race@example.com" }),
+      refreshToken: "rt-old",
+      expiresAt: Date.now() + 600_000,
+      sessionEndsAt: Date.now() + 86_400_000,
+      reviewer: { id: "rev_race", name: "Race", email: "race@example.com", pictureUrl: null },
+      backendUrl: racePair.backendUrl,
+      signInUrl: racePair.siteUrl,
+    });
+    const raceManager = new DesktopAuthManager({
+      backendUrl: racePair.backendUrl,
+      store: new EncryptedAuthStore(raceDir, box),
+      openVerificationUrl: () => {},
+    });
+    const renamePromise = raceManager.setDisplayName("New Name");
+    await profileEntered;
+    await raceManager.getAccessToken({ forceRefresh: true });
+    releaseProfile();
+    expect(await renamePromise).toBe(false);
+    expect(raceManager.getPublicState().status).toBe("signed-in");
+  });
 });

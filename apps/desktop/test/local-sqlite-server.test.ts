@@ -181,4 +181,23 @@ describe("startLocalSqliteServer", () => {
     await server2.deleteLocalProject(created.id);
     expect(await server2.listLocalProjectsWithActivity()).toEqual([]);
   });
+
+  test("rejects proxyFetch request bodies exceeding 25 MiB", async () => {
+    const dir = makeTempDir();
+    const server = await startLocalSqliteServer({
+      userDataDir: dir,
+      projectStore: new ProjectStore(dir),
+    });
+    activeServers.push(server);
+
+    const oversized = "a".repeat(25 * 1024 * 1024 + 1);
+    await expect(
+      server.proxyFetch({
+        method: "POST",
+        pathAndQuery: "/critiqs/api/createThread",
+        headers: { "Content-Type": "application/json" },
+        body: oversized,
+      }),
+    ).rejects.toThrow("25 MiB");
+  });
 });

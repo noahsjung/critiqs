@@ -1,7 +1,7 @@
 import { api } from "@critiqs/backend/api";
 import type { OrganizationSummary, ProjectActivity, ProjectInfo, WorkspaceProject } from "@critiqs/core";
 import { ConvexProviderWithAuth, type ConvexReactClient, useQueries } from "convex/react";
-import { Component, createContext, type ErrorInfo, type ReactNode, useCallback, useContext, useEffect, useMemo } from "react";
+import { Component, createContext, type ErrorInfo, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { convexClient } from "../../../../packages/react/src/convex/client.ts";
 import { useAllPages, useQueryState } from "../../../../packages/react/src/convex/queries.ts";
 import type { DesktopShellApi } from "../shared/ipc.ts";
@@ -23,6 +23,13 @@ const EMPTY_CLOUD_STATE: CloudProjectsState = {
   organizations: [],
   loading: false,
   error: null,
+};
+
+const UNAVAILABLE_CLOUD_STATE: CloudProjectsState = {
+  projects: [],
+  organizations: [],
+  loading: false,
+  error: "Critiqs Cloud is currently unavailable.",
 };
 
 const CloudProjectsContext = createContext<CloudProjectsState>(EMPTY_CLOUD_STATE);
@@ -70,7 +77,7 @@ function toUnifiedCloudProject(
 }
 
 class CloudErrorBoundary extends Component<
-  { fallback: ReactNode; children: ReactNode; resetKey: string },
+  { onError(): void; children: ReactNode; resetKey: string },
   { hasError: boolean }
 > {
   override state = { hasError: false };
@@ -80,7 +87,7 @@ class CloudErrorBoundary extends Component<
   }
 
   override componentDidCatch(_error: Error, _info: ErrorInfo): void {
-    // Cloud connectivity errors fall back cleanly so local SQLite projects remain usable.
+    this.props.onError();
   }
 
   override componentDidUpdate(prevProps: { resetKey: string }): void {
@@ -90,11 +97,11 @@ class CloudErrorBoundary extends Component<
   }
 
   override render(): ReactNode {
-    return this.state.hasError ? this.props.fallback : this.props.children;
+    return this.state.hasError ? null : this.props.children;
   }
 }
 
-function CloudProjectsSubscriber({ children }: { children: ReactNode }) {
+function CloudProjectsSync({ onStateChange }: { onStateChange: (state: CloudProjectsState) => void }) {
   const workspaceState = useQueryState(api.projects.workspace, {});
   const needsFallback = workspaceState.status === "error" && workspaceState.code !== "unauthenticated";
   const listMineState = useAllPages(api.projects.listMine, needsFallback ? {} : "skip");
@@ -144,7 +151,11 @@ function CloudProjectsSubscriber({ children }: { children: ReactNode }) {
     return { projects, organizations, loading, error };
   }, [rawProjects, activityResults, organizationsState, workspaceState, needsFallback, listMineState]);
 
-  return <CloudProjectsContext.Provider value={value}>{children}</CloudProjectsContext.Provider>;
+  useEffect(() => {
+    onStateChange(value);
+  }, [value, onStateChange]);
+
+  return null;
 }
 
 /**
@@ -165,6 +176,8 @@ export function CloudProjectsProvider({
 }) {
   const signedIn = auth.status === "signed-in";
   const normalizedUrl = signedIn ? parseConvexUrl(backendUrl) : null;
+  const resetKey = signedIn ? `${normalizedUrl ?? ""}:${auth.reviewer.id}` : "signed-out";
+  const [cloudState, setCloudState] = useState<CloudProjectsState>(EMPTY_CLOUD_STATE);
 
   const { client, clientError } = useMemo<{ client: ConvexReactClient | null; clientError: string | null }>(() => {
     if (normalizedUrl === null) return { client: null, clientError: null };
@@ -179,12 +192,20 @@ export function CloudProjectsProvider({
   }, [normalizedUrl]);
 
   useEffect(() => {
+    setCloudState(EMPTY_CLOUD_STATE);
+  }, [resetKey]);
+
+  useEffect(() => {
     return () => {
       if (client !== null) {
         void client.close();
       }
     };
   }, [client]);
+
+  const handleBoundaryError = useCallback(() => {
+    setCloudState(UNAVAILABLE_CLOUD_STATE);
+  }, []);
 
   const useShellAuth = useCallback(() => {
     const fetchAccessToken = useCallback(
@@ -204,27 +225,22 @@ export function CloudProjectsProvider({
     };
   }, [shell, signedIn]);
 
-  if (!signedIn || client === null) {
-    const value: CloudProjectsState =
-      clientError !== null && signedIn
-        ? { projects: [], organizations: [], loading: false, error: clientError }
-        : EMPTY_CLOUD_STATE;
-    return <CloudProjectsContext.Provider value={value}>{children}</CloudProjectsContext.Provider>;
-  }
-
-  const fallback = (
-    <CloudProjectsContext.Provider
-      value={{ projects: [], organizations: [], loading: false, error: "Critiqs Cloud is currently unavailable." }}
-    >
-      {children}
-    </CloudProjectsContext.Provider>
-  );
+  const effectiveState: CloudProjectsState = !signedIn
+    ? EMPTY_CLOUD_STATE
+    : client === null && clientError !== null
+      ? { projects: [], organizations: [], loading: false, error: clientError }
+      : cloudState;
 
   return (
-    <CloudErrorBoundary fallback={fallback} resetKey={`${normalizedUrl ?? ""}:${auth.reviewer.id}`}>
-      <ConvexProviderWithAuth client={client} useAuth={useShellAuth}>
-        <CloudProjectsSubscriber>{children}</CloudProjectsSubscriber>
-      </ConvexProviderWithAuth>
-    </CloudErrorBoundary>
+    <CloudProjectsContext.Provider value={effectiveState}>
+      {signedIn && client !== null && (
+        <CloudErrorBoundary onError={handleBoundaryError} resetKey={resetKey}>
+          <ConvexProviderWithAuth client={client} useAuth={useShellAuth}>
+            <CloudProjectsSync onStateChange={setCloudState} />
+          </ConvexProviderWithAuth>
+        </CloudErrorBoundary>
+      )}
+      {children}
+    </CloudProjectsContext.Provider>
   );
 }
