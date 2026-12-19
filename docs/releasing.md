@@ -91,12 +91,13 @@ decision. Under Semantic Versioning, `^0.2.0` accepts only 0.2.x, so a
 breaking change is released as a `minor` note. It still needs the owner's
 approval and migration instructions first; 0.x permits breaking no host app.
 
-A change under `packages/` counts as shipped, with one exception: the browser
-extension, `packages/extension`. No Critiqs package bundles it, and it ships
-through the Chrome Web Store, not at the shared version, so a change only there
-takes a no-release note. A change that also touches what the extension builds
-on, such as `packages/react` or `packages/core`, still names the packages that
-ship it.
+A change under `packages/` counts as shipped, with two exceptions: the browser
+extension, `packages/extension`, and the private shared app UI package,
+`packages/workspace-ui`. No Critiqs package bundles either one (`extension`
+ships through the Chrome Web Store, and `workspace-ui` is used only by
+`apps/web` and `apps/desktop`), so a change only there takes a no-release note.
+A change that also touches what they build on, such as `packages/react` or
+`packages/core`, still names the packages that ship it.
 
 Several notes in one pull request are fine; the largest type across all notes
 sets the shared version. Do not edit
@@ -181,7 +182,7 @@ merge base with its target branch. It fails when:
   minor, or major (`major` only from 1.0.0);
 - a file that ships changed (anything under `packages/` except tests, a
   package's check scripts, `scripts/check-*.ts`, which no package publishes,
-  and the browser extension in `packages/extension`), or a dependency update
+  and the browser extension in `packages/extension` and app-only `packages/workspace-ui`), or a dependency update
   that ships, and the only notes are no-release notes;
 - an existing note was edited or removed, a `version` field changed, a
   `CHANGELOG.md` changed, or another file was added to `.changeset/`, unless

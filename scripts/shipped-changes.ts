@@ -38,8 +38,8 @@ interface Lock {
 type Knowledge = Set<string> | null;
 
 // Every package under packages/ is a released package or a private workspace bundled into one, except the
-// browser extension, which no Critiqs package bundles: it ships through the Chrome Web Store.
-const SHIPPED = /^packages\/(?!extension\/)/;
+// browser extension (Chrome Web Store) and workspace-ui (shared only by apps/web and apps/desktop).
+const SHIPPED = /^packages\/(?!extension\/|workspace-ui\/)/;
 const TEST = /(^|\/)(test|tests|__tests__|spec)\/|\.test\.[cm]?[jt]sx?$|(^|\/)test_[^/]*\.py$|_(test|spec)\.rb$|^packages\/[^/]+\/scripts\/check-[^/]*\.ts$/;
 /** Whether a file is part of what a package ships or is built from: under packages/, and not a test or check script. */
 export const shipsFile = (path: string) => SHIPPED.test(path) && !TEST.test(path);
