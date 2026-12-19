@@ -19,7 +19,7 @@ test("Claude uses the subscription-compatible structured flags and stdin", async
       expect(args).toEqual([
         "-p", "--output-format", "json", "--json-schema", JSON.stringify(request.schema),
         "--system-prompt", request.system, "--tools", "", "--no-session-persistence",
-        "--strict-mcp-config", "--model", "sonnet",
+        "--strict-mcp-config", "--model=sonnet",
       ]);
       expect(args).not.toContain("--bare");
       expect(options?.input).toBe(request.prompt);
@@ -36,7 +36,7 @@ for (const provider of ["agy", "gemini"] as const) {
       runner: runner({ async runCommand(command, args, options) {
         expect(command).toBe(`/official/${provider}`);
         expect(args).toContain(provider === "agy" ? "stream-json" : "json");
-        expect(args.slice(-2)).toEqual(["--model", "selected"]);
+        expect(args.slice(-1)).toEqual(["--model=selected"]);
         expect(options?.input).toContain(request.system);
         expect(options?.input).toContain(request.prompt);
         if (provider === "gemini") expect(options?.input).toContain(JSON.stringify(request.schema));
@@ -130,7 +130,10 @@ test("Codex exec passes a private schema, reads the last message and removes tem
       expect(JSON.parse(await readFile(schemaPath, "utf8"))).toEqual(request.schema);
       expect(args).toContain("--ephemeral");
       expect(args).toContain("read-only");
-      expect(args.slice(-3)).toEqual(["--model", "selected", "-"]);
+      expect(args).toContain("features.shell_tool=false");
+      expect(args).toContain("features.unified_exec=false");
+      expect(args).toContain("mcp_servers={}");
+      expect(args.slice(-2)).toEqual(["--model=selected", "-"]);
       expect(options?.input).toContain(request.prompt);
       expect(options?.env?.TEST_SIWC_HANDOFF).toBe("local-hook");
       if (fail) return result("", "auth: 401", 1);
@@ -181,7 +184,12 @@ test("Codex app-server waits for the matching turn and selects its final answer"
   const mock = rpcProcess((frame, emit) => {
     const reply = (body: Frame) => ({ id: frame.id, result: body });
     if (frame.method === "initialize") emit(reply({}));
-    if (frame.method === "thread/start") emit(reply({ thread: { id: "thread" } }));
+    if (frame.method === "thread/start") {
+      expect(frame.params).toMatchObject({
+        config: { "features.shell_tool": false, "features.unified_exec": false, mcp_servers: {} },
+      });
+      emit(reply({ thread: { id: "thread" } }));
+    }
     if (frame.method === "turn/start") {
       expect(frame.params).toMatchObject({ threadId: "thread", outputSchema: request.schema });
       const item = (threadId: string, phase: string, text: string) => ({
@@ -199,7 +207,10 @@ test("Codex app-server waits for the matching turn and selects its final answer"
     ...defaults, provider: "codex", codexMode: "app-server",
     runner: runner({ spawnProcess(command, args) {
       expect(command).toBe("/official/codex");
-      expect(args).toEqual(["app-server", "--listen", "stdio://"]);
+      expect(args).toEqual([
+        "app-server", "--listen", "stdio://",
+        "-c", "features.shell_tool=false", "-c", "features.unified_exec=false", "-c", "mcp_servers={}",
+      ]);
       return mock.child;
     } }),
   });
@@ -246,4 +257,38 @@ test("maps unsupported flags and model errors without revealing diagnostics", ()
   const provider: LocalAiProviderId = "codex";
   expect(mapCliFailureToAiError(provider, result("", "unknown option KEY", 1)).code).toBe("config");
   expect(mapCliFailureToAiError(provider, result("", "model selected not found", 1)).code).toBe("model");
+});
+
+test("rejects dash-prefixed model names before spawning any CLI", async () => {
+  let spawned = 0;
+  const guardRunner = runner({ async runCommand() { spawned++; return result("{}"); } });
+  expect(() => createLocalStructuredModel({ ...defaults, provider: "gemini", model: "--yolo", runner: guardRunner })).toThrow();
+  const bridge = createLocalAiBridge({ ...defaults, runner: guardRunner });
+  expect(await bridge.generateStructured({
+    provider: "gemini", model: "--yolo", task: "test", system: "", prompt: "hi", schema: { type: "object" },
+  })).toMatchObject({ ok: false, code: "model" });
+  expect(await bridge.testProvider?.("gemini", "-x")).toMatchObject({ ok: false, code: "model" });
+  expect(spawned).toBe(0);
+});
+
+test("defaults CLI deadlines by task unless overridden", async () => {
+  const seen: number[] = [];
+  const timedRunner = runner({ async runCommand(_cmd, _args, options) {
+    seen.push(options?.timeoutMs ?? 0);
+    return result(JSON.stringify({ type: "result", structured_output: answer }));
+  } });
+  const model = createLocalStructuredModel({ ...defaults, provider: "claude", runner: timedRunner });
+  await model.generate({ ...request, task: "mockup" });
+  await model.generate({ ...request, task: "ticket" });
+  await model.generate({ ...request, task: "search" });
+  expect(seen[0]).toBeGreaterThan(100_000);
+  expect(seen[0]).toBeLessThanOrEqual(120_000);
+  expect(seen[1]).toBeGreaterThan(45_000);
+  expect(seen[1]).toBeLessThanOrEqual(60_000);
+  expect(seen[2]).toBeGreaterThan(20_000);
+  expect(seen[2]).toBeLessThanOrEqual(30_000);
+  await createLocalStructuredModel({ ...defaults, provider: "claude", timeoutMs: 5_000, runner: timedRunner })
+    .generate({ ...request, task: "mockup" });
+  expect(seen[3]).toBeGreaterThan(1_000);
+  expect(seen[3]).toBeLessThanOrEqual(5_000);
 });

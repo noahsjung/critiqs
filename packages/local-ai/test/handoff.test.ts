@@ -28,7 +28,7 @@ test("Codex handoff passes literal MCP overrides and focuses a mockup and its th
     mcpArgs: ["mcp", '"quoted"'], target: { kind: "mockup", mockupId: "mockup-exact", threadId: "thread-exact" },
   }, {});
   expect(launch.args).toEqual([
-    "-C", cwd, "--model", "selected", "-c", 'mcp_servers.critiqs.command="/test paths/critiqs"',
+    "-C", cwd, "--model=selected", "-c", 'mcp_servers.critiqs.command="/test paths/critiqs"',
     "-c", 'mcp_servers.critiqs.args=["mcp", "\\"quoted\\""]', "--", launch.prompt,
   ]);
   expect(launch.prompt).toContain('critiqs_mockup');
@@ -78,6 +78,8 @@ test("rejects invalid IDs and working directories before spawn", async () => {
     { ...thread, target: { kind: "thread" as const, threadId: "\0" } },
     { ...thread, target: { kind: "mockup" as const, mockupId: "" } },
     { ...thread, target: { kind: "mockup" as const, mockupId: "m", threadId: " " } },
+    { ...thread, provider: "gemini" as const, model: "--yolo" },
+    { ...thread, model: "-v" },
   ]) {
     expect(() => buildAgentHandoffLaunch(input, {})).toThrow();
     expect(await launchAgentForThread(input, { runner: runner({}) })).toMatchObject({ ok: false });

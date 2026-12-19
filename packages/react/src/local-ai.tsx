@@ -1,4 +1,4 @@
-import type { CritiqsLocalAiBridge, LocalAiDetectionResult, LocalAiProviderId, LocalAiProviderStatus, LocalAiSelection } from "@critiqs/core";
+import { isValidLocalAiModel, type CritiqsLocalAiBridge, type LocalAiDetectionResult, type LocalAiProviderId, type LocalAiProviderStatus, type LocalAiSelection } from "@critiqs/core";
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
 // A person's own AI subscriptions, run by the unmodified CLIs on their
@@ -21,7 +21,7 @@ function parseSelection(value: unknown): LocalAiSelection | null {
   const { enabled, provider, model } = value as Record<string, unknown>;
   if (typeof enabled !== "boolean") return null;
   const id = PROVIDERS.find((known) => known === provider) ?? null;
-  return { enabled, provider: id, model: id !== null && typeof model === "string" && model !== "" ? model : null };
+  return { enabled, provider: id, model: id !== null && isValidLocalAiModel(model) ? model : null };
 }
 
 function readStored(): LocalAiSelection {

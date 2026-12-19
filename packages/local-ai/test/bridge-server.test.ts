@@ -87,7 +87,7 @@ test("rejects wrong methods, non-JSON, invalid payloads and oversized fixed and 
     expect((await fetch(endpoint, { headers })).status).toBe(405);
     expect((await fetch(endpoint, { method: "POST", headers, body: "{}" })).status).toBe(415);
     const jsonHeaders = { ...headers, "content-type": "application/json" };
-    for (const body of ['{"task":', '{"provider":"constructor"}']) {
+    for (const body of ['{"task":', '{"provider":"constructor"}', JSON.stringify({ ...request, model: "--yolo" })]) {
       expect((await fetch(endpoint, { method: "POST", headers: jsonHeaders, body })).status).toBe(400);
     }
     const oversized = JSON.stringify({ ...request, prompt: "x".repeat(2 * 1024 * 1024) });

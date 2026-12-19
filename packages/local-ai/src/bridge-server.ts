@@ -1,6 +1,7 @@
-import type {
-  CritiqsLocalAiBridge, LocalAiDetectionResult, LocalAiHandoffRequest, LocalAiHandoffResult,
-  LocalAiStructuredRequest, LocalAiStructuredResponse,
+import {
+  isValidLocalAiModel, MOCKUP_AI,
+  type CritiqsLocalAiBridge, type LocalAiDetectionResult, type LocalAiHandoffRequest, type LocalAiHandoffResult,
+  type LocalAiStructuredRequest, type LocalAiStructuredResponse,
 } from "@critiqs/core";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -81,7 +82,7 @@ function readBody(request: IncomingMessage): Promise<Record<string, unknown>> {
 }
 
 function validModel(value: unknown): value is string | null | undefined {
-  return value == null || typeof value === "string" && !value.includes("\0") && value.length <= 256;
+  return value == null || isValidLocalAiModel(value);
 }
 
 function structuredRequest(body: Record<string, unknown>): LocalAiStructuredRequest {
@@ -107,7 +108,7 @@ export function createLocalAiBridgeServer(options: LocalAiBridgeServerOptions): 
     }
   }
   const bridge = options.bridge ?? createLocalAiBridge();
-  const server = createServer({ requestTimeout: 30_000, headersTimeout: 10_000 }, (request, response) => {
+  const server = createServer({ requestTimeout: MOCKUP_AI.timeoutMs + 30_000, headersTimeout: 10_000 }, (request, response) => {
     response.setHeader("Cache-Control", "no-store");
     response.setHeader("Vary", "Origin");
     void route(request, response).catch((error: unknown) => {

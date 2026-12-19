@@ -424,8 +424,9 @@ test("Convex /critiqs/config advertises localAi and public search.*Local endpoin
   expect(JSON.stringify(plan)).not.toMatch(/sk-convex-secret|connection|apiKey|ciphertext/);
 
   const query = { terms: ["label"], tags: [], groupIds: [], status: "all" as const, screen: null, since: null, until: null };
-  const retrieved = await lee.query(api.search.retrieveLocal, { projectId, query, groups: plan.groups });
+  const retrieved = await lee.mutation(api.search.retrieveLocal, { projectId, query, groups: plan.groups });
   expect(retrieved.results.map((entry) => entry.threadId)).toEqual([threadId]);
+  expect(retrieved.candidates).toHaveLength(1);
 
   const surviving = retrieved.results[0]!;
   const finalized = await lee.query(api.search.finalizeLocal, {
@@ -451,21 +452,23 @@ test("Convex /critiqs/config advertises localAi and public search.*Local endpoin
   expect(finalized.results.map((entry) => entry.threadId)).toEqual([threadId]);
   expect(finalized.insights).toEqual([{ title: "Valid", detail: "Keeps only real thread.", threadIds: [threadId] }]);
 
-  // Project policy flags.
+  // Project policy flags: prepare reports disabled and retrieveLocal strips candidates.
   await dana.action(api.ai.saveSettings, { projectId, enabled: false, mode: "own" });
   expect(await lee.mutation(api.search.prepareLocal, { projectId, question: "label", scope: { status: "all", screen: null } })).toMatchObject({
     allowed: false,
     disabledReason: "AI is turned off for this project.",
   });
+  expect((await lee.mutation(api.search.retrieveLocal, { projectId, query, groups: [] })).candidates).toEqual([]);
   await dana.action(api.ai.saveSettings, { projectId, enabled: true, mode: "own", rule: "project" });
   expect(await lee.mutation(api.search.prepareLocal, { projectId, question: "label", scope: { status: "all", screen: null } })).toMatchObject({
     allowed: false,
     disabledReason: "This project uses only its own AI connection.",
   });
+  expect((await lee.mutation(api.search.retrieveLocal, { projectId, query, groups: [] })).candidates).toEqual([]);
 
   // Auth and org-only access checks.
   await expect(t.mutation(api.search.prepareLocal, { projectId, question: "label", scope: { status: "all", screen: null } })).rejects.toThrow("Sign in");
   await dana.mutation(api.projects.setReviewAccess, { projectId, reviewAccess: "organization" });
-  await expect(lee.query(api.search.retrieveLocal, { projectId, query, groups: [] })).rejects.toThrow("limited to members of its organization");
+  await expect(lee.mutation(api.search.retrieveLocal, { projectId, query, groups: [] })).rejects.toThrow("limited to members of its organization");
   await expect(lee.query(api.search.finalizeLocal, { projectId, response: finalized })).rejects.toThrow("limited to members of its organization");
 });

@@ -159,7 +159,10 @@ export function runAcpPrompt(provider: "agy" | "gemini", request: Request, optio
 }
 
 export function runCodexAppServerTurn(request: Request, options: AdapterOptions = {}): Promise<string> {
-  return withRpc("codex", ["app-server", "--listen", "stdio://"], options, async (rpc) => {
+  return withRpc("codex", [
+    "app-server", "--listen", "stdio://",
+    "-c", "features.shell_tool=false", "-c", "features.unified_exec=false", "-c", "mcp_servers={}",
+  ], options, async (rpc) => {
     await rpc.call("initialize", { clientInfo: { name: "critiqs", version: "1" } });
     rpc.notify("initialized");
     const thread = await rpc.call("thread/start", {
@@ -168,6 +171,7 @@ export function runCodexAppServerTurn(request: Request, options: AdapterOptions 
       sandbox: "read-only",
       approvalPolicy: "never",
       ephemeral: true,
+      config: { "features.shell_tool": false, "features.unified_exec": false, mcp_servers: {} },
     });
     const threadId = requiredId(jsonObject(thread.thread)?.id);
     const messages = new Map<string, string>();

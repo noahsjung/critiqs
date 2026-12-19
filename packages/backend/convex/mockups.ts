@@ -669,6 +669,9 @@ export const finishLocalAi = mutation({
       const user = await operations.requireUser(store, await identityOf(ctx));
       const { thread, project } = await operations.requireThread(store, user, threadId);
       if (thread.mockup === undefined) fail("invalid", "Critiqs AI answers only in mockup threads.");
+      if (!(await store.rateLimits.hit(`mockup-ai-finish:${user._id}`, MOCKUP_AI.requestsPerMinute, 60_000, Date.now()))) {
+        fail("limit", "That's a lot of Critiqs AI requests in a minute. Wait a moment and try again.");
+      }
       const policy = checkLocalAiAllowed(await store.aiSettings.find(project._id));
       if (!policy.allowed) fail("unavailable", policy.reason);
       const mockup = await ctx.db.get(thread.mockup.mockupId as Id<"mockups">);
@@ -677,7 +680,7 @@ export const finishLocalAi = mutation({
         fail("invalid", "Someone saved another version of this mockup while Critiqs AI was working. Ask again to build on it.");
       }
       const snapshotIds = new Set<string>((await snapshotsOf(ctx, mockup._id)).map((snapshot) => snapshot._id));
-      const validated = validateLocalMockupAnswer(answer, snapshotIds, partial ?? true);
+      const validated = validateLocalMockupAnswer(answer, snapshotIds, partial ?? false);
       const saved = await commitMockupAiReply(ctx, store, { user, thread, project }, mockup, validated);
       return { ...saved, remaining: validated.remaining };
     }),

@@ -1,4 +1,5 @@
-import type { LocalAiProviderId, StructuredRequest } from "@critiqs/core";
+import { isValidLocalAiModel, type LocalAiProviderId, type StructuredRequest } from "@critiqs/core";
+import { AiError } from "../../../server/src/ai/model.ts";
 import { mapCliFailureToAiError } from "../errors.ts";
 import { nodeProcessRunner, ProcessFailure, withProcessDeadline, type CommandOptions, type ProcessRunner } from "../runner.ts";
 
@@ -44,5 +45,7 @@ export function promptWithSystem(request: Pick<StructuredRequest<unknown>, "syst
 }
 
 export function modelArgs(model?: string | null): string[] {
-  return model ? ["--model", model] : [];
+  if (model == null || model === "") return [];
+  if (!isValidLocalAiModel(model)) throw new AiError("model", "That model name isn't valid.");
+  return [`--model=${model}`];
 }

@@ -1,8 +1,8 @@
-import type {
-  CritiqsLocalAiBridge, LocalAiProviderId, LocalAiStructuredRequest, StructuredRequest,
+import {
+  isValidLocalAiModel, MOCKUP_AI, TICKET_AI, testRequest,
+  type CritiqsLocalAiBridge, type LocalAiProviderId, type LocalAiStructuredRequest, type StructuredRequest,
 } from "@critiqs/core";
-import { testRequest } from "../../core/src/ai-requests.ts";
-import type { StructuredModel } from "../../server/src/ai/model.ts";
+import { AiError, type StructuredModel } from "../../server/src/ai/model.ts";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -40,13 +40,20 @@ function parseAnswer<T>(request: StructuredRequest<T>, value: unknown): T | null
   }
 }
 
+function defaultTimeoutMs(task: StructuredRequest<unknown>["task"]): number {
+  if (task === "mockup") return MOCKUP_AI.timeoutMs;
+  if (task === "ticket") return TICKET_AI.timeoutMs;
+  return 30_000;
+}
+
 export function createLocalStructuredModel(options: LocalStructuredModelOptions): StructuredModel {
   const { provider, model, env = process.env, find = findBinary } = options;
   if (!isLocalAiProvider(provider)) throw new Error("Choose a supported Local AI provider.");
+  if (model != null && !isValidLocalAiModel(model)) throw new AiError("model", "That model name isn't valid.");
   return {
     description: LOCAL_AI_PROVIDERS[provider].label,
     async generate<T>(request: StructuredRequest<T>) {
-      const deadline = performance.now() + (options.timeoutMs ?? 30_000);
+      const deadline = performance.now() + (options.timeoutMs ?? defaultTimeoutMs(request.task));
       const remaining = () => Math.max(0, deadline - performance.now());
       const { signal } = options;
       let temporaryCwd: string | undefined;
@@ -91,6 +98,7 @@ export function createLocalAiBridge(options: LocalAiBridgeOptions = {}): Critiqs
     detectProviders: () => detectLocalAiProviders(options),
     async generateStructured(request: LocalAiStructuredRequest) {
       if (!isLocalAiProvider(request.provider)) return { ok: false, code: "config", message: "Choose a supported Local AI provider." };
+      if (request.model != null && !isValidLocalAiModel(request.model)) return { ok: false, code: "model", message: "That model name isn't valid." };
       try {
         const { output } = await model(request.provider, request.model).generate({
           ...request, maxOutputTokens: request.maxOutputTokens ?? 4096, parse: (value) => ({ value }),
@@ -103,6 +111,7 @@ export function createLocalAiBridge(options: LocalAiBridgeOptions = {}): Critiqs
     },
     async testProvider(provider, name) {
       if (!isLocalAiProvider(provider)) return { ok: false, code: "config", message: "Choose a supported Local AI provider." };
+      if (name != null && !isValidLocalAiModel(name)) return { ok: false, code: "model", message: "That model name isn't valid." };
       try {
         await model(provider, name).generate(testRequest());
         return { ok: true, message: `${LOCAL_AI_PROVIDERS[provider].label} answered the test.` };
