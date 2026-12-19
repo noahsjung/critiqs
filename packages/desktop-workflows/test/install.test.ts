@@ -5,6 +5,7 @@ import { join, relative } from "node:path";
 import type { FrameworkAdapter } from "../../critiqs/bin/frameworks/types.d.mts";
 import { FRAMEWORKS } from "../../critiqs/bin/frameworks/index.mjs";
 import { buildUnifiedFileDiff, formatCombinedUnifiedDiff } from "../src/diff.ts";
+import { resetLoginShellPathCache, resolveLoginShellPath } from "../src/path-env.ts";
 import {
   applyCritiqsInstall,
   detectPackageManager,
@@ -804,5 +805,138 @@ describe("previewCritiqsInstall and applyCritiqsInstall", () => {
         expect(unreadable.reason).toBe("unreadable-env");
       }
     }
+  });
+
+  test("produces git-apply-compatible diffs when old file lacks a trailing newline and lines are appended", () => {
+    const cases: Array<{ name: string; file: string; original: string; updated: string }> = [
+      {
+        name: "append with trailing newline",
+        file: ".env.local",
+        original: "FOO=1",
+        updated: "FOO=1\n# c\nCRITIQS=x\n",
+      },
+      {
+        name: "append without trailing newline on either side",
+        file: "notes.txt",
+        original: "a",
+        updated: "a\nb",
+      },
+    ];
+
+    for (const entry of cases) {
+      const repo = makeTempDir("critiqs-diff-apply-");
+      writeFileSync(join(repo, entry.file), entry.original, "utf8");
+      const init = Bun.spawnSync(["git", "init", "-q"], { cwd: repo });
+      expect(init.exitCode).toBe(0);
+
+      const diff = buildUnifiedFileDiff({
+        filePath: join(repo, entry.file),
+        relativePath: entry.file,
+        original: entry.original,
+        updated: entry.updated,
+        kind: "env",
+      });
+      expect(diff.unifiedDiff).toContain("\\ No newline at end of file");
+
+      const patchPath = join(repo, "change.patch");
+      writeFileSync(patchPath, `${diff.unifiedDiff}\n`, "utf8");
+      const check = Bun.spawnSync(["git", "apply", "--check", patchPath], { cwd: repo });
+      expect([entry.name, check.exitCode, check.stderr.toString()]).toEqual([entry.name, 0, ""]);
+      const apply = Bun.spawnSync(["git", "apply", patchPath], { cwd: repo });
+      expect([entry.name, apply.exitCode, apply.stderr.toString()]).toEqual([entry.name, 0, ""]);
+      expect(readFileSync(join(repo, entry.file), "utf8")).toBe(entry.updated);
+    }
+  });
+
+  test("removes the stale package install step from nextSteps after a successful package install", async () => {
+    const installedDir = makeTempDir("critiqs-nextsteps-installed-");
+    createViteReactApp(installedDir);
+    const installed = await applyCritiqsInstall(
+      { folderPath: installedDir, projectId: VALID_PROJECT_ID, backendUrl: MOCK_BACKEND_URL },
+      {
+        fetchFn: createPassingDoctorFetch(),
+        runInstallCommand: async () => ({ exitCode: 0, output: "added critiqs-react\n" }),
+      },
+    );
+    expect(installed.ok).toBe(true);
+    if (installed.ok) {
+      expect(installed.packageInstall.attempted).toBe(true);
+      expect(installed.packageInstall.succeeded).toBe(true);
+      expect(installed.nextSteps.some((step) => step.includes("critiqs-react"))).toBe(false);
+    }
+
+    const skippedDir = makeTempDir("critiqs-nextsteps-skipped-");
+    createViteReactApp(skippedDir);
+    const skipped = await applyCritiqsInstall(
+      {
+        folderPath: skippedDir,
+        projectId: VALID_PROJECT_ID,
+        backendUrl: MOCK_BACKEND_URL,
+        installPackages: false,
+      },
+      { fetchFn: createPassingDoctorFetch() },
+    );
+    expect(skipped.ok).toBe(true);
+    if (skipped.ok) {
+      expect(skipped.packageInstall.attempted).toBe(false);
+      expect(skipped.nextSteps.some((step) => step.includes("Install critiqs-react"))).toBe(true);
+    }
+  });
+
+  test("plans pip installs through project .venv or venv Python when present", () => {
+    const dotVenvDir = makeTempDir("critiqs-dotvenv-");
+    writeFiles(dotVenvDir, {
+      "requirements.txt": "django>=5.0\n",
+      "manage.py": "import os\n",
+      ".venv/bin/python3": "#!/bin/sh\n",
+    });
+    const dotVenvPlan = planPackageInstall(dotVenvDir, getAdapter("django"));
+    expect(dotVenvPlan?.command).toBe(join(dotVenvDir, ".venv/bin/python3"));
+    expect(dotVenvPlan?.args).toEqual(["-m", "pip", "install", "django-critiqs"]);
+    expect(dotVenvPlan?.displayCommand).toBe(".venv/bin/python3 -m pip install django-critiqs");
+
+    const plainVenvDir = makeTempDir("critiqs-venv-");
+    writeFiles(plainVenvDir, {
+      "requirements.txt": "flask>=3.0\n",
+      "app.py": "from flask import Flask\n",
+      "venv/bin/python": "#!/bin/sh\n",
+    });
+    const plainVenvPlan = planPackageInstall(plainVenvDir, getAdapter("flask"));
+    expect(plainVenvPlan?.command).toBe(join(plainVenvDir, "venv/bin/python"));
+    expect(plainVenvPlan?.args).toEqual(["-m", "pip", "install", "flask-critiqs"]);
+    expect(plainVenvPlan?.displayCommand).toBe("venv/bin/python -m pip install flask-critiqs");
+  });
+
+  test("extracts PATH cleanly between markers from an interactive login shell with banner noise", () => {
+    const dir = makeTempDir("critiqs-fake-shell-");
+    const fakeShell = join(dir, "fake-shell.sh");
+    writeFileSync(
+      fakeShell,
+      [
+        "#!/bin/sh",
+        'printf "MOTD banner line\\n"',
+        'if [ "$1" = "-ilc" ]; then',
+        '  PATH="/fake/nvm/bin:$PATH"',
+        '  export PATH',
+        '  eval "$2"',
+        "  exit 0",
+        "fi",
+        "exit 1",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    chmodSync(fakeShell, 0o755);
+
+    resetLoginShellPathCache();
+    const resolved = resolveLoginShellPath({
+      platform: "linux",
+      home: dir,
+      bypassCache: true,
+      env: { SHELL: fakeShell, PATH: "/usr/bin:/bin", HOME: dir },
+    });
+    expect(resolved.split(":")).toContain("/fake/nvm/bin");
+    expect(resolved).not.toContain("MOTD");
+    expect(resolved).not.toContain("__CDW_PATH_");
   });
 });

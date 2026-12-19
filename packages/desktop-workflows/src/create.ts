@@ -13,10 +13,12 @@ import {
   isValidCritiqsProjectId,
   isValidHttpUrl,
   type LocalProjectRecord,
+  type PreviewCritiqsInstallInput,
+  type PreviewCritiqsInstallResult,
   type StarterTemplateInfo,
 } from "./client.ts";
 import { detectDevServerCommand } from "./dev-server.ts";
-import { applyCritiqsInstall } from "./install.ts";
+import { applyCritiqsInstall, previewCritiqsInstall } from "./install.ts";
 import { buildChildProcessEnv } from "./path-env.ts";
 import {
   DEFAULT_CRITIQS_VERSION,
@@ -37,6 +39,7 @@ export interface CreateProjectDependencies {
     orgId?: string,
   ) => Promise<{ projectId: string; reviewUrl?: string | null } | string>;
   saveLocalProject?: (record: LocalProjectRecord) => Promise<void> | void;
+  previewInstall?: (input: PreviewCritiqsInstallInput) => Promise<PreviewCritiqsInstallResult>;
   applyInstall?: (input: ApplyCritiqsInstallInput) => Promise<ApplyCritiqsInstallResult>;
   detectDevCommand?: (folderPath: string) => DetectedDevCommand | null;
   runPackageInstall?: (input: {
@@ -331,6 +334,48 @@ export async function createProject(
   let effectiveReviewUrl =
     validatedTarget.kind === "attach-url" ? validatedTarget.reviewUrl : reviewUrlCheck.value;
 
+  // Dry-run attach-and-install preflight before creating a cloud project so
+  // workspace roots, manual/ambiguous setups, or unreadable .env files never
+  // leave an orphaned cloud project behind.
+  if (
+    validatedTarget.kind === "attach-folder" &&
+    input.target.kind === "attach-folder" &&
+    input.target.installCritiqs
+  ) {
+    const previewInstall =
+      deps.previewInstall ??
+      (deps.applyInstall === undefined
+        ? (previewInput: PreviewCritiqsInstallInput) =>
+            previewCritiqsInstall(previewInput, { env: deps.env })
+        : undefined);
+    if (previewInstall !== undefined) {
+      let preview: PreviewCritiqsInstallResult;
+      try {
+        preview = await previewInstall({
+          folderPath: validatedTarget.folderPath,
+          projectId: "p_00000000000000000000000000000000",
+          entry: input.target.entry ?? null,
+          mount: input.target.mount ?? null,
+          envFile: input.target.envFile ?? null,
+          backendUrl: backendUrlCheck.value,
+        });
+      } catch (error) {
+        return {
+          ok: false,
+          reason: "install-failed",
+          message: messageFromError(error),
+        };
+      }
+      if (!preview.ok) {
+        return {
+          ok: false,
+          reason: "install-failed",
+          message: preview.message,
+        };
+      }
+    }
+  }
+
   if (input.storage === "cloud" && deps.createCloudProject === undefined) {
     return { ok: false, reason: "cloud-error", message: "Cloud project creation is not configured." };
   }
@@ -415,6 +460,39 @@ export async function createProject(
           };
         }
         if (!installResult.ok) {
+          if (installResult.stage === "installing-packages") {
+            // Wiring files are already written with the new project ID; keep the
+            // project record and surface the package-install warning, matching
+            // the starter-template path so cloud projects are never orphaned.
+            const detectDev = deps.detectDevCommand ?? detectDevServerCommand;
+            const detected = detectDev(validatedTarget.folderPath);
+            const project: LocalProjectRecord = {
+              projectId,
+              name: trimmedName,
+              storage: input.storage,
+              organizationId,
+              folderPath: validatedTarget.folderPath,
+              reviewUrl: effectiveReviewUrl,
+              templateId: null,
+              critiqsInstalled: true,
+              createdAt: timestamp,
+              updatedAt: timestamp,
+              devCommand: detected?.displayCommand ?? null,
+            };
+            await deps.saveLocalProject?.(project);
+            return {
+              ok: true,
+              project,
+              createdFiles: installResult.writtenFiles ?? [],
+              installResult,
+              packageInstall: installResult.packageInstall ?? {
+                attempted: true,
+                succeeded: false,
+                exitCode: null,
+                output: installResult.message,
+              },
+            };
+          }
           return {
             ok: false,
             reason: "install-failed",

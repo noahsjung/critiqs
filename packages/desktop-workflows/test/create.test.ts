@@ -733,4 +733,120 @@ describe("createProject", () => {
     expect(existsSync(join(targetDir, "package.json"))).toBe(true);
     expect(saved).toHaveLength(1);
   });
+
+  test("refuses cloud attach-and-install on a workspace root before calling createCloudProject", async () => {
+    const root = makeTempDir("critiqs-create-ws-");
+    writeFileSync(
+      join(root, "package.json"),
+      JSON.stringify({ name: "mono", private: true, workspaces: ["apps/*"] }),
+      "utf8",
+    );
+    const webDir = join(root, "apps", "web");
+    mkdirSync(join(webDir, "src"), { recursive: true });
+    writeFileSync(
+      join(webDir, "package.json"),
+      JSON.stringify({
+        name: "web",
+        dependencies: { react: "^19.0.0", "react-dom": "^19.0.0" },
+        devDependencies: { vite: "^6.0.0" },
+      }),
+      "utf8",
+    );
+    writeFileSync(join(webDir, "vite.config.ts"), "export default {};\n", "utf8");
+    writeFileSync(
+      join(webDir, "src", "main.tsx"),
+      'import { createRoot } from "react-dom/client";\ncreateRoot(document.getElementById("root")!).render(<div />);\n',
+      "utf8",
+    );
+
+    let cloudCalls = 0;
+    const result = await createProject(
+      {
+        name: "Mono Root",
+        storage: "cloud",
+        target: { kind: "attach-folder", folderPath: root, installCritiqs: true },
+      },
+      {
+        createCloudProject: async () => {
+          cloudCalls++;
+          return "p_eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+        },
+      },
+    );
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.reason).toBe("install-failed");
+      expect(result.createdProjectId).toBeUndefined();
+    }
+    expect(cloudCalls).toBe(0);
+  });
+
+  test("keeps cloud attach-folder project record when package install fails after writing files", async () => {
+    const folder = makeTempDir("critiqs-attach-pkg-fail-");
+    const saved: LocalProjectRecord[] = [];
+    const result = await createProject(
+      {
+        name: "Attach Package Failure",
+        storage: "cloud",
+        target: {
+          kind: "attach-folder",
+          folderPath: folder,
+          installCritiqs: true,
+          installPackages: true,
+        },
+      },
+      {
+        createCloudProject: async () => "p_ffffffffffffffffffffffffffffffff",
+        previewInstall: async () => ({
+          ok: true,
+          folderPath: folder,
+          projectId: "p_00000000000000000000000000000000",
+          frameworkId: "react",
+          frameworkName: "React",
+          action: "install",
+          message: "Would add Critiqs.",
+          targetFile: join(folder, "src/main.tsx"),
+          targetLine: 1,
+          changed: ["projectId"],
+          diffs: [],
+          combinedDiff: "",
+          installPlan: null,
+          env: null,
+          nextSteps: [],
+        }),
+        applyInstall: async () => ({
+          ok: false,
+          folderPath: folder,
+          stage: "installing-packages",
+          reason: "install-failed",
+          message: "Package install failed (npm install critiqs-react, exit code 1).",
+          writtenFiles: [join(folder, "src/main.tsx")],
+          packageInstall: {
+            attempted: true,
+            succeeded: false,
+            exitCode: 1,
+            output: "network offline",
+          },
+          doctor: null,
+        }),
+        saveLocalProject: (record) => {
+          saved.push(record);
+        },
+      },
+    );
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.project.projectId).toBe("p_ffffffffffffffffffffffffffffffff");
+      expect(result.project.critiqsInstalled).toBe(true);
+      expect(result.packageInstall).toEqual({
+        attempted: true,
+        succeeded: false,
+        exitCode: 1,
+        output: "network offline",
+      });
+    }
+    expect(saved).toHaveLength(1);
+  });
 });
