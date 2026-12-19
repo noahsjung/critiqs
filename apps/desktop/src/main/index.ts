@@ -35,9 +35,53 @@ const PREVIEW_PRELOAD_PATH = join(HERE, "../preload/preview.cjs");
 const RENDERER_HTML_PATH = join(HERE, "../renderer/index.html");
 
 const EXTENSION_NAMESPACE_SET: ReadonlySet<string> = new Set(EXTENSION_NAMESPACES);
+const VIEWPORT_PRESET_SET: ReadonlySet<string> = new Set(["mobile", "tablet", "desktop", "fit"]);
 
 function isExtensionNamespace(value: unknown): value is DesktopExtensionNamespace {
   return typeof value === "string" && EXTENSION_NAMESPACE_SET.has(value);
+}
+
+function isViewportPresetId(value: unknown): value is ViewportPresetId {
+  return typeof value === "string" && VIEWPORT_PRESET_SET.has(value);
+}
+
+function parsePreviewBoundsInput(value: unknown): PreviewBounds | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const { x, y, width, height } = value as Record<string, unknown>;
+  if (
+    typeof x !== "number" ||
+    typeof y !== "number" ||
+    typeof width !== "number" ||
+    typeof height !== "number" ||
+    !Number.isFinite(x) ||
+    !Number.isFinite(y) ||
+    !Number.isFinite(width) ||
+    !Number.isFinite(height) ||
+    x < 0 ||
+    y < 0 ||
+    width < 0 ||
+    height < 0
+  ) {
+    return null;
+  }
+  return { x, y, width, height };
+}
+
+function isActiveTargetInput(value: unknown): value is ActivePreviewTarget {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const candidate = value as Record<string, unknown>;
+  if (candidate.mode === "none") return true;
+  if (candidate.mode === "local") {
+    return typeof candidate.projectId === "string" && candidate.projectId.length > 0;
+  }
+  if (candidate.mode === "cloud") {
+    return (
+      typeof candidate.projectId === "string" &&
+      candidate.projectId.length > 0 &&
+      typeof candidate.signInUrl === "string"
+    );
+  }
+  return false;
 }
 
 function resolveUserDataDir(): string {
@@ -138,13 +182,11 @@ export async function startDesktopMain(options: DesktopMainOptions = {}): Promis
     }
   });
 
-  deepLinks.onTarget((target) => {
-    if (mainWindow !== null && !mainWindow.isDestroyed()) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.focus();
-      mainWindow.webContents.send(SHELL_CHANNELS.deepLink, target);
-    }
-  });
+  let deepLinkUnsubscribe: (() => void) | null = null;
+  const unsubscribeDeepLinks = () => {
+    deepLinkUnsubscribe?.();
+    deepLinkUnsubscribe = null;
+  };
 
   app.on("open-url", (event, url) => {
     event.preventDefault();
@@ -230,6 +272,7 @@ export async function startDesktopMain(options: DesktopMainOptions = {}): Promis
     });
 
     mainWindow.on("closed", () => {
+      unsubscribeDeepLinks();
       previewManager?.destroy();
       previewManager = null;
       mainWindow = null;
@@ -347,13 +390,16 @@ export async function startDesktopMain(options: DesktopMainOptions = {}): Promis
     if (previewManager === null) throw new Error("Preview view is not available.");
     return previewManager.reload();
   });
-  ipcMain.handle(SHELL_CHANNELS.previewSetViewport, (event, preset: ViewportPresetId) => {
+  ipcMain.handle(SHELL_CHANNELS.previewSetViewport, (event, preset: unknown) => {
     requireShellSender(event);
+    if (!isViewportPresetId(preset)) throw new Error(`Invalid viewport preset: ${String(preset)}`);
     if (previewManager === null) throw new Error("Preview view is not available.");
     return previewManager.setViewport(preset);
   });
-  ipcMain.handle(SHELL_CHANNELS.previewSetBounds, (event, bounds: PreviewBounds) => {
+  ipcMain.handle(SHELL_CHANNELS.previewSetBounds, (event, rawBounds: unknown) => {
     requireShellSender(event);
+    const bounds = parsePreviewBoundsInput(rawBounds);
+    if (bounds === null) throw new Error("Invalid preview bounds.");
     previewManager?.setBounds(bounds);
   });
   ipcMain.handle(SHELL_CHANNELS.previewSetVisible, (event, visible: unknown) => {
@@ -372,8 +418,9 @@ export async function startDesktopMain(options: DesktopMainOptions = {}): Promis
     projectStore.updateSettings({ allowSelfSignedLocal: allowed });
     return previewManager.setAllowSelfSignedLocal(allowed);
   });
-  ipcMain.handle(SHELL_CHANNELS.previewSetActiveTarget, (event, target: ActivePreviewTarget) => {
+  ipcMain.handle(SHELL_CHANNELS.previewSetActiveTarget, (event, target: unknown) => {
     requireShellSender(event);
+    if (!isActiveTargetInput(target)) throw new Error("Invalid active preview target.");
     if (previewManager === null) throw new Error("Preview view is not available.");
     if (target.mode === "local") {
       if (localServer === null) throw new Error("Local SQLite server is not running.");
@@ -411,7 +458,16 @@ export async function startDesktopMain(options: DesktopMainOptions = {}): Promis
 
   ipcMain.handle(SHELL_CHANNELS.consumePendingDeepLinks, (event) => {
     requireShellSender(event);
-    return deepLinks.consumePending();
+    const drained = deepLinks.consumePending();
+    unsubscribeDeepLinks();
+    deepLinkUnsubscribe = deepLinks.onTarget((target) => {
+      if (mainWindow !== null && !mainWindow.isDestroyed()) {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.focus();
+        mainWindow.webContents.send(SHELL_CHANNELS.deepLink, target);
+      }
+    });
+    return drained;
   });
 
   ipcMain.handle(
@@ -444,8 +500,9 @@ export async function startDesktopMain(options: DesktopMainOptions = {}): Promis
   ipcMain.handle(PREVIEW_CHANNELS.requestSignIn, (event) => {
     requirePreviewSender(event);
     if (mainWindow !== null && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.focus();
-      void authManager.startDeviceSignIn();
+      mainWindow.webContents.send(SHELL_CHANNELS.signInRequested);
     }
   });
   ipcMain.handle(PREVIEW_CHANNELS.signOut, async (event) => {

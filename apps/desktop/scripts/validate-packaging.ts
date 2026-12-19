@@ -88,6 +88,9 @@ export function validatePackaging(desktopDir: string): PackagingValidationResult
         if (!hasTrueEntitlement(plist, "com.apple.security.network.client")) {
           errors.push("mac entitlements plist must enable com.apple.security.network.client.");
         }
+        if (!hasTrueEntitlement(plist, "com.apple.security.network.server")) {
+          errors.push("mac entitlements plist must enable com.apple.security.network.server.");
+        }
       }
     }
   }
