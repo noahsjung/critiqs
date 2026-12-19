@@ -330,3 +330,65 @@ test("an owner whose name changed, and someone who never signed in here, can rea
   const unsynced = t.withIdentity(reviewer("Unsynced"));
   await expect(unsynced.query(api.tickets.templateSettings, { projectId })).rejects.toThrow("Only the person who set up this project");
 });
+
+test("tickets.prepareLocalDraft returns sanitized context, template, outline, plain fallback, and policy without tracker tokens", async () => {
+  const { t, dana, lee, projectId } = await project();
+  const threadId = await lee.mutation(api.threads.create, {
+    projectId,
+    anchor: { ...anchor, viewState: { session: "SECRET-VIEW" }, evidence: { ...anchor.evidence, url: "https://proto.example/?token=SECRET-URL" } },
+    body: "Department label is misleading",
+    tags: ["Bug"],
+    capture: failedCapture,
+  });
+  await lee.action(api.trackers.connectWithToken, { tracker: "linear", token: "lin_api_secret_lee" });
+  await dana.mutation(api.tickets.saveTemplateSettings, {
+    projectId,
+    on: true,
+    templates: [{ tracker: "linear", destinationId: "team-eng", templateId: "tpl-bug", name: "Bug report" }],
+  });
+
+  const plan = await lee.action(api.tickets.prepareLocalDraft, { threadId, tracker: "linear", destinationId: "team-eng", templateId: "tpl-bug" });
+  expect(plan.allowed).toBe(true);
+  expect(plan.disabledReason).toBeNull();
+  expect(plan.template?.id).toBe("tpl-bug");
+  expect(plan.outline.sections.map((section) => section.name)).toContain("Summary");
+  expect(plan.source).toContain("Department label is misleading");
+  expect(plan.source).not.toContain("SECRET-VIEW");
+  expect(plan.source).not.toContain("SECRET-URL");
+  expect(plan.source).not.toContain("proto.example");
+  expect(JSON.stringify(plan)).not.toContain("lin_api_secret_lee");
+  expect(plan.plain.title).toBe("Department label is misleading");
+
+  await dana.action(api.ai.saveSettings, { projectId, enabled: false, mode: "own" });
+  expect(await lee.action(api.tickets.prepareLocalDraft, { threadId, tracker: "linear" })).toMatchObject({
+    allowed: false,
+    disabledReason: "AI is turned off for this project.",
+  });
+
+  await dana.action(api.ai.saveSettings, { projectId, enabled: true, mode: "own", rule: "project" });
+  expect(await lee.action(api.tickets.prepareLocalDraft, { threadId, tracker: "linear" })).toMatchObject({
+    allowed: false,
+    disabledReason: "This project uses only its own AI connection.",
+  });
+
+  await expect(t.action(api.tickets.prepareLocalDraft, { threadId, tracker: "linear" })).rejects.toThrow("Sign in");
+
+  // Mockup threads are refused just like tickets.draft.
+  const copy = await upload(dana, projectId, '<html><head></head><body data-critiqs-node="1">Hi</body></html>', { type: "text/html", purpose: "pageCopy" });
+  const mockupId = await dana.action(api.mockups.create, {
+    projectId,
+    title: "Mockup",
+    source: { url: "https://proto.example/", screen: "user-details", viewState: {}, revision: null, persona: null },
+    snapshot: { storageId: copy, width: 1440, height: 900, scrollY: 0, viewportHeight: 900, capturedAt: 1 },
+  });
+  const mockupThreadId = await dana.mutation(api.threads.create, {
+    projectId,
+    anchor,
+    body: "Make it bigger",
+    tags: [],
+    capture: failedCapture,
+    mockup: { mockupId, snapshotId: null, node: null },
+  });
+  await dana.action(api.trackers.connectWithToken, { tracker: "linear", token: "lin_api_dana" });
+  await expect(dana.action(api.tickets.prepareLocalDraft, { threadId: mockupThreadId, tracker: "linear" })).rejects.toThrow("mockup threads");
+});

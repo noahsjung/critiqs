@@ -1,9 +1,11 @@
-import type { MockupDetail, MockupSummary, ThreadSummary } from "@critiqs/core";
+import type { LocalMockupTurnPlan, MockupAnswer, MockupDetail, MockupSummary, ThreadSummary } from "@critiqs/core";
 import {
   appendEdits,
+  authorizeLocalMockupTurn,
   authorizeMockupTurn,
   checkDescriptions,
   checkLinkedThreads,
+  checkLocalAiAllowed,
   checkMockupRoom,
   checkSnapshotFile,
   checkSnapshotLayout,
@@ -20,8 +22,10 @@ import {
   recheckMockupTurn,
   type ProjectRecord,
   type Store,
+  type ThreadRecord,
   type UserRecord,
   useQuota,
+  validateLocalMockupAnswer,
   type VersionEdits,
 } from "@critiqs/server";
 import { type PaginationResult, paginationOptsValidator } from "convex/server";
@@ -505,11 +509,87 @@ export async function unlistThreadMockup(ctx: MutationCtx, threadId: Id<"threads
   if (mockup !== null && (await threadsOf(ctx, mockup._id)).length === 0) await ctx.db.patch(mockup._id, { listedAt: undefined });
 }
 
+const turnSnapshotsArg = v.array(v.object({ snapshotId: v.id("mockupSnapshots"), description: v.string(), complete: v.boolean() }));
+const mockupAnswerArg = v.object({
+  reply: v.string(),
+  summary: v.string(),
+  edits: v.array(v.object({ snapshotId: v.string(), edits: v.array(mockupEditValidator) })),
+  remaining: v.boolean(),
+});
+
+async function loadMockupTurnPlan(
+  ctx: MutationCtx,
+  store: Store,
+  thread: ThreadRecord & { mockup: NonNullable<ThreadRecord["mockup"]> },
+  args: { snapshots: { snapshotId: Id<"mockupSnapshots">; description: string; complete: boolean }[]; continuation: boolean },
+): Promise<LocalMockupTurnPlan> {
+  checkDescriptions(args.snapshots);
+  const mockup = await ctx.db.get(thread.mockup.mockupId as Id<"mockups">);
+  if (mockup === null) fail("not-found", "This mockup was deleted.");
+  const snapshots = await snapshotsOf(ctx, mockup._id);
+  const head = await versionEdits(ctx, mockup._id, mockup.headVersion);
+  const copies = args.snapshots.map((entry) => {
+    const snapshot = snapshots.find((candidate) => candidate._id === entry.snapshotId);
+    if (snapshot === undefined) fail("invalid", "That page copy isn't in this mockup.");
+    return { snapshotId: snapshot._id as string, width: snapshot.width, description: entry.description, complete: entry.complete, edits: editsFor(head, snapshot._id) };
+  });
+  const linked = [];
+  for (const link of (await linksOf(ctx, mockup._id)).slice(0, MOCKUP_AI.linkedThreads)) {
+    const other = await store.threads.get(link.threadId);
+    if (other === null || other.status === "deleted") continue;
+    linked.push({
+      screen: other.reattachment?.location.screen ?? other.anchor.screen,
+      status: other.status,
+      messages: await conversationOf(store, other._id, MOCKUP_AI.linkedMessages),
+    });
+  }
+  const { snapshotId, node } = thread.mockup;
+  return {
+    head: mockup.headVersion,
+    input: {
+      title: mockup.title,
+      page: { url: mockup.source.url, screen: mockup.source.screen },
+      copies,
+      focus: snapshotId === null ? null : { snapshotId, node },
+      conversation: await conversationOf(store, thread._id, MOCKUP_AI.threadMessages),
+      linked,
+      continuation: args.continuation,
+    },
+  };
+}
+
+async function commitMockupAiReply(
+  ctx: MutationCtx,
+  store: Store,
+  context: { user: UserRecord; thread: ThreadRecord; project: ProjectRecord },
+  mockup: Doc<"mockups">,
+  answer: MockupAnswer,
+): Promise<{ messageId: Id<"messages">; version: number | null }> {
+  if (answer.edits.length === 0) {
+    const messageId = await operations.aiReply(store, context, { body: answer.reply, mockupVersion: null });
+    await touchThreadMockup(ctx, context.thread._id as Id<"threads">);
+    return { messageId: messageId as Id<"messages">, version: null };
+  }
+  const edits = appendEdits(await versionEdits(ctx, mockup._id, mockup.headVersion), answer.edits);
+  const version = mockup.headVersion + 1;
+  const messageId = (await operations.aiReply(store, context, { body: answer.reply, mockupVersion: version })) as Id<"messages">;
+  await saveVersion(ctx, mockup, {
+    authorId: context.user._id as Id<"users">,
+    byAi: true,
+    summary: answer.summary,
+    threadId: context.thread._id as Id<"threads">,
+    messageId,
+    edits,
+  });
+  await touchThreadMockup(ctx, context.thread._id as Id<"threads">);
+  return { messageId, version };
+}
+
 /** The first step of a Critiqs AI turn: access, limits, and what the model reads. */
 export const prepareAi = internalMutation({
   args: {
     threadId: v.id("threads"),
-    snapshots: v.array(v.object({ snapshotId: v.id("mockupSnapshots"), description: v.string(), complete: v.boolean() })),
+    snapshots: turnSnapshotsArg,
     continuation: v.boolean(),
     model: v.optional(v.string()),
   },
@@ -517,40 +597,23 @@ export const prepareAi = internalMutation({
     run(async () => {
       const store = convexStore(ctx);
       const { thread, connection } = await authorizeMockupTurn(store, await identityOf(ctx), args, deployment(), Date.now());
-      checkDescriptions(args.snapshots);
-      const mockup = await ctx.db.get(thread.mockup.mockupId as Id<"mockups">);
-      if (mockup === null) fail("not-found", "This mockup was deleted.");
-      const snapshots = await snapshotsOf(ctx, mockup._id);
-      const head = await versionEdits(ctx, mockup._id, mockup.headVersion);
-      const copies = args.snapshots.map((entry) => {
-        const snapshot = snapshots.find((candidate) => candidate._id === entry.snapshotId);
-        if (snapshot === undefined) fail("invalid", "That page copy isn't in this mockup.");
-        return { snapshotId: snapshot._id as string, width: snapshot.width, description: entry.description, complete: entry.complete, edits: editsFor(head, snapshot._id) };
-      });
-      const linked = [];
-      for (const link of (await linksOf(ctx, mockup._id)).slice(0, MOCKUP_AI.linkedThreads)) {
-        const other = await store.threads.get(link.threadId);
-        if (other === null || other.status === "deleted") continue;
-        linked.push({
-          screen: other.reattachment?.location.screen ?? other.anchor.screen,
-          status: other.status,
-          messages: await conversationOf(store, other._id, MOCKUP_AI.linkedMessages),
-        });
-      }
-      const { snapshotId, node } = thread.mockup;
-      return {
-        connection,
-        head: mockup.headVersion,
-        input: {
-          title: mockup.title,
-          page: { url: mockup.source.url, screen: mockup.source.screen },
-          copies,
-          focus: snapshotId === null ? null : { snapshotId, node },
-          conversation: await conversationOf(store, thread._id, MOCKUP_AI.threadMessages),
-          linked,
-          continuation: args.continuation,
-        },
-      };
+      const plan = await loadMockupTurnPlan(ctx, store, thread, args);
+      return { connection, ...plan };
+    }),
+});
+
+/** Prepares a client-assisted Local AI mockup turn without choosing or returning any AI connection. */
+export const prepareLocalAi = mutation({
+  args: {
+    threadId: v.id("threads"),
+    snapshots: turnSnapshotsArg,
+    continuation: v.boolean(),
+  },
+  handler: async (ctx, args): Promise<LocalMockupTurnPlan> =>
+    run(async () => {
+      const store = convexStore(ctx);
+      const { thread } = await authorizeLocalMockupTurn(store, await identityOf(ctx), { threadId: args.threadId }, Date.now());
+      return await loadMockupTurnPlan(ctx, store, thread, args);
     }),
 });
 
@@ -568,12 +631,7 @@ export const finishAi = internalMutation({
   args: {
     threadId: v.id("threads"),
     head: v.number(),
-    answer: v.object({
-      reply: v.string(),
-      summary: v.string(),
-      edits: v.array(v.object({ snapshotId: v.string(), edits: v.array(mockupEditValidator) })),
-      remaining: v.boolean(),
-    }),
+    answer: mockupAnswerArg,
   },
   handler: async (ctx, { threadId, head, answer }): Promise<{ messageId: Id<"messages">; version: number | null }> =>
     run(async () => {
@@ -585,27 +643,43 @@ export const finishAi = internalMutation({
       if (mockup.headVersion !== head) {
         fail("invalid", "Someone saved another version of this mockup while Critiqs AI was working. Ask again to build on it.");
       }
-      const context = { user, thread, project };
-      if (answer.edits.length === 0) {
-        const messageId = await operations.aiReply(store, context, { body: answer.reply, mockupVersion: null });
-        await touchThreadMockup(ctx, thread._id as Id<"threads">);
-        return { messageId: messageId as Id<"messages">, version: null };
+      if (answer.edits.length > 0) {
+        const snapshotIds = new Set<string>((await snapshotsOf(ctx, mockup._id)).map((snapshot) => snapshot._id));
+        if (answer.edits.some((entry) => !snapshotIds.has(entry.snapshotId))) fail("invalid", "A page copy of this mockup was removed meanwhile.");
+      }
+      return await commitMockupAiReply(ctx, store, { user, thread, project }, mockup, answer);
+    }),
+});
+
+/**
+ * Saves a client-assisted Local AI mockup reply after re-checking auth,
+ * thread access, project AI policy, optimistic `head` lock, snapshot
+ * membership, and full `validateLocalMockupAnswer` HTML/CSS sanitization.
+ */
+export const finishLocalAi = mutation({
+  args: {
+    threadId: v.id("threads"),
+    head: v.number(),
+    answer: mockupAnswerArg,
+    partial: v.optional(v.boolean()),
+  },
+  handler: async (ctx, { threadId, head, answer, partial }): Promise<{ messageId: Id<"messages">; version: number | null; remaining: boolean }> =>
+    run(async () => {
+      const store = convexStore(ctx);
+      const user = await operations.requireUser(store, await identityOf(ctx));
+      const { thread, project } = await operations.requireThread(store, user, threadId);
+      if (thread.mockup === undefined) fail("invalid", "Critiqs AI answers only in mockup threads.");
+      const policy = checkLocalAiAllowed(await store.aiSettings.find(project._id));
+      if (!policy.allowed) fail("unavailable", policy.reason);
+      const mockup = await ctx.db.get(thread.mockup.mockupId as Id<"mockups">);
+      if (mockup === null) fail("not-found", "This mockup was deleted.");
+      if (mockup.headVersion !== head) {
+        fail("invalid", "Someone saved another version of this mockup while Critiqs AI was working. Ask again to build on it.");
       }
       const snapshotIds = new Set<string>((await snapshotsOf(ctx, mockup._id)).map((snapshot) => snapshot._id));
-      if (answer.edits.some((entry) => !snapshotIds.has(entry.snapshotId))) fail("invalid", "A page copy of this mockup was removed meanwhile.");
-      const edits = appendEdits(await versionEdits(ctx, mockup._id, mockup.headVersion), answer.edits);
-      const version = mockup.headVersion + 1;
-      const messageId = (await operations.aiReply(store, context, { body: answer.reply, mockupVersion: version })) as Id<"messages">;
-      await saveVersion(ctx, mockup, {
-        authorId: user._id as Id<"users">,
-        byAi: true,
-        summary: answer.summary,
-        threadId: thread._id as Id<"threads">,
-        messageId,
-        edits,
-      });
-      await touchThreadMockup(ctx, thread._id as Id<"threads">);
-      return { messageId, version };
+      const validated = validateLocalMockupAnswer(answer, snapshotIds, partial ?? true);
+      const saved = await commitMockupAiReply(ctx, store, { user, thread, project }, mockup, validated);
+      return { ...saved, remaining: validated.remaining };
     }),
 });
 

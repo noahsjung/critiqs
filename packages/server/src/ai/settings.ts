@@ -425,6 +425,24 @@ export function chooseConnection(request: ConnectionRequest, deployment: AiDeplo
 }
 
 /**
+ * Whether a person's Local AI may run in a project, from the project's AI
+ * settings: off when the project turned AI off, or when its owner chose
+ * `project` (only the project's own connection). Under `either` (the
+ * default, including projects with no saved settings) and `personal`,
+ * Local AI is allowed.
+ */
+export function checkLocalAiAllowed(project: AiSettingsRecord | null): { allowed: true } | { allowed: false; reason: string } {
+  if (project !== null && !project.enabled) {
+    return { allowed: false, reason: "AI is turned off for this project." };
+  }
+  const rule: AiRule = project?.rule ?? "either";
+  if (rule === "project") {
+    return { allowed: false, reason: "This project uses only its own AI connection." };
+  }
+  return { allowed: true };
+}
+
+/**
  * Makes a chosen connection ready to use. Its own key is decrypted here, so
  * call this only where model calls run, never in what a query returns.
  */
