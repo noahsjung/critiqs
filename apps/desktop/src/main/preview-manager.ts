@@ -219,7 +219,7 @@ export function isTrustedShellFrameUrl(
     return (frame.protocol === "http:" || frame.protocol === "https:") && frame.origin === dev.origin;
   }
   const expectedPath = pathToFileURL(rendererHtmlPath).pathname;
-  return frame.protocol === "file:" && frame.pathname === expectedPath;
+  return frame.protocol === "file:" && frame.host === "" && frame.pathname === expectedPath;
 }
 
 /** Allows opening an external popup tab only shortly after user input, with a burst rate limit. */

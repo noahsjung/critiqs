@@ -636,11 +636,18 @@ export class DesktopAuthManager {
   async setDisplayName(name: string): Promise<boolean> {
     const trimmed = name.trim();
     if (trimmed === "" || trimmed.length > 60) return false;
+    return await this.setDisplayNameInternal(trimmed, false);
+  }
+
+  private async setDisplayNameInternal(trimmed: string, retried: boolean): Promise<boolean> {
     if (this.refreshInFlight !== null) {
       await this.refreshInFlight;
     }
     if (this.session?.nextRefreshToken !== undefined) {
       await this.getAccessToken({ forceRefresh: true });
+      if (this.session?.nextRefreshToken !== undefined) {
+        return false;
+      }
     }
     const current = this.session;
     if (current === null) return false;
@@ -662,9 +669,19 @@ export class DesktopAuthManager {
     }
 
     if (response.status === 401) {
-      if (this.generation === startedGeneration && this.session?.refreshToken === current.refreshToken) {
-        this.clearLocalSession("Your sign-in has ended.");
+      if (this.refreshInFlight !== null) {
+        await this.refreshInFlight;
       }
+      if (this.generation !== startedGeneration || this.session === null) {
+        return false;
+      }
+      if (this.session.refreshToken !== current.refreshToken) {
+        return retried ? false : await this.setDisplayNameInternal(trimmed, true);
+      }
+      if (this.session.nextRefreshToken !== undefined) {
+        return false;
+      }
+      this.clearLocalSession("Your sign-in has ended.");
       return false;
     }
     if (!response.ok) return false;
