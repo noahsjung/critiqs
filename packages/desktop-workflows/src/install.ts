@@ -7,6 +7,7 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import {
   chooseWiring,
   envTargetOf,
+  installStep,
   isFile,
   isFolder,
   locateApp,
@@ -48,7 +49,7 @@ import {
   type WorkspaceAppInfo,
 } from "./client.ts";
 import { buildUnifiedFileDiff, formatCombinedUnifiedDiff } from "./diff.ts";
-import { buildChildProcessEnv } from "./path-env.ts";
+import { buildChildProcessEnv, findPythonVenvExecutable } from "./path-env.ts";
 
 export interface InspectProjectOptions {
   runDoctor?: boolean;
@@ -488,7 +489,36 @@ export function planPackageInstall(
       needed: false,
     };
   }
-  const args = manager === "uv" ? ["add", install.package] : ["install", install.package];
+  if (manager === "uv") {
+    const args = ["add", install.package];
+    return {
+      ecosystem: "pypi",
+      packageManager: manager,
+      command: "uv",
+      args,
+      cwd: root,
+      displayCommand: formatDisplayCommand("uv", args),
+      missingPackages: [install.package],
+      needed: true,
+    };
+  }
+
+  const venvPython = findPythonVenvExecutable(root);
+  if (venvPython !== null) {
+    const args = ["-m", "pip", "install", install.package];
+    return {
+      ecosystem: "pypi",
+      packageManager: "pip",
+      command: venvPython,
+      args,
+      cwd: root,
+      displayCommand: formatDisplayCommand(shown(root, venvPython), args),
+      missingPackages: [install.package],
+      needed: true,
+    };
+  }
+
+  const args = ["install", install.package];
   return {
     ecosystem: "pypi",
     packageManager: manager,
@@ -1144,6 +1174,7 @@ export async function applyCritiqsInstall(
     }
   }
 
+  const preInstallStep = installStep(wiring.adapter, root, root);
   const installPlan = planPackageInstall(root, wiring.adapter);
   let packageInstall: {
     attempted: boolean;
@@ -1240,6 +1271,12 @@ export async function applyCritiqsInstall(
   emit({ kind: "stage", stage: "complete", message: written.message, timestamp: Date.now() });
   emit({ kind: "done", ok: true, message: written.message, timestamp: Date.now() });
 
+  const rawNextSteps = written.next ?? [];
+  const nextSteps =
+    packageInstall.attempted && packageInstall.succeeded && preInstallStep !== null
+      ? rawNextSteps.filter((step) => step !== preInstallStep)
+      : rawNextSteps;
+
   return {
     ok: true,
     folderPath: root,
@@ -1256,6 +1293,6 @@ export async function applyCritiqsInstall(
     packageInstall,
     env: extractEnvMetadata(written.env, true),
     doctor: doctorSummary,
-    nextSteps: written.next ?? [],
+    nextSteps,
   };
 }

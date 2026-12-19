@@ -1,9 +1,10 @@
-// Login-shell PATH resolution so GUI apps (Electron, desktop launchers) find
-// bun, pnpm, yarn, node, ruby, bundle, python, uv, and pip reliably.
+// Login-shell PATH resolution and Python virtualenv lookup so GUI apps
+// (Electron, desktop launchers) find bun, pnpm, yarn, node, ruby, bundle,
+// python, uv, pip, and project virtualenvs reliably.
 import { spawnSync } from "node:child_process";
-import { accessSync, constants, existsSync } from "node:fs";
+import { accessSync, constants, existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, isAbsolute, join } from "node:path";
+import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 
 export interface ResolvePathOptions {
   platform?: NodeJS.Platform;
@@ -14,12 +15,23 @@ export interface ResolvePathOptions {
 }
 
 const cachedPaths = new Map<string, string>();
+const PATH_START_MARKER = "__CDW_PATH_START__";
+const PATH_END_MARKER = "__CDW_PATH_END__";
+const PATH_PROBE_SCRIPT = `printf "${PATH_START_MARKER}%s${PATH_END_MARKER}" "$PATH"`;
 
 function isExecutableFile(filePath: string): boolean {
   if (!isAbsolute(filePath)) return false;
   try {
     accessSync(filePath, constants.X_OK);
     return true;
+  } catch {
+    return false;
+  }
+}
+
+function isRegularFile(filePath: string): boolean {
+  try {
+    return statSync(filePath).isFile();
   } catch {
     return false;
   }
@@ -47,26 +59,49 @@ function commonToolDirs(home: string): string[] {
   ].filter((dir) => existsSync(dir));
 }
 
-function probeLoginShellPath(shell: string, env: NodeJS.ProcessEnv, timeoutMs: number): string | null {
+function extractMarkedPath(stdout: string): string | null {
+  const start = stdout.lastIndexOf(PATH_START_MARKER);
+  if (start === -1) return null;
+  const valueStart = start + PATH_START_MARKER.length;
+  const end = stdout.indexOf(PATH_END_MARKER, valueStart);
+  if (end === -1) return null;
+  const extracted = stdout.slice(valueStart, end).trim();
+  return extracted === "" ? null : extracted;
+}
+
+function runShellPathProbe(
+  shell: string,
+  flag: "-ilc" | "-lc",
+  env: NodeJS.ProcessEnv,
+  timeoutMs: number,
+): string | null {
   try {
-    const result = spawnSync(shell, ["-lc", "printf '%s' \"$PATH\""], {
+    const result = spawnSync(shell, [flag, PATH_PROBE_SCRIPT], {
       env,
       encoding: "utf8",
       timeout: timeoutMs,
       stdio: ["ignore", "pipe", "ignore"],
     });
     if (result.status !== 0 || typeof result.stdout !== "string") return null;
-    const output = result.stdout.trim();
-    return output === "" ? null : output;
+    return extractMarkedPath(result.stdout);
   } catch {
     return null;
   }
 }
 
+function probeLoginShellPath(shell: string, env: NodeJS.ProcessEnv, timeoutMs: number): string | null {
+  // Interactive login shell (-ilc) picks up ~/.zshrc / ~/.bashrc toolchain
+  // managers such as nvm and fnm; fall back to non-interactive -lc if needed.
+  return (
+    runShellPathProbe(shell, "-ilc", env, timeoutMs) ??
+    runShellPathProbe(shell, "-lc", env, timeoutMs)
+  );
+}
+
 /**
- * Resolves a child-process PATH enriched with the user's POSIX login shell and
- * common toolchain directories. Results are cached per process unless
- * `bypassCache` is true or `resetLoginShellPathCache()` is called.
+ * Resolves a child-process PATH enriched with the user's POSIX interactive
+ * login shell and common toolchain directories. Results are cached per process
+ * unless `bypassCache` is true or `resetLoginShellPathCache()` is called.
  */
 export function resolveLoginShellPath(options: ResolvePathOptions = {}): string {
   const platform = options.platform ?? process.platform;
@@ -123,4 +158,32 @@ export function buildChildProcessEnv(
     merged.PATH = resolvedPath;
   }
   return merged;
+}
+
+/**
+ * Finds the project's local Python virtualenv interpreter (`.venv` or `venv`),
+ * walking up to the repository root (`.git`) so pip installs and Django/Flask
+ * dev servers avoid PEP 668 / global interpreter failures.
+ */
+export function findPythonVenvExecutable(
+  folderPath: string,
+  options: { platform?: NodeJS.Platform } = {},
+): string | null {
+  const platform = options.platform ?? process.platform;
+  const venvDirs = [".venv", "venv"];
+  const relCandidates =
+    platform === "win32"
+      ? [join("Scripts", "python.exe")]
+      : [join("bin", "python3"), join("bin", "python")];
+
+  for (let dir = resolve(folderPath); ; dir = dirname(dir)) {
+    for (const venvDir of venvDirs) {
+      for (const rel of relCandidates) {
+        const candidate = join(dir, venvDir, rel);
+        if (isRegularFile(candidate)) return candidate;
+      }
+    }
+    if (existsSync(join(dir, ".git")) || dirname(dir) === dir) break;
+  }
+  return null;
 }

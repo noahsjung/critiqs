@@ -126,79 +126,58 @@ function buildMiddleOps(oldLines: readonly string[], newLines: readonly string[]
   return ops;
 }
 
+function toComparableLines(parsed: ParsedContent): string[] {
+  const lastIndex = parsed.lines.length - 1;
+  return parsed.lines.map((line, index) =>
+    index === lastIndex && !parsed.hasTrailingNewline ? line : `${line}\n`,
+  );
+}
+
+function stripTrailingNewline(key: string): string {
+  return key.endsWith("\n") ? key.slice(0, -1) : key;
+}
+
 function buildEditOps(oldParsed: ParsedContent, newParsed: ParsedContent): EditOp[] {
-  const oldLines = oldParsed.lines;
-  const newLines = newParsed.lines;
-  const minLen = Math.min(oldLines.length, newLines.length);
+  // Tag every line with its newline terminator so a final line lacking a
+  // newline never compares equal to the same text followed by a newline.
+  const oldKeys = toComparableLines(oldParsed);
+  const newKeys = toComparableLines(newParsed);
+  const minLen = Math.min(oldKeys.length, newKeys.length);
 
   let prefix = 0;
-  while (prefix < minLen && oldLines[prefix] === newLines[prefix]) {
+  while (prefix < minLen && oldKeys[prefix] === newKeys[prefix]) {
     prefix++;
   }
 
   let suffix = 0;
   while (
     suffix < minLen - prefix &&
-    oldLines[oldLines.length - 1 - suffix] === newLines[newLines.length - 1 - suffix]
+    oldKeys[oldKeys.length - 1 - suffix] === newKeys[newKeys.length - 1 - suffix]
   ) {
     suffix++;
   }
 
-  // If trailing newline differs on a non-empty file, pull back the last line
-  // from the shared suffix/prefix so the hunk carries the no-newline marker.
-  const trailingNewlineDiff =
-    oldLines.length > 0 &&
-    newLines.length > 0 &&
-    oldParsed.hasTrailingNewline !== newParsed.hasTrailingNewline;
-  const trailingNewlineOnlyDiff =
-    trailingNewlineDiff &&
-    prefix + suffix === oldLines.length &&
-    prefix + suffix === newLines.length;
-  let forceLastLineReplace = false;
-  if (trailingNewlineDiff) {
-    if (suffix > 0) {
-      suffix--;
-      forceLastLineReplace = true;
-    } else if (trailingNewlineOnlyDiff && prefix > 0) {
-      prefix--;
-      forceLastLineReplace = true;
-    }
-  }
-
   const ops: EditOp[] = [];
   for (let i = 0; i < prefix; i++) {
-    ops.push({ kind: "equal", oldIndex: i, newIndex: i, text: oldLines[i] ?? "" });
+    ops.push({ kind: "equal", oldIndex: i, newIndex: i, text: oldParsed.lines[i] ?? "" });
   }
 
-  const midTailTrim = forceLastLineReplace ? 1 : 0;
-  const oldMidEnd = oldLines.length - suffix - midTailTrim;
-  const newMidEnd = newLines.length - suffix - midTailTrim;
-  const oldMid = oldLines.slice(prefix, oldMidEnd);
-  const newMid = newLines.slice(prefix, newMidEnd);
-  ops.push(...buildMiddleOps(oldMid, newMid, prefix, prefix));
-  if (forceLastLineReplace) {
-    ops.push({
-      kind: "delete",
-      oldIndex: oldMidEnd,
-      newIndex: newMidEnd,
-      text: oldLines[oldMidEnd] ?? "",
-    });
-    ops.push({
-      kind: "insert",
-      oldIndex: oldMidEnd + 1,
-      newIndex: newMidEnd,
-      text: newLines[newMidEnd] ?? "",
-    });
+  const oldMidEnd = oldKeys.length - suffix;
+  const newMidEnd = newKeys.length - suffix;
+  const oldMid = oldKeys.slice(prefix, oldMidEnd);
+  const newMid = newKeys.slice(prefix, newMidEnd);
+  for (const op of buildMiddleOps(oldMid, newMid, prefix, prefix)) {
+    ops.push({ ...op, text: stripTrailingNewline(op.text) });
   }
 
-  const oldSuffixStart = oldLines.length - suffix;
-  const newSuffixStart = newLines.length - suffix;
+  const oldSuffixStart = oldKeys.length - suffix;
+  const newSuffixStart = newKeys.length - suffix;
   for (let k = 0; k < suffix; k++) {
     ops.push({
       kind: "equal",
       oldIndex: oldSuffixStart + k,
       newIndex: newSuffixStart + k,
-      text: oldLines[oldSuffixStart + k] ?? "",
+      text: oldParsed.lines[oldSuffixStart + k] ?? "",
     });
   }
 

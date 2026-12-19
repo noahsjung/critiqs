@@ -661,4 +661,32 @@ describe("DevServerManager lifecycle and process-group management", () => {
     }
     expect(fetchFailed).toBe(true);
   });
+
+  test("prefers .venv and venv Python interpreters for Django and Flask dev servers", () => {
+    const djangoDir = createTempDir("critiqs-django-venv-");
+    writeFile(join(djangoDir, "manage.py"), "import os\n");
+    writeFile(join(djangoDir, ".venv/bin/python3"), "#!/bin/sh\n");
+    const djangoCmd = detectDevServerCommand(djangoDir);
+    expect(djangoCmd).toEqual({
+      kind: "django",
+      command: join(djangoDir, ".venv/bin/python3"),
+      args: ["manage.py", "runserver"],
+      displayCommand: ".venv/bin/python3 manage.py runserver",
+      cwd: djangoDir,
+      packageManager: "pip",
+    });
+
+    const flaskDir = createTempDir("critiqs-flask-venv-");
+    writeFile(join(flaskDir, "app.py"), "from flask import Flask\napp = Flask(__name__)\n");
+    writeFile(join(flaskDir, "venv/bin/python"), "#!/bin/sh\n");
+    const flaskCmd = detectDevServerCommand(flaskDir);
+    expect(flaskCmd).toEqual({
+      kind: "flask",
+      command: join(flaskDir, "venv/bin/python"),
+      args: ["-m", "flask", "run"],
+      displayCommand: "venv/bin/python -m flask run",
+      cwd: flaskDir,
+      packageManager: "pip",
+    });
+  });
 });

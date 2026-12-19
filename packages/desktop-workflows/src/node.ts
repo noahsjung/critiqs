@@ -27,6 +27,7 @@ import { listStarterTemplates } from "./templates.ts";
 export * from "./client.ts";
 export {
   buildChildProcessEnv,
+  findPythonVenvExecutable,
   resetLoginShellPathCache,
   resolveLoginShellPath,
   type ResolvePathOptions,
@@ -135,6 +136,8 @@ export function createDesktopWorkflowService(
       createProject(input, {
         createCloudProject: options.createCloudProject,
         saveLocalProject: options.saveLocalProject,
+        previewInstall: (previewInput) =>
+          previewCritiqsInstall(previewInput, { env: options.env }),
         applyInstall: (installInput) =>
           applyCritiqsInstall(installInput, {
             env: options.env,

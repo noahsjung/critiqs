@@ -12,7 +12,7 @@ import type {
   PackageManager,
   StartDevServerInput,
 } from "./client.ts";
-import { buildChildProcessEnv } from "./path-env.ts";
+import { buildChildProcessEnv, findPythonVenvExecutable } from "./path-env.ts";
 
 const OSC_ANSI_RE = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g;
 const CSI_ANSI_RE = /\x1b\[[0-?]*[ -/]*[@-~]/g;
@@ -337,6 +337,20 @@ export function detectDevServerCommand(
         packageManager: "uv",
       };
     }
+    const venvPython = findPythonVenvExecutable(root);
+    if (venvPython !== null) {
+      const shownPython = relative(root, venvPython).startsWith("..")
+        ? venvPython
+        : relative(root, venvPython);
+      return {
+        kind: "django",
+        command: venvPython,
+        args: ["manage.py", "runserver"],
+        displayCommand: `${shownPython} manage.py runserver`,
+        cwd: root,
+        packageManager: "pip",
+      };
+    }
     return {
       kind: "django",
       command: "python3",
@@ -356,6 +370,20 @@ export function detectDevServerCommand(
         displayCommand: "uv run flask run",
         cwd: root,
         packageManager: "uv",
+      };
+    }
+    const venvPython = findPythonVenvExecutable(root);
+    if (venvPython !== null) {
+      const shownPython = relative(root, venvPython).startsWith("..")
+        ? venvPython
+        : relative(root, venvPython);
+      return {
+        kind: "flask",
+        command: venvPython,
+        args: ["-m", "flask", "run"],
+        displayCommand: `${shownPython} -m flask run`,
+        cwd: root,
+        packageManager: "pip",
       };
     }
     return {
