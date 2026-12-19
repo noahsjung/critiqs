@@ -1462,3 +1462,30 @@ test("with Local AI on, search runs on the person's CLI through the backend's Lo
   expect(asked).toEqual(["search:claude:sonnet"]);
   expect(shadow.querySelector(".badge.ai")!.textContent).toBe("AI search");
 });
+
+test("dash-prefixed model names stored in localStorage are dropped before calling the bridge", async () => {
+  localStorage.setItem("critiqs:local-ai", JSON.stringify({ enabled: true, provider: "claude", model: "--yolo" }));
+  const asked: (string | null | undefined)[] = [];
+  const bridge: CritiqsLocalAiBridge = {
+    ...fakeBridge().bridge,
+    generateStructured: async (request) => {
+      asked.push(request.model);
+      return { ok: true, output: { terms: ["save"], tags: [], groups: [], status: "unspecified", since: "", until: "", screen: "" } };
+    },
+  };
+  const query = { terms: ["save"], tags: [], groupIds: [], status: "open" as const, screen: null, since: null, until: null };
+  const data = backend({
+    localSearch: {
+      prepareLocalSearch: async (args) => ({ ...args, tags: [], groups: [], today: "2026-12-19", allowed: true, disabledReason: null }),
+      retrieveLocalSearch: async () => ({ query, results: [], truncated: false, candidates: [] }),
+      finalizeLocalSearch: async ({ response }) => response,
+    },
+  });
+  const shadow = await mount(data, { sidebar: true, localAi: bridge });
+  await click(shadow.querySelector('[aria-label="Comment mode"]'));
+  const field = shadow.querySelector<HTMLInputElement>('input[aria-label="Search feedback"]')!;
+  await type(field, "save");
+  await act(async () => field.form!.requestSubmit());
+  await settle();
+  expect(asked).toEqual(["sonnet"]);
+});

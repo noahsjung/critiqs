@@ -222,7 +222,7 @@ export function convexTransport(client: ConvexReactClient, deployment: Deploymen
     ...(deployment.localAi === true
       ? {
           prepareLocalSearch: ({ projectId, ...args }) => mutation(api.search.prepareLocal, { projectId: projectId as Id<"projects">, ...args }),
-          retrieveLocalSearch: ({ projectId, ...args }) => client.query(api.search.retrieveLocal, { projectId: projectId as Id<"projects">, ...args }),
+          retrieveLocalSearch: ({ projectId, ...args }) => mutation(api.search.retrieveLocal, { projectId: projectId as Id<"projects">, ...args }),
           finalizeLocalSearch: ({ projectId, ...args }) => client.query(api.search.finalizeLocal, { projectId: projectId as Id<"projects">, ...args }),
         }
       : {}),

@@ -1077,17 +1077,19 @@ test("serves Local AI search endpoints with strict validation, auth, policy, and
   expect(finalizeRes.body.value.results.map((entry: { threadId: string }) => entry.threadId)).toEqual([threadId]);
   expect(finalizeRes.body.value.insights).toEqual([{ title: "Spacing", detail: "Tight header.", threadIds: [threadId] }]);
 
-  // Project policy blocks Local AI cleanly without leaking keys.
+  // Project policy blocks Local AI cleanly without leaking keys, and strips retrieval candidates.
   await b.api("saveAiSettings", { projectId, enabled: false, mode: "own" });
   expect((await b.api("prepareLocalSearch", { projectId, question: "header", scope: { status: "all", screen: null } })).body.value).toMatchObject({
     allowed: false,
     disabledReason: "AI is turned off for this project.",
   });
+  expect((await b.api("retrieveLocalSearch", { projectId, query, groups: [] })).body.value.candidates).toEqual([]);
   await b.api("saveAiSettings", { projectId, enabled: true, mode: "own", rule: "project" });
   expect((await b.api("prepareLocalSearch", { projectId, question: "header", scope: { status: "all", screen: null } })).body.value).toMatchObject({
     allowed: false,
     disabledReason: "This project uses only its own AI connection.",
   });
+  expect((await b.api("retrieveLocalSearch", { projectId, query, groups: [] })).body.value.candidates).toEqual([]);
 
   // Malformed shapes return 400.
   expect((await b.api("prepareLocalSearch", { projectId, question: "header", scope: { status: "all", screen: null }, extra: true })).status).toBe(400);

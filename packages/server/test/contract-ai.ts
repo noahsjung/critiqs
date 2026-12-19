@@ -31,6 +31,7 @@ import {
   finalizeSearch,
   prepareLocalSearch,
   prepareSearch,
+  retrieveLocalSearch,
   retrieveSearch,
   runSearch,
   SEARCHES_PER_MINUTE,
@@ -1864,6 +1865,18 @@ export function defineAiContract(name: string, fresh: () => ContractBackend) {
     // Revoking project access refuses finalization.
     await limit(backend, projectId);
     await expect(backend.run((store) => finalizeSearch(store, lee, { projectId, response: crafted }))).rejects.toThrow(ORGANIZATION_ONLY);
+
+    // retrieveLocalSearch strips candidates when policy disallows Local AI and enforces rate limits.
+    const policyNow = Date.UTC(2026, 11, 19, 13, 0, 0);
+    await saveSettings(backend, projectId, { enabled: true, rule: "project" });
+    expect((await backend.run((store) => retrieveLocalSearch(store, dana, { projectId, query, groups }, policyNow))).candidates).toEqual([]);
+    await saveSettings(backend, projectId, { enabled: true, rule: "either" });
+    expect((await backend.run((store) => retrieveLocalSearch(store, dana, { projectId, query, groups }, policyNow))).candidates).toHaveLength(1);
+    const limitNow = policyNow + 120_000;
+    for (let i = 0; i < SEARCHES_PER_MINUTE; i++) {
+      await backend.run((store) => retrieveLocalSearch(store, dana, { projectId, query, groups }, limitNow));
+    }
+    await expect(backend.run((store) => retrieveLocalSearch(store, dana, { projectId, query, groups }, limitNow))).rejects.toThrow("lot of searches");
 
     // Malformed / oversized shapes are rejected.
     expect(() => validateLocalSearchQuery({ ...query, extra: true })).toThrow("not expected");

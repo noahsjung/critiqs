@@ -1,4 +1,4 @@
-import type { LocalAiHandoffRequest, LocalAiHandoffResult } from "@critiqs/core";
+import { isValidLocalAiModel, type LocalAiHandoffRequest, type LocalAiHandoffResult } from "@critiqs/core";
 import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -35,7 +35,7 @@ export function isAgentHandoffRequest(value: unknown): value is LocalAiHandoffRe
   const target = jsonObject(input?.target);
   return Boolean(input && isLocalAiProvider(input.provider) && nonEmpty(input.projectId) && nonEmpty(input.cwd) &&
     isAbsolute(input.cwd) &&
-    (input.model == null || nonEmpty(input.model)) && (input.summary === undefined || typeof input.summary === "string" && !input.summary.includes("\0")) &&
+    (input.model == null || isValidLocalAiModel(input.model)) && (input.summary === undefined || typeof input.summary === "string" && !input.summary.includes("\0")) &&
     (target?.kind === "thread" && nonEmpty(target.threadId) ||
       target?.kind === "mockup" && nonEmpty(target.mockupId) && (target.threadId === undefined || nonEmpty(target.threadId))));
 }

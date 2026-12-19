@@ -1037,6 +1037,14 @@ test("public Local AI mockup endpoints enforce auth, policy on prepare and finis
   expect(question).toMatchObject({ version: null, remaining: true });
   expect(await versions(f)).toHaveLength(1);
 
+  // Omitting `partial` defaults to false so callers cannot forge continuations.
+  const noPartial = await f.lee.mutation(api.mockups.finishLocalAi, {
+    threadId,
+    head: 1,
+    answer: { reply: "Done without partial.", summary: "", edits: [], remaining: true },
+  });
+  expect(noPartial).toMatchObject({ version: null, remaining: false });
+
   // Stale `head` version conflict is rejected.
   await expect(
     f.lee.mutation(api.mockups.finishLocalAi, {
@@ -1068,4 +1076,23 @@ test("public Local AI mockup endpoints enforce auth, policy on prepare and finis
       answer: { reply: "Blocked.", summary: "Blocked", edits: [], remaining: false },
     }),
   ).rejects.toThrow("uses only its own AI connection");
+
+  // Direct `finishLocalAi` calls are rate-limited per user per minute.
+  await f.dana.action(api.ai.saveSettings, { projectId: f.projectId, enabled: true, mode: "own", rule: "either" });
+  for (let i = 0; i < 10; i++) {
+    await f.lee
+      .mutation(api.mockups.finishLocalAi, {
+        threadId,
+        head: 1,
+        answer: { reply: `Burst ${i}`, summary: "", edits: [], remaining: false },
+      })
+      .catch(() => undefined);
+  }
+  await expect(
+    f.lee.mutation(api.mockups.finishLocalAi, {
+      threadId,
+      head: 1,
+      answer: { reply: "Over limit.", summary: "", edits: [], remaining: false },
+    }),
+  ).rejects.toThrow("lot of Critiqs AI requests");
 });

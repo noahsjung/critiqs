@@ -404,6 +404,32 @@ export async function retrieveSearch(
 }
 
 /**
+ * Retrieves matching threads for a client-assisted Local AI search: checks
+ * authentication and project access, applies the per-minute retrieval limit,
+ * validates untrusted query and group shapes, and strips `candidates` when
+ * the project's AI policy disallows Local AI.
+ */
+export async function retrieveLocalSearch(
+  store: Store,
+  identity: Identity | null,
+  args: { projectId: string; query: unknown; groups: unknown },
+  now: number,
+): Promise<Retrieved> {
+  const user = await requireUser(store, identity);
+  const project = await requireProject(store, user, args.projectId);
+  if (!(await store.rateLimits.hit(`search-retrieve:${user._id}`, SEARCHES_PER_MINUTE, 60_000, now))) {
+    fail("limit", "That's a lot of searches in a minute. Wait a moment and try again.");
+  }
+  const retrieved = await retrieveSearch(store, identity, {
+    projectId: project._id,
+    query: validateLocalSearchQuery(args.query),
+    groups: validateLocalSearchGroups(args.groups),
+  });
+  const policy = checkLocalAiAllowed(await store.aiSettings.find(project._id));
+  return policy.allowed ? retrieved : { ...retrieved, candidates: [] };
+}
+
+/**
  * Checks every result again just before answering: the reviewer still has
  * access, and each thread still exists in the project and isn't deleted.
  * Insights keep only citations of results still shown. One transaction.

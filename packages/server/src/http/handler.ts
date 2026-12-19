@@ -48,10 +48,9 @@ import {
   finalizeSearch,
   prepareLocalSearch,
   prepareSearch,
+  retrieveLocalSearch,
   retrieveSearch,
   runSearch,
-  validateLocalSearchGroups,
-  validateLocalSearchQuery,
   validateLocalSearchResponse,
 } from "../ai/search.ts";
 import { type AiDeployment, type AiConnectionConfig, prepareSettings, type ResolvedConnection, sealKey } from "../ai/settings.ts";
@@ -599,12 +598,6 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     personalAiSettings: () => (s, id) => getPersonalAiSettings(s, id, deployment),
     personalAiUsage: (args) => (s, id) => getPersonalAiUsage(s, id, args),
     aiChoice: (args) => (s, id) => getAiChoice(s, id, args, deployment),
-    retrieveLocalSearch: (args) => (s, id) =>
-      retrieveSearch(s, id, {
-        projectId: args.projectId,
-        query: validateLocalSearchQuery(args.query),
-        groups: validateLocalSearchGroups(args.groups),
-      }),
     finalizeLocalSearch: (args) => (s, id) =>
       finalizeSearch(s, id, {
         projectId: args.projectId,
@@ -728,6 +721,8 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
       }),
     prepareLocalSearch: (args: { projectId: string; question: string; scope: SearchScope }, identity) =>
       store.transaction((s) => prepareLocalSearch(s, identity, args, Date.now())),
+    retrieveLocalSearch: (args: { projectId: string; query: unknown; groups: unknown }, identity) =>
+      store.transaction((s) => retrieveLocalSearch(s, identity, args, Date.now())),
     saveAiSettings: async (input: AiSettingsInput, identity) => {
       // Only the owner, before a key is even encrypted.
       await store.transaction((s) => getAiSettings(s, identity, { projectId: input.projectId }, deployment));

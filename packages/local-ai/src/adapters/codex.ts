@@ -26,6 +26,7 @@ export async function runCodex(request: StructuredRequest<unknown>, options: Cod
       await runAdapterCommand("codex", [
         "exec", "--output-schema", schema, "--output-last-message", output, "--ephemeral",
         "--skip-git-repo-check", "--sandbox", "read-only", "--color", "never",
+        "-c", "features.shell_tool=false", "-c", "features.unified_exec=false", "-c", "mcp_servers={}",
         ...modelArgs(options.model), "-",
       ], promptWithSystem(request, false), runOptions);
       const file = await open(output, "r").catch(() => { throw new ProcessFailure("parse"); });

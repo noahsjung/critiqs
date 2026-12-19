@@ -4,9 +4,8 @@ import {
   finalizeSearch,
   prepareLocalSearch,
   prepareSearch,
+  retrieveLocalSearch,
   retrieveSearch,
-  validateLocalSearchGroups,
-  validateLocalSearchQuery,
   validateLocalSearchResponse,
 } from "@critiqs/server";
 import { v } from "convex/values";
@@ -90,16 +89,12 @@ export const prepareLocal = mutation({
     run(async () => prepareLocalSearch(convexStore(ctx), await identityOf(ctx), args, Date.now())),
 });
 
-/** Retrieves matching threads and insight candidates for a client-interpreted Local AI query. */
-export const retrieveLocal = query({
+/** Retrieves matching threads and (when project policy allows) insight candidates for a client-interpreted Local AI query. */
+export const retrieveLocal = mutation({
   args: { projectId: v.id("projects"), query: searchQueryValidator, groups: v.array(searchGroupValidator) },
   handler: async (ctx, args): Promise<LocalSearchRetrieved> =>
     run(async () =>
-      retrieveSearch(convexStore(ctx), await identityOf(ctx), {
-        projectId: args.projectId,
-        query: validateLocalSearchQuery(args.query),
-        groups: validateLocalSearchGroups(args.groups),
-      }),
+      retrieveLocalSearch(convexStore(ctx), await identityOf(ctx), args, Date.now()),
     ),
 });
 
