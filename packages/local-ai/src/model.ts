@@ -1,0 +1,116 @@
+import type {
+  CritiqsLocalAiBridge, LocalAiProviderId, LocalAiStructuredRequest, StructuredRequest,
+} from "@critiqs/core";
+import { testRequest } from "../../core/src/ai-requests.ts";
+import type { StructuredModel } from "../../server/src/ai/model.ts";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { runAntigravity } from "./adapters/agy.ts";
+import { runClaude } from "./adapters/claude.ts";
+import { runCodex } from "./adapters/codex.ts";
+import { runGemini } from "./adapters/gemini.ts";
+import { extractJsonPayload, validateAgainstSchema } from "./adapters/json.ts";
+import { detectLocalAiProviders } from "./detect.ts";
+import { mapCliFailureToAiError } from "./errors.ts";
+import { launchAgentForThread, type LaunchAgentOptions } from "./handoff.ts";
+import { findBinary, resolveLoginShellPath } from "./path.ts";
+import { isLocalAiProvider, LOCAL_AI_PROVIDERS } from "./providers.ts";
+import { ProcessFailure, withProcessDeadline } from "./runner.ts";
+
+export interface LocalAiBridgeOptions extends LaunchAgentOptions {
+  cwd?: string;
+  timeoutMs?: number;
+  codexMode?: "exec" | "app-server";
+  agyMode?: "cli" | "acp";
+  geminiMode?: "cli" | "acp";
+  siwcEnv?: () => Promise<Record<string, string>> | Record<string, string>;
+}
+
+export interface LocalStructuredModelOptions extends LocalAiBridgeOptions {
+  provider: LocalAiProviderId;
+  model?: string | null;
+}
+
+function parseAnswer<T>(request: StructuredRequest<T>, value: unknown): T | null {
+  try {
+    return request.parse(value);
+  } catch {
+    return null;
+  }
+}
+
+export function createLocalStructuredModel(options: LocalStructuredModelOptions): StructuredModel {
+  const { provider, model, env = process.env, find = findBinary } = options;
+  if (!isLocalAiProvider(provider)) throw new Error("Choose a supported Local AI provider.");
+  return {
+    description: LOCAL_AI_PROVIDERS[provider].label,
+    async generate<T>(request: StructuredRequest<T>) {
+      const deadline = performance.now() + (options.timeoutMs ?? 30_000);
+      const remaining = () => Math.max(0, deadline - performance.now());
+      const { signal } = options;
+      let temporaryCwd: string | undefined;
+      try {
+        const { path, command } = await withProcessDeadline({ timeoutMs: remaining(), signal }, async () => {
+          const path = options.path ?? await resolveLoginShellPath(options);
+          const command = await find(LOCAL_AI_PROVIDERS[provider].binary, path, options);
+          if (!command) throw Object.assign(new Error(), { code: "ENOENT" });
+          return { path, command };
+        });
+        if (options.cwd === undefined) temporaryCwd = await mkdtemp(join(tmpdir(), "critiqs-local-ai-"));
+        const runOptions = {
+          command, model, runner: options.runner, cwd: options.cwd ?? temporaryCwd,
+          env: { ...env, PATH: path }, signal, timeoutMs: remaining(),
+          beforeSend: request.beforeSend,
+        };
+        const raw = await ({
+          claude: () => runClaude(request, runOptions),
+          codex: () => runCodex(request, { ...runOptions, mode: options.codexMode, siwcEnv: options.siwcEnv }),
+          agy: () => runAntigravity(request, { ...runOptions, mode: options.agyMode }),
+          gemini: () => runGemini(request, { ...runOptions, mode: options.geminiMode }),
+        })[provider]();
+        const value = extractJsonPayload(raw, request.schema);
+        const parsed = validateAgainstSchema(value, request.schema) ? parseAnswer(request, value) : null;
+        if (parsed === null) throw new ProcessFailure("parse");
+        return { output: parsed, usage: { inputTokens: 0, outputTokens: 0 } };
+      } catch (error) {
+        throw mapCliFailureToAiError(provider, error);
+      } finally {
+        if (temporaryCwd) await rm(temporaryCwd, { recursive: true, force: true });
+      }
+    },
+  };
+}
+
+export function createLocalAiBridge(options: LocalAiBridgeOptions = {}): CritiqsLocalAiBridge {
+  function model(provider: LocalAiProviderId, name?: string | null): StructuredModel {
+    return createLocalStructuredModel({ ...options, provider, model: name });
+  }
+
+  return {
+    detectProviders: () => detectLocalAiProviders(options),
+    async generateStructured(request: LocalAiStructuredRequest) {
+      if (!isLocalAiProvider(request.provider)) return { ok: false, code: "config", message: "Choose a supported Local AI provider." };
+      try {
+        const { output } = await model(request.provider, request.model).generate({
+          ...request, maxOutputTokens: request.maxOutputTokens ?? 4096, parse: (value) => ({ value }),
+        });
+        return { ok: true, output: output.value };
+      } catch (error) {
+        const { code, message } = mapCliFailureToAiError(request.provider, error);
+        return { ok: false, code, message };
+      }
+    },
+    async testProvider(provider, name) {
+      if (!isLocalAiProvider(provider)) return { ok: false, code: "config", message: "Choose a supported Local AI provider." };
+      try {
+        await model(provider, name).generate(testRequest());
+        return { ok: true, message: `${LOCAL_AI_PROVIDERS[provider].label} answered the test.` };
+      } catch (error) {
+        const { code, message } = mapCliFailureToAiError(provider, error);
+        return { ok: false, code, message };
+      }
+    },
+    launchAgentHandoff: (request) => launchAgentForThread(request, options),
+  };
+}
