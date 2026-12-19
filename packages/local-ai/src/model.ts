@@ -21,7 +21,6 @@ import { ProcessFailure, withProcessDeadline } from "./runner.ts";
 export interface LocalAiBridgeOptions extends LaunchAgentOptions {
   cwd?: string;
   timeoutMs?: number;
-  codexMode?: "exec" | "app-server";
   agyMode?: "cli" | "acp";
   geminiMode?: "cli" | "acp";
   siwcEnv?: () => Promise<Record<string, string>> | Record<string, string>;
@@ -72,7 +71,7 @@ export function createLocalStructuredModel(options: LocalStructuredModelOptions)
         };
         const raw = await ({
           claude: () => runClaude(request, runOptions),
-          codex: () => runCodex(request, { ...runOptions, mode: options.codexMode, siwcEnv: options.siwcEnv }),
+          codex: () => runCodex(request, { ...runOptions, siwcEnv: options.siwcEnv }),
           agy: () => runAntigravity(request, { ...runOptions, mode: options.agyMode }),
           gemini: () => runGemini(request, { ...runOptions, mode: options.geminiMode }),
         })[provider]();

@@ -11,7 +11,6 @@ export interface AdapterOptions extends Pick<CommandOptions, "cwd" | "env" | "si
 }
 
 export interface CodexAdapterOptions extends AdapterOptions {
-  mode?: "exec" | "app-server";
   siwcEnv?: () => Promise<Record<string, string>> | Record<string, string>;
 }
 
