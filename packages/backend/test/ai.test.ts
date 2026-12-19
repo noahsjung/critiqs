@@ -12,6 +12,7 @@ const ENV = [
   "CRITIQS_AI_API_KEY",
   "CRITIQS_AI_BASE_URL",
   "CRITIQS_AI_ENCRYPTION_KEY",
+  "CRITIQS_AUTH_ISSUER",
   "CRITIQS_AI_ALLOWED_ENDPOINTS",
   "CRITIQS_AI_LOCAL_ENDPOINTS",
   "CRITIQS_MANAGED_AI",
@@ -387,6 +388,7 @@ test("model lists on Convex: the owner lists the project's models, each person t
 
 test("Convex /critiqs/config advertises localAi and public search.*Local endpoints enforce policy, access, and visibility", async () => {
   process.env.CRITIQS_AI_ENCRYPTION_KEY = "e".repeat(44);
+  process.env.CRITIQS_AUTH_ISSUER = "https://auth.example";
   const { t, dana, lee, projectId, threadId } = await project();
   const config = await (await t.fetch("/critiqs/config")).json();
   expect(config.localAi).toBe(true);
