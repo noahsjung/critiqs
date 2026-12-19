@@ -26,6 +26,7 @@ export const SHELL_CHANNELS = {
   getAccessToken: "critiqs:shell/get-access-token",
   setDisplayName: "critiqs:shell/set-display-name",
   authChanged: "critiqs:shell/auth-changed",
+  signInRequested: "critiqs:shell/sign-in-requested",
   getStoreState: "critiqs:shell/get-store-state",
   upsertProjectLink: "critiqs:shell/upsert-project-link",
   removeProjectLink: "critiqs:shell/remove-project-link",
@@ -87,6 +88,7 @@ export interface DesktopShellApi {
   getAccessToken(forceRefresh?: boolean): Promise<string | null>;
   setDisplayName(name: string): Promise<boolean>;
   onAuthChanged(listener: (state: DesktopAuthState) => void): () => void;
+  onSignInRequested(listener: () => void): () => void;
 
   getStoreState(): Promise<ProjectStoreState>;
   upsertProjectLink(input: UpsertProjectLinkInput): Promise<LocalProjectLink>;

@@ -49,6 +49,7 @@ describe("validatePackaging", () => {
         expect.stringContaining("AppImage"),
         expect.stringContaining("allow-jit"),
         expect.stringContaining("network.client"),
+        expect.stringContaining("network.server"),
       ]),
     );
   });

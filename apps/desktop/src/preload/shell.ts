@@ -37,6 +37,7 @@ const api: DesktopShellApi = {
   getAccessToken: (forceRefresh = false) => ipcRenderer.invoke(SHELL_CHANNELS.getAccessToken, Boolean(forceRefresh)),
   setDisplayName: (name) => ipcRenderer.invoke(SHELL_CHANNELS.setDisplayName, name),
   onAuthChanged: (listener) => subscribe(SHELL_CHANNELS.authChanged, listener),
+  onSignInRequested: (listener) => subscribe(SHELL_CHANNELS.signInRequested, () => listener()),
 
   getStoreState: () => ipcRenderer.invoke(SHELL_CHANNELS.getStoreState),
   upsertProjectLink: (input) => ipcRenderer.invoke(SHELL_CHANNELS.upsertProjectLink, input),
