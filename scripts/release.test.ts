@@ -458,6 +458,13 @@ describe("unusual paths", () => {
     expect(await repo.check()).toMatchObject({ ok: true, messages: [".changeset/docs.md: no release"] });
   });
 
+  test("a no-release note covers the private desktop-workflows package, which no published package bundles", async () => {
+    const repo = await fixture();
+    await repo.branch("feature");
+    await repo.commit({ "packages/desktop-workflows/src/install.ts": "export const i = 1;\n", ...noRelease });
+    expect(await repo.check()).toMatchObject({ ok: true, messages: [".changeset/docs.md: no release"] });
+  });
+
   test("accepts a new note with a non-ASCII name and rejects editing one", async () => {
     const repo = await fixture();
     await repo.branch("feature");
