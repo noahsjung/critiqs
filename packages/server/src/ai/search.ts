@@ -1,4 +1,4 @@
-import { type SearchQuery, type SearchResponse, type SearchResult, type SearchScope, hashtagLabels, tagKey } from "@critiqs/core";
+import { applyInterpretation, basicQuery, type SearchQuery, type SearchResponse, type SearchResult, type SearchScope } from "@critiqs/core";
 import { CritiqsError, fail } from "../errors.ts";
 import { currentReviewer, requireProject, requireUser } from "../operations.ts";
 import type { Identity, MessageRecord, Store, ThreadRecord } from "../store.ts";
@@ -33,11 +33,7 @@ const MAX_SEARCH_TAGS = 30;
 /** Tags read to learn groups' members; a project with more may have groups only partly known. */
 const GROUP_MEMBER_TAGS = 500;
 
-const STOP_WORDS = new Set(
-  "a an and any are as at be been but by can could did do does for from had has have how i in is it its me my of on or our show that the their them there these this those to us was we were what when where which who why will with would you your about all comments comment feedback find give list me threads thread".split(
-    " ",
-  ),
-);
+export { basicQuery };
 
 /** What search needs from the first step: who asks, the project's vocabulary, and whether AI may run. */
 export interface SearchPlan {
@@ -62,16 +58,7 @@ export interface SearchGroup {
   partial?: boolean;
 }
 
-/** Words and #tags from the question itself, for basic search. */
-export function basicQuery(question: string, scope: SearchScope): SearchQuery {
-  const tags = hashtagLabels(question).map(tagKey);
-  const words = question
-    .replace(/(^|[\s\p{Ps}\p{Pi}])#[\p{L}][\p{L}\p{N}\p{M}_-]*/gu, " ")
-    .toLowerCase()
-    .match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu) ?? [];
-  const terms = [...new Set(words.filter((word) => word.length >= 2 && !STOP_WORDS.has(word)))].slice(0, 8);
-  return { terms, tags, groupIds: [], status: scope.status, screen: scope.screen, since: null, until: null };
-}
+/** Words and #tags from the question itself, for basic search (re-exported from @critiqs/core). */
 
 /**
  * Checks the reviewer may search the project, counts the search against the
@@ -303,26 +290,7 @@ export async function runSearch(steps: SearchSteps): Promise<SearchResponse> {
       const answer = await ask(
         interpretRequest({ question: plan.question, tags: plan.tags, groups: plan.groups, today: new Date(steps.now).toISOString().slice(0, 10) }),
       );
-      // A question only about status, dates, or screen needs no words; the
-      // question's own words stand in only when the model found nothing at all.
-      const understood =
-        answer.terms.length > 0 ||
-        answer.tags.length > 0 ||
-        answer.groupIds.length > 0 ||
-        answer.status !== null ||
-        answer.screen !== null ||
-        answer.since !== null ||
-        answer.until !== null;
-      query = {
-        terms: understood ? answer.terms : basic.terms,
-        // #tags typed in the question always count.
-        tags: [...new Set([...basic.tags, ...answer.tags])],
-        groupIds: answer.groupIds,
-        status: answer.status ?? plan.scope.status,
-        screen: answer.screen ?? plan.scope.screen,
-        since: answer.since,
-        until: answer.until,
-      };
+      query = applyInterpretation(answer, basic, plan.scope);
       mode = "ai";
     } catch (error) {
       // Lost access ends the search, whatever the model code made of it.
