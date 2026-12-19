@@ -15,6 +15,7 @@
 node_modules/
 dist/
 build/
+!apps/desktop/build/
 .next/
 coverage/
 .venv/

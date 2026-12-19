@@ -152,19 +152,41 @@ function toHeaderRecord(input: RequestInfo | URL, init?: RequestInit): Record<st
   return record;
 }
 
-async function readRequestBody(method: string, input: RequestInfo | URL, init?: RequestInit): Promise<string | null> {
-  if (method === "GET" || method === "HEAD") return null;
+function encodeBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+async function readRequestBody(
+  method: string,
+  input: RequestInfo | URL,
+  init?: RequestInit,
+): Promise<{ body: string | null; bodyBase64?: string }> {
+  if (method === "GET" || method === "HEAD") return { body: null };
   if (init !== undefined && "body" in init) {
-    const body = init.body;
-    if (body == null) return null;
-    if (typeof body === "string") return body;
-    if (body instanceof URLSearchParams) return body.toString();
-    throw new TypeError("Binary or streaming request bodies are not supported over localFetch.");
+    const raw = init.body;
+    if (raw == null) return { body: null };
+    if (typeof raw === "string") return { body: raw };
+    if (raw instanceof URLSearchParams) return { body: raw.toString() };
+    if (raw instanceof Blob) {
+      return { body: null, bodyBase64: encodeBase64(new Uint8Array(await raw.arrayBuffer())) };
+    }
+    if (raw instanceof ArrayBuffer) {
+      return { body: null, bodyBase64: encodeBase64(new Uint8Array(raw)) };
+    }
+    if (ArrayBuffer.isView(raw)) {
+      return { body: null, bodyBase64: encodeBase64(new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength)) };
+    }
+    throw new TypeError("Unsupported streaming request body over localFetch.");
   }
   if (input instanceof Request && input.body !== null) {
-    return await input.clone().text();
+    return { body: null, bodyBase64: encodeBase64(new Uint8Array(await input.clone().arrayBuffer())) };
   }
-  return null;
+  return { body: null };
 }
 
 /**
@@ -198,11 +220,12 @@ export function createLocalFetchInterceptor(
     }
 
     const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
-    const pathAndQuery = `${parsed.pathname.slice(basePath.length) || "/"}${parsed.search}`;
+    // Preserve the full pathname (e.g. `/critiqs/api/threads`) so local-sqlite-server's strict `/critiqs/` validator matches directly.
+    const pathAndQuery = `${parsed.pathname}${parsed.search}`;
     const headers = toHeaderRecord(input, init);
-    const body = await readRequestBody(method, input, init);
+    const payload = await readRequestBody(method, input, init);
 
-    const response = await localFetch({ method, pathAndQuery, headers, body });
+    const response = await localFetch({ method, pathAndQuery, headers, ...payload });
     const responseBody = NULL_BODY_STATUSES.has(response.status) ? null : decodeBase64(response.bodyBase64);
     return new Response(responseBody, {
       status: response.status,

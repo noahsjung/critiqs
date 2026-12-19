@@ -163,6 +163,7 @@ export interface LocalFetchRequest {
   pathAndQuery: string;
   headers: Record<string, string>;
   body: string | null;
+  bodyBase64?: string | null;
 }
 
 export interface LocalFetchResponse {

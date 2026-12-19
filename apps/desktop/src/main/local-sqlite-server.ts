@@ -269,11 +269,12 @@ export async function startLocalSqliteServer(options: LocalSqliteServerOptions):
         throw new Error(`Refused local SQLite proxy method: ${request.method}`);
       }
       const headers = buildProxyHeaders(request.headers, secretToken);
-      const hasBody = method !== "GET" && method !== "HEAD" && request.body !== null;
+      const hasBinaryBody = method !== "GET" && method !== "HEAD" && typeof request.bodyBase64 === "string" && request.bodyBase64.length > 0;
+      const hasTextBody = method !== "GET" && method !== "HEAD" && !hasBinaryBody && request.body !== null;
       const response = await fetch(`${origin}${pathAndQuery}`, {
         method,
         headers,
-        ...(hasBody ? { body: request.body } : {}),
+        ...(hasBinaryBody ? { body: Buffer.from(request.bodyBase64!, "base64") } : hasTextBody ? { body: request.body } : {}),
         redirect: "manual",
       });
       const responseHeaders: Record<string, string> = {};
