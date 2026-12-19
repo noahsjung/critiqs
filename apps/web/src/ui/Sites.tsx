@@ -1,15 +1,15 @@
+import { BackLink as SharedBackLink, useInertBehind } from "@critiqs/workspace-ui";
 import { type ReactNode, type Ref, useEffect, useId, useRef, useState } from "react";
 import { failureMessage, type ReviewLinkSummary, useAuth, useBackend } from "../backend.ts";
 import { copyPending } from "../clipboard.ts";
 import { copy } from "../copy.ts";
 import { newCreateKey } from "../flow.ts";
-import { BackIcon, CritiqsRequestError, Dialog, DialogHeader, Menu, MenuItem, MoreIcon, useMenu } from "../shared.ts";
+import { CritiqsRequestError, Dialog, DialogHeader, Menu, MenuItem, MoreIcon, useMenu } from "../shared.ts";
 import { existingSite, type SiteRow, siteRows } from "../sites.ts";
 import { originOf, type RequestKeys, requestKeys, siteAddress, siteName } from "../workspace.ts";
 import { type OpenSite, useOpenSite } from "./OpenSite.tsx";
 import { CopyButton, Heading, SignInButton } from "./parts.tsx";
 import { ShareBuildPanel } from "./Ways.tsx";
-import { useInertBehind } from "./Workspace.tsx";
 
 // A project's Sites page, at /sites/<project ID> (and /review-links/<project
 // ID>, its first address), for the people who manage it: the places the
@@ -35,12 +35,7 @@ export function SitesPage({ projectId }: { projectId: string }) {
 }
 
 function BackLink() {
-  return (
-    <a className="quiet sites-back" href="/projects">
-      <BackIcon />
-      {copy.sites.back}
-    </a>
-  );
+  return <SharedBackLink href="/projects" label={copy.sites.back} />;
 }
 
 /** What a site's row asks of the page: each change, made for the project, throwing when it fails. */

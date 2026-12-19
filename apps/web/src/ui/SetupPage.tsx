@@ -1,4 +1,5 @@
 import { installCommands, PROJECT_ID_PATTERN, STARTUP_VISIBILITY_LABELS, type StartupVisibility } from "@critiqs/core";
+import { STARTUP_VISIBILITY_OPTIONS } from "@critiqs/workspace-ui";
 import { useEffect, useId, useRef, useState } from "react";
 import { type Backend, failureMessage, type SetupInfo, useAcceptInvites, useAuth, useBackend } from "../backend.ts";
 import { copy } from "../copy.ts";
@@ -99,12 +100,6 @@ export function SetupView({ state, email, onSignOut }: { state: QueryState<Setup
     </>
   );
 }
-
-const STARTUP_VISIBILITY_OPTIONS = [
-  { value: "remember", label: STARTUP_VISIBILITY_LABELS.remember, detail: "Each person's last show/hide state" },
-  { value: "visible", label: STARTUP_VISIBILITY_LABELS.visible, detail: "Shown on every page load" },
-  { value: "hidden", label: STARTUP_VISIBILITY_LABELS.hidden, detail: "Nothing shown until ⌘\\ or Ctrl+\\" },
-] as const;
 
 /** Project-wide default Critiqs startup visibility in Project setup, for project owners. */
 function SetupStartupVisibilitySection({ projectId }: { projectId: string }) {

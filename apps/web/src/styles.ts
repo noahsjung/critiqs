@@ -1,30 +1,15 @@
+import { WORKSPACE_TOKENS_CSS } from "@critiqs/workspace-ui";
+
 // The website app's own styles, after the design system's (critiqs-react's
 // STYLES, kept for the Select menu) in the same shadow root. The look is the
 // landing page's (site/styles.css): Geist, an off-white page with a faint dot
 // grid, near-black buttons, one blue, and the reviewers' cursor colours.
 
-export const APP_STYLES = `
+export const APP_STYLES = `${WORKSPACE_TOKENS_CSS}
 :host {
-  --bg: #fbfbfa;
-  --surface: #ffffff;
-  --surface-2: #f3f3f1;
-  --text: #111111;
-  --muted: #5c5c5c;
-  --faint: #707070;
-  --line: #e6e6e2;
-  --line-strong: #cfcfca;
-  --border: var(--line);
-  --hover: var(--surface-2);
-  --accent: #0d63f3;
-  --accent-soft: #e8f0fe;
-  --success: #1a7f4b;
-  --danger: #c62828;
   --priya: #e0457b;
   --daniel: #0f9d6b;
   --mei: #e8811a;
-  --ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --font: "Geist", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   display: block;
 }
 
@@ -82,44 +67,15 @@ export const APP_STYLES = `
 .heading h1 { font-size: 32px; line-height: 40px; font-weight: 600; letter-spacing: -0.025em; }
 .heading h1:focus { outline: none; }
 .lead { font-size: 16px; line-height: 24px; color: var(--muted); }
-.note { font-size: 14px; line-height: 20px; color: var(--muted); }
-.error { font-size: 14px; line-height: 20px; color: var(--danger); }
 .caution { padding: 12px 16px; border-radius: 12px; background: #fff7e0; color: #7a5300; font-size: 14px; line-height: 20px; }
 .then { color: var(--text); }
 /* Typed links and addresses can be one long word: they wrap instead of widening the page. */
 .app p, .app li, .facts dd { overflow-wrap: anywhere; }
 
 /* Fields */
-.field { box-sizing: border-box; width: 100%; height: 40px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface);
-  font: 15px/22px var(--font); color: var(--text); transition: border-color 200ms var(--ease), box-shadow 200ms var(--ease); }
-.field.large { height: 52px; padding: 0 16px; border-radius: 12px; font-size: 17px; }
-.field::placeholder { color: #9a9a96; }
-.field:hover { border-color: var(--line-strong); }
-.field:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
-.field[aria-invalid="true"] { border-color: var(--danger); }
 .field-row { display: flex; align-items: center; gap: 8px; }
 
 /* Buttons: black for the one action, white for others, and quiet text for the rest. */
-.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; box-sizing: border-box; height: 40px; padding: 0 16px;
-  border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text);
-  font: 600 14px/20px var(--font); text-decoration: none; cursor: pointer; white-space: nowrap;
-  transition: background-color 300ms var(--ease), border-color 300ms var(--ease), transform 500ms var(--ease); }
-.btn:hover { border-color: var(--line-strong); background: var(--surface-2); }
-.btn:active { transform: scale(0.98); }
-.btn:disabled, .btn[aria-disabled="true"] { opacity: 0.45; cursor: default; transform: none; }
-/* Busy but still focusable, so focus stays where it was: clicks reach it (and do nothing), with no hover or press. */
-.btn[aria-disabled="true"]:hover { border-color: var(--line); background: var(--surface); }
-.btn.primary[aria-disabled="true"]:hover { border-color: var(--text); background: var(--text); }
-.btn[aria-disabled="true"]:active { transform: none; }
-.btn.primary { border-color: var(--text); background: var(--text); color: #fff; }
-.btn.primary:hover { border-color: #2b2b2b; background: #2b2b2b; }
-.btn.danger { border-color: var(--line); background: var(--surface); color: var(--danger); }
-.btn.danger:hover { border-color: color-mix(in srgb, var(--danger) 45%, var(--line)); background: color-mix(in srgb, var(--danger) 6%, var(--surface)); }
-.btn.danger.solid { border-color: var(--danger); background: var(--danger); color: #fff; }
-.btn.danger.solid:hover { border-color: color-mix(in srgb, var(--danger) 85%, #000); background: color-mix(in srgb, var(--danger) 85%, #000); }
-.btn.danger.solid:disabled:hover, .btn.danger.solid[aria-disabled="true"]:hover { border-color: var(--danger); background: var(--danger); }
-.btn.large { height: 48px; padding: 0 22px; border-radius: 10px; font-size: 15px; }
-.btn.small { height: 32px; padding: 0 12px; font-size: 13px; }
 .quiet { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0; border: 0; background: none; color: var(--muted);
   font: 500 14px/20px var(--font); cursor: pointer; text-align: left;
   text-decoration: underline; text-decoration-color: transparent; text-underline-offset: 3px; transition: color 200ms var(--ease), text-decoration-color 200ms var(--ease); }
@@ -190,8 +146,6 @@ export const APP_STYLES = `
 /* The one command, each part on its own line, and a pasted property. */
 .command { margin: 0; padding: 16px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); white-space: pre-wrap; overflow-wrap: anywhere; }
 .command code { font: 14px/24px var(--mono); }
-.btn .i-check, .btn.copied .i-copy { display: none; }
-.btn.copied .i-check { display: block; }
 .property { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 8px 8px 8px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .property code { flex: 1 1 200px; min-width: 0; font: 13px/20px var(--mono); overflow-wrap: anywhere; }
 .copy-fallback { flex-basis: 100%; display: flex; flex-direction: column; gap: 4px; }
@@ -361,22 +315,15 @@ a.ticket-chip:hover { border-color: var(--line-strong); background: var(--surfac
 .workspace-projects { display: flex; flex-direction: column; gap: var(--space-3); margin-top: var(--space-6); }
 .workspace-tools { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-3); }
 .workspace-tools .field { flex: 1 1 240px; width: auto; min-width: 0; }
-.segmented button { display: inline-flex; align-items: center; gap: 6px; }
 .workspace-layout { margin-left: auto; }
 .workspace-layout button { padding: 0 8px; }
 .workspace-group-label { margin: var(--space-4) 0 0; font-size: 13px; line-height: 18px; font-weight: 600; color: var(--muted); }
 .workspace-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border-top: 1px solid var(--line); }
-.workspace-row { position: relative; display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-4); padding: var(--space-3) var(--space-2); border-bottom: 1px solid var(--line); }
-.workspace-row-text { display: flex; flex-direction: column; gap: 2px; flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
-.workspace-row-name { font-weight: 600; color: var(--text); text-decoration: none; }
 /* A row that opens a page: its link's hit area stretches over the whole row (the row is the positioned parent), with the row's own controls above it. */
 .row-link::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius-m); }
 .row-link:focus-visible { outline: none; }
 .row-link:focus-visible::after { outline: 2px solid var(--accent); outline-offset: -2px; }
 .workspace-row:has(.row-link:hover) { background: var(--surface-2); }
-/* A project's picture: its first letter on a neutral box until it has a screenshot. */
-.workspace-thumb { box-sizing: border-box; display: grid; place-items: center; flex: none; width: 120px; height: 75px; border: 1px solid var(--line); border-radius: var(--radius-s);
-  background: var(--surface-2); color: var(--muted); font-size: 24px; font-weight: 600; object-fit: cover; object-position: top; }
 /* Tiles: a grid of cards, each a thumbnail above the name and details, with Open site and More under them. */
 .workspace-list.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--space-4); border-top: 0; }
 .tiles .workspace-row { align-items: flex-start; align-content: flex-start; padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-l); background: var(--surface); }
@@ -387,7 +334,6 @@ a.ticket-chip:hover { border-color: var(--line-strong); background: var(--surfac
 .tiles .workspace-row-actions { flex-basis: 100%; }
 .tiles .workspace-row-more { margin-left: auto; }
 /* Open site and More sit at the row's end, and on their own line when the row is narrow. */
-.workspace-row-actions { display: flex; align-items: center; gap: var(--space-2); margin-left: auto; }
 .workspace-open { display: inline-flex; }
 .workspace-open.split .workspace-row-open { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .workspace-open-sites { width: 32px; padding: 0; border-left: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; }
@@ -506,9 +452,6 @@ a.menu-item { box-sizing: border-box; color: var(--text); text-decoration: none;
 .review-site:disabled { opacity: 0.45; cursor: default; }
 .review-site strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .review-site svg { flex: none; width: 14px; height: 14px; color: var(--muted); }
-.segmented { display: inline-flex; padding: 2px; border-radius: 9px; background: var(--surface-2); border: 1px solid var(--line); flex: none; }
-.segmented button { height: 30px; padding: 0 14px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-size: 13px; font-weight: 500; cursor: pointer; }
-.segmented button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgb(0 0 0 / 0.08); }
 .review-width select { height: 32px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); font-size: 13px; }
 /* The account, on the bar only while the panel's toolbar that holds it isn't shown. */
 .review-account { display: inline-flex; align-items: center; gap: 8px; min-width: 0; flex: none; max-width: 200px; color: var(--muted); }
@@ -547,8 +490,6 @@ a.menu-item { box-sizing: border-box; color: var(--text); text-decoration: none;
 .site-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-4); padding: var(--space-3) var(--space-2); border-bottom: 1px solid var(--line); }
 .site-row-text { display: flex; flex-direction: column; gap: 2px; flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
 .site-row-name { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
-.site-default { padding: 0 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 12px; line-height: 20px; font-weight: 500; }
-.site-installed { background: var(--surface-2); color: var(--muted); }
 .site-row-actions { display: flex; align-items: center; gap: var(--space-2); flex: none; margin-left: auto; }
 .site-row-more svg { width: 16px; height: 16px; }
 .site-row-error, .site-row .copy-fallback { flex-basis: 100%; margin: 0; }
