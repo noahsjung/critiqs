@@ -15,6 +15,8 @@ import {
   type LocalProjectRecord,
   type StarterTemplateInfo,
 } from "./client.ts";
+import { detectDevServerCommand } from "./dev-server.ts";
+import { applyCritiqsInstall } from "./install.ts";
 import { buildChildProcessEnv } from "./path-env.ts";
 import {
   DEFAULT_CRITIQS_VERSION,
@@ -390,16 +392,12 @@ export async function createProject(
       let installResult: ApplyCritiqsInstallResult | null = null;
       let critiqsInstalled = false;
       if (input.target.installCritiqs) {
-        if (deps.applyInstall === undefined) {
-          return {
-            ok: false,
-            reason: "install-failed",
-            message: "Install engine is not configured.",
-            createdProjectId: projectId,
-          };
-        }
+        const applyInstall =
+          deps.applyInstall ??
+          ((installInput: ApplyCritiqsInstallInput) =>
+            applyCritiqsInstall(installInput, { env: deps.env }));
         try {
-          installResult = await deps.applyInstall({
+          installResult = await applyInstall({
             folderPath: validatedTarget.folderPath,
             projectId,
             entry: input.target.entry ?? null,
@@ -427,7 +425,8 @@ export async function createProject(
         critiqsInstalled = true;
       }
 
-      const detected = deps.detectDevCommand?.(validatedTarget.folderPath) ?? null;
+      const detectDev = deps.detectDevCommand ?? detectDevServerCommand;
+      const detected = detectDev(validatedTarget.folderPath);
       const project: LocalProjectRecord = {
         projectId,
         name: trimmedName,
@@ -555,7 +554,8 @@ export async function createProject(
         }
       }
 
-      const detected = deps.detectDevCommand?.(validatedTarget.targetDir) ?? null;
+      const detectDev = deps.detectDevCommand ?? detectDevServerCommand;
+      const detected = detectDev(validatedTarget.targetDir);
       const project: LocalProjectRecord = {
         projectId,
         name: trimmedName,

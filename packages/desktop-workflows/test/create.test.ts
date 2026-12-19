@@ -585,18 +585,23 @@ describe("createProject", () => {
       createdProjectId: "p_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     });
 
-    const missingInstaller = await createProject(
+    const throwingInstaller = await createProject(
       {
-        name: "No Installer",
+        name: "Throwing Installer",
         storage: "cloud",
         target: { kind: "attach-folder", folderPath: folder, installCritiqs: true },
       },
-      { createCloudProject: async () => "p_cccccccccccccccccccccccccccccccc" },
+      {
+        createCloudProject: async () => "p_cccccccccccccccccccccccccccccccc",
+        applyInstall: async () => {
+          throw new Error("Installer crashed.");
+        },
+      },
     );
-    expect(missingInstaller).toEqual({
+    expect(throwingInstaller).toEqual({
       ok: false,
       reason: "install-failed",
-      message: "Install engine is not configured.",
+      message: "Installer crashed.",
       createdProjectId: "p_cccccccccccccccccccccccccccccccc",
     });
     expect(saved).toHaveLength(2);

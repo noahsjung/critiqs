@@ -485,12 +485,18 @@ export function InstallCritiqsWizard({
               </div>
             )}
 
-            {inspection?.problem != null && (
-              <div className="cdw-banner cdw-banner-error" role="alert">
-                <XCircleIcon />
-                <span>{inspection.problem}</span>
-              </div>
-            )}
+            {inspection?.problem != null &&
+              (workspaceApps.length > 0 ? (
+                <div className="cdw-banner cdw-banner-info" role="status">
+                  <InfoIcon />
+                  <span>{inspection.problem}</span>
+                </div>
+              ) : (
+                <div className="cdw-banner cdw-banner-error" role="alert">
+                  <XCircleIcon />
+                  <span>{inspection.problem}</span>
+                </div>
+              ))}
 
             {previewError !== null && (
               <div className="cdw-banner cdw-banner-error" role="alert">
