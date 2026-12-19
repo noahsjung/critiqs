@@ -213,6 +213,7 @@ test("a local mockup turn: the backend plans it, the CLI answers, and the checke
     {
       threadId: "thread-1",
       head: 3,
+      partial: false,
       answer: { reply: RED.reply, summary: "Red pay button", edits: [{ snapshotId: "snap-1", edits: [{ kind: "css", css: '[data-critiqs-node="2"] { background: red; }' }] }], remaining: false },
     },
   ]);
