@@ -17,6 +17,7 @@ export * from "./restore.ts";
 export * from "./protocol.ts";
 export * from "./tags.ts";
 export * from "./ai.ts";
+export * from "./ai-requests.ts";
 export * from "./mockup.ts";
 export * from "./host.ts";
 export * from "./local-host.ts";
