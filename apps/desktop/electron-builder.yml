@@ -1,0 +1,52 @@
+appId: app.critiqs.desktop
+productName: Critiqs
+copyright: Copyright © 2026 Critiqs contributors
+
+directories:
+  buildResources: build
+  output: release
+
+files:
+  - dist/**/*
+  - package.json
+
+protocols:
+  - name: Critiqs
+    schemes:
+      - critiqs
+
+mac:
+  category: public.app-category.developer-tools
+  target:
+    - dmg
+    - zip
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  extendInfo:
+    CFBundleURLTypes:
+      - CFBundleURLName: app.critiqs.desktop
+        CFBundleURLSchemes:
+          - critiqs
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+        - arm64
+  nsis:
+    oneClick: false
+    allowToChangeInstallationDirectory: true
+    perMachine: false
+
+linux:
+  category: Development
+  target:
+    - target: AppImage
+      arch:
+        - x64
+        - arm64
+  mimeTypes:
+    - x-scheme-handler/critiqs

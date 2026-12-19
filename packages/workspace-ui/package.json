@@ -1,0 +1,25 @@
+{
+  "name": "@critiqs/workspace-ui",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Shared workspace, project list, site, insight, and setup UI primitives used by apps/web and apps/desktop.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "bun test --isolate"
+  },
+  "dependencies": {
+    "@critiqs/core": "workspace:*",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@happy-dom/global-registrator": "^21.0.4",
+    "@types/bun": "^1.4.5",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0"
+  }
+}

@@ -39,8 +39,9 @@ interface Lock {
 type Knowledge = Set<string> | null;
 
 // Every package under packages/ is a released package or a private workspace bundled into one, except the
-// browser extension (Chrome Web Store) and desktop-workflows (private Electron desktop helper); no Critiqs package bundles either.
-const SHIPPED = /^packages\/(?!(?:extension|desktop-workflows)\/)/;
+// browser extension (Chrome Web Store), desktop-workflows (private Electron desktop helper), and
+// workspace-ui (shared only by apps/web and apps/desktop); no Critiqs package bundles any of them.
+const SHIPPED = /^packages\/(?!(?:extension|desktop-workflows|workspace-ui)\/)/;
 const TEST = /(^|\/)(test|tests|__tests__|spec)\/|\.test\.[cm]?[jt]sx?$|(^|\/)test_[^/]*\.py$|_(test|spec)\.rb$|^packages\/[^/]+\/scripts\/check-[^/]*\.ts$/;
 /** Whether a file is part of what a package ships or is built from: under packages/, and not a test or check script. */
 export const shipsFile = (path: string) => SHIPPED.test(path) && !TEST.test(path);
