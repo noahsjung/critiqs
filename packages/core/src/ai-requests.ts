@@ -17,7 +17,7 @@ import type { SearchQuery, SearchScope } from "./ai.ts";
 // (`@critiqs/local-ai`), and the browser client (`@critiqs/react`) when a
 // Local AI bridge executes model calls locally.
 
-const LOCAL_AI_MODEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:@/+-]{0,255}$/;
+const LOCAL_AI_MODEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:@/+[\]-]{0,255}$/;
 
 /** Checks a Local AI model name so leading dashes or control bytes can never be parsed as CLI flags. */
 export function isValidLocalAiModel(value: unknown): value is string {

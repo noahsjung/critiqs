@@ -12,7 +12,7 @@ export {
 export { ANTHROPIC_API_KEY_WARNING, hasAnthropicApiKeyOverride, mapCliFailureToAiError } from "./errors.ts";
 export { detectLocalAiProviders, type DetectLocalAiOptions } from "./detect.ts";
 export { extractJsonPayload, validateAgainstSchema } from "./adapters/json.ts";
-export { runAcpPrompt, runCodexAppServerTurn } from "./adapters/acp.ts";
+export { runAcpPrompt } from "./adapters/acp.ts";
 export { createLocalAiBridge, createLocalStructuredModel, type LocalAiBridgeOptions, type LocalStructuredModelOptions } from "./model.ts";
 export { buildAgentHandoffLaunch, launchAgentForThread, type AgentHandoffLaunch, type AgentHandoffRequest, type LaunchAgentOptions } from "./handoff.ts";
 export {

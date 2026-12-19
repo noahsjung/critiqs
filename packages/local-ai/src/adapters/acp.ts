@@ -18,7 +18,7 @@ function requiredId(value: unknown): string {
   return value;
 }
 
-function connect(child: RunningProcess, acp: boolean, fail: (error: unknown) => void) {
+function connect(child: RunningProcess, fail: (error: unknown) => void) {
   if (!child.stdin || !child.stdout || !child.stderr) throw new ProcessFailure("parse");
   const { stdin, stdout, stderr } = child;
   const pending = new Map<number, { resolve: (value: Message) => void; reject: (error: unknown) => void }>();
@@ -30,7 +30,7 @@ function connect(child: RunningProcess, acp: boolean, fail: (error: unknown) => 
   let closed = false;
 
   function send(message: Message) {
-    stdin.write(JSON.stringify(acp ? { jsonrpc: "2.0", ...message } : message) + "\n");
+    stdin.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n");
   }
 
   function count(chunk: string) {
@@ -41,10 +41,10 @@ function connect(child: RunningProcess, acp: boolean, fail: (error: unknown) => 
   function read(frame: string) {
     if (!frame.trim()) return;
     const message = jsonObject(JSON.parse(frame));
-    if (!message || acp && message.jsonrpc !== "2.0") throw new ProcessFailure("parse");
+    if (!message || message.jsonrpc !== "2.0") throw new ProcessFailure("parse");
     if (typeof message.method === "string") {
       if (message.id !== undefined) {
-        if (acp && message.method === "session/request_permission") {
+        if (message.method === "session/request_permission") {
           send({ id: message.id, result: { outcome: { outcome: "cancelled" } } });
         } else {
           send({ id: message.id, error: { code: -32601, message: "Method unavailable" } });
@@ -116,7 +116,7 @@ async function withRpc(
     return await withProcessDeadline(options, async (fail) => {
       const { command = provider, runner = nodeProcessRunner, cwd, env } = options;
       child = runner.spawnProcess(command, args, { cwd, env });
-      rpc = connect(child, provider !== "codex", fail);
+      rpc = connect(child, fail);
       await child.started;
       return work(rpc);
     });
@@ -155,57 +155,5 @@ export function runAcpPrompt(provider: "agy" | "gemini", request: Request, optio
     if (result.stopReason === "cancelled") throw new ProcessFailure("abort");
     if (result.stopReason !== "end_turn" || !chunks.length) throw new ProcessFailure("parse");
     return chunks.join("");
-  });
-}
-
-export function runCodexAppServerTurn(request: Request, options: AdapterOptions = {}): Promise<string> {
-  return withRpc("codex", [
-    "app-server", "--listen", "stdio://",
-    "-c", "features.shell_tool=false", "-c", "features.unified_exec=false", "-c", "mcp_servers={}",
-  ], options, async (rpc) => {
-    await rpc.call("initialize", { clientInfo: { name: "critiqs", version: "1" } });
-    rpc.notify("initialized");
-    const thread = await rpc.call("thread/start", {
-      cwd: options.cwd,
-      model: options.model ?? undefined,
-      sandbox: "read-only",
-      approvalPolicy: "never",
-      ephemeral: true,
-      config: { "features.shell_tool": false, "features.unified_exec": false, mcp_servers: {} },
-    });
-    const threadId = requiredId(jsonObject(thread.thread)?.id);
-    const messages = new Map<string, string>();
-    const completed = new Map<string, Message>();
-    let turnId: string | undefined;
-    let finish!: (turn: Message) => void;
-    const completion = new Promise<Message>((resolve) => { finish = resolve; });
-    rpc.listen((method, params) => {
-      if (params.threadId !== threadId) return;
-      if (method === "item/completed") {
-        const item = jsonObject(params.item);
-        if (item?.type === "agentMessage" && item.phase !== "commentary" && typeof item.text === "string" && typeof params.turnId === "string") {
-          messages.set(params.turnId, item.text);
-        }
-      }
-      if (method === "turn/completed") {
-        const turn = jsonObject(params.turn);
-        if (typeof turn?.id !== "string") return;
-        if (turn.id === turnId) finish(turn);
-        else completed.set(turn.id, turn);
-      }
-    });
-    await options.beforeSend?.();
-    const result = await rpc.call("turn/start", {
-      threadId,
-      input: [{ type: "text", text: promptWithSystem(request, false), text_elements: [] }],
-      outputSchema: request.schema,
-    });
-    turnId = requiredId(jsonObject(result.turn)?.id);
-    const turn = completed.get(turnId) ?? await completion;
-    if (turn.status === "interrupted") throw new ProcessFailure("abort");
-    if (turn.status !== "completed") throw rpcError(turn.error);
-    const text = messages.get(turnId);
-    if (!text) throw new ProcessFailure("parse");
-    return text;
   });
 }

@@ -130,9 +130,18 @@ test("Codex exec passes a private schema, reads the last message and removes tem
       expect(JSON.parse(await readFile(schemaPath, "utf8"))).toEqual(request.schema);
       expect(args).toContain("--ephemeral");
       expect(args).toContain("read-only");
-      expect(args).toContain("features.shell_tool=false");
-      expect(args).toContain("features.unified_exec=false");
-      expect(args).toContain("mcp_servers={}");
+      expect(args).toContain("--ignore-user-config");
+      expect(args).toContain("--no-subagents");
+      for (const feature of [
+        "apps", "shell_tool", "unified_exec", "view_image", "browser_use", "browser_use_external",
+        "browser_use_full_cdp_access", "computer_use", "multi_agent", "code_mode_host", "plugins",
+        "hooks", "image_generation", "in_app_browser",
+      ]) {
+        const at = args.indexOf(feature);
+        expect(at).toBeGreaterThan(0);
+        expect(args[at - 1]).toBe("--disable");
+      }
+      expect(args).toContain('web_search="disabled"');
       expect(args.slice(-2)).toEqual(["--model=selected", "-"]);
       expect(options?.input).toContain(request.prompt);
       expect(options?.env?.TEST_SIWC_HANDOFF).toBe("local-hook");
@@ -180,45 +189,6 @@ for (const [provider, args] of [["agy", ["acp", "--stdio"]], ["gemini", ["--acp"
   });
 }
 
-test("Codex app-server waits for the matching turn and selects its final answer", async () => {
-  const mock = rpcProcess((frame, emit) => {
-    const reply = (body: Frame) => ({ id: frame.id, result: body });
-    if (frame.method === "initialize") emit(reply({}));
-    if (frame.method === "thread/start") {
-      expect(frame.params).toMatchObject({
-        config: { "features.shell_tool": false, "features.unified_exec": false, mcp_servers: {} },
-      });
-      emit(reply({ thread: { id: "thread" } }));
-    }
-    if (frame.method === "turn/start") {
-      expect(frame.params).toMatchObject({ threadId: "thread", outputSchema: request.schema });
-      const item = (threadId: string, phase: string, text: string) => ({
-        method: "item/completed", params: { threadId, turnId: "turn", item: { type: "agentMessage", phase, text } },
-      });
-      emit(
-        reply({ turn: { id: "turn" } }),
-        item("thread", "final_answer", JSON.stringify(answer)), item("other", "final_answer", "unrelated"),
-        item("thread", "commentary", "ignored"),
-        { method: "turn/completed", params: { threadId: "thread", turn: { id: "turn", status: "completed" } } },
-      );
-    }
-  });
-  const model = createLocalStructuredModel({
-    ...defaults, provider: "codex", codexMode: "app-server",
-    runner: runner({ spawnProcess(command, args) {
-      expect(command).toBe("/official/codex");
-      expect(args).toEqual([
-        "app-server", "--listen", "stdio://",
-        "-c", "features.shell_tool=false", "-c", "features.unified_exec=false", "-c", "mcp_servers={}",
-      ]);
-      return mock.child;
-    } }),
-  });
-  expect((await model.generate(request)).output).toEqual(answer);
-  expect(mock.sent.map((frame) => frame.method)).toEqual(["initialize", "initialized", "thread/start", "turn/start"]);
-  expect(mock.terminated()).toBe(true);
-});
-
 test("an ACP deadline tears down the spawned process", async () => {
   const mock = rpcProcess(() => {});
   const model = createLocalStructuredModel({
@@ -259,9 +229,13 @@ test("maps unsupported flags and model errors without revealing diagnostics", ()
   expect(mapCliFailureToAiError(provider, result("", "model selected not found", 1)).code).toBe("model");
 });
 
-test("rejects dash-prefixed model names before spawning any CLI", async () => {
+test("rejects dash-prefixed model names while accepting bracketed aliases like sonnet[1m]", async () => {
   let spawned = 0;
-  const guardRunner = runner({ async runCommand() { spawned++; return result("{}"); } });
+  const guardRunner = runner({ async runCommand(_cmd, args) {
+    spawned++;
+    expect(args).toContain("--model=sonnet[1m]");
+    return result(JSON.stringify({ type: "result", structured_output: answer }));
+  } });
   expect(() => createLocalStructuredModel({ ...defaults, provider: "gemini", model: "--yolo", runner: guardRunner })).toThrow();
   const bridge = createLocalAiBridge({ ...defaults, runner: guardRunner });
   expect(await bridge.generateStructured({
@@ -269,6 +243,8 @@ test("rejects dash-prefixed model names before spawning any CLI", async () => {
   })).toMatchObject({ ok: false, code: "model" });
   expect(await bridge.testProvider?.("gemini", "-x")).toMatchObject({ ok: false, code: "model" });
   expect(spawned).toBe(0);
+  expect((await createLocalStructuredModel({ ...defaults, provider: "claude", model: "sonnet[1m]", runner: guardRunner }).generate(request)).output).toEqual(answer);
+  expect(spawned).toBe(1);
 });
 
 test("defaults CLI deadlines by task unless overridden", async () => {

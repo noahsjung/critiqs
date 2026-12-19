@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mapCliFailureToAiError } from "../errors.ts";
 import { MAX_OUTPUT_BYTES, ProcessFailure, withProcessDeadline } from "../runner.ts";
-import { runCodexAppServerTurn } from "./acp.ts";
 import { type CodexAdapterOptions, modelArgs, promptWithSystem, runAdapterCommand } from "./command.ts";
 
 export async function runCodex(request: StructuredRequest<unknown>, options: CodexAdapterOptions = {}): Promise<string> {
@@ -17,7 +16,6 @@ export async function runCodex(request: StructuredRequest<unknown>, options: Cod
       env: handoffEnv ? { ...(options.env ?? process.env), ...handoffEnv } : options.env,
     };
     if (runOptions.signal?.aborted) throw new ProcessFailure("abort");
-    if (options.mode === "app-server") return await runCodexAppServerTurn(request, runOptions);
     const dir = await mkdtemp(join(tmpdir(), "critiqs-codex-"));
     try {
       const schema = join(dir, "schema.json");
@@ -26,7 +24,13 @@ export async function runCodex(request: StructuredRequest<unknown>, options: Cod
       await runAdapterCommand("codex", [
         "exec", "--output-schema", schema, "--output-last-message", output, "--ephemeral",
         "--skip-git-repo-check", "--sandbox", "read-only", "--color", "never",
-        "-c", "features.shell_tool=false", "-c", "features.unified_exec=false", "-c", "mcp_servers={}",
+        "--ignore-user-config", "--no-subagents",
+        "--disable", "apps", "--disable", "shell_tool", "--disable", "unified_exec",
+        "--disable", "view_image", "--disable", "browser_use", "--disable", "browser_use_external",
+        "--disable", "browser_use_full_cdp_access", "--disable", "computer_use",
+        "--disable", "multi_agent", "--disable", "code_mode_host", "--disable", "plugins",
+        "--disable", "hooks", "--disable", "image_generation", "--disable", "in_app_browser",
+        "-c", 'web_search="disabled"',
         ...modelArgs(options.model), "-",
       ], promptWithSystem(request, false), runOptions);
       const file = await open(output, "r").catch(() => { throw new ProcessFailure("parse"); });
