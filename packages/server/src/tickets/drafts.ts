@@ -7,6 +7,7 @@ import {
   type ExportThread,
   exportThread,
   loadExport,
+  type LocalTicketDraftPlan,
   TICKET_AI,
   type TicketDraft,
   type TicketDraftAnswer,
@@ -27,7 +28,7 @@ import {
 } from "@critiqs/core";
 import { askPaid, type CreditSteps } from "../ai/credits.ts";
 import { type StructuredModel, toAiError } from "../ai/model.ts";
-import { type AiDeployment, type ChosenConnection, chooseConnection, type ResolvedConnection, resolveConnection } from "../ai/settings.ts";
+import { type AiDeployment, checkLocalAiAllowed, type ChosenConnection, chooseConnection, type ResolvedConnection, resolveConnection } from "../ai/settings.ts";
 import { CritiqsError, fail } from "../errors.ts";
 import { currentReviewer, requireProject, requireThread, requireUser } from "../operations.ts";
 import { projectAccess } from "../organizations.ts";
@@ -375,6 +376,64 @@ export async function prepareAiTicketDraft(store: Store, identity: Identity | nu
   );
   if (!choice.ok) return { ...plan, ai: { ok: false, reason: choice.reason, ...(choice.code === "setup-ai" ? { code: "setup-ai" as const } : {}) } };
   return { ...plan, ai: { ok: true, connection: choice } };
+}
+
+/** A draft's plan with whether project AI policy and rate limits allow Local AI. */
+export interface LocalAiDraftPlan extends DraftPlan {
+  localAi: { allowed: true } | { allowed: false; reason: string };
+}
+
+/**
+ * Checks the person may draft the ticket, hits their per-minute draft limit,
+ * and checks project AI policy for Local AI. Never selects or returns any AI
+ * connection or key.
+ */
+export async function prepareLocalAiTicketDraft(
+  store: Store,
+  identity: Identity | null,
+  args: { threadId: string; tracker: TrackerId; destinationId?: string | null; templateId?: string | null } & ThreadPages,
+  now: number,
+): Promise<LocalAiDraftPlan> {
+  const plan = await prepareDraft(store, identity, args, now);
+  if (!(await store.rateLimits.hit(`ticket-ai:${plan.person.userId}`, TICKET_AI.requestsPerMinute, 60_000, now))) {
+    return { ...plan, localAi: { allowed: false, reason: "That's a lot of Critiqs AI drafts in a minute. Wait a moment and try again." } };
+  }
+  const localAi = checkLocalAiAllowed(await store.aiSettings.find(plan.projectId));
+  return { ...plan, localAi };
+}
+
+/** What preparing a Local AI ticket draft needs: the plan, tracker token, and thread pages. */
+export interface LocalAiDraftSteps {
+  prepare(): Promise<LocalAiDraftPlan>;
+  token(person: TrackerPerson): Promise<TrackerToken>;
+  loadPage: ExportPageLoader;
+}
+
+/**
+ * Builds the sanitized thread context, fresh template, outline, fallback plain
+ * draft, and Local AI policy flag without returning any tracker tokens or AI
+ * keys.
+ */
+export async function buildLocalTicketDraftPlan(
+  steps: LocalAiDraftSteps,
+  deployment: TicketsDeployment,
+  args: { tracker: TrackerId },
+  fetchFn: typeof fetch = fetch,
+): Promise<LocalTicketDraftPlan> {
+  const plan = await steps.prepare();
+  const thread = await draftThread(steps.loadPage, plan);
+  const template = await readTemplate(plan, args.tracker, deployment, fetchFn, () => steps.token(plan.person));
+  const plain = plainDraft(thread, plan, args.tracker, template);
+  const outline = ticketOutline(template?.body ?? null);
+  return {
+    source: draftSource(thread),
+    template: template === null ? null : { id: plan.template!.templateId, name: template.name, body: template.body },
+    outline,
+    link: plan.link,
+    plain: { title: plain.title, body: plain.body },
+    allowed: plan.localAi.allowed,
+    disabledReason: plan.localAi.allowed ? null : plan.localAi.reason,
+  };
 }
 
 /** What drafting with AI needs from its backend: each step its own transaction, and a model for a connection. */

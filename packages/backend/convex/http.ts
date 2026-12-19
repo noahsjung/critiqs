@@ -126,6 +126,9 @@ http.route({
       // and projects' AI usage rules and Critiqs AI models.
       // `modelLists`: providers' model lists (`ai:listModels`, `ai:listPersonalModels`), the OpenRouter provider,
       // and the models a person's requests may choose among (`aiSettings:myChoice`, `model` on `ai:mockupReply`).
+      // `localAi`: client-assisted Local AI endpoints (`search:prepareLocal`, `search:retrieveLocal`,
+      // `search:finalizeLocal`, `mockups:prepareLocalAi`, `mockups:finishLocalAi`, `tickets:prepareLocalDraft`),
+      // honoring each project's AI policy without sending secrets.
       // `organizations`: the organizations a person belongs to (`organizations:mine`), and `organization` on projects.
       // `organizationMembers`: an organization's members and invites (`organizations:get`, `rename`, `invite`,
       // `revokeInvite`, `setRole`, `removeMember`), `home` on organizations, and `organizationId` on `projects:create`.
@@ -197,6 +200,7 @@ http.route({
         mockups: true,
         personalAi: true,
         modelLists: true,
+        localAi: true,
         organizations: true,
         organizationMembers: true,
         overageCap: true,

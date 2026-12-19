@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { api, internal } from "../convex/_generated/api";
-import { anchor, reviewer, setup } from "./harness";
+import { anchor, reviewer, setup, upload } from "./harness";
 
 // Critiqs's Convex AI actions through the real AI SDK path, against a local
 // stand-in for an OpenAI-compatible endpoint configured as the deployment's
@@ -383,4 +383,89 @@ test("model lists on Convex: the owner lists the project's models, each person t
   const choice = await lee.query(api.aiSettings.myChoice, { projectId });
   expect(choice).toEqual({ source: "project", models: [{ id: "listed-a", label: "listed-a" }, { id: "listed-b", label: "listed-b" }], defaultModel: "listed-a" });
   expect(JSON.stringify(choice)).not.toMatch(/dana-list|127\.0\.0\.1/);
+});
+
+test("Convex /critiqs/config advertises localAi and public search.*Local endpoints enforce policy, access, and visibility", async () => {
+  process.env.CRITIQS_AI_ENCRYPTION_KEY = "e".repeat(44);
+  const { t, dana, lee, projectId, threadId } = await project();
+  const config = await (await t.fetch("/critiqs/config")).json();
+  expect(config.localAi).toBe(true);
+
+  await dana.action(api.ai.saveSettings, {
+    projectId,
+    enabled: true,
+    mode: "own",
+    provider: "openai",
+    model: "gpt-test",
+    apiKey: "sk-convex-secret-4321",
+  });
+  const deletedId = await dana.mutation(api.threads.create, { projectId, anchor, body: "Label deleted", tags: [], capture: failed });
+  await dana.mutation(api.threads.remove, { threadId: deletedId });
+  const otherProjectId = await lee.mutation(api.projects.create, { name: "Other" });
+  const otherThreadId = await lee.mutation(api.threads.create, { projectId: otherProjectId, anchor, body: "Label elsewhere", tags: [], capture: failed });
+  const page = await upload(dana, projectId, '<html><head></head><body data-critiqs-node="1">Hi</body></html>', { purpose: "pageCopy", type: "text/html" });
+  const mockupId = await dana.action(api.mockups.create, {
+    projectId,
+    title: "Label mockup",
+    source: { url: "https://proto.example/", screen: "user-details", viewState: {}, revision: null, persona: null },
+    snapshot: { storageId: page, width: 1280, height: 800, scrollY: 0, viewportHeight: 800, capturedAt: 1 },
+  });
+  const mockupThreadId = await dana.mutation(api.threads.create, {
+    projectId,
+    anchor,
+    body: "Label inside mockup",
+    tags: [],
+    capture: failed,
+    mockup: { mockupId, snapshotId: null, node: null },
+  });
+
+  const plan = await lee.mutation(api.search.prepareLocal, { projectId, question: "label", scope: { status: "all", screen: null } });
+  expect(plan).toMatchObject({ projectId, question: "label", allowed: true, disabledReason: null });
+  expect(JSON.stringify(plan)).not.toMatch(/sk-convex-secret|connection|apiKey|ciphertext/);
+
+  const query = { terms: ["label"], tags: [], groupIds: [], status: "all" as const, screen: null, since: null, until: null };
+  const retrieved = await lee.query(api.search.retrieveLocal, { projectId, query, groups: plan.groups });
+  expect(retrieved.results.map((entry) => entry.threadId)).toEqual([threadId]);
+
+  const surviving = retrieved.results[0]!;
+  const finalized = await lee.query(api.search.finalizeLocal, {
+    projectId,
+    response: {
+      mode: "ai",
+      notice: null,
+      query,
+      results: [
+        surviving,
+        { ...surviving, threadId: deletedId },
+        { ...surviving, threadId: otherThreadId },
+        { ...surviving, threadId: mockupThreadId },
+      ],
+      truncated: false,
+      insights: [
+        { title: "Valid", detail: "Keeps only real thread.", threadIds: [threadId, deletedId, otherThreadId, mockupThreadId] },
+        { title: "Dropped", detail: "Only mockup cited.", threadIds: [mockupThreadId] },
+      ],
+      insightNotice: null,
+    },
+  });
+  expect(finalized.results.map((entry) => entry.threadId)).toEqual([threadId]);
+  expect(finalized.insights).toEqual([{ title: "Valid", detail: "Keeps only real thread.", threadIds: [threadId] }]);
+
+  // Project policy flags.
+  await dana.action(api.ai.saveSettings, { projectId, enabled: false, mode: "own" });
+  expect(await lee.mutation(api.search.prepareLocal, { projectId, question: "label", scope: { status: "all", screen: null } })).toMatchObject({
+    allowed: false,
+    disabledReason: "AI is turned off for this project.",
+  });
+  await dana.action(api.ai.saveSettings, { projectId, enabled: true, mode: "own", rule: "project" });
+  expect(await lee.mutation(api.search.prepareLocal, { projectId, question: "label", scope: { status: "all", screen: null } })).toMatchObject({
+    allowed: false,
+    disabledReason: "This project uses only its own AI connection.",
+  });
+
+  // Auth and org-only access checks.
+  await expect(t.mutation(api.search.prepareLocal, { projectId, question: "label", scope: { status: "all", screen: null } })).rejects.toThrow("Sign in");
+  await dana.mutation(api.projects.setReviewAccess, { projectId, reviewAccess: "organization" });
+  await expect(lee.query(api.search.retrieveLocal, { projectId, query, groups: [] })).rejects.toThrow("limited to members of its organization");
+  await expect(lee.query(api.search.finalizeLocal, { projectId, response: finalized })).rejects.toThrow("limited to members of its organization");
 });

@@ -3,16 +3,18 @@ import {
   MOCKUP_AI,
   type MockupAnswer,
   type MockupCopy,
+  type MockupEdit,
   mockupRequest,
   type MockupTurnInput,
+  parseEdits,
 } from "@critiqs/core";
 import { CritiqsError, fail } from "../errors.ts";
-import { MOCKUP_RULES } from "../mockups.ts";
+import { editBytes, MOCKUP_RULES } from "../mockups.ts";
 import { currentReviewer, requireThread, requireUser } from "../operations.ts";
 import type { Identity, ProjectRecord, Store, ThreadRecord, UserRecord } from "../store.ts";
 import { askPaid, type CreditSteps } from "./credits.ts";
 import { accessCheck, type StructuredModel, toAiError } from "./model.ts";
-import { type AiDeployment, type ChosenConnection, chooseConnection, type ResolvedConnection, resolveConnection } from "./settings.ts";
+import { type AiDeployment, checkLocalAiAllowed, type ChosenConnection, chooseConnection, type ResolvedConnection, resolveConnection } from "./settings.ts";
 
 export {
   type ConversationMessage,
@@ -82,6 +84,103 @@ export async function authorizeMockupTurn(
   );
   if (!choice.ok) fail(choice.code, choice.reason);
   return { user, thread: { ...thread, mockup }, project, connection: choice };
+}
+
+/**
+ * Checks the reviewer may ask a Local AI model in this mockup thread, hits
+ * their per-minute limit, and enforces project AI policy. Never chooses or
+ * returns a server/project AI connection.
+ */
+export async function authorizeLocalMockupTurn(
+  store: Store,
+  identity: Identity | null,
+  args: { threadId: string },
+  now: number,
+): Promise<{ user: UserRecord; thread: ThreadRecord & { mockup: NonNullable<ThreadRecord["mockup"]> }; project: ProjectRecord }> {
+  const user = await requireUser(store, identity);
+  const { thread, project } = await requireThread(store, user, args.threadId);
+  const { mockup } = thread;
+  if (mockup === undefined) fail("invalid", "Critiqs AI answers only in mockup threads.");
+  if (!(await store.rateLimits.hit(`mockup-ai:${user._id}`, MOCKUP_AI.requestsPerMinute, 60_000, now))) {
+    fail("limit", "That's a lot of Critiqs AI requests in a minute. Wait a moment and try again.");
+  }
+  const policy = checkLocalAiAllowed(await store.aiSettings.find(project._id));
+  if (!policy.allowed) fail("unavailable", policy.reason);
+  return { user, thread: { ...thread, mockup }, project };
+}
+
+const ANSWER_KEYS = ["reply", "summary", "edits", "remaining"];
+const EDIT_GROUP_KEYS = ["snapshotId", "edits"];
+const MAX_EDIT_GROUPS = 64;
+
+/**
+ * Validates and sanitizes an untrusted Local AI mockup answer before saving:
+ * checks shape, length caps, allowed snapshot IDs, duplicate-copy merges, and
+ * `parseEdits` HTML/CSS sanitization on every entry.
+ */
+export function validateLocalMockupAnswer(
+  raw: unknown,
+  allowedSnapshotIds: ReadonlySet<string>,
+  partial: boolean,
+): MockupAnswer {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    fail("invalid", "Critiqs AI's answer must be an object.");
+  }
+  const answer = raw as Record<string, unknown>;
+  for (const key of Object.keys(answer)) {
+    if (!ANSWER_KEYS.includes(key)) fail("invalid", `answer.${key} is not expected.`);
+  }
+  if (typeof answer.reply !== "string" || typeof answer.summary !== "string" || typeof answer.remaining !== "boolean" || !Array.isArray(answer.edits)) {
+    fail("invalid", "Critiqs AI's answer is missing required fields.");
+  }
+  if (answer.reply.length > MOCKUP_AI.replyChars) {
+    fail("invalid", `Critiqs AI's reply is limited to ${MOCKUP_AI.replyChars} characters.`);
+  }
+  const reply = answer.reply.trim();
+  if (reply === "") fail("invalid", "Critiqs AI's reply can't be empty.");
+  if (answer.summary.length > MOCKUP_AI.summaryChars) {
+    fail("invalid", `Mockup version summaries are limited to ${MOCKUP_AI.summaryChars} characters.`);
+  }
+  const summary = answer.summary.trim() || reply.slice(0, MOCKUP_AI.summaryChars);
+  if (answer.edits.length > MAX_EDIT_GROUPS) {
+    fail("invalid", "Too many page copy edit groups.");
+  }
+  const merged: { snapshotId: string; edits: MockupEdit[] }[] = [];
+  for (const entry of answer.edits) {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
+      fail("invalid", "Each edit group must be an object.");
+    }
+    const group = entry as Record<string, unknown>;
+    for (const key of Object.keys(group)) {
+      if (!EDIT_GROUP_KEYS.includes(key)) fail("invalid", `edit.${key} is not expected.`);
+    }
+    const { snapshotId, edits: rawEdits } = group;
+    if (typeof snapshotId !== "string" || !allowedSnapshotIds.has(snapshotId)) {
+      fail("invalid", "That page copy isn't in this mockup.");
+    }
+    const parsed = parseEdits(rawEdits);
+    if (parsed === null) {
+      fail("invalid", "Critiqs AI proposed a change that isn't allowed.");
+    }
+    const existing = merged.find((known) => known.snapshotId === snapshotId);
+    if (existing === undefined) {
+      merged.push({ snapshotId, edits: parsed });
+    } else {
+      const combined = parseEdits([...existing.edits, ...parsed]);
+      if (combined === null) fail("invalid", "These changes exceed the per-copy mockup limit.");
+      existing.edits = combined;
+    }
+  }
+  const edits = merged.filter((entry) => entry.edits.length > 0);
+  if (editBytes(edits) > MOCKUP_RULES.versionBytes) {
+    fail("invalid", "These changes are too large for one mockup version.");
+  }
+  return {
+    reply,
+    summary,
+    edits,
+    remaining: answer.remaining && partial,
+  };
 }
 
 /** A thread's latest messages, oldest first, as the model reads them. */

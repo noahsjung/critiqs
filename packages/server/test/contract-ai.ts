@@ -25,7 +25,19 @@ import { type CreditSteps, HOLD_MS, reserveCredits, settleCredits, worstCaseCred
 import { AiError, type ModelUsage, type StructuredModel, type StructuredRequest } from "../src/ai/model.ts";
 import { testRequest } from "../src/ai/prompts.ts";
 import { createStructuredModel } from "../src/ai/providers.ts";
-import { authorizeSearch, finalizeSearch, prepareSearch, retrieveSearch, runSearch, SEARCHES_PER_MINUTE } from "../src/ai/search.ts";
+import { authorizeLocalMockupTurn, MOCKUP_AI, validateLocalMockupAnswer } from "../src/ai/mockup.ts";
+import {
+  authorizeSearch,
+  finalizeSearch,
+  prepareLocalSearch,
+  prepareSearch,
+  retrieveSearch,
+  runSearch,
+  SEARCHES_PER_MINUTE,
+  validateLocalSearchGroups,
+  validateLocalSearchQuery,
+  validateLocalSearchResponse,
+} from "../src/ai/search.ts";
 import { keyBinding } from "../src/ai/secrets.ts";
 import { type AiDeployment, chooseConnection, connectionOf, type ManagedAi, prepareSettings, resolveConnection, resolveProjectConnection, sealKey } from "../src/ai/settings.ts";
 import { type Plan, usageKey, utcDay } from "../src/limits.ts";
@@ -1744,5 +1756,172 @@ export function defineAiContract(name: string, fresh: () => ContractBackend) {
     }) as typeof globalThis.fetch;
     await expect(listAs(backend, dana, projectId, fetch)).rejects.toThrow("Only the person who set up this project");
     expect(provider.requests).toHaveLength(1);
+  });
+
+  // -------------------------------------------------------------------------
+  // Client-assisted Local AI
+
+  test(`${name}: prepareLocalSearch returns vocabulary without secrets, honors policy, auth, validation, and rate limits`, async () => {
+    const backend = fresh();
+    const { projectId } = await setup(backend, "Department label is unclear #wording");
+    await saveSettings(backend, projectId, { apiKey: "sk-project-secret-9999" });
+    await savePersonal(backend, lee, { apiKey: "sk-personal-secret-8888" });
+    const copyGroup = (await tagsOf(backend, projectId)).groups.find((group) => group.name === "Copy & wording")!;
+    const now = Date.UTC(2026, 11, 19, 12, 0, 0);
+    const scope: SearchScope = { status: "open", screen: null };
+
+    const plan = await backend.run((store) => prepareLocalSearch(store, lee, { projectId, question: "  what about wording?  ", scope }, now));
+    expect(plan).toMatchObject({
+      projectId,
+      question: "what about wording?",
+      scope,
+      today: "2026-12-19",
+      allowed: true,
+      disabledReason: null,
+    });
+    expect(plan.tags.map((tag) => tag.key)).toContain("wording");
+    expect(plan.groups).toEqual([expect.objectContaining({ id: copyGroup._id, name: "Copy & wording", tagKeys: expect.arrayContaining(["wording"]) })]);
+    expect(plan).not.toHaveProperty("connection");
+    expect(JSON.stringify(plan)).not.toMatch(/sk-project|sk-personal|secret|ciphertext|apiKey|baseUrl/);
+
+    // Project AI turned off disallows Local AI.
+    await saveSettings(backend, projectId, { enabled: false });
+    expect(await backend.run((store) => prepareLocalSearch(store, lee, { projectId, question: "wording", scope }, now))).toMatchObject({
+      allowed: false,
+      disabledReason: "AI is turned off for this project.",
+    });
+
+    // Rule `project` disallows Local AI; rule `personal` allows it.
+    await saveSettings(backend, projectId, { enabled: true, rule: "project" });
+    expect(await backend.run((store) => prepareLocalSearch(store, lee, { projectId, question: "wording", scope }, now))).toMatchObject({
+      allowed: false,
+      disabledReason: "This project uses only its own AI connection.",
+    });
+    await saveSettings(backend, projectId, { enabled: true, rule: "personal" });
+    expect(await backend.run((store) => prepareLocalSearch(store, lee, { projectId, question: "wording", scope }, now))).toMatchObject({
+      allowed: true,
+      disabledReason: null,
+    });
+
+    // Empty / overlong questions, unauthenticated callers, and non-members are refused.
+    await expect(backend.run((store) => prepareLocalSearch(store, lee, { projectId, question: "   ", scope }, now))).rejects.toThrow("Type what to look for.");
+    await expect(backend.run((store) => prepareLocalSearch(store, lee, { projectId, question: "x".repeat(501), scope }, now))).rejects.toThrow("500 characters");
+    await expect(backend.run((store) => prepareLocalSearch(store, null, { projectId, question: "wording", scope }, now))).rejects.toThrow("Sign in");
+    await limit(backend, projectId);
+    await expect(backend.run((store) => prepareLocalSearch(store, lee, { projectId, question: "wording", scope }, now))).rejects.toThrow(ORGANIZATION_ONLY);
+
+    // Rate limit per user per minute.
+    const rateNow = now + 120_000;
+    for (let i = 0; i < SEARCHES_PER_MINUTE; i++) {
+      await backend.run((store) => prepareLocalSearch(store, dana, { projectId, question: `q${i}`, scope }, rateNow));
+    }
+    await expect(backend.run((store) => prepareLocalSearch(store, dana, { projectId, question: "one more", scope }, rateNow))).rejects.toThrow("lot of searches");
+  });
+
+  test(`${name}: local search retrieval and finalization strip deleted and other-project threads and dangling citations, and reject bad shapes`, async () => {
+    const backend = fresh();
+    const { projectId, threadId } = await setup(backend, "Department label is unclear #wording");
+    const deletedId = await backend.run((store) => ops.createThread(store, lee, { projectId, anchor, body: "Label deleted", tags: [], capture: failed }));
+    await backend.run((store) => ops.removeThread(store, lee, { threadId: deletedId }));
+    const otherProjectId = await backend.run((store) => ops.createProject(store, lee, { name: "Other" }));
+    const otherThreadId = await backend.run((store) => ops.createThread(store, lee, { projectId: otherProjectId, anchor, body: "Label elsewhere", tags: [], capture: failed }));
+
+    const query = validateLocalSearchQuery({
+      terms: ["label"],
+      tags: [],
+      groupIds: [],
+      status: "all",
+      screen: null,
+      since: null,
+      until: null,
+    });
+    const groups = validateLocalSearchGroups([{ id: "g1", name: "Copy", tagKeys: ["wording"] }]);
+    const retrieved = await backend.run((store) => retrieveSearch(store, lee, { projectId, query, groups }));
+    expect(retrieved.results.map((entry) => entry.threadId)).toEqual([threadId]);
+
+    const surviving = retrieved.results[0]!;
+    const crafted = validateLocalSearchResponse({
+      mode: "ai",
+      notice: null,
+      query,
+      results: [
+        surviving,
+        surviving,
+        { ...surviving, threadId: deletedId },
+        { ...surviving, threadId: otherThreadId },
+      ],
+      truncated: false,
+      insights: [
+        { title: "Mixed", detail: "Keep only surviving.", threadIds: [threadId, threadId, deletedId, otherThreadId] },
+        { title: "Dangling only", detail: "Drop this finding.", threadIds: [deletedId, otherThreadId] },
+      ],
+      insightNotice: null,
+    });
+    const finalized = await backend.run((store) => finalizeSearch(store, lee, { projectId, response: crafted }));
+    expect(finalized.results.map((entry) => entry.threadId)).toEqual([threadId]);
+    expect(finalized.insights).toEqual([{ title: "Mixed", detail: "Keep only surviving.", threadIds: [threadId] }]);
+
+    // Revoking project access refuses finalization.
+    await limit(backend, projectId);
+    await expect(backend.run((store) => finalizeSearch(store, lee, { projectId, response: crafted }))).rejects.toThrow(ORGANIZATION_ONLY);
+
+    // Malformed / oversized shapes are rejected.
+    expect(() => validateLocalSearchQuery({ ...query, extra: true })).toThrow("not expected");
+    expect(() => validateLocalSearchQuery({ ...query, status: "deleted" })).toThrow("query.status");
+    expect(() => validateLocalSearchQuery({ ...query, since: Number.NaN })).toThrow("query.since");
+    expect(() => validateLocalSearchGroups([{ id: "", tagKeys: [] }])).toThrow("groups[0].id");
+    expect(() => validateLocalSearchResponse({ ...crafted, mode: "other" })).toThrow("response.mode");
+    expect(() => validateLocalSearchResponse({ ...crafted, results: [{ ...surviving, messageCount: -1 }] })).toThrow("messageCount");
+  });
+
+  test(`${name}: local mockup authorization rejects non-mockup threads and unauthenticated callers, and answer validation blocks XSS and invalid edits`, async () => {
+    const backend = fresh();
+    const { threadId } = await setup(backend);
+    await expect(backend.run((store) => authorizeLocalMockupTurn(store, null, { threadId }, Date.now()))).rejects.toThrow("Sign in");
+    await expect(backend.run((store) => authorizeLocalMockupTurn(store, dana, { threadId }, Date.now()))).rejects.toThrow("only in mockup threads");
+
+    const allowed = new Set(["snap-1", "snap-2"]);
+    const valid = validateLocalMockupAnswer(
+      {
+        reply: "  Updated the save button.  ",
+        summary: "  Larger save button  ",
+        edits: [
+          { snapshotId: "snap-1", edits: [{ kind: "css", css: '[data-critiqs-node="2"] { padding: 12px; }' }] },
+          { snapshotId: "snap-1", edits: [{ kind: "text", node: 2, text: "Save changes" }] },
+        ],
+        remaining: true,
+      },
+      allowed,
+      false,
+    );
+    expect(valid).toEqual({
+      reply: "Updated the save button.",
+      summary: "Larger save button",
+      edits: [
+        {
+          snapshotId: "snap-1",
+          edits: [
+            { kind: "css", css: '[data-critiqs-node="2"] { padding: 12px; }' },
+            { kind: "text", node: 2, text: "Save changes" },
+          ],
+        },
+      ],
+      remaining: false,
+    });
+    expect(validateLocalMockupAnswer({ reply: "Done.", summary: "", edits: [], remaining: true }, allowed, true).remaining).toBe(true);
+
+    const badAnswers = [
+      { reply: "x", summary: "x", edits: [{ snapshotId: "snap-1", edits: [{ kind: "insert", node: 1, position: "append", html: "<script>alert(1)</script>" }] }], remaining: false },
+      { reply: "x", summary: "x", edits: [{ snapshotId: "snap-1", edits: [{ kind: "insert", node: 1, position: "append", html: '<img src="x" onerror="alert(1)">' }] }], remaining: false },
+      { reply: "x", summary: "x", edits: [{ snapshotId: "snap-1", edits: [{ kind: "attribute", node: 1, name: "href", value: "javascript:alert(1)" }] }], remaining: false },
+      { reply: "x", summary: "x", edits: [{ snapshotId: "snap-1", edits: [{ kind: "css", css: "@import url(https://evil.test/x.css);" }] }], remaining: false },
+      { reply: "x", summary: "x", edits: [{ snapshotId: "unknown", edits: [{ kind: "remove", node: 1 }] }], remaining: false },
+      { reply: "   ", summary: "ignored", edits: [], remaining: false },
+      { reply: "a".repeat(MOCKUP_AI.replyChars + 1), summary: "x", edits: [], remaining: false },
+      { reply: "ok", summary: "b".repeat(MOCKUP_AI.summaryChars + 1), edits: [], remaining: false },
+    ];
+    for (const bad of badAnswers) {
+      expect(() => validateLocalMockupAnswer(bad, allowed, true)).toThrow();
+    }
   });
 }

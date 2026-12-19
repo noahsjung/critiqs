@@ -1,12 +1,12 @@
-import { applyInterpretation, basicQuery, type SearchQuery, type SearchResponse, type SearchResult, type SearchScope } from "@critiqs/core";
+import { applyInterpretation, basicQuery, type LocalSearchPlan, MAX_TAG_LIST, type SearchQuery, type SearchResponse, type SearchResult, type SearchScope } from "@critiqs/core";
 import { CritiqsError, fail } from "../errors.ts";
-import { currentReviewer, requireProject, requireUser } from "../operations.ts";
+import { currentReviewer, MAX_BODY_LENGTH, requireProject, requireUser } from "../operations.ts";
 import type { Identity, MessageRecord, Store, ThreadRecord } from "../store.ts";
 import { MAX_GROUPS, threadTags } from "../tags.ts";
 import { accessCheck, toAiError, type StructuredModel, type StructuredRequest } from "./model.ts";
 import { fitCandidates, type InsightCandidate, insightsRequest, interpretRequest } from "./prompts.ts";
 import { askPaid, type CreditSteps } from "./credits.ts";
-import { type AiDeployment, type ChosenConnection, chooseConnection, type ResolvedConnection, resolveConnection } from "./settings.ts";
+import { type AiDeployment, checkLocalAiAllowed, type ChosenConnection, chooseConnection, type ResolvedConnection, resolveConnection } from "./settings.ts";
 
 // Natural-language search over a project's feedback, with cited insights.
 // No embeddings: the model of the connection the project's AI usage rule
@@ -60,6 +60,39 @@ export interface SearchGroup {
 
 /** Words and #tags from the question itself, for basic search (re-exported from @critiqs/core). */
 
+async function beginSearch(
+  store: Store,
+  identity: Identity | null,
+  args: { projectId: string; question: string; scope: SearchScope },
+  now: number,
+) {
+  const user = await requireUser(store, identity);
+  const project = await requireProject(store, user, args.projectId);
+  const question = args.question.trim();
+  if (question === "") fail("invalid", "Type what to look for.");
+  if (question.length > MAX_QUESTION) fail("invalid", `Searches are limited to ${MAX_QUESTION} characters.`);
+  if (!(await store.rateLimits.hit(`search:${user._id}`, SEARCHES_PER_MINUTE, 60_000, now))) {
+    fail("limit", "That's a lot of searches in a minute. Wait a moment and try again.");
+  }
+  return { user, project, question };
+}
+
+async function loadSearchVocabulary(store: Store, projectId: string): Promise<{ tags: { key: string; label: string }[]; groups: SearchGroup[] }> {
+  const tags = await store.tags.list(projectId, 150);
+  const groups = await store.tagGroups.list(projectId, MAX_GROUPS);
+  const allTags = await store.tags.list(projectId, GROUP_MEMBER_TAGS);
+  const partial = allTags.length >= GROUP_MEMBER_TAGS;
+  return {
+    tags: tags.map((tag) => ({ key: tag.key, label: tag.label })),
+    groups: groups.map((group) => ({
+      id: group._id,
+      name: group.name,
+      tagKeys: allTags.filter((tag) => tag.groupIds.includes(group._id)).map((tag) => tag.key),
+      ...(partial ? { partial } : {}),
+    })),
+  };
+}
+
 /**
  * Checks the reviewer may search the project, counts the search against the
  * reviewer's per-minute limit, and gathers what interpreting it needs. One transaction.
@@ -71,14 +104,7 @@ export async function prepareSearch(
   deployment: AiDeployment,
   now: number,
 ): Promise<SearchPlan> {
-  const user = await requireUser(store, identity);
-  const project = await requireProject(store, user, args.projectId);
-  const question = args.question.trim();
-  if (question === "") fail("invalid", "Type what to look for.");
-  if (question.length > MAX_QUESTION) fail("invalid", `Searches are limited to ${MAX_QUESTION} characters.`);
-  if (!(await store.rateLimits.hit(`search:${user._id}`, SEARCHES_PER_MINUTE, 60_000, now))) {
-    fail("limit", "That's a lot of searches in a minute. Wait a moment and try again.");
-  }
+  const { user, project, question } = await beginSearch(store, identity, args, now);
   const choice = chooseConnection(
     {
       projectId: project._id,
@@ -87,24 +113,184 @@ export async function prepareSearch(
     },
     deployment,
   );
-  const tags = await store.tags.list(project._id, 150);
-  const groups = await store.tagGroups.list(project._id, MAX_GROUPS);
-  const allTags = await store.tags.list(project._id, GROUP_MEMBER_TAGS);
-  const partial = allTags.length >= GROUP_MEMBER_TAGS;
+  const { tags, groups } = await loadSearchVocabulary(store, project._id);
   return {
     projectId: project._id,
     question,
     scope: args.scope,
-    tags: tags.map((tag) => ({ key: tag.key, label: tag.label })),
-    groups: groups.map((group) => ({
-      id: group._id,
-      name: group.name,
-      tagKeys: allTags.filter((tag) => tag.groupIds.includes(group._id)).map((tag) => tag.key),
-      ...(partial ? { partial } : {}),
-    })),
+    tags,
+    groups,
     connection: choice.ok ? choice : null,
     aiUnavailable: choice.ok ? null : choice.reason,
     ...(!choice.ok && choice.code === "setup-ai" ? { aiUnavailableCode: "setup-ai" as const } : {}),
+  };
+}
+
+/**
+ * Checks the reviewer may search the project, hits their per-minute search
+ * limit, enforces project AI policy for Local AI, and returns only the
+ * project's vocabulary and policy flag — never any connection or secret.
+ */
+export async function prepareLocalSearch(
+  store: Store,
+  identity: Identity | null,
+  args: { projectId: string; question: string; scope: SearchScope },
+  now: number,
+): Promise<LocalSearchPlan> {
+  const { project, question } = await beginSearch(store, identity, args, now);
+  const policy = checkLocalAiAllowed(await store.aiSettings.find(project._id));
+  const { tags, groups } = await loadSearchVocabulary(store, project._id);
+  return {
+    projectId: project._id,
+    question,
+    scope: args.scope,
+    tags,
+    groups,
+    today: new Date(now).toISOString().slice(0, 10),
+    allowed: policy.allowed,
+    disabledReason: policy.allowed ? null : policy.reason,
+  };
+}
+
+function plainObject(value: unknown, allowedKeys: readonly string[], label: string): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) fail("invalid", `${label} must be an object.`);
+  const record = value as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
+    if (!allowedKeys.includes(key)) fail("invalid", `${label}.${key} is not expected.`);
+  }
+  return record;
+}
+
+function boundedStrings(value: unknown, maxItems: number, maxChars: number, label: string, nonEmpty = false): string[] {
+  if (!Array.isArray(value) || value.length > maxItems) fail("invalid", `${label} must be a list of at most ${maxItems} strings.`);
+  return value.map((item, index) => {
+    if (typeof item !== "string" || item.length > maxChars || (nonEmpty && item.length === 0)) {
+      fail("invalid", `${label}[${index}] must be valid text of at most ${maxChars} characters.`);
+    }
+    return item;
+  });
+}
+
+function requireText(value: unknown, maxChars: number, label: string, nonEmpty = false): string {
+  if (typeof value !== "string" || value.length > maxChars || (nonEmpty && value.length === 0)) {
+    fail("invalid", `${label} must be valid text of at most ${maxChars} characters.`);
+  }
+  return value;
+}
+
+function requireNullableText(value: unknown, maxChars: number, label: string): string | null {
+  return value === null ? null : requireText(value, maxChars, label);
+}
+
+function requireFiniteNumber(value: unknown, label: string): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) fail("invalid", `${label} must be a number.`);
+  return value;
+}
+
+function requireNullableFiniteNumber(value: unknown, label: string): number | null {
+  return value === null ? null : requireFiniteNumber(value, label);
+}
+
+/** Validates an untrusted `SearchQuery` from a client before retrieval or finalization. */
+export function validateLocalSearchQuery(value: unknown): SearchQuery {
+  const raw = plainObject(value, ["terms", "tags", "groupIds", "status", "screen", "since", "until"], "query");
+  const status = raw.status;
+  if (status !== "open" && status !== "resolved" && status !== "all") fail("invalid", 'query.status must be "open", "resolved", or "all".');
+  return {
+    terms: boundedStrings(raw.terms, 16, 200, "query.terms"),
+    tags: boundedStrings(raw.tags, 50, 100, "query.tags"),
+    groupIds: boundedStrings(raw.groupIds, MAX_GROUPS, 200, "query.groupIds"),
+    status,
+    screen: requireNullableText(raw.screen, 500, "query.screen"),
+    since: requireNullableFiniteNumber(raw.since, "query.since"),
+    until: requireNullableFiniteNumber(raw.until, "query.until"),
+  };
+}
+
+/** Validates an untrusted list of search groups from a client before retrieval. */
+export function validateLocalSearchGroups(value: unknown): Pick<SearchGroup, "id" | "tagKeys" | "partial">[] {
+  if (!Array.isArray(value) || value.length > MAX_GROUPS) fail("invalid", `groups must be a list of at most ${MAX_GROUPS}.`);
+  return value.map((entry, index) => {
+    const label = `groups[${index}]`;
+    const raw = plainObject(entry, ["id", "name", "tagKeys", "partial"], label);
+    const id = requireText(raw.id, 200, `${label}.id`, true);
+    if (raw.name !== undefined) requireText(raw.name, 200, `${label}.name`);
+    const tagKeys = boundedStrings(raw.tagKeys, GROUP_MEMBER_TAGS, 100, `${label}.tagKeys`);
+    if (raw.partial !== undefined && typeof raw.partial !== "boolean") fail("invalid", `${label}.partial must be true or false.`);
+    return {
+      id,
+      tagKeys,
+      ...(raw.partial === undefined ? {} : { partial: raw.partial }),
+    };
+  });
+}
+
+/** Validates an untrusted `SearchResponse` from a client before final visibility checks. */
+export function validateLocalSearchResponse(value: unknown): SearchResponse {
+  const raw = plainObject(value, ["mode", "notice", "noticeCode", "query", "results", "truncated", "insights", "insightNotice"], "response");
+  const mode = raw.mode;
+  if (mode !== "ai" && mode !== "basic") fail("invalid", 'response.mode must be "ai" or "basic".');
+  if (raw.noticeCode !== undefined && raw.noticeCode !== "setup-ai") fail("invalid", 'response.noticeCode must be "setup-ai".');
+  if (typeof raw.truncated !== "boolean") fail("invalid", "response.truncated must be true or false.");
+  if (!Array.isArray(raw.results) || raw.results.length > SEARCH_RESULTS) {
+    fail("invalid", `response.results must be a list of at most ${SEARCH_RESULTS}.`);
+  }
+  const results: SearchResult[] = raw.results.map((entry, index) => {
+    const label = `response.results[${index}]`;
+    const item = plainObject(entry, ["threadId", "status", "screen", "tags", "lastMessageAt", "messageCount", "preview", "matches"], label);
+    const status = item.status;
+    if (status !== "open" && status !== "resolved") fail("invalid", `${label}.status must be "open" or "resolved".`);
+    const messageCount = item.messageCount;
+    if (typeof messageCount !== "number" || !Number.isSafeInteger(messageCount) || messageCount < 0) {
+      fail("invalid", `${label}.messageCount must be a non-negative integer.`);
+    }
+    let preview: SearchResult["preview"] = null;
+    if (item.preview !== null) {
+      const previewRaw = plainObject(item.preview, ["body", "authorName"], `${label}.preview`);
+      preview = {
+        body: requireText(previewRaw.body, MAX_BODY_LENGTH, `${label}.preview.body`),
+        authorName: requireText(previewRaw.authorName, 200, `${label}.preview.authorName`),
+      };
+    }
+    if (!Array.isArray(item.matches) || item.matches.length > 10) fail("invalid", `${label}.matches must be a list of at most 10.`);
+    const matches = item.matches.map((matchEntry, matchIndex) => {
+      const matchLabel = `${label}.matches[${matchIndex}]`;
+      const matchRaw = plainObject(matchEntry, ["messageId", "excerpt"], matchLabel);
+      return {
+        messageId: requireText(matchRaw.messageId, 200, `${matchLabel}.messageId`),
+        excerpt: requireText(matchRaw.excerpt, 1000, `${matchLabel}.excerpt`),
+      };
+    });
+    return {
+      threadId: requireText(item.threadId, 200, `${label}.threadId`, true),
+      status,
+      screen: requireText(item.screen, 500, `${label}.screen`),
+      tags: boundedStrings(item.tags, MAX_TAG_LIST, 100, `${label}.tags`),
+      lastMessageAt: requireFiniteNumber(item.lastMessageAt, `${label}.lastMessageAt`),
+      messageCount,
+      preview,
+      matches,
+    };
+  });
+  if (!Array.isArray(raw.insights) || raw.insights.length > 10) fail("invalid", "response.insights must be a list of at most 10.");
+  const insights: SearchResponse["insights"] = raw.insights.map((entry, index) => {
+    const label = `response.insights[${index}]`;
+    const item = plainObject(entry, ["title", "detail", "threadIds"], label);
+    return {
+      title: requireText(item.title, 200, `${label}.title`),
+      detail: requireText(item.detail, 1000, `${label}.detail`),
+      threadIds: boundedStrings(item.threadIds, SEARCH_RESULTS, 200, `${label}.threadIds`),
+    };
+  });
+  return {
+    mode,
+    notice: requireNullableText(raw.notice, 1000, "response.notice"),
+    ...(raw.noticeCode === undefined ? {} : { noticeCode: raw.noticeCode }),
+    query: validateLocalSearchQuery(raw.query),
+    results,
+    truncated: raw.truncated,
+    insights,
+    insightNotice: requireNullableText(raw.insightNotice, 1000, "response.insightNotice"),
   };
 }
 
@@ -226,15 +412,17 @@ export async function finalizeSearch(store: Store, identity: Identity | null, ar
   const { user } = await currentReviewer(store, identity);
   const project = await requireProject(store, user, args.projectId);
   const results: SearchResult[] = [];
+  const shown = new Set<string>();
   for (const result of args.response.results) {
     const id = store.normalizeId("threads", result.threadId);
     const thread = id === null ? null : await store.threads.get(id);
     if (thread === null || thread.projectId !== project._id || thread.status === "deleted" || thread.mockup !== undefined) continue;
-    results.push({ ...result, status: thread.status === "resolved" ? "resolved" : "open", tags: threadTags(thread) });
+    if (shown.has(thread._id)) continue;
+    shown.add(thread._id);
+    results.push({ ...result, threadId: thread._id, status: thread.status === "resolved" ? "resolved" : "open", tags: threadTags(thread) });
   }
-  const shown = new Set(results.map((result) => result.threadId));
   const insights = args.response.insights
-    .map((insight) => ({ ...insight, threadIds: insight.threadIds.filter((id) => shown.has(id)) }))
+    .map((insight) => ({ ...insight, threadIds: [...new Set(insight.threadIds.filter((id) => shown.has(id)))] }))
     .filter((insight) => insight.threadIds.length > 0);
   return { ...args.response, results, insights };
 }

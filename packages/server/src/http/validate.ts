@@ -129,6 +129,38 @@ const webhookTriggers = object({
   anyAgent: boolean,
   agentHandles: array(string, 50),
 });
+const searchScope = object({ status: literal("open", "resolved", "all"), screen: nullable(string) });
+const searchQuery = object({
+  terms: array(string, 16),
+  tags: array(string, 50),
+  groupIds: array(string, 100),
+  status: literal("open", "resolved", "all"),
+  screen: nullable(string),
+  since: nullable(number),
+  until: nullable(number),
+});
+const searchGroup = object({ id: string, "name?": string, tagKeys: array(string, 500), "partial?": boolean });
+const searchResult = object({
+  threadId: string,
+  status: literal("open", "resolved"),
+  screen: string,
+  tags: array(string, MAX_TAG_LIST),
+  lastMessageAt: number,
+  messageCount: number,
+  preview: nullable(object({ body: string, authorName: string })),
+  matches: array(object({ messageId: string, excerpt: string }), 10),
+});
+const searchInsight = object({ title: string, detail: string, threadIds: array(string, 50) });
+const searchResponse = object({
+  mode: literal("ai", "basic"),
+  notice: nullable(string),
+  "noticeCode?": literal("setup-ai"),
+  query: searchQuery,
+  results: array(searchResult, 50),
+  truncated: boolean,
+  insights: array(searchInsight, 10),
+  insightNotice: nullable(string),
+});
 
 /** Each API call's arguments. */
 export const ARGUMENTS: Record<string, Check> = {
@@ -216,7 +248,10 @@ export const ARGUMENTS: Record<string, Check> = {
   setTagGroups: object({ projectId: string, tag: string, groupIds: array(string, 20), "automatic?": boolean }),
   // Longer lists than a project may have reach the operation, which says what the limit is.
   setPresetTags: object({ projectId: string, tags: array(string, 200), previous: array(string, 200) }),
-  search: object({ projectId: string, question: string, scope: object({ status: literal("open", "resolved", "all"), screen: nullable(string) }) }),
+  search: object({ projectId: string, question: string, scope: searchScope }),
+  prepareLocalSearch: object({ projectId: string, question: string, scope: searchScope }),
+  retrieveLocalSearch: object({ projectId: string, query: searchQuery, groups: array(searchGroup, 100) }),
+  finalizeLocalSearch: object({ projectId: string, response: searchResponse }),
   aiSettings: object({ projectId: string }),
   saveAiSettings: aiSettingsInput,
   testAiConnection: object({ projectId: string, "draft?": aiSettingsInput }),

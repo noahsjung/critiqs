@@ -43,7 +43,17 @@ import { listModels } from "../ai/model-lists.ts";
 import { type AddressCheckDeps, checkPrototypeAddress, nodeNetwork } from "../address-check.ts";
 import { applyGrouping, claimGrouping, failGrouping, groupDueTags } from "../ai/grouping.ts";
 import type { StructuredModel } from "../ai/model.ts";
-import { authorizeSearch, finalizeSearch, prepareSearch, retrieveSearch, runSearch } from "../ai/search.ts";
+import {
+  authorizeSearch,
+  finalizeSearch,
+  prepareLocalSearch,
+  prepareSearch,
+  retrieveSearch,
+  runSearch,
+  validateLocalSearchGroups,
+  validateLocalSearchQuery,
+  validateLocalSearchResponse,
+} from "../ai/search.ts";
 import { type AiDeployment, type AiConnectionConfig, prepareSettings, type ResolvedConnection, sealKey } from "../ai/settings.ts";
 import { decryptWebhookSecret, keyBinding, validEncryptionKey, webhookSecretBinding } from "../ai/secrets.ts";
 import {
@@ -589,6 +599,17 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     personalAiSettings: () => (s, id) => getPersonalAiSettings(s, id, deployment),
     personalAiUsage: (args) => (s, id) => getPersonalAiUsage(s, id, args),
     aiChoice: (args) => (s, id) => getAiChoice(s, id, args, deployment),
+    retrieveLocalSearch: (args) => (s, id) =>
+      retrieveSearch(s, id, {
+        projectId: args.projectId,
+        query: validateLocalSearchQuery(args.query),
+        groups: validateLocalSearchGroups(args.groups),
+      }),
+    finalizeLocalSearch: (args) => (s, id) =>
+      finalizeSearch(s, id, {
+        projectId: args.projectId,
+        response: validateLocalSearchResponse(args.response),
+      }),
     exportPage: ({ paginationOpts, ...args }) => (s, id) => ops.exportThreads(s, id, args, paginationOpts),
     developerSetup: (args) => (s, id) => getDeveloperSetup(s, id, args),
     projectSetup: (args) => (s, id) => getProjectSetup(s, id, args),
@@ -705,6 +726,8 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
         deployment,
         now: Date.now(),
       }),
+    prepareLocalSearch: (args: { projectId: string; question: string; scope: SearchScope }, identity) =>
+      store.transaction((s) => prepareLocalSearch(s, identity, args, Date.now())),
     saveAiSettings: async (input: AiSettingsInput, identity) => {
       // Only the owner, before a key is even encrypted.
       await store.transaction((s) => getAiSettings(s, identity, { projectId: input.projectId }, deployment));
@@ -1396,6 +1419,7 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
       // `personalAi`: each person's own AI settings (`personalAiSettings` and the calls beside it, including
       // `personalAiUsage`) and projects' AI usage rules.
       // `modelLists`: providers' model lists (`listAiModels`, `listPersonalAiModels`), the OpenRouter provider, and `aiChoice`.
+      // `localAi`: client-assisted Local AI search steps (`prepareLocalSearch`, `retrieveLocalSearch`, `finalizeLocalSearch`), honoring each project's AI policy without sending secrets.
       // `organizations`: the organizations a person belongs to (`myOrganizations`), and `organization` on projects.
       // `organizationMembers`: an organization's members and invites (`organization`, `renameOrganization`, `inviteMember`,
       // `revokeInvite`, `setMemberRole`, `removeMember`), `home` on organizations, and `organizationId` on `createProject`.
@@ -1432,6 +1456,7 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
         ai: aiHealth(),
         personalAi: true,
         modelLists: true,
+        localAi: true,
         organizations: true,
         organizationMembers: true,
         overageCap: true,

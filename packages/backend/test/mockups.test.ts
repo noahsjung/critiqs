@@ -946,3 +946,126 @@ test("Critiqs AI in a mockup thread follows the project's AI usage rule, with th
   await expect(ask("gpt-5")).rejects.toThrow("doesn't offer that model");
   expect(prompts).toHaveLength(2);
 });
+
+test("public Local AI mockup endpoints enforce auth, policy on prepare and finish, head lock, snapshot membership, and HTML/CSS sanitization", async () => {
+  process.env.CRITIQS_AI_ENCRYPTION_KEY = "e".repeat(44);
+  const f = await mockupProject();
+  const threadId = await f.mockupThread();
+  await f.dana.action(api.ai.saveSettings, {
+    projectId: f.projectId,
+    enabled: true,
+    mode: "own",
+    provider: "openai",
+    model: "gpt-test",
+    apiKey: "sk-project-secret-7777",
+  });
+  const snapshots = [{ snapshotId: f.snapshotId, description: 'body #1\n  button #2 "Save"', complete: true }];
+
+  // Unauthenticated callers are rejected on both endpoints.
+  await expect(f.t.mutation(api.mockups.prepareLocalAi, { threadId, snapshots, continuation: false })).rejects.toThrow("Sign in");
+  await expect(
+    f.t.mutation(api.mockups.finishLocalAi, {
+      threadId,
+      head: 0,
+      answer: { reply: "Done.", summary: "Done", edits: [], remaining: false },
+    }),
+  ).rejects.toThrow("Sign in");
+
+  // Happy path: prepare returns head + input without connection or secret leakage.
+  const plan = await f.lee.mutation(api.mockups.prepareLocalAi, { threadId, snapshots, continuation: false });
+  expect(plan.head).toBe(0);
+  expect(plan.input.title).toBe("Bigger save button");
+  expect(plan).not.toHaveProperty("connection");
+  expect(JSON.stringify(plan)).not.toMatch(/sk-project-secret|apiKey|ciphertext/);
+
+  // XSS, unsafe CSS, unknown snapshotId, and empty/oversized replies are rejected and save nothing.
+  const badEdits = [
+    { snapshotId: f.snapshotId, edits: [{ kind: "insert" as const, node: 1, position: "append" as const, html: "<script>alert(1)</script>" }] },
+    { snapshotId: f.snapshotId, edits: [{ kind: "insert" as const, node: 1, position: "append" as const, html: '<img src="x" onerror="alert(1)">' }] },
+    { snapshotId: f.snapshotId, edits: [{ kind: "attribute" as const, node: 1, name: "href", value: "javascript:alert(1)" }] },
+    { snapshotId: f.snapshotId, edits: [{ kind: "css" as const, css: "@import url(https://evil.test/x.css);" }] },
+    { snapshotId: "missing-snapshot", edits: [{ kind: "remove" as const, node: 2 }] },
+  ];
+  for (const entry of badEdits) {
+    await expect(
+      f.lee.mutation(api.mockups.finishLocalAi, {
+        threadId,
+        head: 0,
+        answer: { reply: "Tried.", summary: "Bad", edits: [entry], remaining: false },
+      }),
+    ).rejects.toThrow();
+  }
+  await expect(
+    f.lee.mutation(api.mockups.finishLocalAi, {
+      threadId,
+      head: 0,
+      answer: { reply: "   ", summary: "Empty", edits: [], remaining: false },
+    }),
+  ).rejects.toThrow("can't be empty");
+  await expect(
+    f.lee.mutation(api.mockups.finishLocalAi, {
+      threadId,
+      head: 0,
+      answer: { reply: "a".repeat(2_001), summary: "Long", edits: [], remaining: false },
+    }),
+  ).rejects.toThrow("2000 characters");
+  expect(await versions(f)).toEqual([]);
+  expect(await messages(f, threadId)).toHaveLength(1);
+
+  // Valid edits save version 1 and respect `partial` gating `remaining`.
+  const saved = await f.lee.mutation(api.mockups.finishLocalAi, {
+    threadId,
+    head: 0,
+    answer: {
+      reply: "Made the save button bolder.",
+      summary: "Bolder save button",
+      edits: [{ snapshotId: f.snapshotId, edits: [{ kind: "text", node: 2, text: "Save now" }] }],
+      remaining: true,
+    },
+    partial: false,
+  });
+  expect(saved).toMatchObject({ version: 1, remaining: false });
+  expect(await versions(f)).toHaveLength(1);
+
+  // Empty edits save a reply without adding a version.
+  const question = await f.lee.mutation(api.mockups.finishLocalAi, {
+    threadId,
+    head: 1,
+    answer: { reply: "Which color?", summary: "", edits: [], remaining: true },
+    partial: true,
+  });
+  expect(question).toMatchObject({ version: null, remaining: true });
+  expect(await versions(f)).toHaveLength(1);
+
+  // Stale `head` version conflict is rejected.
+  await expect(
+    f.lee.mutation(api.mockups.finishLocalAi, {
+      threadId,
+      head: 0,
+      answer: { reply: "Stale.", summary: "Stale", edits: [], remaining: false },
+    }),
+  ).rejects.toThrow("another version");
+
+  // Flipping project AI off between prepare and finish blocks finishLocalAi.
+  const secondPlan = await f.lee.mutation(api.mockups.prepareLocalAi, { threadId, snapshots, continuation: false });
+  await f.dana.action(api.ai.saveSettings, { projectId: f.projectId, enabled: false, mode: "own" });
+  await expect(
+    f.lee.mutation(api.mockups.finishLocalAi, {
+      threadId,
+      head: secondPlan.head,
+      answer: { reply: "After off.", summary: "Off", edits: [], remaining: false },
+    }),
+  ).rejects.toThrow("AI is turned off for this project.");
+  await expect(f.lee.mutation(api.mockups.prepareLocalAi, { threadId, snapshots, continuation: false })).rejects.toThrow("AI is turned off for this project.");
+
+  // Project-only rule also blocks both prepareLocalAi and finishLocalAi.
+  await f.dana.action(api.ai.saveSettings, { projectId: f.projectId, enabled: true, mode: "own", rule: "project" });
+  await expect(f.lee.mutation(api.mockups.prepareLocalAi, { threadId, snapshots, continuation: false })).rejects.toThrow("uses only its own AI connection");
+  await expect(
+    f.lee.mutation(api.mockups.finishLocalAi, {
+      threadId,
+      head: 1,
+      answer: { reply: "Blocked.", summary: "Blocked", edits: [], remaining: false },
+    }),
+  ).rejects.toThrow("uses only its own AI connection");
+});
