@@ -1,4 +1,5 @@
 import type { PageDescription } from "@critiqs/core";
+import { LocalAiError } from "../local-ai-flows.ts";
 import { describeError, type MockupReply, type MockupTransport } from "../transport.ts";
 
 /** Requests in one Critiqs AI turn: the first, then continuations further down the page. */
@@ -65,6 +66,8 @@ export async function runAiTurn(args: {
 
 /** How a failed turn reads in the thread. */
 export function turnFailure(error: unknown): Extract<TurnStatus, { status: "failed" }> {
+  // The person's own local AI failed: nothing the project's owner can set up fixes it.
+  if (error instanceof LocalAiError) return { status: "failed", kind: "other", message: error.message };
   const { code, message } = describeError(error);
   // The backend refuses an answer built on a version that is no longer the latest.
   if (code === "invalid" && /version/i.test(message)) {

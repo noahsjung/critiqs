@@ -17,6 +17,8 @@ import {
 } from "@critiqs/core";
 import { useEffect, useId, useRef, useState } from "react";
 import { useStoredState } from "../hooks.ts";
+import { localLabel, useLocalRunner } from "../local-ai.tsx";
+import { runLocalTicketDraft } from "../local-ai-flows.ts";
 import { errorMessage, useTransport } from "../transport.ts";
 import { Dialog } from "./common.tsx";
 import { DialogHeader, Select, SettingRow } from "./ds.tsx";
@@ -47,6 +49,8 @@ export interface TicketsOffer {
   personId: string;
   /** The backend says which models the person's AI connection offers, and what each costs. */
   modelLists?: boolean;
+  /** The backend serves Local AI steps, so drafts can run on the person's own AI subscription. */
+  localAi?: boolean;
   /** Opens Your AI, for a draft that needs the person's own AI first; null where they have none to set up. */
   onSetUpAi?: (() => void) | null;
 }
@@ -221,6 +225,7 @@ export function CreateTicketDialog({
   accounts,
   drafting = false,
   modelLists = false,
+  localAi = false,
   onSetUpAi = null,
   installUrls = {},
   onClose,
@@ -237,6 +242,8 @@ export function CreateTicketDialog({
   drafting?: boolean;
   /** The backend says which models the person's AI connection offers, and what each costs. */
   modelLists?: boolean;
+  /** The backend serves Local AI steps: with Local AI on in Your AI, drafts run on the person's own subscription, at no cost. */
+  localAi?: boolean;
   /** Opens Your AI, which closes this dialog first; null where the person has none to set up. */
   onSetUpAi?: (() => void) | null;
   /** Where an organization installs a tracker's app to reach its repositories, by tracker (GitHub). */
@@ -290,14 +297,16 @@ export function CreateTicketDialog({
   const titleId = useId();
   const bodyId = useId();
 
+  // The person's own local AI, where it is on and the backend serves its steps: drafts run there instead, at no cost.
+  const local = useLocalRunner(drafting && localAi && tickets.prepareLocalDraft !== undefined);
   // The models the person's AI connection offers here, for the cost and the model menu, as in Mockup mode.
-  const choiceQuery = transport.useAiChoice(drafting && modelLists ? projectId : null);
+  const choiceQuery = transport.useAiChoice(drafting && modelLists && local === null ? projectId : null);
   const choice = choiceQuery.status === "ready" ? choiceQuery.data : null;
   const [rememberedModel, rememberModel] = useStoredState<string | null>(`critiqs:ticket-model:${projectId}`, null);
   const models = choice?.models ?? [];
   const model = models.find((entry) => entry.id === rememberedModel) ?? models.find((entry) => entry.id === choice?.defaultModel) ?? models[0];
   // Where the backend lists models, a draft waits for the model and its cost, so a paid one never starts before its cost shows.
-  const choiceLoaded = !modelLists || choice !== null;
+  const choiceLoaded = !modelLists || local !== null || choice !== null;
 
   useEffect(() => {
     let cancelled = false;
@@ -429,9 +438,18 @@ export function CreateTicketDialog({
   const draftWithAi = () => {
     if (destinationId === null || !choiceLoaded) return;
     setAiNote(null);
+    const template = templateId === STANDARD ? null : templateId;
+    if (local !== null && tickets.prepareLocalDraft !== undefined) {
+      const steps = { prepareLocalDraft: tickets.prepareLocalDraft };
+      return fill(
+        "ai",
+        () => runLocalTicketDraft({ ...local, tickets: steps, threadId, tracker, destinationId, templateId: template }),
+        (draft) => setAiNote({ text: draft.notice ?? `Drafted by ${localLabel(local.provider)} from the thread. Check it before creating.`, setUpAi: false }),
+      );
+    }
     fill(
       "ai",
-      () => tickets.draftTicketWithAi({ threadId, tracker, destinationId, templateId: templateId === STANDARD ? null : templateId, ...(model === undefined ? {} : { model: model.id }) }),
+      () => tickets.draftTicketWithAi({ threadId, tracker, destinationId, templateId: template, ...(model === undefined ? {} : { model: model.id }) }),
       (draft) => setAiNote({ text: draft.notice ?? "Drafted by Critiqs AI from the thread. Check it before creating.", setUpAi: draft.noticeCode === "setup-ai" }),
     );
   };
@@ -543,10 +561,16 @@ export function CreateTicketDialog({
         {drafting && (
           <div className="ticket-ai">
             <button type="button" className="btn small" disabled={busy || filling !== null || destination === null || !choiceLoaded} onClick={draftWithAi}>
-              {filling === "ai" ? "Drafting…" : "Draft with Critiqs AI"}
+              {filling === "ai" ? "Drafting…" : local === null ? "Draft with Critiqs AI" : `Draft with ${localLabel(local.provider)}`}
             </button>
-            {models.length > 1 && model !== undefined && <ModelChoice models={models} value={model.id} onChange={rememberModel} />}
-            {cost !== null && <span className="note">{cost}</span>}
+            {local !== null ? (
+              <span className="note">No credits: runs on your computer</span>
+            ) : (
+              <>
+                {models.length > 1 && model !== undefined && <ModelChoice models={models} value={model.id} onChange={rememberModel} />}
+                {cost !== null && <span className="note">{cost}</span>}
+              </>
+            )}
             {choiceQuery.status === "error" && <span className="note">Couldn't load the AI's models.</span>}
           </div>
         )}

@@ -105,6 +105,8 @@ export interface FakeBackend {
   /** The project's tags and groups; none by default. */
   tags?: ProjectTags;
   search?: (args: { projectId: string; question: string; scope: SearchScope }) => Promise<SearchResponse>;
+  /** Search's Local AI steps, offered only when given, as by a backend that reports `localAi`. */
+  localSearch?: Required<Pick<CritiqsTransport, "prepareLocalSearch" | "retrieveLocalSearch" | "finalizeLocalSearch">>;
   aiSettings?: AiSettingsView;
   saveAiSettings?: (input: AiSettingsInput) => Promise<AiSettingsView>;
   testAiConnection?: (projectId: string, draft?: AiSettingsInput) => Promise<AiTestResult>;
@@ -158,6 +160,8 @@ export interface FakeTrackers {
   options?: (destinationId: string) => Promise<TicketDraftOptions>;
   /** Answers drafting with Critiqs AI; by default a short drafted one. */
   aiDraft?: (input: AiTicketDraftInput) => Promise<AiTicketDraft>;
+  /** What drafting with Local AI reads, offered only when given, as by a backend that reports `localAi`. */
+  prepareLocalDraft?: TicketTransport["prepareLocalDraft"];
   /** The project's ticket templates; by default off. */
   templateSettings?: TicketTemplateSettings;
   /** The owner's teams' templates, by tracker; by default two teams' worth. */
@@ -328,6 +332,16 @@ export function fakeTransport(backend: FakeBackend): CritiqsTransport {
       if (backend.project !== undefined) backend.project = { ...backend.project, tags: args.tags };
     },
     search: (args) => backend.search?.(args) ?? Promise.reject(new Error("No search")),
+    ...(backend.localSearch === undefined
+      ? {}
+      : {
+          prepareLocalSearch: (args) => {
+            backend.calls?.push({ name: "prepareLocalSearch", args });
+            return backend.localSearch!.prepareLocalSearch(args);
+          },
+          retrieveLocalSearch: (args) => backend.localSearch!.retrieveLocalSearch(args),
+          finalizeLocalSearch: (args) => backend.localSearch!.finalizeLocalSearch(args),
+        }),
     useAiSettings: (projectId) => (projectId === null ? { status: "loading" } : ready(backend.aiSettings)),
     saveAiSettings: (input) => {
       backend.calls?.push({ name: "saveAiSettings", args: input });
@@ -579,6 +593,14 @@ function fakeTickets(trackers: FakeTrackers, record: (name: string, args: unknow
       await trackers.setResolveWhenDone?.(projectId, on);
       trackers.settings = { ...trackers.settings, [projectId]: { ...trackers.settings?.[projectId], resolveWhenDone: on } };
     },
+    ...(trackers.prepareLocalDraft === undefined
+      ? {}
+      : {
+          prepareLocalDraft: (args) => {
+            record("prepareLocalDraft", args);
+            return trackers.prepareLocalDraft!(args);
+          },
+        }),
     setTicketDefaultDestination: async (projectId, tracker, destinationId) => {
       record("setTicketDefaultDestination", { projectId, tracker, destinationId });
       const before = trackers.settings?.[projectId] ?? { resolveWhenDone: false };
@@ -645,6 +667,8 @@ export interface FakeMockups {
   /** Every copy's HTML. */
   html?: string;
   mockupReply?: (args: { threadId: string; continuation: boolean; model?: string }) => Promise<MockupReply>;
+  /** A turn's Local AI steps, offered only when given, as by a backend that reports `localAi`. */
+  localAi?: Required<Pick<MockupTransport, "prepareLocalAi" | "finishLocalAi">>;
 }
 
 function fakeMockups(data: FakeMockups, record: (name: string, args: unknown) => void): MockupTransport {
@@ -683,6 +707,18 @@ function fakeMockups(data: FakeMockups, record: (name: string, args: unknown) =>
       record("mockupReply", args);
       return data.mockupReply?.(args) ?? Promise.resolve({ messageId: "ai", version: null, remaining: false });
     },
+    ...(data.localAi === undefined
+      ? {}
+      : {
+          prepareLocalAi: (args) => {
+            record("prepareLocalAi", args);
+            return data.localAi!.prepareLocalAi(args);
+          },
+          finishLocalAi: (args) => {
+            record("finishLocalAi", args);
+            return data.localAi!.finishLocalAi(args);
+          },
+        }),
   };
 }
 

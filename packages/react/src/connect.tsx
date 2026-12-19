@@ -11,6 +11,7 @@ import { attachHost } from "./host-element.ts";
 import type { CritiqsProps } from "./host.ts";
 import { CookieSession } from "./http/session.ts";
 import { httpTransport } from "./http/transport.tsx";
+import { LocalAiProvider } from "./local-ai.tsx";
 import type { KeptDrafts } from "./kept-drafts.ts";
 import type { PageLink } from "./page-layer/link.ts";
 import type { SecretScreens } from "./secrets.ts";
@@ -123,14 +124,16 @@ export function Connect({ props, host, shadow, readSettings = resolveDeployment,
   if (deployment === null) return null;
   if ("error" in deployment) return required ? null : <Unavailable message={deployment.error} />;
   return (
-    <Connected
-      props={props}
-      host={host}
-      shadow={shadow}
-      deployment={deployment.deployment}
-      initialStartupVisibility={deployment.initialStartupVisibility}
-      {...page}
-    />
+    <LocalAiProvider bridge={props.localAi}>
+      <Connected
+        props={props}
+        host={host}
+        shadow={shadow}
+        deployment={deployment.deployment}
+        initialStartupVisibility={deployment.initialStartupVisibility}
+        {...page}
+      />
+    </LocalAiProvider>
   );
 }
 

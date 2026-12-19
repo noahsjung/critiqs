@@ -1,10 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
-import type { AiChoiceView, Anchor, TicketBadge, TicketDraftOptions, TicketsConfig, ThreadDetail, ThreadSummary, TrackerAccountView, TrackerId, TrackerTemplateGroup } from "@critiqs/core";
+import type { AiChoiceView, Anchor, CritiqsLocalAiBridge, LocalAiStructuredRequest, TicketBadge, TicketDraftOptions, TicketsConfig, ThreadDetail, ThreadSummary, TrackerAccountView, TrackerId, TrackerTemplateGroup } from "@critiqs/core";
 import { ConvexError } from "convex/values";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { App } from "../src/App.tsx";
 import type { Deployment } from "../src/deployment.ts";
+import { LocalAiProvider } from "../src/local-ai.tsx";
 import { Session } from "../src/session.ts";
 import { TransportContext } from "../src/transport.ts";
 import { commentField, typeInto } from "./comment-field.ts";
@@ -91,7 +92,11 @@ afterEach(async () => {
 });
 
 /** The interface, signed in as `person` (Dana by default), over a prototype with the thread's target, its sidebar open or closed. */
-async function mount(data: FakeBackend, tickets: Deployment["tickets"] = OFFERED, { sidebarOpen = false, person = "Dana", modelLists = false } = {}) {
+async function mount(
+  data: FakeBackend,
+  tickets: Deployment["tickets"] = OFFERED,
+  { sidebarOpen = false, person = "Dana", modelLists = false, localAi }: { sidebarOpen?: boolean; person?: string; modelLists?: boolean; localAi?: CritiqsLocalAiBridge } = {},
+) {
   (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL("https://prototype.example/pilot");
   page = document.createElement("main");
   const button = document.createElement("button");
@@ -112,12 +117,14 @@ async function mount(data: FakeBackend, tickets: Deployment["tickets"] = OFFERED
   shadow.append(inner);
   root = createRoot(inner);
   const session = new Session(SIGN_IN, localStorage, async () => new Response(null, { status: 204 }));
-  const deployment: Deployment = { backendUrl: "https://backend.convex.cloud", siteUrl: "https://backend.convex.site", signInUrl: SIGN_IN, transport: "convex", signIn: null, personalAi: true, tickets, ...(modelLists ? { modelLists: true } : {}) };
+  const deployment: Deployment = { backendUrl: "https://backend.convex.cloud", siteUrl: "https://backend.convex.site", signInUrl: SIGN_IN, transport: "convex", signIn: null, personalAi: true, tickets, ...(modelLists ? { modelLists: true } : {}), ...(localAi === undefined ? {} : { localAi: true }) };
   await act(async () =>
     root!.render(
-      <TransportContext.Provider value={fakeTransport(data)}>
-        <App props={{ projectId: "project", getContext: () => ({ screen: "pilot" }) }} deployment={deployment} session={session} host={host!} shadow={host!.shadowRoot!} />
-      </TransportContext.Provider>,
+      <LocalAiProvider bridge={localAi}>
+        <TransportContext.Provider value={fakeTransport(data)}>
+          <App props={{ projectId: "project", getContext: () => ({ screen: "pilot" }) }} deployment={deployment} session={session} host={host!} shadow={host!.shadowRoot!} />
+        </TransportContext.Provider>
+      </LocalAiProvider>,
     ),
   );
   await settle();
@@ -532,6 +539,53 @@ test("with drafting, choosing the team's template fills the draft from it, and D
 
   await click(button(create, "Create"));
   expect(calls(data, "createTicket")).toEqual([expect.objectContaining({ destinationId: "team-des", title: "Department shows the wrong team", templateId: "tpl-copy", labelIds: ["label-bug"] })]);
+});
+
+test("with Local AI on, the draft runs on the person's own CLI, named and at no credit cost, through the backend's Local AI step", async () => {
+  localStorage.setItem("critiqs:local-ai", JSON.stringify({ enabled: true, provider: "claude", model: null }));
+  const asked: LocalAiStructuredRequest[] = [];
+  const bridge: CritiqsLocalAiBridge = {
+    detectProviders: async () => ({
+      providers: [{ id: "claude", label: "Claude", subtitle: "Runs Claude Code", binary: "claude", available: true, ready: true, version: "1.2.3", statusText: "Signed in" }],
+      anthropicApiKeyOverride: false,
+      detectedAt: 1,
+    }),
+    generateStructured: async (request) => {
+      asked.push(request);
+      return { ok: true, output: { title: "Department shows the wrong team", sections: [{ heading: "Summary", text: "The department is wrong.", items: [], numbered: false }] } };
+    },
+  };
+  const data = backend({
+    trackers: {
+      accounts: [LINEAR],
+      options: designOptions,
+      prepareLocalDraft: async () => ({
+        source: "Dana: Department is wrong",
+        template: null,
+        outline: { sections: [{ name: "Summary", heading: "## Summary" }], keepEmpty: false },
+        link: null,
+        plain: { title: "Department is wrong", body: "> Department is wrong\n" },
+        allowed: true,
+        disabledReason: null,
+      }),
+    },
+    aiChoice: opus,
+  });
+  const shadow = await mount(data, DRAFTING, { modelLists: true, localAi: bridge });
+  await openThreadMenu(shadow);
+  await click(button(shadow, "Create ticket…"));
+  const create = dialog(shadow, "Create ticket")!;
+  // No credits and no Critiqs AI model menu: it runs on this computer.
+  expect(create.querySelector(".ticket-ai")!.textContent).toBe("Draft with Claude (local)No credits: runs on your computer");
+  expect(create.querySelector(".ticket-ai .model-choice")).toBeNull();
+
+  await click(button(create, "Draft with Claude (local)"));
+  expect(calls(data, "prepareLocalDraft")).toEqual([{ threadId: "thread", tracker: "linear", destinationId: "team-des", templateId: null }]);
+  expect(calls(data, "draftTicketWithAi")).toEqual([]);
+  expect(asked.map((request) => [request.task, request.provider])).toEqual([["ticket", "claude"]]);
+  expect(create.querySelector<HTMLInputElement>("input.field")!.value).toBe("Department shows the wrong team");
+  expect(create.querySelector("textarea")!.value).toBe("## Summary\n\nThe department is wrong.\n");
+  expect(create.querySelector('[role="status"]')?.textContent).toBe("Drafted by Claude (local) from the thread. Check it before creating.");
 });
 
 test("Draft with Critiqs AI waits for the model and its cost to load; creating doesn't", async () => {
