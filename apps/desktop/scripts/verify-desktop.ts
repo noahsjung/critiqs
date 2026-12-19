@@ -58,7 +58,7 @@ const SAMPLE_APP_HTML = `<!doctype html>
       h1 { font-size: 24px; margin: 0 0 6px; letter-spacing: -0.02em; }
       .sub { font-size: 14px; color: #5c5c5c; margin: 0 0 22px; }
       .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-bottom: 20px; }
-      @media (max-width: 680px) { .grid { grid-template-columns: 1fr; } }
+      @media (max-width: 680px) { .grid { grid-template-columns: 1fr; } nav { display: none; } }
       .card { background: #fff; border: 1px solid #e4e4df; border-radius: 12px; padding: 18px; }
       .label { font-size: 12px; color: #686862; margin-bottom: 6px; }
       .value { font-size: 26px; font-weight: 600; letter-spacing: -0.02em; }
@@ -120,7 +120,7 @@ const SAMPLE_APP_HTML = `<!doctype html>
 
 const BUILT_IN_HTML = SAMPLE_APP_HTML.replace(
   "Zero-edit preview page with no Critiqs package installed. Click Comment below to pin feedback.",
-  "This page already embeds Critiqs (<critiqs-root>). The desktop overlay stands aside so it never double-mounts.",
+  "This page already embeds Critiqs (&lt;critiqs-root&gt;). The desktop overlay stands aside so it never double-mounts.",
 ).replace(
   "</body>",
   `  <critiqs-root data-fixture-builtin="true"></critiqs-root>\n  </body>`,
@@ -214,6 +214,37 @@ async function saveShot(page: { screenshot(opts: { path: string }): Promise<Buff
   return filePath;
 }
 
+async function startXvfbIfNeeded(): Promise<{ display: string; proc: ReturnType<typeof Bun.spawn> } | null> {
+  if (process.platform !== "linux" || process.env.DISPLAY) return null;
+  for (let displayNum = 105; displayNum < 200; displayNum++) {
+    const socketPath = `/tmp/.X11-unix/X${displayNum}`;
+    const lockPath = `/tmp/.X${displayNum}-lock`;
+    if (existsSync(socketPath) || existsSync(lockPath)) continue;
+    const display = `:${displayNum}`;
+    const proc = Bun.spawn(
+      ["Xvfb", display, "-screen", "0", "1440x900x24", "-nolisten", "tcp", "-ac"],
+      { stdin: "ignore", stdout: "pipe", stderr: "pipe" },
+    );
+    const deadline = Date.now() + 5_000;
+    while (Date.now() < deadline) {
+      if (existsSync(socketPath)) {
+        console.log(`Started Xvfb on ${display} (pid=${proc.pid})`);
+        return { display, proc };
+      }
+      if (proc.exitCode !== null) {
+        break;
+      }
+      await Bun.sleep(50);
+    }
+    try {
+      proc.kill("SIGKILL");
+    } catch {
+      // Ignore already-exited Xvfb.
+    }
+  }
+  throw new Error("Could not start Xvfb on any display :105-:199.");
+}
+
 async function run(): Promise<void> {
   if (!existsSync(MAIN_ENTRY)) {
     throw new Error(`Missing built main entry ${MAIN_ENTRY}. Run \`bun run --filter '@critiqs/desktop' build\` first.`);
@@ -225,34 +256,81 @@ async function run(): Promise<void> {
   mkdirSync(RETAINED_EVIDENCE_DIR, { recursive: true });
 
   const userDataDir = mkdtempSync(join(tmpdir(), "critiqs-desktop-e2e-"));
+  const shimBinDir = join(userDataDir, "shim-bin");
+  mkdirSync(shimBinDir, { recursive: true, mode: 0o700 });
+  const xdgOpenShim = join(shimBinDir, "xdg-open");
+  const openedUrlsLog = join(userDataDir, "opened-urls.log");
+  await Bun.write(xdgOpenShim, `#!/bin/sh\nprintf '%s\\n' "$1" >> "${openedUrlsLog}"\nexit 0\n`);
+  Bun.spawnSync(["chmod", "+x", xdgOpenShim]);
+
   const sample = await startSampleAppServer();
   const mockCloud = await startMockCloudBackend();
+  const xvfb = await startXvfbIfNeeded();
 
   const childEnv: Record<string, string | undefined> = {
     ...process.env,
+    PATH: `${shimBinDir}:${process.env.PATH ?? ""}`,
     CRITIQS_DESKTOP_USER_DATA: userDataDir,
     CRITIQS_BACKEND: mockCloud.backendUrl,
     CRITIQS_DESKTOP_ALLOW_MULTI: "1",
+    DBUS_SESSION_BUS_ADDRESS: "/dev/null",
   };
+  if (xvfb) {
+    childEnv.DISPLAY = xvfb.display;
+  }
   delete childEnv.ELECTRON_RUN_AS_NODE;
 
-  const electronApp = await electron.launch({
-    executablePath,
-    args: [MAIN_ENTRY, "--no-sandbox"],
-    env: Object.fromEntries(
-      Object.entries(childEnv).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
-    ),
-  });
+  console.log(`Launching Electron (${executablePath})...`);
+  let electronApp: Awaited<ReturnType<typeof electron.launch>> | null = null;
 
   try {
-    const shellPage = await electronApp.firstWindow();
+    electronApp = await electron.launch({
+      executablePath,
+      args: [MAIN_ENTRY, "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage"],
+      env: Object.fromEntries(
+        Object.entries(childEnv).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
+      ),
+    });
+    const proc = electronApp.process();
+    proc.stdout?.on("data", (chunk: Buffer) => {
+      process.stdout.write(`[electron:out] ${chunk.toString()}`);
+    });
+    proc.stderr?.on("data", (chunk: Buffer) => {
+      process.stderr.write(`[electron:err] ${chunk.toString()}`);
+    });
+    console.log("Waiting for shell window...");
+    let shellPage = electronApp.windows().find((page) => page.url().includes("dist/renderer/index.html"));
+    if (!shellPage) {
+      await electronApp.firstWindow();
+      const deadline = Date.now() + 15_000;
+      while (!shellPage && Date.now() < deadline) {
+        shellPage = electronApp.windows().find((page) => page.url().includes("dist/renderer/index.html"));
+        if (!shellPage) await Bun.sleep(50);
+      }
+    }
+    if (!shellPage) {
+      throw new Error(
+        `Shell renderer window not found. Open windows: ${JSON.stringify(electronApp.windows().map((w) => w.url()))}`,
+      );
+    }
+    console.log(`Got shell window (${shellPage.url()}), setting viewport...`);
     await shellPage.setViewportSize({ width: 1440, height: 900 });
     await shellPage.waitForLoadState("domcontentloaded");
     await shellPage.waitForSelector('input[aria-label="Preview URL"]', { timeout: 15_000 });
+    shellPage.on("console", (msg) => {
+      if (msg.type() === "error") {
+        console.error(`[shell:console.error] ${msg.text()}`);
+      }
+    });
+    shellPage.on("pageerror", (error) => {
+      console.error(`[shell:pageerror] ${error.message}`);
+    });
+    console.log("Shell UI ready.");
 
     // 1. Device Sign-In view screenshot (real IPC -> local mock /auth/device/start -> live 8-letter code).
     const signInButton = shellPage.getByRole("button", { name: /sign in to critiqs cloud/i }).first();
     await signInButton.click();
+    await shellPage.getByRole("button", { name: /start sign-in/i }).click();
     await shellPage.waitForSelector('[data-testid="device-user-code"]', { timeout: 10_000 });
     const shownCode = (await shellPage.locator('[data-testid="device-user-code"]').innerText()).trim();
     if (shownCode !== "BCDF-GHJK") {
@@ -261,6 +339,8 @@ async function run(): Promise<void> {
     await shellPage.waitForTimeout(250);
     await saveShot(shellPage, "01-device-sign-in.png");
     await shellPage.getByRole("button", { name: /cancel/i }).click();
+    await shellPage.getByRole("button", { name: /^close$/i }).first().click();
+    await shellPage.waitForSelector(".modal-backdrop", { state: "detached", timeout: 5_000 });
     await shellPage.waitForTimeout(200);
 
     // 2. Create a real local SQLite project via Electron IPC (verifying loopback secret header + persistence).
@@ -360,15 +440,25 @@ async function run(): Promise<void> {
       const ports = [...ssOut.matchAll(/127\.0\.0\.1:(\d+).*?pid=(\d+)/g)]
         .filter((match) => Number(match[2]) === electronPid)
         .map((match) => Number(match[1]));
+      let sqlitePortCount = 0;
       for (const port of ports) {
         const res = await fetch(`http://127.0.0.1:${port}/critiqs/critiqs/config`);
-        console.log(`Live loopback security check 127.0.0.1:${port} -> HTTP ${res.status}`);
+        const body = await res.text();
+        const isDevTools =
+          res.status === 404 && (await fetch(`http://127.0.0.1:${port}/json/version`).then((r) => r.ok, () => false));
+        const isNodeInspector = res.status === 400 && body.includes("WebSockets request was expected");
+        console.log(
+          `Live loopback listener 127.0.0.1:${port} -> HTTP ${res.status}` +
+            (isDevTools ? " (CDP DevTools)" : isNodeInspector ? " (Node inspector)" : " (Local SQLite)"),
+        );
+        if (isDevTools || isNodeInspector) continue;
+        sqlitePortCount++;
         if (res.status !== 403) {
           throw new Error(`Expected 403 from unauthenticated local SQLite port ${port}, got ${res.status}`);
         }
       }
-      if (ports.length === 0) {
-        console.log(`Note: no 127.0.0.1 listener matched pid=${electronPid} in ss output.`);
+      if (sqlitePortCount !== 1) {
+        throw new Error(`Expected exactly 1 local SQLite listener for pid=${electronPid}, found ${sqlitePortCount} (ports=${JSON.stringify(ports)})`);
       }
     }
 
@@ -449,6 +539,7 @@ async function run(): Promise<void> {
     const urlInput = shellPage.locator('input[aria-label="Preview URL"]');
     await urlInput.fill(`${sample.baseUrl}/already-installed`);
     await urlInput.press("Enter");
+    await urlInput.blur();
     await shellPage.waitForFunction(
       () => {
         const el = document.querySelector('[data-testid="overlay-status"]');
@@ -476,7 +567,33 @@ async function run(): Promise<void> {
 
     console.log("All Electron E2E assertions and 5 screenshot captures passed.");
   } finally {
-    await electronApp.close().catch(() => undefined);
+    if (electronApp) {
+      const electronProc = electronApp.process();
+      await Promise.race([
+        electronApp.close().catch(() => undefined),
+        Bun.sleep(3_000).then(() => {
+          try {
+            electronProc.kill("SIGKILL");
+          } catch {
+            // Ignore already-exited Electron process.
+          }
+        }),
+      ]);
+      if (electronProc.exitCode === null) {
+        try {
+          electronProc.kill("SIGKILL");
+        } catch {
+          // Ignore already-exited Electron process.
+        }
+      }
+    }
+    if (xvfb) {
+      try {
+        xvfb.proc.kill("SIGKILL");
+      } catch {
+        // Ignore already-exited Xvfb process.
+      }
+    }
     await closeServer(sample.server);
     await Promise.all(mockCloud.servers.map(closeServer));
     rmSync(userDataDir, { recursive: true, force: true });

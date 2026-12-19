@@ -169,6 +169,21 @@ export function parseExternalHttpUrl(raw: string): string | null {
   return parsed.toString();
 }
 
+/** Returns false when going back would return to the initial internal `about:blank` entry. */
+export function canNavigateBack(history: {
+  canGoBack(): boolean;
+  getActiveIndex?(): number;
+  getEntryAtIndex?(index: number): { url: string } | undefined;
+}): boolean {
+  if (!history.canGoBack()) return false;
+  if (typeof history.getActiveIndex !== "function" || typeof history.getEntryAtIndex !== "function") {
+    return true;
+  }
+  const prevIndex = history.getActiveIndex() - 1;
+  if (prevIndex < 0) return false;
+  return history.getEntryAtIndex(prevIndex)?.url !== "about:blank";
+}
+
 /** Confirms an IPC message came directly from the expected `WebContents`'s main frame. */
 export function isTrustedMainFrameSender(
   sender: unknown,
@@ -254,6 +269,9 @@ export class PreviewManager {
     this.view.setBounds({ ...EMPTY_BOUNDS });
     this.view.setVisible(true);
     this.bindWebContentsEvents(this.view.webContents);
+    // Initialize the embedded Chromium target immediately so CDP/Playwright tools can attach
+    // instead of stalling on an uninitialized empty WebContentsView.
+    void this.view.webContents.loadURL("about:blank").catch(() => undefined);
   }
 
   getWebContents(): WebContents {
@@ -284,7 +302,7 @@ export class PreviewManager {
 
   goBack(): PreviewState {
     if (this.destroyed) return this.getState();
-    if (this.view.webContents.navigationHistory.canGoBack()) {
+    if (canNavigateBack(this.view.webContents.navigationHistory)) {
       this.view.webContents.navigationHistory.goBack();
     }
     this.syncNavigationState();
@@ -423,7 +441,7 @@ export class PreviewManager {
     const wc = this.view.webContents;
     if (this.destroyed || wc.isDestroyed()) return;
     this.updateState({
-      canGoBack: wc.navigationHistory.canGoBack(),
+      canGoBack: canNavigateBack(wc.navigationHistory),
       canGoForward: wc.navigationHistory.canGoForward(),
       ...overrides,
     });
@@ -475,6 +493,7 @@ export class PreviewManager {
     });
 
     wc.on("did-navigate", (_event, url) => {
+      if (url === "about:blank") return;
       this.syncNavigationState({ url, lastError: null, certificateErrorUrl: null });
     });
 
