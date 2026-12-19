@@ -527,7 +527,7 @@ export interface MockupTransport {
     continuation: boolean;
   }): Promise<LocalMockupTurnPlan>;
   /** Saves a Local AI answer, checked again by the backend, unless the mockup moved past `head` meanwhile. */
-  finishLocalAi?(args: { threadId: string; head: number; answer: LocalMockupTurnAnswer }): Promise<MockupReply>;
+  finishLocalAi?(args: { threadId: string; head: number; answer: LocalMockupTurnAnswer; partial?: boolean }): Promise<MockupReply>;
 }
 
 export const TransportContext = createContext<CritiqsTransport | null>(null);

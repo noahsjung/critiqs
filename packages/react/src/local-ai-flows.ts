@@ -128,7 +128,7 @@ export async function runLocalMockupReply({
 }: LocalRunner & { mockups: Required<Pick<MockupTransport, "prepareLocalAi" | "finishLocalAi">> } & Pick<Parameters<MockupTransport["mockupReply"]>[0], "threadId" | "snapshots" | "continuation">): Promise<MockupReply> {
   const plan = await mockups.prepareLocalAi({ threadId, snapshots, continuation });
   const answer = await ask(runner, mockupRequest(plan.input));
-  return await mockups.finishLocalAi({ threadId, head: plan.head, answer });
+  return await mockups.finishLocalAi({ threadId, head: plan.head, answer, partial: snapshots.some((entry) => !entry.complete) });
 }
 
 /**

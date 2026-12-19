@@ -1,22 +1,6 @@
 import { api } from "@critiqs/backend/api";
-import {
-  type LocalMockupTurnAnswer,
-  type LocalMockupTurnPlan,
-  type LocalSearchPlan,
-  type LocalSearchRetrieved,
-  type LocalTicketDraftPlan,
-  loadExport,
-  type Page,
-  type ReactionRow,
-  type SearchQuery,
-  type SearchResponse,
-  type SearchScope,
-  type ThreadDetail,
-  type ThreadDetailPage,
-  type TrackerId,
-} from "@critiqs/core";
+import { loadExport, type Page, type ReactionRow, type ThreadDetail, type ThreadDetailPage } from "@critiqs/core";
 import { ConvexProviderWithAuth, type ConvexReactClient, useConvexAuth, usePaginatedQuery } from "convex/react";
-import { makeFunctionReference } from "convex/server";
 import { ConvexError, type GenericId as Id } from "convex/values";
 import { type ReactNode, useCallback, useSyncExternalStore } from "react";
 import { anchorForBackend, creditsArg, type Deployment, locationForBackend, madeWithArg, mentionThreadArg, type PanelSurface, portalReturnArg } from "../deployment.ts";
@@ -24,28 +8,8 @@ import { uploadCapture, uploadFile } from "../capture-upload.ts";
 import { useUtcDay } from "../hooks.ts";
 import type { TokenSession } from "../session.ts";
 import type { NewCapture } from "@critiqs/core";
-import type { CritiqsTransport, MockupReply, MockupTransport, NewSnapshot, QueryState } from "../transport.ts";
+import type { CritiqsTransport, MockupTransport, NewSnapshot, QueryState } from "../transport.ts";
 import { useAllPages, useQueryState } from "./queries.ts";
-
-type DescribedCopy = { snapshotId: string; description: string; complete: boolean };
-
-/**
- * The backend's Local AI steps, named rather than read from the generated
- * `api`, so this client builds against a backend from before them; it calls
- * them only where the deployment reports `localAi`.
- */
-const LOCAL_AI = {
-  prepareSearch: makeFunctionReference<"mutation", { projectId: string; question: string; scope: SearchScope }, LocalSearchPlan>("search:prepareLocal"),
-  retrieveSearch: makeFunctionReference<"query", { projectId: string; query: SearchQuery; groups: LocalSearchPlan["groups"] }, LocalSearchRetrieved>("search:retrieveLocal"),
-  finalizeSearch: makeFunctionReference<"query", { projectId: string; response: SearchResponse }, SearchResponse>("search:finalizeLocal"),
-  prepareMockupTurn: makeFunctionReference<"mutation", { threadId: string; snapshots: DescribedCopy[]; continuation: boolean }, LocalMockupTurnPlan>("mockups:prepareLocalAi"),
-  finishMockupTurn: makeFunctionReference<"mutation", { threadId: string; head: number; answer: LocalMockupTurnAnswer }, MockupReply>("mockups:finishLocalAi"),
-  prepareTicketDraft: makeFunctionReference<
-    "action",
-    { threadId: string; tracker: TrackerId; destinationId: string | null; templateId: string | null },
-    LocalTicketDraftPlan
-  >("tickets:prepareLocalDraft"),
-};
 
 /**
  * Critiqs on Convex: Critiqs Cloud or a team's own deployment. Queries are live
@@ -257,9 +221,9 @@ export function convexTransport(client: ConvexReactClient, deployment: Deploymen
     search: ({ projectId, ...args }) => client.action(api.ai.search, { projectId: projectId as Id<"projects">, ...args }),
     ...(deployment.localAi === true
       ? {
-          prepareLocalSearch: (args) => mutation(LOCAL_AI.prepareSearch, args),
-          retrieveLocalSearch: (args) => client.query(LOCAL_AI.retrieveSearch, args),
-          finalizeLocalSearch: (args) => client.query(LOCAL_AI.finalizeSearch, args),
+          prepareLocalSearch: ({ projectId, ...args }) => mutation(api.search.prepareLocal, { projectId: projectId as Id<"projects">, ...args }),
+          retrieveLocalSearch: ({ projectId, ...args }) => client.query(api.search.retrieveLocal, { projectId: projectId as Id<"projects">, ...args }),
+          finalizeLocalSearch: ({ projectId, ...args }) => client.query(api.search.finalizeLocal, { projectId: projectId as Id<"projects">, ...args }),
         }
       : {}),
     useAiSettings: (projectId) =>
@@ -327,7 +291,9 @@ export function convexTransport(client: ConvexReactClient, deployment: Deploymen
       useTicketSettings: (projectId, enabled) => useQueryState(api.ticketStatus.settings, enabled ? { projectId } : "skip"),
       setResolveWhenDone: (projectId, on) => change(mutation(api.ticketStatus.setResolveWhenDone, { projectId, on })),
       setTicketDefaultDestination: (projectId, tracker, destinationId) => change(client.action(api.tickets.setDefaultDestination, { projectId: projectId as Id<"projects">, tracker, destinationId })),
-      ...(deployment.localAi === true ? { prepareLocalDraft: (args) => client.action(LOCAL_AI.prepareTicketDraft, args) } : {}),
+      ...(deployment.localAi === true
+        ? { prepareLocalDraft: ({ threadId, ...args }) => client.action(api.tickets.prepareLocalDraft, { threadId: threadId as Id<"threads">, ...args }) }
+        : {}),
     },
     ...(deployment.sso === true
       ? {
@@ -519,8 +485,19 @@ function convexMockups(client: ConvexReactClient, deployment: Deployment, sessio
       }),
     ...(deployment.localAi === true
       ? {
-          prepareLocalAi: (args) => mutation(LOCAL_AI.prepareMockupTurn, args),
-          finishLocalAi: (args) => mutation(LOCAL_AI.finishMockupTurn, args),
+          prepareLocalAi: ({ threadId, snapshots, continuation }) =>
+            mutation(api.mockups.prepareLocalAi, {
+              threadId: threadId as Id<"threads">,
+              snapshots: snapshots.map((entry) => ({ ...entry, snapshotId: entry.snapshotId as Id<"mockupSnapshots"> })),
+              continuation,
+            }),
+          finishLocalAi: ({ threadId, head, answer, partial }) =>
+            mutation(api.mockups.finishLocalAi, {
+              threadId: threadId as Id<"threads">,
+              head,
+              answer,
+              ...(partial === undefined ? {} : { partial }),
+            }),
         }
       : {}),
   };
