@@ -171,6 +171,22 @@
         "react-dom": "^19.3.1",
       },
     },
+    "packages/desktop-workflows": {
+      "name": "@critiqs/desktop-workflows",
+      "version": "0.0.0",
+      "devDependencies": {
+        "@happy-dom/global-registrator": "^21.0.4",
+        "@types/bun": "^1.4.5",
+        "@types/react": "^19.3.3",
+        "@types/react-dom": "^19.3.0",
+        "react": "^19.3.1",
+        "react-dom": "^19.3.1",
+      },
+      "peerDependencies": {
+        "react": ">=19",
+        "react-dom": ">=19",
+      },
+    },
     "packages/django": {
       "name": "critiqs-django",
       "version": "0.8.0",
@@ -505,6 +521,8 @@
     "@critiqs/backend": ["@critiqs/backend@workspace:packages/backend"],
 
     "@critiqs/core": ["@critiqs/core@workspace:packages/core"],
+
+    "@critiqs/desktop-workflows": ["@critiqs/desktop-workflows@workspace:packages/desktop-workflows"],
 
     "@critiqs/example-pilot": ["@critiqs/example-pilot@workspace:examples/pilot"],
 
