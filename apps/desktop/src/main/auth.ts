@@ -369,6 +369,7 @@ export class DesktopAuthManager {
   private state: DesktopAuthState;
   private activePoll: AbortController | null = null;
   private refreshInFlight: Promise<string | null> | null = null;
+  private signInAttemptId = 0;
   private generation = 0;
 
   constructor(options: DesktopAuthManagerOptions) {
@@ -494,15 +495,20 @@ export class DesktopAuthManager {
 
   async startDeviceSignIn(): Promise<DesktopAuthState> {
     this.abortActivePoll();
+    const attemptId = this.signInAttemptId;
+    const startedGeneration = this.generation;
+    const isStillCurrent = () => this.signInAttemptId === attemptId && this.generation === startedGeneration;
     const encryptionAvailable = this.store.isEncryptionAvailable();
 
     let deployment: DeploymentUrls;
     try {
       deployment = await this.resolveDeployment();
     } catch (error) {
+      if (!isStillCurrent()) return this.getPublicState();
       this.emit({ status: "signed-out", encryptionAvailable, error: formatError(error) });
       return this.getPublicState();
     }
+    if (!isStillCurrent()) return this.getPublicState();
 
     const binding: OriginBinding = {
       backend: new URL(deployment.backendUrl).origin,
@@ -518,9 +524,11 @@ export class DesktopAuthManager {
         body: JSON.stringify({ keepSignedIn: true, backend: binding.backend, site: binding.site }),
       });
     } catch (error) {
+      if (!isStillCurrent()) return this.getPublicState();
       this.emit({ status: "signed-out", encryptionAvailable, error: formatError(error) });
       return this.getPublicState();
     }
+    if (!isStillCurrent()) return this.getPublicState();
 
     if (response.status === 429) {
       this.emit({ status: "signed-out", encryptionAvailable, error: "Too many sign-in attempts. Wait a minute and try again." });
@@ -532,6 +540,7 @@ export class DesktopAuthManager {
     }
 
     const started: unknown = await response.json().catch(() => null);
+    if (!isStillCurrent()) return this.getPublicState();
     if (!isRecord(started)) {
       this.emit({ status: "signed-out", encryptionAvailable, error: "Sign-in service returned an invalid start response." });
       return this.getPublicState();
@@ -563,7 +572,6 @@ export class DesktopAuthManager {
     const initialInterval = Math.max(1, Number(started.interval) || DEFAULT_DEVICE_INTERVAL_S);
     const controller = new AbortController();
     this.activePoll = controller;
-    const startedGeneration = this.generation;
 
     this.emit({
       status: "awaiting-approval",
@@ -581,6 +589,9 @@ export class DesktopAuthManager {
       await this.openVerificationUrl(verificationUrl);
     } catch {
       // Browser launcher failures still allow entering the code manually.
+    }
+    if (!isStillCurrent() || this.activePoll !== controller || controller.signal.aborted) {
+      return this.getPublicState();
     }
 
     void this.pollDeviceGrant({
@@ -623,10 +634,16 @@ export class DesktopAuthManager {
   }
 
   async setDisplayName(name: string): Promise<boolean> {
-    const current = this.session;
-    if (current === null) return false;
     const trimmed = name.trim();
     if (trimmed === "" || trimmed.length > 60) return false;
+    if (this.refreshInFlight !== null) {
+      await this.refreshInFlight;
+    }
+    if (this.session?.nextRefreshToken !== undefined) {
+      await this.getAccessToken({ forceRefresh: true });
+    }
+    const current = this.session;
+    if (current === null) return false;
     const startedGeneration = this.generation;
 
     let response: Response;
@@ -645,7 +662,9 @@ export class DesktopAuthManager {
     }
 
     if (response.status === 401) {
-      if (this.generation === startedGeneration) this.clearLocalSession("Your sign-in has ended.");
+      if (this.generation === startedGeneration && this.session?.refreshToken === current.refreshToken) {
+        this.clearLocalSession("Your sign-in has ended.");
+      }
       return false;
     }
     if (!response.ok) return false;
@@ -676,6 +695,7 @@ export class DesktopAuthManager {
   }
 
   private abortActivePoll(): void {
+    this.signInAttemptId += 1;
     if (this.activePoll !== null) {
       this.activePoll.abort();
       this.activePoll = null;
@@ -860,6 +880,19 @@ export class DesktopAuthManager {
         this.clearLocalSession("Your sign-in has ended. Sign in again.");
       }
       return null;
+    }
+
+    if (response.status === 400) {
+      if (
+        this.generation === startedGeneration &&
+        this.session?.refreshToken === current.refreshToken &&
+        this.session.nextRefreshToken !== undefined
+      ) {
+        const { nextRefreshToken: _dropped, ...cleaned } = this.session;
+        this.session = cleaned;
+        this.store.save(cleaned);
+      }
+      return forceRefresh || current.expiresAt <= this.now() ? null : current.accessToken;
     }
 
     const body: unknown = await response.json().catch(() => null);

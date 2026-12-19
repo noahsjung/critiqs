@@ -1,4 +1,5 @@
 import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
 import type {
   BaseWindow,
   Event,
@@ -194,6 +195,38 @@ export function isTrustedMainFrameSender(
   return sender === expectedWebContents && senderFrame != null && senderFrame === expectedWebContents.mainFrame;
 }
 
+/** Confirms a shell frame URL matches the packaged renderer HTML file or the dev server origin. */
+export function isTrustedShellFrameUrl(
+  frameUrl: string,
+  rendererHtmlPath: string,
+  devServerUrl?: string | null,
+): boolean {
+  if (typeof frameUrl !== "string" || frameUrl === "") return false;
+  let frame: URL;
+  try {
+    frame = new URL(frameUrl);
+  } catch {
+    return false;
+  }
+  const trimmedDev = devServerUrl?.trim() ?? "";
+  if (trimmedDev !== "") {
+    let dev: URL;
+    try {
+      dev = new URL(trimmedDev);
+    } catch {
+      return false;
+    }
+    return (frame.protocol === "http:" || frame.protocol === "https:") && frame.origin === dev.origin;
+  }
+  const expectedPath = pathToFileURL(rendererHtmlPath).pathname;
+  return frame.protocol === "file:" && frame.pathname === expectedPath;
+}
+
+/** Allows opening an external popup tab only shortly after user input, with a burst rate limit. */
+export function shouldAllowPreviewPopup(now: number, lastInputAt: number, lastPopupAt: number): boolean {
+  return lastInputAt > 0 && now - lastInputAt <= 2_000 && (lastPopupAt === 0 || now - lastPopupAt >= 500);
+}
+
 function isHttpOrHttpsUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl);
@@ -222,6 +255,8 @@ export class PreviewManager {
   private readonly window: BaseWindow;
   private activeTarget: ActivePreviewTarget;
   private stageBounds: PreviewBounds = { ...EMPTY_BOUNDS };
+  private lastInputAt = 0;
+  private lastPopupAt = 0;
   private destroyed = false;
   private state: PreviewState;
 
@@ -267,7 +302,7 @@ export class PreviewManager {
 
     this.window.contentView.addChildView(this.view);
     this.view.setBounds({ ...EMPTY_BOUNDS });
-    this.view.setVisible(true);
+    this.view.setVisible(false);
     this.bindWebContentsEvents(this.view.webContents);
     // Initialize the embedded Chromium target immediately so CDP/Playwright tools can attach
     // instead of stalling on an uninitialized empty WebContentsView.
@@ -294,6 +329,7 @@ export class PreviewManager {
       lastError: null,
       certificateErrorUrl: null,
     });
+    this.applyBounds();
     void this.view.webContents.loadURL(parsed).catch(() => {
       // Main-frame load errors are reported through `did-fail-load`.
     });
@@ -346,13 +382,7 @@ export class PreviewManager {
   setVisible(visible: boolean): void {
     if (this.destroyed) return;
     this.updateState({ visible });
-    if (!visible) {
-      this.view.setVisible(false);
-      this.view.setBounds({ ...EMPTY_BOUNDS });
-      return;
-    }
     this.applyBounds();
-    this.view.setVisible(true);
   }
 
   toggleDevTools(): PreviewState {
@@ -422,14 +452,19 @@ export class PreviewManager {
     }
   }
 
+  private shouldBeVisible(): boolean {
+    return this.state.visible && this.state.url !== "";
+  }
+
   private applyBounds(): void {
-    if (!this.state.visible) {
+    if (!this.shouldBeVisible()) {
       this.view.setVisible(false);
       this.view.setBounds({ ...EMPTY_BOUNDS });
       return;
     }
     const computed = computeViewportBounds(this.stageBounds, this.state.viewport);
     this.view.setBounds(computed);
+    this.view.setVisible(true);
   }
 
   private sendToPreview(channel: string, ...args: unknown[]): void {
@@ -458,9 +493,17 @@ export class PreviewManager {
   }
 
   private bindWebContentsEvents(wc: WebContents): void {
+    wc.on("before-input-event", (_event, input) => {
+      if (input.type === "mouseDown" || input.type === "mouseUp" || input.type === "keyDown") {
+        this.lastInputAt = Date.now();
+      }
+    });
+
     wc.setWindowOpenHandler((details: HandlerDetails) => {
       const externalUrl = parseExternalHttpUrl(details.url);
-      if (externalUrl !== null) {
+      const now = Date.now();
+      if (externalUrl !== null && shouldAllowPreviewPopup(now, this.lastInputAt, this.lastPopupAt)) {
+        this.lastPopupAt = now;
         this.options.onOpenExternal(externalUrl);
       }
       return { action: "deny" };

@@ -54,6 +54,14 @@ export interface DesktopPluginRegistry {
   localAi?: DesktopLocalAiSlots;
 }
 
-export type DesktopExtensionHandler = (payload: unknown) => unknown | Promise<unknown>;
+export interface DesktopExtensionHandlerContext {
+  emit(event: string, payload?: unknown): void;
+  signal: AbortSignal;
+}
+
+export type DesktopExtensionHandler = (
+  payload: unknown,
+  context: DesktopExtensionHandlerContext,
+) => unknown | Promise<unknown>;
 
 export type DesktopExtensionHandlerMap = Partial<Record<DesktopExtensionNamespace, Record<string, DesktopExtensionHandler>>>;

@@ -14,6 +14,7 @@ function assertNamespace(namespace: string): asserts namespace is DesktopExtensi
 /** Dispatches IPC calls and events between Track A's desktop shell and optional extension plugins. */
 export class DesktopExtensionHost {
   private readonly handlers = new Map<DesktopExtensionNamespace, Map<string, DesktopExtensionHandler>>();
+  private readonly shutdownController = new AbortController();
   private emitter: DesktopExtensionEmitter | null = null;
 
   register(namespace: DesktopExtensionNamespace, action: string, handler: DesktopExtensionHandler): void {
@@ -46,7 +47,10 @@ export class DesktopExtensionHost {
     if (handler === undefined) {
       throw new Error(`No handler registered for desktop extension action "${namespace}:${action}".`);
     }
-    return (await handler(payload)) as TResult;
+    return (await handler(payload, {
+      emit: (event, data) => this.emit(namespace, event, data),
+      signal: this.shutdownController.signal,
+    })) as TResult;
   }
 
   setEmitter(emitter: DesktopExtensionEmitter | null): void {
@@ -56,5 +60,9 @@ export class DesktopExtensionHost {
   emit(namespace: DesktopExtensionNamespace, event: string, payload: unknown): void {
     assertNamespace(namespace);
     this.emitter?.(namespace, event, payload);
+  }
+
+  dispose(): void {
+    this.shutdownController.abort();
   }
 }

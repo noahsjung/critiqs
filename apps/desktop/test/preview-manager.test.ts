@@ -4,8 +4,10 @@ import {
   computeViewportBounds,
   isAllowedSelfSignedLocalHost,
   isTrustedMainFrameSender,
+  isTrustedShellFrameUrl,
   parseExternalHttpUrl,
   parsePreviewNavigationUrl,
+  shouldAllowPreviewPopup,
 } from "../src/main/preview-manager.ts";
 
 describe("computeViewportBounds", () => {
@@ -150,5 +152,35 @@ describe("isTrustedMainFrameSender", () => {
     expect(isTrustedMainFrameSender(other, mainFrame, expected)).toBe(false);
     expect(isTrustedMainFrameSender(expected, null, expected)).toBe(false);
     expect(isTrustedMainFrameSender(null, null, null)).toBe(false);
+  });
+});
+
+describe("isTrustedShellFrameUrl", () => {
+  const htmlPath = "/app/dist/renderer/index.html";
+
+  test("allows exact packaged file URL with optional query or hash and rejects other origins", () => {
+    expect(isTrustedShellFrameUrl("file:///app/dist/renderer/index.html", htmlPath)).toBe(true);
+    expect(isTrustedShellFrameUrl("file:///app/dist/renderer/index.html?x=1#view", htmlPath)).toBe(true);
+    expect(isTrustedShellFrameUrl("file:///app/dist/renderer/other.html", htmlPath)).toBe(false);
+    expect(isTrustedShellFrameUrl("file:///etc/passwd", htmlPath)).toBe(false);
+    expect(isTrustedShellFrameUrl("http://attacker.localhost:38489/", htmlPath)).toBe(false);
+    expect(isTrustedShellFrameUrl("not-a-url", htmlPath)).toBe(false);
+  });
+
+  test("allows same-origin dev server URLs only when devServerUrl is configured", () => {
+    expect(isTrustedShellFrameUrl("http://localhost:5173/index.html", htmlPath, "http://localhost:5173")).toBe(true);
+    expect(isTrustedShellFrameUrl("http://localhost:5173/sub", htmlPath, "http://localhost:5173")).toBe(true);
+    expect(isTrustedShellFrameUrl("http://evil.localhost:5173/", htmlPath, "http://localhost:5173")).toBe(false);
+    expect(isTrustedShellFrameUrl("file:///app/dist/renderer/index.html", htmlPath, "http://localhost:5173")).toBe(false);
+  });
+});
+
+describe("shouldAllowPreviewPopup", () => {
+  test("requires recent user interaction and rate-limits rapid popups", () => {
+    expect(shouldAllowPreviewPopup(10_000, 0, 0)).toBe(false);
+    expect(shouldAllowPreviewPopup(10_000, 7_999, 0)).toBe(false);
+    expect(shouldAllowPreviewPopup(10_000, 8_000, 0)).toBe(true);
+    expect(shouldAllowPreviewPopup(10_200, 9_900, 10_000)).toBe(false);
+    expect(shouldAllowPreviewPopup(10_500, 9_900, 10_000)).toBe(true);
   });
 });

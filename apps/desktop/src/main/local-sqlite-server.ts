@@ -15,6 +15,8 @@ import type {
 import type { ProjectStore } from "./project-store.ts";
 
 export const LOCAL_TOKEN_HEADER = "x-critiqs-desktop-local-token";
+const MAX_LOCAL_PROXY_BODY_BYTES = 25 * 1024 * 1024;
+const MAX_LOCAL_PROXY_BASE64_LENGTH = Math.ceil((MAX_LOCAL_PROXY_BODY_BYTES * 4) / 3) + 4;
 
 const LOCAL_FALLBACK_USER = {
   id: "u_desktop_local",
@@ -271,17 +273,41 @@ export async function startLocalSqliteServer(options: LocalSqliteServerOptions):
       const headers = buildProxyHeaders(request.headers, secretToken);
       const hasBinaryBody = method !== "GET" && method !== "HEAD" && typeof request.bodyBase64 === "string" && request.bodyBase64.length > 0;
       const hasTextBody = method !== "GET" && method !== "HEAD" && !hasBinaryBody && request.body !== null;
+      let requestBody: BodyInit | undefined;
+      if (hasBinaryBody) {
+        if (request.bodyBase64!.length > MAX_LOCAL_PROXY_BASE64_LENGTH) {
+          throw new Error("Local SQLite proxy request body exceeds the 25 MiB limit.");
+        }
+        const decoded = Buffer.from(request.bodyBase64!, "base64");
+        if (decoded.byteLength > MAX_LOCAL_PROXY_BODY_BYTES) {
+          throw new Error("Local SQLite proxy request body exceeds the 25 MiB limit.");
+        }
+        requestBody = new Uint8Array(decoded);
+      } else if (hasTextBody) {
+        if (Buffer.byteLength(request.body!, "utf8") > MAX_LOCAL_PROXY_BODY_BYTES) {
+          throw new Error("Local SQLite proxy request body exceeds the 25 MiB limit.");
+        }
+        requestBody = request.body!;
+      }
       const response = await fetch(`${origin}${pathAndQuery}`, {
         method,
         headers,
-        ...(hasBinaryBody ? { body: Buffer.from(request.bodyBase64!, "base64") } : hasTextBody ? { body: request.body } : {}),
+        ...(requestBody !== undefined ? { body: requestBody } : {}),
         redirect: "manual",
       });
+      const contentLengthHeader = response.headers.get("content-length");
+      if (contentLengthHeader !== null && Number(contentLengthHeader) > MAX_LOCAL_PROXY_BODY_BYTES) {
+        throw new Error("Local SQLite proxy response body exceeds the 25 MiB limit.");
+      }
       const responseHeaders: Record<string, string> = {};
       response.headers.forEach((value, name) => {
         responseHeaders[name] = value;
       });
-      const bodyBase64 = Buffer.from(await response.arrayBuffer()).toString("base64");
+      const responseBytes = Buffer.from(await response.arrayBuffer());
+      if (responseBytes.byteLength > MAX_LOCAL_PROXY_BODY_BYTES) {
+        throw new Error("Local SQLite proxy response body exceeds the 25 MiB limit.");
+      }
+      const bodyBase64 = responseBytes.toString("base64");
       return {
         status: response.status,
         statusText: response.statusText,

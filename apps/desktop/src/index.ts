@@ -1,4 +1,3 @@
-export { DesktopApp, type DesktopAppProps } from "./renderer/DesktopApp.tsx";
 export { EXTENSION_NAMESPACES, PREVIEW_CHANNELS, SHELL_CHANNELS } from "./shared/ipc.ts";
 export type {
   DesktopExtensionBridge,
@@ -8,6 +7,7 @@ export type {
 } from "./shared/ipc.ts";
 export type {
   DesktopExtensionHandler,
+  DesktopExtensionHandlerContext,
   DesktopExtensionHandlerMap,
   DesktopLocalAiSlots,
   DesktopPluginRegistry,
@@ -40,4 +40,3 @@ export type {
   ViewportPreset,
   ViewportPresetId,
 } from "./shared/types.ts";
-export { DesktopExtensionHost } from "./main/extensions.ts";
