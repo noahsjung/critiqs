@@ -432,6 +432,7 @@ function Thread(props: ThreadViewProps & { thread: ThreadDetail }) {
           accounts={connected}
           drafting={ticketsOffer.offered.drafting === true}
           modelLists={ticketsOffer.modelLists === true}
+          localAi={ticketsOffer.localAi === true}
           onSetUpAi={ticketsOffer.onSetUpAi ?? null}
           installUrls={Object.fromEntries(ticketsOffer.offered.trackers.flatMap((entry) => (entry.installUrl === undefined ? [] : [[entry.id, entry.installUrl]])))}
           returnFocus={moreButton.current}

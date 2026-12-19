@@ -19,6 +19,8 @@ import {
   type ThreadRow,
   titleFrom,
 } from "../../mockup/state.ts";
+import { localLabel, useLocalRunner } from "../../local-ai.tsx";
+import { runLocalMockupReply } from "../../local-ai-flows.ts";
 import type { LiveThread } from "../../model.ts";
 import { errorMessage, type MockupTransport, useTransport } from "../../transport.ts";
 import { openLayer } from "../common.tsx";
@@ -106,6 +108,8 @@ export function MockupMode(props: {
   onSetUpAi: (() => void) | null;
   /** The backend reports which models the reviewer's requests may choose among. */
   modelLists?: boolean;
+  /** The backend serves Local AI steps: with Local AI on in Your AI, the reviewer's own subscription answers, at no cost. */
+  localAi?: boolean;
   /**
    * Whether the live page is beneath the copy, as when installed. False in a
    * window of its own, such as the browser extension's Mockup tab: holding O
@@ -173,8 +177,15 @@ export function MockupMode(props: {
   // The live page's width: its frame's, where it is in one, or this window's content area beside the pushed panel.
   const liveWidth = area?.frame.width ?? Math.max(1, width - canvasPushWidth);
   const canvas = useRef<CanvasHandle>(null);
+  // The reviewer's own local AI, where it is on and the backend serves its steps: turns run there instead, at no cost.
+  const localSteps = mockups.prepareLocalAi !== undefined && mockups.finishLocalAi !== undefined ? { prepareLocalAi: mockups.prepareLocalAi, finishLocalAi: mockups.finishLocalAi } : null;
+  const local = useLocalRunner(props.localAi === true && localSteps !== null);
+  const localTurn = local === null || localSteps === null ? null : { ...local, mockups: localSteps };
+  /** Read when each turn starts, so trying again uses the AI chosen now. */
+  const localRef = useRef(localTurn);
+  localRef.current = localTurn;
   // The models the reviewer's connection offers here; a choice shows only when there are several.
-  const choiceQuery = transport.useAiChoice(props.modelLists === true ? projectId : null);
+  const choiceQuery = transport.useAiChoice(props.modelLists === true && local === null ? projectId : null);
   const offered = choiceQuery.status === "ready" && choiceQuery.data.models.length > 1 ? choiceQuery.data.models : [];
   const [rememberedModel, rememberModel] = useStoredState<string | null>(`critiqs:mockup-model:${projectId}`, null);
   const model =
@@ -186,7 +197,14 @@ export function MockupMode(props: {
   /** Read when each turn starts, so trying again uses the model chosen now. */
   const modelRef = useRef(model);
   modelRef.current = model;
-  const modelChoice = model === undefined ? undefined : <ModelChoice models={offered} value={model} onChange={rememberModel} />;
+  const modelChoice =
+    local !== null ? (
+      <span className="model-choice local" title={`Runs on your computer with your ${local.provider.label} subscription. No credits.`}>
+        {localLabel(local.provider)}
+      </span>
+    ) : model === undefined ? undefined : (
+      <ModelChoice models={offered} value={model} onChange={rememberModel} />
+    );
   /** Where each copy was scrolled when it was taken here, so it opens there. */
   const scrollOf = useRef(new Map<string, number>());
   const unmounted = useRef(false);
@@ -335,7 +353,9 @@ export function MockupMode(props: {
         };
         // Set now, not on the next render, so nothing can start a second turn in between.
         aiBusyRef.current = true;
-        runAiTurn({ threadId, snapshotIds, describe, reply: mockups.mockupReply, model: modelRef.current, onProgress: update })
+        const runner = localRef.current;
+        const reply: MockupTransport["mockupReply"] = runner === null ? mockups.mockupReply : ({ snapshots, continuation }) => runLocalMockupReply({ ...runner, threadId, snapshots, continuation });
+        runAiTurn({ threadId, snapshotIds, describe, reply, model: runner === null ? modelRef.current : undefined, onProgress: update })
           .then(() => update(null))
           .catch((error) => update(turnFailure(error)));
       };

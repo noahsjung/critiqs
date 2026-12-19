@@ -1,8 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
-import type { AiSettingsView, PersonalAiSettingsView, SearchResponse } from "@critiqs/core";
+import type { AiSettingsView, CritiqsLocalAiBridge, LocalAiDetectionResult, LocalAiSelection, PersonalAiSettingsView, SearchResponse } from "@critiqs/core";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { App } from "../src/App.tsx";
+import { LocalAiProvider } from "../src/local-ai.tsx";
 import { Session } from "../src/session.ts";
 import { TransportContext } from "../src/transport.ts";
 import { TagsAiDialog } from "../src/ui/TagsAiDialog.tsx";
@@ -83,7 +84,10 @@ function backend(overrides: Partial<FakeBackend> = {}): FakeBackend {
 }
 
 /** The whole interface, signed in, in a shadow root as on a prototype. */
-async function mount(data: FakeBackend, { personalAi = true, sidebar = false, website }: { personalAi?: boolean; sidebar?: boolean; website?: string } = {}) {
+async function mount(
+  data: FakeBackend,
+  { personalAi = true, sidebar = false, website, localAi }: { personalAi?: boolean; sidebar?: boolean; website?: string; localAi?: CritiqsLocalAiBridge } = {},
+) {
   (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL("https://prototype.example/pilot");
   const payload = btoa(JSON.stringify({ sub: "dana", name: "Dana", email: "dana@example.com" }));
   localStorage.setItem(`critiqs:session:${SIGN_IN}`, JSON.stringify({ accessToken: `header.${payload}.signature`, refreshToken: "fixture", expiresAt: Date.now() + 900_000 }));
@@ -95,12 +99,23 @@ async function mount(data: FakeBackend, { personalAi = true, sidebar = false, we
   shadow.append(inner);
   root = createRoot(inner);
   const session = new Session(SIGN_IN, localStorage, async () => new Response(null, { status: 204 }));
-  const deployment = { backendUrl: "https://backend.convex.cloud", siteUrl: "https://backend.convex.site", signInUrl: SIGN_IN, transport: "convex", signIn: null, personalAi, ...(website === undefined ? {} : { website }) } as const;
+  const deployment = {
+    backendUrl: "https://backend.convex.cloud",
+    siteUrl: "https://backend.convex.site",
+    signInUrl: SIGN_IN,
+    transport: "convex",
+    signIn: null,
+    personalAi,
+    ...(website === undefined ? {} : { website }),
+    ...(localAi === undefined ? {} : { localAi: true }),
+  } as const;
   await act(async () =>
     root!.render(
-      <TransportContext.Provider value={fakeTransport(data)}>
-        <App props={{ projectId: "project", getContext: () => ({ screen: "pilot" }) }} deployment={deployment} session={session} host={host!} shadow={host!.shadowRoot!} />
-      </TransportContext.Provider>,
+      <LocalAiProvider bridge={localAi}>
+        <TransportContext.Provider value={fakeTransport(data)}>
+          <App props={{ projectId: "project", getContext: () => ({ screen: "pilot" }) }} deployment={deployment} session={session} host={host!} shadow={host!.shadowRoot!} />
+        </TransportContext.Provider>
+      </LocalAiProvider>,
     ),
   );
   await settle();
@@ -1225,4 +1240,225 @@ test("the avatar menu links to the reviewer's projects on the Critiqs website, i
   shadow = await mount(backend());
   await click(shadow.querySelector('button[aria-label="Signed in as Dana"]'));
   expect([...shadow.querySelectorAll('[role="menu"] [role="menuitem"]')].map((item) => item.textContent?.trim())).not.toContain("Your projects");
+});
+
+// ---------------------------------------------------------------------------
+// Local AI: the person's own subscriptions, run by the CLIs on their computer
+// through the host's bridge (Critiqs Desktop), and kept on this device only.
+
+const DETECTED: LocalAiDetectionResult = {
+  providers: [
+    { id: "claude", label: "Claude", subtitle: "Runs Claude Code", binary: "claude", available: true, ready: true, version: "1.2.3", statusText: "Signed in", models: ["sonnet", "opus"], defaultModel: "sonnet" },
+    { id: "codex", label: "Codex", subtitle: "Runs Codex CLI", binary: "codex", available: true, ready: false, version: "v0.9.0", statusText: "Run codex login" },
+    { id: "agy", label: "Antigravity (Google)", subtitle: "Runs Antigravity", binary: "agy", available: false, ready: false, version: null, statusText: "Not found on PATH" },
+    { id: "gemini", label: "Gemini CLI", subtitle: "Runs Gemini CLI", binary: "gemini", available: true, ready: true, version: null, statusText: "Signed in" },
+  ],
+  anthropicApiKeyOverride: false,
+  detectedAt: 1,
+};
+
+/** A bridge that reports `detected`, recording what it was asked. */
+function fakeBridge(detected: LocalAiDetectionResult = DETECTED, { stored = null, test = true }: { stored?: LocalAiSelection | null; test?: boolean } = {}) {
+  const calls = { detect: 0, saved: [] as LocalAiSelection[], tested: [] as [string, string | null | undefined][] };
+  const bridge: CritiqsLocalAiBridge = {
+    detectProviders: async () => {
+      calls.detect++;
+      return detected;
+    },
+    generateStructured: async () => ({ ok: false, code: "unknown", message: "Not in this test" }),
+    getSelection: () => stored,
+    setSelection: (selection) => void calls.saved.push(selection),
+    ...(test
+      ? {
+          testProvider: async (provider: string, model?: string | null) => {
+            calls.tested.push([provider, model]);
+            return provider === "claude" ? { ok: true as const, message: "Claude answered." } : { ok: false as const, code: "auth" as const, message: "Sign in to Gemini CLI." };
+          },
+        }
+      : {}),
+  };
+  return { bridge, calls };
+}
+
+/** Your AI on its own, with the host's bridge where there is one. */
+function YourAiWith({ bridge, personalAi }: { bridge: CritiqsLocalAiBridge | undefined; personalAi?: boolean }) {
+  return (
+    <LocalAiProvider bridge={bridge}>
+      <YourAiDialog onClose={() => undefined} notify={() => undefined} {...(personalAi === undefined ? {} : { personalAi })} />
+    </LocalAiProvider>
+  );
+}
+
+const section = (scope: ParentNode) => scope.querySelector<HTMLElement>("section.local-ai");
+const providerRow = (scope: ParentNode, label: string) =>
+  [...scope.querySelectorAll<HTMLElement>(".local-ai-provider")].find((row) => row.querySelector(".ds-row-label span")?.textContent === label) ?? null;
+const localSwitch = (scope: ParentNode) => {
+  const label = [...scope.querySelectorAll(".ds-row-label")].find((each) => each.textContent === "Use for AI you start")!;
+  return scope.querySelector<HTMLButtonElement>(`[role="switch"][aria-labelledby="${label.id}"]`);
+};
+const storedChoice = () => JSON.parse(localStorage.getItem("critiqs:local-ai") ?? "null") as LocalAiSelection | null;
+
+test("in a plain browser, without a bridge, Your AI is exactly as before: no Local AI section, and nothing about it stored", async () => {
+  // React's generated ids count up across renders; everything else must match.
+  const markup = (scope: HTMLElement) => scope.innerHTML.replace(/_r_[0-9a-z]+_/g, "_id_");
+  const plain = await render(<YourAi />, backend());
+  const before = markup(plain);
+  await act(async () => root?.unmount());
+  container?.remove();
+
+  const wrapped = await render(<YourAiWith bridge={undefined} />, backend());
+  expect(markup(wrapped)).toBe(before);
+  expect(section(wrapped)).toBeNull();
+  expect(wrapped.textContent).not.toContain("Local AI");
+  expect(localStorage.getItem("critiqs:local-ai")).toBeNull();
+});
+
+test("with a bridge, Your AI lists this computer's AI apps with their state, under Anthropic's naming, and checks again on request", async () => {
+  const { bridge, calls } = fakeBridge();
+  const scope = await render(<YourAiWith bridge={bridge} />, backend());
+  const local = section(scope)!;
+  expect(local.querySelector(".ds-section-title")!.textContent).toBe("Local AI (your subscription)");
+  // Your AI's own settings stay as they were above it.
+  expect(select(scope, "Model")!.textContent).toBe("Fast");
+  expect(calls.detect).toBeGreaterThanOrEqual(1);
+
+  const claude = providerRow(local, "Claude")!;
+  expect(claude.textContent).toContain("Runs Claude Code");
+  expect(claude.querySelector(".badge")!.textContent).toBe("Ready");
+  expect(claude.textContent).toContain("v1.2.3");
+  expect(providerRow(local, "Codex")!.querySelector(".badge")!.textContent).toBe("Sign in needed");
+  expect(providerRow(local, "Codex")!.textContent).toContain("v0.9.0");
+  expect(providerRow(local, "Antigravity (Google)")!.querySelector(".badge")!.textContent).toBe("Not installed");
+  expect(providerRow(local, "Gemini CLI")!.querySelector(".badge")!.textContent).toBe("Ready");
+  expect(scope.textContent).not.toContain("Claude Code Agent");
+  // No warning while ANTHROPIC_API_KEY isn't set.
+  expect(local.querySelector(".warning")).toBeNull();
+  expect(local.querySelector(":scope > p.note")!.textContent).toContain("Tag grouping still uses the project's AI");
+
+  const before = calls.detect;
+  await click(button(local, "Check again"));
+  expect(calls.detect).toBe(before + 1);
+});
+
+test("Your AI warns when ANTHROPIC_API_KEY would bill Claude Code to API credits instead of the subscription", async () => {
+  const { bridge } = fakeBridge({ ...DETECTED, anthropicApiKeyOverride: true });
+  const scope = await render(<YourAiWith bridge={bridge} />, backend());
+  const warning = section(scope)!.querySelector('.warning[role="status"]')!;
+  expect(warning.textContent).toBe("ANTHROPIC_API_KEY is set in your environment. Claude Code will bill API credits instead of your Claude subscription until you unset it.");
+});
+
+test("Test asks the CLI to answer, and shows how it went in its row, saving nothing", async () => {
+  const data = backend();
+  const { bridge, calls } = fakeBridge();
+  const scope = await render(<YourAiWith bridge={bridge} />, data);
+  const local = section(scope)!;
+  // Only installed apps can be tested.
+  expect(button(providerRow(local, "Antigravity (Google)")!, "Test")).toBeNull();
+  await click(button(providerRow(local, "Claude")!, "Test"));
+  expect(providerRow(local, "Claude")!.querySelector('[role="status"]')!.textContent).toBe("Claude answered.");
+  await click(button(providerRow(local, "Gemini CLI")!, "Test"));
+  const failed = providerRow(local, "Gemini CLI")!.querySelector('[role="status"]')!;
+  expect(failed.textContent).toBe("Sign in to Gemini CLI.");
+  expect(failed.className).toBe("error");
+  expect(calls.tested.map(([provider]) => provider)).toEqual(["claude", "gemini"]);
+  expect(calls.saved).toEqual([]);
+  expect(data.calls).toEqual([]);
+
+  // Without the bridge's test, there is no Test.
+  await act(async () => root?.unmount());
+  container?.remove();
+  const untested = await render(<YourAiWith bridge={fakeBridge(DETECTED, { test: false }).bridge} />, backend());
+  expect(button(section(untested)!, "Test")).toBeNull();
+});
+
+test("turning Local AI on keeps the choice on this device only, in this browser and the bridge, never with Your AI's settings", async () => {
+  const data = backend();
+  const { bridge, calls } = fakeBridge();
+  const scope = await render(<YourAiWith bridge={bridge} />, data);
+  const local = section(scope)!;
+  expect(localSwitch(local)!.getAttribute("aria-checked")).toBe("false");
+
+  await click(localSwitch(local));
+  // The first ready app is chosen, with its default model.
+  expect(storedChoice()).toEqual({ enabled: true, provider: "claude", model: null });
+  expect(calls.saved.at(-1)).toEqual({ enabled: true, provider: "claude", model: null });
+  expect(select(local, "Runs on")!.textContent).toBe("Claude");
+  expect(select(local, "Model")!.textContent).toBe("sonnet");
+  // Only ready apps are offered, each with what it runs.
+  expect(await options(local, "Runs on")).toEqual([
+    ["Claude", "Runs Claude Code", true],
+    ["Gemini CLI", "Runs Gemini CLI", false],
+  ]);
+
+  await choose(local, "Model", "opus");
+  expect(storedChoice()).toEqual({ enabled: true, provider: "claude", model: "opus" });
+  await choose(local, "Runs on", "Gemini CLI");
+  expect(storedChoice()).toEqual({ enabled: true, provider: "gemini", model: null });
+  // Gemini CLI lists no models, so there is no model to choose.
+  expect(select(local, "Model")).toBeNull();
+
+  await click(localSwitch(local));
+  expect(storedChoice()).toEqual({ enabled: false, provider: "gemini", model: null });
+  // Nothing went to the backend: no save of Your AI's settings, no key.
+  expect(data.calls!.some((call) => call.name === "savePersonalAiSettings")).toBe(false);
+  expect(data.calls).toEqual([]);
+});
+
+test("the bridge's stored choice wins over this browser's, and the switch waits for a ready app", async () => {
+  localStorage.setItem("critiqs:local-ai", JSON.stringify({ enabled: false, provider: null, model: null }));
+  const { bridge } = fakeBridge(DETECTED, { stored: { enabled: true, provider: "gemini", model: null } });
+  const scope = await render(<YourAiWith bridge={bridge} />, backend());
+  expect(localSwitch(section(scope)!)!.getAttribute("aria-checked")).toBe("true");
+  expect(select(section(scope)!, "Runs on")!.textContent).toBe("Gemini CLI");
+  await act(async () => root?.unmount());
+  container?.remove();
+  localStorage.clear();
+
+  // Nothing installed and signed in: Local AI can't be turned on.
+  const none = fakeBridge({ ...DETECTED, providers: DETECTED.providers.map((provider) => ({ ...provider, ready: false })) });
+  const empty = await render(<YourAiWith bridge={none.bridge} />, backend());
+  expect(localSwitch(section(empty)!)!.disabled).toBe(true);
+});
+
+test("on a backend without Your AI, the avatar menu still offers Your AI where the host can run local AI, showing only Local AI", async () => {
+  const { bridge } = fakeBridge();
+  const shadow = await mount(backend({ personalAiSettings: undefined }), { personalAi: false, localAi: bridge });
+  const yourAi = await openYourAi(shadow);
+  expect(heading(yourAi)).toBe("Your AI");
+  expect(section(yourAi)).not.toBeNull();
+  // Neither Critiqs AI's model nor an own key: the backend keeps neither.
+  expect(navRow(yourAi, "Use your own API key")).toBeNull();
+  expect(yourAi.textContent).not.toContain("Loading…");
+});
+
+test("with Local AI on, search runs on the person's CLI through the backend's Local AI steps instead of Critiqs AI's search", async () => {
+  localStorage.setItem("critiqs:local-ai", JSON.stringify({ enabled: true, provider: "claude", model: null }));
+  const asked: string[] = [];
+  const bridge: CritiqsLocalAiBridge = {
+    ...fakeBridge().bridge,
+    generateStructured: async (request) => {
+      asked.push(`${request.task}:${request.provider}:${request.model ?? ""}`);
+      return { ok: true, output: { terms: ["save"], tags: [], groups: [], status: "unspecified", since: "", until: "", screen: "" } };
+    },
+  };
+  const query = { terms: ["save"], tags: [], groupIds: [], status: "open" as const, screen: null, since: null, until: null };
+  const data = backend({
+    search: async () => {
+      throw new Error("Critiqs AI's search shouldn't run");
+    },
+    localSearch: {
+      prepareLocalSearch: async (args) => ({ ...args, tags: [], groups: [], today: "2026-12-19", allowed: true, disabledReason: null }),
+      retrieveLocalSearch: async () => ({ query, results: [], truncated: false, candidates: [] }),
+      finalizeLocalSearch: async ({ response }) => response,
+    },
+  });
+  const shadow = await mount(data, { sidebar: true, localAi: bridge });
+  await click(shadow.querySelector('[aria-label="Comment mode"]'));
+  const field = shadow.querySelector<HTMLInputElement>('input[aria-label="Search feedback"]')!;
+  await type(field, "save");
+  await act(async () => field.form!.requestSubmit());
+  await settle();
+  expect(data.calls!.filter((call) => call.name === "prepareLocalSearch")).toHaveLength(1);
+  expect(asked).toEqual(["search:claude:sonnet"]);
+  expect(shadow.querySelector(".badge.ai")!.textContent).toBe("AI search");
 });

@@ -128,6 +128,15 @@ test("offers Your AI only where the backend reports it keeps each person's own A
   expect((await resolveDeployment("https://team.convex.cloud", config("yes"))).personalAi).toBe(false);
 });
 
+test("offers Local AI steps only where the backend reports them, leaving the field out otherwise", async () => {
+  const config = (localAi: unknown) =>
+    (async () => Response.json({ signInUrl: "https://team.convex.site", protocol: 5, ...(localAi === undefined ? {} : { localAi }) })) as unknown as typeof fetch;
+  expect((await resolveDeployment("https://team.convex.cloud", config(true))).localAi).toBe(true);
+  // Absent, as from older backends, the deployment has no `localAi` at all, so exact comparisons stay as they were.
+  expect("localAi" in (await resolveDeployment("https://team.convex.cloud", config(undefined)))).toBe(false);
+  expect("localAi" in (await resolveDeployment("https://team.convex.cloud", config("yes")))).toBe(false);
+});
+
 test("offers model lists and model choices only where the backend reports them", async () => {
   const config = (modelLists: unknown) =>
     (async () => Response.json({ signInUrl: "https://team.convex.site", protocol: 5, modelLists })) as unknown as typeof fetch;
