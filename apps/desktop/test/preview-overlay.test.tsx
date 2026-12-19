@@ -261,7 +261,7 @@ describe("preview overlay runtime", () => {
     expect(proxied).toEqual([
       {
         method: "POST",
-        pathAndQuery: "/api/threads?limit=5",
+        pathAndQuery: "/critiqs/api/threads?limit=5",
         headers: {
           "content-type": "application/json",
           "x-critiqs-request": "1",
@@ -269,6 +269,17 @@ describe("preview overlay runtime", () => {
         body: JSON.stringify({ hello: "world" }),
       },
     ]);
+
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const uploadRes = await interceptor("http://127.0.0.1:4321/critiqs/upload?projectId=p_1", {
+      method: "POST",
+      headers: { "Content-Type": "image/png", "X-Critiqs-Request": "1" },
+      body: new Blob([pngBytes], { type: "image/png" }),
+    });
+    expect(uploadRes.status).toBe(201);
+    expect(proxied[1]?.pathAndQuery).toBe("/critiqs/upload?projectId=p_1");
+    expect(proxied[1]?.body).toBe(null);
+    expect(Buffer.from(proxied[1]?.bodyBase64 ?? "", "base64").equals(Buffer.from(pngBytes))).toBe(true);
 
     const otherPathRes = await interceptor("http://127.0.0.1:4321/critiqs-other/api");
     expect(await otherPathRes.text()).toBe("external");
