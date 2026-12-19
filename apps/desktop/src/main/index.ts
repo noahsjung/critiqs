@@ -117,7 +117,7 @@ export interface DesktopMainOptions {
 export async function startDesktopMain(options: DesktopMainOptions = {}): Promise<void> {
   const resolvedPath = applyLoginShellPath();
   const backendUrl = (options.backendUrl ?? process.env.CRITIQS_BACKEND ?? "").trim() || HOSTED_BACKEND_URL;
-  const environment = buildEnvironmentInfo(backendUrl, { pathEnv: resolvedPath });
+  const environment = buildEnvironmentInfo(backendUrl, { env: { ...process.env, PATH: resolvedPath } });
 
   const userDataDir = resolveUserDataDir();
   if (process.env.CRITIQS_DESKTOP_USER_DATA?.trim()) {

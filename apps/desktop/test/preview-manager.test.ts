@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  canNavigateBack,
   computeViewportBounds,
   isAllowedSelfSignedLocalHost,
   isTrustedMainFrameSender,
@@ -105,6 +106,35 @@ describe("parseExternalHttpUrl", () => {
     expect(parseExternalHttpUrl("file:///tmp/test")).toBe(null);
     expect(parseExternalHttpUrl("critiqs://auth")).toBe(null);
     expect(parseExternalHttpUrl("https://user:secret@example.com")).toBe(null);
+  });
+});
+
+describe("canNavigateBack", () => {
+  test("blocks going back to the internal about:blank bootstrap entry", () => {
+    expect(
+      canNavigateBack({
+        canGoBack: () => true,
+        getActiveIndex: () => 1,
+        getEntryAtIndex: (index) => (index === 0 ? { url: "about:blank" } : { url: "http://127.0.0.1:3000/app" }),
+      }),
+    ).toBe(false);
+  });
+
+  test("allows going back to a real http entry and respects canGoBack() false", () => {
+    expect(
+      canNavigateBack({
+        canGoBack: () => true,
+        getActiveIndex: () => 2,
+        getEntryAtIndex: (index) =>
+          index === 0
+            ? { url: "about:blank" }
+            : index === 1
+              ? { url: "http://127.0.0.1:3000/app" }
+              : { url: "http://127.0.0.1:3000/already-installed" },
+      }),
+    ).toBe(true);
+    expect(canNavigateBack({ canGoBack: () => false })).toBe(false);
+    expect(canNavigateBack({ canGoBack: () => true })).toBe(true);
   });
 });
 
