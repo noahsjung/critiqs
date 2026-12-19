@@ -811,21 +811,31 @@ describe("DesktopAuthManager", () => {
     const profileGate = new Promise<void>((resolve) => {
       releaseProfile = resolve;
     });
+    let activeRaceToken = "rt-old";
     const racePair = await startPairedMockBackend(async (req, res, backendOrigin, siteOrigin) => {
       if (req.url === "/auth/profile") {
-        profileStarted();
-        await profileGate;
-        res.writeHead(401, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "unauthorized" }));
+        const body = await readJsonBody(req);
+        if (String(body.refreshToken) === "rt-old") {
+          profileStarted();
+          await profileGate;
+        }
+        if (String(body.refreshToken) !== activeRaceToken) {
+          res.writeHead(401, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "unauthorized" }));
+          return;
+        }
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: true }));
         return;
       }
       if (req.url === "/auth/refresh") {
         const body = await readJsonBody(req);
+        activeRaceToken = String(body.nextRefreshToken);
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(
           JSON.stringify({
             accessToken: fakeJwt({ sub: "rev_race", name: "Race", email: "race@example.com" }),
-            refreshToken: String(body.nextRefreshToken),
+            refreshToken: activeRaceToken,
             expiresAt: Date.now() + 600_000,
             backend: backendOrigin,
             site: siteOrigin,
@@ -853,7 +863,141 @@ describe("DesktopAuthManager", () => {
     await profileEntered;
     await raceManager.getAccessToken({ forceRefresh: true });
     releaseProfile();
-    expect(await renamePromise).toBe(false);
+    expect(await renamePromise).toBe(true);
     expect(raceManager.getPublicState().status).toBe("signed-in");
+  });
+
+  test("setDisplayName survives 401 arriving before an overlapping refresh resolves and retries once", async () => {
+    let profileCalls = 0;
+    let signOutHits = 0;
+    let firstProfileEntered!: () => void;
+    const firstProfileStarted = new Promise<void>((resolve) => {
+      firstProfileEntered = resolve;
+    });
+    let releaseFirstProfile!: () => void;
+    const firstProfileGate = new Promise<void>((resolve) => {
+      releaseFirstProfile = resolve;
+    });
+    let refreshEntered!: () => void;
+    const refreshStarted = new Promise<void>((resolve) => {
+      refreshEntered = resolve;
+    });
+    let releaseRefresh!: () => void;
+    const refreshGate = new Promise<void>((resolve) => {
+      releaseRefresh = resolve;
+    });
+    let rotatedToken = "";
+
+    const overlapPair = await startPairedMockBackend(async (req, res, backendOrigin, siteOrigin) => {
+      if (req.url === "/auth/profile") {
+        const body = await readJsonBody(req);
+        profileCalls += 1;
+        if (profileCalls === 1) {
+          firstProfileEntered();
+          await firstProfileGate;
+          res.writeHead(401, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "unauthorized" }));
+          return;
+        }
+        expect(String(body.refreshToken)).toBe(rotatedToken);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+      if (req.url === "/auth/refresh") {
+        const body = await readJsonBody(req);
+        rotatedToken = String(body.nextRefreshToken);
+        refreshEntered();
+        await refreshGate;
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            accessToken: fakeJwt({ sub: "rev_overlap", name: "Overlap Renamed", email: "ov@example.com" }),
+            refreshToken: rotatedToken,
+            expiresAt: Date.now() + 600_000,
+            backend: backendOrigin,
+            site: siteOrigin,
+          }),
+        );
+        return;
+      }
+      if (req.url === "/auth/sign-out") {
+        signOutHits += 1;
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: true }));
+      }
+    });
+
+    const box = xorSecretBox(true);
+    const dir = makeTempDir();
+    new EncryptedAuthStore(dir, box).save({
+      accessToken: fakeJwt({ sub: "rev_overlap", name: "Old", email: "ov@example.com" }),
+      refreshToken: "rt-old",
+      expiresAt: Date.now() + 600_000,
+      sessionEndsAt: Date.now() + 86_400_000,
+      reviewer: { id: "rev_overlap", name: "Old", email: "ov@example.com", pictureUrl: null },
+      backendUrl: overlapPair.backendUrl,
+      signInUrl: overlapPair.siteUrl,
+    });
+
+    const manager = new DesktopAuthManager({
+      backendUrl: overlapPair.backendUrl,
+      store: new EncryptedAuthStore(dir, box),
+      openVerificationUrl: () => {},
+    });
+
+    const renamePromise = manager.setDisplayName("Overlap Renamed");
+    await firstProfileStarted;
+    const refreshPromise = manager.getAccessToken({ forceRefresh: true });
+    await refreshStarted;
+    // Deliver 401 BEFORE /auth/refresh responds.
+    releaseFirstProfile();
+    await Promise.resolve();
+    await Promise.resolve();
+    releaseRefresh();
+
+    expect(await refreshPromise).toBeString();
+    expect(await renamePromise).toBe(true);
+    expect(profileCalls).toBe(2);
+    expect(signOutHits).toBe(0);
+    expect(manager.getPublicState().status).toBe("signed-in");
+  });
+
+  test("setDisplayName aborts without calling /auth/profile when pending nextRefreshToken refresh fails", async () => {
+    let profileHits = 0;
+    const netFailPair = await startPairedMockBackend((req, res) => {
+      if (req.url === "/auth/profile") {
+        profileHits += 1;
+        res.writeHead(401, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "unauthorized" }));
+        return;
+      }
+      if (req.url === "/auth/refresh") {
+        res.destroy();
+      }
+    });
+
+    const box = xorSecretBox(true);
+    const dir = makeTempDir();
+    new EncryptedAuthStore(dir, box).save({
+      accessToken: fakeJwt({ sub: "rev_pending", name: "Pending", email: "p@example.com" }),
+      refreshToken: "rt-1",
+      nextRefreshToken: "pending-next",
+      expiresAt: Date.now() + 600_000,
+      sessionEndsAt: Date.now() + 86_400_000,
+      reviewer: { id: "rev_pending", name: "Pending", email: "p@example.com", pictureUrl: null },
+      backendUrl: netFailPair.backendUrl,
+      signInUrl: netFailPair.siteUrl,
+    });
+
+    const manager = new DesktopAuthManager({
+      backendUrl: netFailPair.backendUrl,
+      store: new EncryptedAuthStore(dir, box),
+      openVerificationUrl: () => {},
+    });
+
+    expect(await manager.setDisplayName("Should Wait")).toBe(false);
+    expect(profileHits).toBe(0);
+    expect(manager.getPublicState().status).toBe("signed-in");
   });
 });

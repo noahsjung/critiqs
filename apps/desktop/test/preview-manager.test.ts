@@ -163,6 +163,7 @@ describe("isTrustedShellFrameUrl", () => {
     expect(isTrustedShellFrameUrl("file:///app/dist/renderer/index.html?x=1#view", htmlPath)).toBe(true);
     expect(isTrustedShellFrameUrl("file:///app/dist/renderer/other.html", htmlPath)).toBe(false);
     expect(isTrustedShellFrameUrl("file:///etc/passwd", htmlPath)).toBe(false);
+    expect(isTrustedShellFrameUrl("file://evilhost/app/dist/renderer/index.html", htmlPath)).toBe(false);
     expect(isTrustedShellFrameUrl("http://attacker.localhost:38489/", htmlPath)).toBe(false);
     expect(isTrustedShellFrameUrl("not-a-url", htmlPath)).toBe(false);
   });

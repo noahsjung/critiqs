@@ -177,7 +177,10 @@ export function CloudProjectsProvider({
   const signedIn = auth.status === "signed-in";
   const normalizedUrl = signedIn ? parseConvexUrl(backendUrl) : null;
   const resetKey = signedIn ? `${normalizedUrl ?? ""}:${auth.reviewer.id}` : "signed-out";
-  const [cloudState, setCloudState] = useState<CloudProjectsState>(EMPTY_CLOUD_STATE);
+  const [cloudEntry, setCloudEntry] = useState<{ key: string; state: CloudProjectsState }>({
+    key: resetKey,
+    state: EMPTY_CLOUD_STATE,
+  });
 
   const { client, clientError } = useMemo<{ client: ConvexReactClient | null; clientError: string | null }>(() => {
     if (normalizedUrl === null) return { client: null, clientError: null };
@@ -192,10 +195,6 @@ export function CloudProjectsProvider({
   }, [normalizedUrl]);
 
   useEffect(() => {
-    setCloudState(EMPTY_CLOUD_STATE);
-  }, [resetKey]);
-
-  useEffect(() => {
     return () => {
       if (client !== null) {
         void client.close();
@@ -203,9 +202,16 @@ export function CloudProjectsProvider({
     };
   }, [client]);
 
+  const handleStateChange = useCallback(
+    (state: CloudProjectsState) => {
+      setCloudEntry({ key: resetKey, state });
+    },
+    [resetKey],
+  );
+
   const handleBoundaryError = useCallback(() => {
-    setCloudState(UNAVAILABLE_CLOUD_STATE);
-  }, []);
+    setCloudEntry({ key: resetKey, state: UNAVAILABLE_CLOUD_STATE });
+  }, [resetKey]);
 
   const useShellAuth = useCallback(() => {
     const fetchAccessToken = useCallback(
@@ -225,6 +231,7 @@ export function CloudProjectsProvider({
     };
   }, [shell, signedIn]);
 
+  const cloudState = cloudEntry.key === resetKey ? cloudEntry.state : EMPTY_CLOUD_STATE;
   const effectiveState: CloudProjectsState = !signedIn
     ? EMPTY_CLOUD_STATE
     : client === null && clientError !== null
@@ -236,7 +243,7 @@ export function CloudProjectsProvider({
       {signedIn && client !== null && (
         <CloudErrorBoundary onError={handleBoundaryError} resetKey={resetKey}>
           <ConvexProviderWithAuth client={client} useAuth={useShellAuth}>
-            <CloudProjectsSync onStateChange={setCloudState} />
+            <CloudProjectsSync key={resetKey} onStateChange={handleStateChange} />
           </ConvexProviderWithAuth>
         </CloudErrorBoundary>
       )}

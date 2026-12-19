@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron as electron } from "playwright-core";
@@ -10,8 +10,9 @@ import { createRequire } from "node:module";
 
 const DESKTOP_DIR = fileURLToPath(new URL("../", import.meta.url));
 const MAIN_ENTRY = join(DESKTOP_DIR, "dist/main/index.js");
-const PRIMARY_EVIDENCE_DIR = "/tmp/critiqs-desktop-shell-evidence";
-const RETAINED_EVIDENCE_DIR = join(homedir(), "evidence", "critiqs", "desktop-shell");
+const PRIMARY_EVIDENCE_DIR =
+  process.env.CRITIQS_DESKTOP_EVIDENCE_DIR?.trim() || join(tmpdir(), "critiqs-desktop-shell-evidence");
+const RETAINED_EVIDENCE_DIR = process.env.CRITIQS_DESKTOP_RETAIN_DIR?.trim() || null;
 
 function resolveElectronExecutable(): string {
   const require = createRequire(import.meta.url);
@@ -208,7 +209,9 @@ async function closeServer(server: Server): Promise<void> {
 async function saveShot(page: { screenshot(opts: { path: string }): Promise<Buffer> }, name: string): Promise<string> {
   const filePath = join(PRIMARY_EVIDENCE_DIR, name);
   const bytes = await page.screenshot({ path: filePath });
-  cpSync(filePath, join(RETAINED_EVIDENCE_DIR, name));
+  if (RETAINED_EVIDENCE_DIR !== null) {
+    cpSync(filePath, join(RETAINED_EVIDENCE_DIR, name));
+  }
   const sha256 = createHash("sha256").update(bytes).digest("hex").slice(0, 12);
   console.log(`Captured ${filePath} (${bytes.length} bytes, sha256:${sha256})`);
   return filePath;
@@ -253,7 +256,9 @@ async function run(): Promise<void> {
   const executablePath = resolveElectronExecutable();
   rmSync(PRIMARY_EVIDENCE_DIR, { recursive: true, force: true });
   mkdirSync(PRIMARY_EVIDENCE_DIR, { recursive: true });
-  mkdirSync(RETAINED_EVIDENCE_DIR, { recursive: true });
+  if (RETAINED_EVIDENCE_DIR !== null) {
+    mkdirSync(RETAINED_EVIDENCE_DIR, { recursive: true });
+  }
 
   const userDataDir = mkdtempSync(join(tmpdir(), "critiqs-desktop-e2e-"));
   const shimBinDir = join(userDataDir, "shim-bin");
@@ -543,7 +548,9 @@ async function run(): Promise<void> {
 
       const outPath = join(PRIMARY_EVIDENCE_DIR, filename);
       await Bun.write(outPath, bytes);
-      cpSync(outPath, join(RETAINED_EVIDENCE_DIR, filename));
+      if (RETAINED_EVIDENCE_DIR !== null) {
+        cpSync(outPath, join(RETAINED_EVIDENCE_DIR, filename));
+      }
       const sha256 = createHash("sha256").update(bytes).digest("hex").slice(0, 12);
       console.log(`Captured window ${outPath} (${bytes.length} bytes, sha256:${sha256})`);
     };

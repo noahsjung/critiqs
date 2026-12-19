@@ -132,7 +132,7 @@ export async function startDesktopMain(options: DesktopMainOptions = {}): Promis
   const resolvedPath = applyLoginShellPath();
   const backendUrl = (options.backendUrl ?? process.env.CRITIQS_BACKEND ?? "").trim() || HOSTED_BACKEND_URL;
   const environment = buildEnvironmentInfo(backendUrl, { env: { ...process.env, PATH: resolvedPath } });
-  const devServerUrl = process.env.ELECTRON_RENDERER_URL?.trim() || null;
+  const devServerUrl = app.isPackaged ? null : (process.env.ELECTRON_RENDERER_URL?.trim() || null);
 
   const userDataDir = resolveUserDataDir();
   if (process.env.CRITIQS_DESKTOP_USER_DATA?.trim()) {
