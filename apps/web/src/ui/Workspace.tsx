@@ -8,11 +8,28 @@ import {
   validReviewUrl,
   type WorkspaceProject,
 } from "@critiqs/core";
+import {
+  ALL_ORGANIZATIONS,
+  filterWorkspaceProjects,
+  formatProjectActivity,
+  groupProjectsByOrganization,
+  hostOf,
+  LayoutSwitch,
+  projectPageUrl,
+  ProjectThumbnail,
+  type RowAction,
+  RowMenu as SharedRowMenu,
+  sitesPageUrl,
+  useInertBehind,
+  useWorkspaceLayout,
+  When,
+  WorkspaceProjectItem,
+} from "@critiqs/workspace-ui";
 import { Fragment, type ReactNode, type RefObject, useCallback, useEffect, useId, useRef, useState } from "react";
 import { type Backend, failureCode, failureMessage, type NewProject, useAcceptInvites, useAuth, useBackend } from "../backend.ts";
 import { copy } from "../copy.ts";
 import { defaultProjectName, newCreateKey } from "../flow.ts";
-import { ChevronDownIcon, Dialog, DialogHeader, fullTime, Menu, MenuItem, MoreIcon, type QueryState, relativeTime, Select, useMenu } from "../shared.ts";
+import { ChevronDownIcon, Dialog, DialogHeader, fullTime, Menu, MenuItem, MoreIcon, type QueryState, relativeTime, Select } from "../shared.ts";
 import {
   matchingProjects,
   ownPage,
@@ -27,11 +44,13 @@ import {
   rowSites,
 } from "../workspace.ts";
 import { consumeDeletedToast, DeleteProjectDialog, formatLocalDate, formatLocalTime, formatShortDate } from "./DeleteProjectDialog.tsx";
-import { GlobeIcon, ImageIcon, RowsIcon, SettingsIcon, TilesIcon, TrashIcon } from "./icons.tsx";
+import { GlobeIcon, ImageIcon, SettingsIcon, TrashIcon } from "./icons.tsx";
 import { useOpenSite } from "./OpenSite.tsx";
 import { Heading, SignInButton } from "./parts.tsx";
 import { ThumbnailDialog } from "./ThumbnailDialog.tsx";
 import { projectSetupUrl } from "./Ways.tsx";
+
+export { projectPageUrl, ProjectThumbnail, type RowAction, useInertBehind };
 
 // The signed-in person's Projects page, at /projects (and /workspace): Add a
 // prototype's link to make its project and install Critiqs on it, or open a
@@ -139,7 +158,7 @@ function SignedIn({ website }: { website: string | null }) {
   const requestKey = useRequestKeys();
   const projects = workspace.status === "ready" ? workspace.data.projects : [];
   const choices = organizations.status === "ready" ? organizations.data : [];
-  const [organization, setOrganization] = useState(ALL);
+  const [organization, setOrganization] = useState(ALL_ORGANIZATIONS);
   const addButton = useRef<HTMLButtonElement>(null);
   const projectsSection = useRef<HTMLElement>(null);
   const [deletedFocus, setDeletedFocus] = useState<{ deletedId: string; neighborId: string | null } | null>(null);
@@ -231,7 +250,7 @@ function SignedIn({ website }: { website: string | null }) {
         <RecentlyDeleted
           state={deleted}
           organizationFilter={organization}
-          showOrganization={organization === ALL && choices.length > 1}
+          showOrganization={organization === ALL_ORGANIZATIONS && choices.length > 1}
           onRestored={(name) => setToast({ kind: "restored", name })}
           onLimitReached={(project, fallbackMessage) => setRestoreLimit({ project, fallbackMessage })}
         />
@@ -277,28 +296,6 @@ function AddDialog({ onClose, ...props }: AddProps & { onClose: () => void }) {
       </Dialog>
     </div>
   );
-}
-
-/**
- * While mounted, makes the whole page outside `layer` inert, so Tab, the
- * pointer and screen readers stay in the dialog it holds. The page comes
- * back before the dialog gives focus back to the control that opened it, as
- * a parent's cleanup runs before its children's.
- */
-export function useInertBehind(layer: RefObject<HTMLElement | null>) {
-  useEffect(() => {
-    const behind: Element[] = [];
-    for (let node = layer.current; node?.parentElement != null && node !== document.body; node = node.parentElement) {
-      for (const sibling of node.parentElement.children) {
-        if (sibling === node || sibling.hasAttribute("inert")) continue;
-        sibling.setAttribute("inert", "");
-        behind.push(sibling);
-      }
-    }
-    return () => {
-      for (const element of behind) element.removeAttribute("inert");
-    };
-  }, [layer]);
 }
 
 /**
@@ -484,9 +481,6 @@ function PasteForm({ projects, organizations, ready, website, requestKey, field 
   );
 }
 
-/** One item of a row's menus, with its icon: an action, or a link (`newTab` opens it in a new tab with no referrer). */
-export type RowAction = { label: string; icon: ReactNode; detail?: string; danger?: boolean; dividerBefore?: boolean } & ({ run: () => void } | { href: string; newTab?: boolean });
-
 /** A button that opens a menu of a row's actions: More (⋯), or Open review's list of sites. Nothing shows without actions. */
 export function RowMenu({
   label,
@@ -504,17 +498,17 @@ export function RowMenu({
   buttonRef?: RefObject<HTMLButtonElement | null>;
   children: ReactNode;
 }) {
-  const menu = useMenu();
-  if (actions.length === 0) return null;
   return (
-    <>
-      <button ref={buttonRef} type="button" className={className} aria-label={label} aria-haspopup="menu" aria-expanded={menu.open} disabled={disabled} onClick={menu.toggle}>
-        {children}
-      </button>
-      {menu.open && (
-        <Menu anchor={menu.anchor!} onClose={menu.close}>
+    <SharedRowMenu
+      label={label}
+      className={className}
+      actions={actions}
+      disabled={disabled}
+      buttonRef={buttonRef}
+      renderMenu={({ anchor, actions: items, onClose }) => (
+        <Menu anchor={anchor} onClose={onClose}>
           {/* Two sites may share a name, so an item is known by its place. */}
-          {actions.map((action, index) => (
+          {items.map((action, index) => (
             <Fragment key={index}>
               {action.dividerBefore && index > 0 && <div className="menu-divider" role="separator" />}
               {"href" in action ? (
@@ -524,7 +518,7 @@ export function RowMenu({
                   className="menu-item"
                   href={action.href}
                   {...(action.newTab ? { target: "_blank", rel: "noreferrer noopener" } : {})}
-                  onClick={menu.close}
+                  onClick={onClose}
                 >
                   {action.icon}
                   {action.label}
@@ -534,7 +528,7 @@ export function RowMenu({
                   detail={action.detail}
                   danger={action.danger}
                   onSelect={() => {
-                    menu.close();
+                    onClose();
                     action.run();
                   }}
                 >
@@ -546,74 +540,9 @@ export function RowMenu({
           ))}
         </Menu>
       )}
-    </>
-  );
-}
-
-/** The host of a saved review address, for a row; null for none or one that doesn't parse. */
-function hostOf(address: string | null): string | null {
-  if (address === null) return null;
-  try {
-    return new URL(address).host;
-  } catch {
-    return null;
-  }
-}
-
-const ALL = "all";
-
-/** How the list draws projects: rows, or tiles in a grid with a larger thumbnail. */
-type Layout = "rows" | "tiles";
-const LAYOUTS: readonly Layout[] = ["rows", "tiles"];
-/** Where this browser remembers the layout last chosen. */
-const LAYOUT_KEY = "critiqs:projects-layout";
-
-/** The layout last chosen in this browser, remembered when it changes; rows when none is, or storage is refused. */
-function useLayout(): [Layout, (layout: Layout) => void] {
-  const [layout, setLayout] = useState<Layout>(() => {
-    try {
-      return localStorage.getItem(LAYOUT_KEY) === "tiles" ? "tiles" : "rows";
-    } catch {
-      return "rows";
-    }
-  });
-  const choose = (next: Layout) => {
-    setLayout(next);
-    try {
-      localStorage.setItem(LAYOUT_KEY, next);
-    } catch {
-      // Storage refused: the choice holds until the page closes.
-    }
-  };
-  return [layout, choose];
-}
-
-/** Rows or Tiles, as one segmented control of icons, each named for screen readers and in its tooltip. */
-function LayoutSwitch({ layout, onChange }: { layout: Layout; onChange: (layout: Layout) => void }) {
-  return (
-    <div className="segmented workspace-layout" role="group" aria-label={copy.workspace.layout}>
-      {LAYOUTS.map((choice) => (
-        <button key={choice} type="button" aria-label={copy.workspace.layouts[choice]} title={copy.workspace.layouts[choice]} aria-pressed={layout === choice} onClick={() => onChange(choice)}>
-          {choice === "rows" ? <RowsIcon /> : <TilesIcon />}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-/**
- * A project's picture: its saved screenshot (`image`) when there is one the
- * browser can show, else its name's first letter on a neutral box.
- * Decorative beside the name; with `label`, a picture by that name.
- */
-export function ProjectThumbnail({ name, image = null, label }: { name: string; image?: string | null; label?: string }) {
-  // The image that failed to decode, if any: the letter shows in its place.
-  const [broken, setBroken] = useState<string | null>(null);
-  if (image !== null && image !== broken) return <img className="workspace-thumb" src={image} alt={label ?? ""} loading="lazy" onError={() => setBroken(image)} />;
-  return (
-    <span className="workspace-thumb" {...(label === undefined ? { "aria-hidden": true } : { role: "img", "aria-label": label })}>
-      {Array.from(name.trim())[0]?.toLocaleUpperCase() ?? ""}
-    </span>
+    >
+      {children}
+    </SharedRowMenu>
   );
 }
 
@@ -679,15 +608,14 @@ function ProjectList({
 }) {
   const organizationLabel = useId();
   const [search, setSearch] = useState("");
-  const [layout, setLayout] = useLayout();
+  const [layout, setLayout] = useWorkspaceLayout();
   const several = organizations.length > 1;
   const query = search.trim().toLowerCase();
-  const shown = projects.filter(
-    (project) =>
-      (organization === ALL || project.organization?.id === organization) &&
-      (query === "" || project.name.toLowerCase().includes(query) || (project.reviewUrl ?? "").toLowerCase().includes(query)),
-  );
-  const groups = several && organization === ALL ? groupByOrganization(shown, organizations) : [{ id: ALL, name: null, projects: shown }];
+  const shown = filterWorkspaceProjects(projects, { organization, search });
+  const groups =
+    several && organization === ALL_ORGANIZATIONS
+      ? groupProjectsByOrganization(shown, organizations, copy.workspace.noOrganization)
+      : [{ id: ALL_ORGANIZATIONS, name: null, projects: shown }];
   if (projects.length === 0) {
     return (
       <div className="workspace-empty">
@@ -709,13 +637,13 @@ function ProjectList({
             </span>
             <Select
               value={organization}
-              options={[{ value: ALL, label: copy.workspace.allOrganizations }, ...organizations.map((choice) => ({ value: choice.id, label: choice.name }))]}
+              options={[{ value: ALL_ORGANIZATIONS, label: copy.workspace.allOrganizations }, ...organizations.map((choice) => ({ value: choice.id, label: choice.name }))]}
               labelledBy={organizationLabel}
               onChange={onOrganizationChange}
             />
           </>
         )}
-        <LayoutSwitch layout={layout} onChange={setLayout} />
+        <LayoutSwitch layout={layout} onChange={setLayout} label={copy.workspace.layout} labels={copy.workspace.layouts} />
       </div>
       {shown.length === 0 ? (
         <p className="note">{query === "" ? copy.workspace.none : copy.workspace.noMatch(search.trim())}</p>
@@ -743,23 +671,6 @@ function ProjectList({
   );
 }
 
-/** Projects under their organization's name, in the order the person's organizations come; those in none last. */
-function groupByOrganization(projects: readonly WorkspaceProject[], organizations: readonly OrganizationSummary[]): { id: string; name: string; projects: WorkspaceProject[] }[] {
-  const groups = new Map<string, { id: string; name: string; projects: WorkspaceProject[] }>();
-  for (const organization of organizations) groups.set(organization.id, { id: organization.id, name: organization.name, projects: [] });
-  const none = { id: "", name: copy.workspace.noOrganization, projects: [] as WorkspaceProject[] };
-  for (const project of projects) {
-    const id = project.organization?.id;
-    if (id === undefined) {
-      none.projects.push(project);
-      continue;
-    }
-    if (!groups.has(id)) groups.set(id, { id, name: project.organization!.name, projects: [] });
-    groups.get(id)!.projects.push(project);
-  }
-  return [...groups.values(), none].filter((group) => group.projects.length > 0);
-}
-
 const NO_SITES: ReturnType<typeof rowSites> = { button: null, menu: [] };
 
 /**
@@ -779,7 +690,7 @@ function ProjectRow({ project, onDeleted }: { project: WorkspaceProject; onDelet
   const [changingThumbnail, setChangingThumbnail] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const actions: RowAction[] = [
-    ...(project.isOwner && backend.reviewLinks !== null ? [{ label: copy.workspace.manage, icon: <SettingsIcon />, href: `/sites/${encodeURIComponent(project._id)}` }] : []),
+    ...(project.isOwner && backend.reviewLinks !== null ? [{ label: copy.workspace.manage, icon: <SettingsIcon />, href: sitesPageUrl(project._id) }] : []),
     ...(project.isOwner && backend.customThumbnails ? [{ label: copy.workspace.changeThumbnail, icon: <ImageIcon />, run: () => setChangingThumbnail(true) }] : []),
     ...(project.isOwner && backend.projectDeletion ? [{ label: copy.workspace.deleteProject, icon: <TrashIcon />, danger: true, dividerBefore: true, run: () => setDeleting(true) }] : []),
   ];
@@ -787,33 +698,36 @@ function ProjectRow({ project, onDeleted }: { project: WorkspaceProject; onDelet
   const image = useThumbnailImage(project.thumbnail?.url ?? null);
   const details = [host ?? copy.workspace.noAddress];
   // A project with no comments yet says only that.
-  if (backend.workspace && activity.status === "ready" && project.lastActivityAt !== null) details.push(copy.workspace.activity(activity.data.open, activity.data.unread, activity.data.partial));
+  if (backend.workspace && activity.status === "ready" && project.lastActivityAt !== null) details.push(formatProjectActivity(activity.data.open, activity.data.unread, activity.data.partial));
   return (
-    <li className="workspace-row">
-      <ProjectThumbnail name={project.name} image={image} />
-      <div className="workspace-row-text">
-        <a className="workspace-row-name row-link" href={projectPageUrl(project._id)}>
-          {project.name}
-        </a>
-        <span className="note">
-          {details.join(" · ")}
-          {backend.workspace && (
-            <>
-              {" · "}
-              {project.lastActivityAt === null ? copy.workspace.noComments : <time dateTime={new Date(project.lastActivityAt).toISOString()} title={fullTime(project.lastActivityAt)}>{relativeTime(project.lastActivityAt)}</time>}
-            </>
-          )}
-        </span>
-      </div>
-      <div className="workspace-row-actions">
-        <OpenSiteSplit project={project} />
-        <RowMenu label={copy.workspace.more(project.name)} className="icon-btn workspace-row-more" actions={actions} disabled={false} buttonRef={more}>
-          <MoreIcon />
-        </RowMenu>
-      </div>
+    <>
+      <WorkspaceProjectItem
+        name={project.name}
+        image={image}
+        href={projectPageUrl(project._id)}
+        subtitle={
+          <>
+            {details.join(" · ")}
+            {backend.workspace && (
+              <>
+                {" · "}
+                {project.lastActivityAt === null ? copy.workspace.noComments : <When at={project.lastActivityAt} relative={relativeTime} full={fullTime} />}
+              </>
+            )}
+          </>
+        }
+        actions={
+          <>
+            <OpenSiteSplit project={project} />
+            <RowMenu label={copy.workspace.more(project.name)} className="icon-btn workspace-row-more" actions={actions} disabled={false} buttonRef={more}>
+              <MoreIcon />
+            </RowMenu>
+          </>
+        }
+      />
       {changingThumbnail && <ThumbnailDialog project={project} image={image} returnFocus={more.current} onClose={() => setChangingThumbnail(false)} />}
       {deleting && <DeleteProjectDialog project={project} returnFocus={more.current} onClose={() => setDeleting(false)} onDeleted={onDeleted} />}
-    </li>
+    </>
   );
 }
 
@@ -852,7 +766,7 @@ function RecentlyDeleted({
       ? state.data.projects.filter(
           (project) =>
             project.purgeAfter > now &&
-            (organizationFilter === ALL || project.organization?.id === organizationFilter),
+            (organizationFilter === ALL_ORGANIZATIONS || project.organization?.id === organizationFilter),
         )
       : [];
   if (state.status === "ready" && visible.length === 0) return null;
@@ -1091,11 +1005,6 @@ function ActionToast({ toast, onDismiss, onUndo }: { toast: WorkspaceToast; onDi
       </button>
     </div>
   );
-}
-
-/** A project's insights page: its comments and mockups. */
-export function projectPageUrl(projectId: string): string {
-  return `/projects/${encodeURIComponent(projectId)}`;
 }
 
 /**
