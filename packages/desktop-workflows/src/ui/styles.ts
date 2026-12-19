@@ -68,10 +68,7 @@ export const DESKTOP_WORKFLOWS_STYLES = `
   box-sizing: border-box;
 }
 
-.cdw-root button,
-.cdw-root input,
-.cdw-root textarea,
-.cdw-root select {
+:where(.cdw-root) :where(button, input, textarea, select) {
   font: inherit;
   color: inherit;
 }
@@ -810,8 +807,9 @@ export const DESKTOP_WORKFLOWS_STYLES = `
 .cdw-diff-line {
   display: block;
   padding: 0 var(--space-3);
-  white-space: pre;
-  min-width: max-content;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  width: 100%;
 }
 
 .cdw-diff-add {

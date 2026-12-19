@@ -130,14 +130,6 @@ export const GlobeIcon = ({ size = 14 }: IconProps) => (
   </svg>
 );
 
-export const LayersIcon = ({ size = 14 }: IconProps) => (
-  <svg {...iconAttrs(size)}>
-    <path d="M8 2.5L2.5 5.5 8 8.5l5.5-3z" />
-    <path d="M2.5 8.5L8 11.5l5.5-3" />
-    <path d="M2.5 11.5L8 14.5l5.5-3" />
-  </svg>
-);
-
 export function DialogHeader({
   title,
   onBack,
