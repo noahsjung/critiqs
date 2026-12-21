@@ -37,13 +37,13 @@
     "test": "bun test && node --experimental-transform-types --no-warnings --test test/address-pinning.test.ts"
   },
   "dependencies": {
-    "@ai-sdk/anthropic": "4.0.112",
-    "@ai-sdk/gateway": "4.0.159",
-    "@ai-sdk/google": "4.0.129",
-    "@ai-sdk/openai": "4.0.126",
-    "@ai-sdk/openai-compatible": "3.0.97",
+    "@ai-sdk/anthropic": "4.0.120",
+    "@ai-sdk/gateway": "4.0.167",
+    "@ai-sdk/google": "4.0.139",
+    "@ai-sdk/openai": "4.0.134",
+    "@ai-sdk/openai-compatible": "3.0.105",
     "@critiqs/core": "workspace:*",
-    "ai": "7.0.186",
+    "ai": "7.1.5",
     "yaml": "2.9.1",
     "zod": "4.6.7"
   },
