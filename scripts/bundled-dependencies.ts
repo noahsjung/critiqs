@@ -46,6 +46,13 @@ export function packageOfPath(path: string): string | null {
   return parts[at + 1]!.startsWith("@") ? `${parts[at + 1]}/${parts[at + 2]}` : parts[at + 1]!;
 }
 
+async function allSettledOrThrow<T>(tasks: Promise<T>[]): Promise<T[]> {
+  const results = await Promise.allSettled(tasks);
+  const firstFailure = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
+  if (firstFailure !== undefined) throw firstFailure.reason;
+  return results.map((result) => (result as PromiseFulfilledResult<T>).value);
+}
+
 async function run(command: string[], cwd: string, env: Record<string, string | undefined> = process.env): Promise<string> {
   const child = Bun.spawn(command, { cwd, env, stdout: "pipe", stderr: "pipe" });
   const [stdout, stderr, status] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
@@ -128,24 +135,60 @@ export async function derive(packages: ReleasePackage[]): Promise<Map<string, Re
   try {
     const logs = new Map<string, Entry[]>();
     const artifacts = new Map<string, string[]>();
+    const npmOut = join(scratch, "npm");
+    await mkdir(npmOut, { recursive: true });
+
+    // Group packages into dependency waves so independent packages build and pack
+    // concurrently while preserving build prerequisites: `critiqs` first, then
+    // `critiqs-rails` (its gem build runs `bun run build` in `packages/critiqs`,
+    // which wipes `packages/critiqs/dist/`), then independent packages in parallel,
+    // respecting manifest dependencies such as `critiqs-nuxt` -> `critiqs-vue`.
+    const byName = new Map(packages.map((pkg) => [pkg.name, pkg]));
+    const depsOf = new Map<string, Set<string>>();
     for (const pkg of packages) {
-      const log = join(scratch, `${pkg.name}.log`);
-      const env = { ...process.env, CRITIQS_BUILD_LOG: log, BUN_OPTIONS: `${process.env.BUN_OPTIONS ?? ""} --preload=${RECORDER}`.trim(), CRITIQS_PACKED: "" };
-      const dir = join(ROOT, pkg.dir);
-      if (pkg.registry === "npm") {
-        const out = join(scratch, "npm");
-        await mkdir(out, { recursive: true });
-        await run(["npm", "pack", "--pack-destination", out], dir, env);
-        artifacts.set(pkg.name, [join(out, npmTarballName(pkg.name, pkg.version))]);
-      } else if (pkg.registry !== null) {
-        await rm(join(dir, "release"), { recursive: true, force: true });
-        await run(["bun", "run", "release:build"], dir, env);
-        artifacts.set(pkg.name, (await readdir(join(dir, "release"))).map((file) => join(dir, "release", file)));
-      } else {
-        throw new Error(`${pkg.name} names no registry, so what it publishes can't be built.`);
+      const manifest = JSON.parse(readFileSync(join(ROOT, pkg.dir, "package.json"), "utf8")) as Record<string, Record<string, string> | undefined>;
+      const deps = new Set<string>();
+      if (pkg.name !== "critiqs" && byName.has("critiqs")) deps.add("critiqs");
+      if (pkg.name !== "critiqs" && pkg.name !== "critiqs-rails" && byName.has("critiqs-rails")) deps.add("critiqs-rails");
+      for (const field of ["dependencies", "peerDependencies", "optionalDependencies", "devDependencies"]) {
+        for (const name of Object.keys(manifest[field] ?? {})) {
+          if (name !== pkg.name && byName.has(name)) deps.add(name);
+        }
       }
-      const text = existsSync(log) ? await Bun.file(log).text() : "";
-      logs.set(pkg.name, text.split("\n").filter(Boolean).map((line) => JSON.parse(line) as Entry));
+      depsOf.set(pkg.name, deps);
+    }
+
+    const done = new Set<string>();
+    const remaining = [...packages];
+    while (remaining.length > 0) {
+      const wave = remaining.filter((pkg) => [...depsOf.get(pkg.name)!].every((dep) => done.has(dep)));
+      if (wave.length === 0) {
+        // Cycle fallback: process remaining packages in their original order.
+        wave.push(remaining[0]!);
+      }
+      await allSettledOrThrow(
+        wave.map(async (pkg) => {
+          const log = join(scratch, `${pkg.name}.log`);
+          const env = { ...process.env, CRITIQS_BUILD_LOG: log, BUN_OPTIONS: `${process.env.BUN_OPTIONS ?? ""} --preload=${RECORDER}`.trim(), CRITIQS_PACKED: "" };
+          const dir = join(ROOT, pkg.dir);
+          if (pkg.registry === "npm") {
+            await run(["npm", "pack", "--pack-destination", npmOut], dir, env);
+            artifacts.set(pkg.name, [join(npmOut, npmTarballName(pkg.name, pkg.version))]);
+          } else if (pkg.registry !== null) {
+            await rm(join(dir, "release"), { recursive: true, force: true });
+            await run(["bun", "run", "release:build"], dir, env);
+            artifacts.set(pkg.name, (await readdir(join(dir, "release"))).map((file) => join(dir, "release", file)));
+          } else {
+            throw new Error(`${pkg.name} names no registry, so what it publishes can't be built.`);
+          }
+          const text = existsSync(log) ? await Bun.file(log).text() : "";
+          logs.set(pkg.name, text.split("\n").filter(Boolean).map((line) => JSON.parse(line) as Entry));
+        }),
+      );
+      for (const pkg of wave) {
+        done.add(pkg.name);
+        remaining.splice(remaining.indexOf(pkg), 1);
+      }
     }
 
     // Each bundle any build made, by the hash of each of its output files.
@@ -157,34 +200,37 @@ export async function derive(packages: ReleasePackage[]): Promise<Map<string, Re
     for (const entries of logs.values()) for (const entry of entries) for (const hash of entry.outputs ?? []) bundleInputs.set(hash, new Set([...bundleInputs.get(hash) ?? [], ...namesOf(entry)]));
 
     const bySize = nodeModulesBySize();
-    const derived = new Map<string, Recorded>();
-    for (const pkg of packages) {
-      const bundles = new Set<string>();
-      const runs = new Set<string>();
-      for (const entry of logs.get(pkg.name)!) {
-        for (const name of namesOf(entry)) bundles.add(name);
-        if (entry.command) {
-          const name = commandPackage(commandWord(entry.command), entry.cwd);
-          if (name !== null && !workspaceNames.has(name)) runs.add(name);
-        }
-      }
-      for (const [index, artifact] of artifacts.get(pkg.name)!.entries()) {
-        const into = join(scratch, "unpacked", pkg.name, String(index));
-        for (const file of await unpack(artifact, into)) {
-          const bytes = readFileSync(join(into, file));
-          const hash = new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
-          for (const name of bundleInputs.get(hash) ?? []) bundles.add(name);
-          // A file this short holds no package's code, only something like `export {};`, which many packages also have.
-          if (bytes.length < MEANINGFUL) continue;
-          for (const candidate of bySize.get(bytes.length) ?? []) {
-            const name = packageOfPath(candidate);
-            if (name !== null && !workspaceNames.has(name) && readFileSync(candidate).equals(bytes)) bundles.add(name);
+    const entries = await allSettledOrThrow(
+      packages.map(async (pkg): Promise<[string, Recorded]> => {
+        const bundles = new Set<string>();
+        const runs = new Set<string>();
+        for (const entry of logs.get(pkg.name)!) {
+          for (const name of namesOf(entry)) bundles.add(name);
+          if (entry.command) {
+            const name = commandPackage(commandWord(entry.command), entry.cwd);
+            if (name !== null && !workspaceNames.has(name)) runs.add(name);
           }
         }
-      }
-      derived.set(pkg.name, { bundles: [...bundles].sort(), runs: [...runs].sort() });
-    }
-    return derived;
+        await Promise.all(
+          artifacts.get(pkg.name)!.map(async (artifact, index) => {
+            const into = join(scratch, "unpacked", pkg.name, String(index));
+            for (const file of await unpack(artifact, into)) {
+              const bytes = readFileSync(join(into, file));
+              const hash = new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
+              for (const name of bundleInputs.get(hash) ?? []) bundles.add(name);
+              // A file this short holds no package's code, only something like `export {};`, which many packages also have.
+              if (bytes.length < MEANINGFUL) continue;
+              for (const candidate of bySize.get(bytes.length) ?? []) {
+                const name = packageOfPath(candidate);
+                if (name !== null && !workspaceNames.has(name) && readFileSync(candidate).equals(bytes)) bundles.add(name);
+              }
+            }
+          }),
+        );
+        return [pkg.name, { bundles: [...bundles].sort(), runs: [...runs].sort() }];
+      }),
+    );
+    return new Map(entries);
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
