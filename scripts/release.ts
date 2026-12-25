@@ -84,11 +84,12 @@ function readBlob(cwd: string, id: string): Promise<string> {
 /** One commit's files. The commit is listed once, and a file it shares with another commit is read once. */
 function commitTree(cwd: string, commit: string): Tree {
   let listing: Promise<Map<string, string>> | undefined;
-  const files = () => listing ??= run(["git", "ls-tree", "-r", "-z", commit], cwd).then((out) => {
+  const files = () => listing ??= run(["git", "ls-tree", "-r", "-z", "--full-tree", commit], cwd).then((out) => {
     const found = new Map<string, string>();
     for (const entry of out.split("\0")) {
       const [, type, id, path] = /^\d+ (\w+) (\w+)\t(.*)$/s.exec(entry) ?? [];
-      if (type === "blob") found.set(path!, id!);
+      // A name that isn't valid UTF-8 can't be told from another one like it, so it is never found.
+      if (type === "blob" && !path!.includes("\uFFFD")) found.set(path!, id!);
     }
     return found;
   });
