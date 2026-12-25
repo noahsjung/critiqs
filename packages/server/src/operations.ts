@@ -1307,27 +1307,10 @@ export function validateBody(body: string): string {
   return trimmed;
 }
 
-/** Largest batch of user IDs sent in one `users.getMany` call, well under SQLite's 999-parameter limit. */
-const MAX_USER_BATCH = 200;
-
-/** Reads each distinct user record in `ids` once, in bounded batches, reusing `known` when already loaded. */
-async function readUsers(store: Store, known: UserRecord | null, ids: Iterable<string>): Promise<Map<string, UserRecord>> {
-  const users = new Map<string, UserRecord>();
-  const seen = new Set<string>();
-  if (known !== null) {
-    users.set(known._id, known);
-    seen.add(known._id);
-  }
-  const missing: string[] = [];
-  for (const id of ids) {
-    if (seen.has(id)) continue;
-    seen.add(id);
-    missing.push(id);
-  }
-  for (let offset = 0; offset < missing.length; offset += MAX_USER_BATCH) {
-    const batch = await store.users.getMany(missing.slice(offset, offset + MAX_USER_BATCH));
-    for (const [id, record] of batch) users.set(id, record);
-  }
+/** Reads the records of the people in `ids` together, except `known`'s, which the caller already has. */
+async function readUsers(store: Store, known: UserRecord | null, ids: string[]): Promise<Map<string, UserRecord>> {
+  const users = await store.users.getMany(ids.filter((id) => id !== known?._id));
+  if (known !== null) users.set(known._id, known);
   return users;
 }
 

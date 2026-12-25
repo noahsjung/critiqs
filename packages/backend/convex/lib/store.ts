@@ -31,6 +31,10 @@ export function convexStore(ctx: QueryCtx | MutationCtx): Store {
       .query("projectCreations")
       .withIndex("by_user_key", (q) => q.eq("userId", userId as Id<"users">).eq("key", key))
       .unique();
+  const getThread = async (id: string) => {
+    const thread = await db.get(id as Id<"threads">);
+    return thread === null ? null : threadRecord(thread);
+  };
   const firstMessage = async (threadId: string) =>
     await db
       .query("messages")
@@ -41,10 +45,11 @@ export function convexStore(ctx: QueryCtx | MutationCtx): Store {
       .query("readStates")
       .withIndex("by_user_thread", (q) => q.eq("userId", userId as Id<"users">).eq("threadId", threadId as Id<"threads">))
       .unique();
-  /** A batch read: Convex has no query for a list of keys, so this reads each one, together. */
+  /** A batch read: Convex has no query for a list of keys, so this reads each different one, together. */
   const readEach = async <T>(ids: string[], read: (id: string) => Promise<T | null>): Promise<Map<string, T>> => {
-    const rows = await Promise.all(ids.map(read));
-    return new Map(rows.flatMap((row, index) => (row === null ? [] : [[ids[index]!, row] as const])));
+    const unique = [...new Set(ids)];
+    const rows = await Promise.all(unique.map(read));
+    return new Map(rows.flatMap((row, index) => (row === null ? [] : [[unique[index]!, row] as const])));
   };
   const page = <T, R>(result: PaginationResult<T>, map: (row: T) => R): PageResult<R> => ({
     page: result.page.map(map),
@@ -338,10 +343,8 @@ export function convexStore(ctx: QueryCtx | MutationCtx): Store {
           .take(limit),
     },
     threads: {
-      get: async (id) => {
-        const thread = await db.get(id as Id<"threads">);
-        return thread === null ? null : threadRecord(thread);
-      },
+      get: getThread,
+      getMany: (ids) => readEach(ids, getThread),
       insert: async (thread) => await writer().insert("threads", threadDoc(thread)),
       patch: async (id, changes) => await writer().patch(id as Id<"threads">, threadDoc(defined(changes))),
       listVisible: async (projectId, request, order = "oldest") =>

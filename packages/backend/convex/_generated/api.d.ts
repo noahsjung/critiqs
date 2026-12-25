@@ -16,6 +16,7 @@ import type * as captureHttp from "../captureHttp.js";
 import type * as captures from "../captures.js";
 import type * as crons from "../crons.js";
 import type * as deviceSignIn from "../deviceSignIn.js";
+import type * as dispatch from "../dispatch.js";
 import type * as grouping from "../grouping.js";
 import type * as http from "../http.js";
 import type * as lib_ai from "../lib/ai.js";
@@ -76,6 +77,7 @@ declare const fullApi: ApiFromModules<{
   captures: typeof captures;
   crons: typeof crons;
   deviceSignIn: typeof deviceSignIn;
+  dispatch: typeof dispatch;
   grouping: typeof grouping;
   http: typeof http;
   "lib/ai": typeof lib_ai;

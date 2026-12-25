@@ -283,6 +283,57 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
     expect(await backend.run((store) => store.users.byToken(newcomer.tokenIdentifier))).toBeNull();
   });
 
+  test(`${name}: reading by a list of IDs drops repeats and missing ones, however long the list`, async () => {
+    const backend = fresh();
+    const { projectId, threadId } = await projectWithThread(backend);
+    const { createdBy } = (await backend.run((store) => store.threads.get(threadId)))!;
+    // More than one SQL statement lists, and not a multiple of it.
+    const count = 401;
+    const insertThread = (store: Store, i: number) =>
+      store.threads.insert({ projectId, status: "open", anchor, tags: [`t${i}`], capture: failed, createdBy, createdAt: i, lastMessageAt: i, messageCount: 1 });
+    const insertUser = (store: Store, i: number) =>
+      store.users.insert({ tokenIdentifier: `https://auth.example|many-${i}`, name: `Person ${i}`, email: null, imageUrl: null });
+    const { threads, users } = await backend.run(async (store) => {
+      const threads: string[] = [];
+      const users: string[] = [];
+      for (let i = 0; i < count; i++) {
+        users.push(await insertUser(store, i));
+        threads.push(await insertThread(store, i));
+        await store.messages.insert({ threadId: threads[i]!, authorId: users[i]!, body: `Message ${i}`, createdAt: i, editedAt: null, revision: null, projectId });
+      }
+      return { threads, users };
+    });
+    // IDs of the right form that nothing has: their transaction rolls back.
+    const missing = { thread: "", user: "" };
+    const undone = backend.run(async (store) => {
+      missing.thread = await insertThread(store, count);
+      missing.user = await insertUser(store, count);
+      throw new Error("Undone");
+    });
+    await expect(undone).rejects.toThrow("Undone");
+
+    await backend.run(async (store) => {
+      expect(await store.threads.getMany([])).toEqual(new Map());
+      expect(await store.users.getMany([])).toEqual(new Map());
+      expect(await store.messages.firstForThreads([])).toEqual(new Map());
+      expect(await store.threads.getMany([missing.thread])).toEqual(new Map());
+      for (const size of [1, 200, 201, count]) {
+        const twice = (ids: string[], extra: string[] = []) => [...ids.slice(0, size).reverse(), ...extra, ...ids.slice(0, size)];
+        const foundThreads = await store.threads.getMany(twice(threads, [missing.thread]));
+        const foundUsers = await store.users.getMany(twice(users, [missing.user]));
+        const firsts = await store.messages.firstForThreads(twice(threads));
+        expect([foundThreads.size, foundUsers.size, firsts.size]).toEqual([size, size, size]);
+        for (let i = 0; i < size; i++) {
+          expect(foundThreads.get(threads[i]!)).toMatchObject({ _id: threads[i], tags: [`t${i}`] });
+          expect(foundUsers.get(users[i]!)?.name).toBe(`Person ${i}`);
+          expect(firsts.get(threads[i]!)?.body).toBe(`Message ${i}`);
+        }
+      }
+      // Exactly the record `get` gives.
+      expect((await store.threads.getMany([threadId])).get(threadId)).toEqual((await store.threads.get(threadId))!);
+    });
+  });
+
   test(`${name}: a reply advances the thread, keeps a caught-up author read, and is strictly later`, async () => {
     const backend = fresh();
     const { projectId, threadId } = await projectWithThread(backend);
