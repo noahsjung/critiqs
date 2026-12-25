@@ -16,7 +16,57 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Maps changed files through the workspace dependency graph so pull requests
+  # skip unaffected jobs. Pushes to main, workflow_dispatch, and any diff error
+  # fail open and run every job.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      typecheck: ${{ steps.detect.outputs.typecheck }}
+      test_postgres: ${{ steps.detect.outputs.test_postgres }}
+      test_react: ${{ steps.detect.outputs.test_react }}
+      has_test_packages: ${{ steps.detect.outputs.has_test_packages }}
+      test_packages_matrix: ${{ steps.detect.outputs.test_packages_matrix }}
+      test_release: ${{ steps.detect.outputs.test_release }}
+      check_package: ${{ steps.detect.outputs.check_package }}
+      check_bundled: ${{ steps.detect.outputs.check_bundled }}
+      consumers: ${{ steps.detect.outputs.consumers }}
+      has_frameworks: ${{ steps.detect.outputs.has_frameworks }}
+      frameworks_matrix: ${{ steps.detect.outputs.frameworks_matrix }}
+      site_pages: ${{ steps.detect.outputs.site_pages }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          sparse-checkout: |
+            /package.json
+            /.github/scripts/ci-changes.ts
+            /packages/*/package.json
+            /apps/*/package.json
+            /examples/*/package.json
+          sparse-checkout-cone-mode: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - name: Detect affected jobs
+        id: detect
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -uo pipefail
+          if [[ "$EVENT_NAME" == pull_request ]]; then
+            if git diff --name-only --no-renames -z HEAD^1 HEAD > "$RUNNER_TEMP/changed-paths"; then
+              bun .github/scripts/ci-changes.ts --paths "$RUNNER_TEMP/changed-paths" | tee -a "$GITHUB_OUTPUT"
+              exit "${PIPESTATUS[0]}"
+            fi
+            echo "Could not diff against HEAD^1; failing open to full CI."
+          fi
+          bun .github/scripts/ci-changes.ts --full | tee -a "$GITHUB_OUTPUT"
+
   typecheck:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.typecheck != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -34,6 +84,8 @@ jobs:
   # Isolated Postgres contract & transaction suite on an ephemeral RAM-backed
   # Postgres container so disk fsyncs never throttle throwaway test schemas.
   test-postgres:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.test_postgres != 'false' }}
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -70,6 +122,8 @@ jobs:
 
   test-react:
     name: test-react (${{ matrix.shard }}/2)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.test_react != 'false' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -90,42 +144,12 @@ jobs:
 
   test-packages:
     name: test-packages (${{ matrix.group }})
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.has_test_packages == 'true' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - group: core-server
-            polyglot: false
-            command: >-
-              bun test --cwd packages/core --parallel &&
-              bun test --cwd packages/server --parallel &&
-              node --experimental-transform-types --no-warnings --test packages/server/test/address-pinning.test.ts
-          - group: apps
-            polyglot: false
-            command: >-
-              bun test --cwd packages/backend --parallel &&
-              bun test --cwd apps/web --parallel &&
-              bun test --cwd apps/review-proxy --parallel &&
-              bun test --cwd packages/extension --parallel
-          # Catch-all for critiqs, framework adapters (including Ruby/Python),
-          # examples, and any newly added workspace package. `bun run build` is
-          # required first because `critiqs-nuxt` tests import `critiqs-vue/router`
-          # from its built dist/.
-          - group: adapters
-            polyglot: true
-            command: >-
-              bun run build &&
-              bun run
-              --filter '*'
-              --filter '!@critiqs/core'
-              --filter '!@critiqs/server'
-              --filter '!@critiqs/backend'
-              --filter '!@critiqs/web'
-              --filter '!@critiqs/review-proxy'
-              --filter '!@critiqs/extension'
-              --filter '!critiqs-react'
-              test
+      matrix: ${{ fromJSON(needs.changes.outputs.test_packages_matrix) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -149,6 +173,8 @@ jobs:
 
   test-release:
     name: test-release (${{ matrix.shard }}/2)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.test_release != 'false' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -168,6 +194,8 @@ jobs:
       - run: bun test --shard=${{ matrix.shard }}/2 ./scripts/
 
   check-package:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.check_package != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -184,6 +212,8 @@ jobs:
       - run: bun run check:package
 
   check-bundled:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.check_bundled != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -205,11 +235,12 @@ jobs:
       - run: bun run build
       - run: bun run check:bundled
 
-  # Branch protection requires this exact job name (`check`). Splitting or
-  # resharding the jobs above requires no ruleset change.
+  # Branch protection requires this exact job name (`check`). Splitting,
+  # resharding, or skipping unaffected jobs requires no ruleset change.
   check:
     if: always()
     needs:
+      - changes
       - typecheck
       - test-postgres
       - test-react
@@ -219,69 +250,63 @@ jobs:
       - check-bundled
     runs-on: ubuntu-latest
     steps:
-      - name: Verify all check jobs succeeded
+      - name: Verify all required check jobs succeeded
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
         run: |
           set -euo pipefail
-          failed=$(jq -r 'to_entries[] | select(.value.result != "success") | "\(.key): \(.value.result)"' <<< "$NEEDS_JSON")
+          changes_result=$(jq -r '.changes.result' <<< "$NEEDS_JSON")
+          if [ "$changes_result" != "success" ]; then
+            echo "::error::changes job did not succeed ($changes_result)."
+            exit 1
+          fi
+          failed=$(jq -r 'to_entries[] | select(.key != "changes" and (.value.result != "success" and .value.result != "skipped")) | "\(.key): \(.value.result)"' <<< "$NEEDS_JSON")
           if [ -n "$failed" ]; then
             echo "::error::One or more check jobs did not succeed:"
             echo "$failed"
             exit 1
           fi
-          echo "All check jobs succeeded."
+          echo "All affected check jobs succeeded."
 
   # Real Vite and Next.js apps built against the packed package; needs the npm registry.
+  # Required by branch protection, so step-level gating keeps the check green when skipped.
   consumers:
+    needs: changes
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Skip unaffected consumers check
+        if: needs.changes.outputs.consumers == 'false'
+        run: echo "No files affecting React consumer builds changed; skipping."
+      - if: needs.changes.outputs.consumers != 'false'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - if: needs.changes.outputs.consumers != 'false'
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.2
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - if: needs.changes.outputs.consumers != 'false'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
-      - run: bun install --frozen-lockfile
-      - run: bun run build
-      - run: bun scripts/check-consumers.ts
+      - if: needs.changes.outputs.consumers != 'false'
+        run: bun install --frozen-lockfile
+      - if: needs.changes.outputs.consumers != 'false'
+        run: bun run build
+      - if: needs.changes.outputs.consumers != 'false'
+        run: bun scripts/check-consumers.ts
 
   # One real app per framework package (`check:consumer` in each), built
-  # against the packed packages and checked in Chrome; sharded across 5 balanced
-  # runners so the slowest suites (svelte, solid) never share a runner.
+  # against the packed packages and checked in Chrome; only affected shards run on PRs.
   frameworks:
     name: frameworks (${{ matrix.group }})
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.has_frameworks == 'true' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - group: svelte
-            polyglot: false
-            filter: --filter critiqs-svelte
-          - group: solid
-            polyglot: false
-            filter: --filter critiqs-solid
-          - group: angular-astro
-            polyglot: false
-            filter: --filter critiqs-angular --filter critiqs-astro
-          - group: nuxt-vue
-            polyglot: false
-            filter: --filter critiqs-nuxt --filter critiqs-vue
-          # Catch-all for critiqs, Ruby/Python frameworks, and any new framework package.
-          - group: core-polyglot
-            polyglot: true
-            filter: >-
-              --filter './packages/*'
-              --filter '!critiqs-svelte'
-              --filter '!critiqs-solid'
-              --filter '!critiqs-angular'
-              --filter '!critiqs-astro'
-              --filter '!critiqs-nuxt'
-              --filter '!critiqs-vue'
+      matrix: ${{ fromJSON(needs.changes.outputs.frameworks_matrix) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -326,16 +351,26 @@ jobs:
         run: bun scripts/release.ts check --base "$BASE" --head HEAD
 
   # The critiqs.app docs and blog in site/ must match site-src/content.
+  # Required by branch protection, so step-level gating keeps the check green when skipped.
   site-pages:
+    needs: changes
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Skip unaffected site-pages check
+        if: needs.changes.outputs.site_pages == 'false'
+        run: echo "No files in site/ or site-src/ changed; skipping."
+      - if: needs.changes.outputs.site_pages != 'false'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - if: needs.changes.outputs.site_pages != 'false'
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.2
-      - run: bun install --frozen-lockfile
+      - if: needs.changes.outputs.site_pages != 'false'
+        run: bun install --frozen-lockfile
         working-directory: site-src
-      - run: bun build-pages.mjs --check
+      - if: needs.changes.outputs.site_pages != 'false'
+        run: bun build-pages.mjs --check
         working-directory: site-src
