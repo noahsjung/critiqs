@@ -98,9 +98,15 @@ export function loadWorkspaces(root: string): WorkspaceInfo[] {
       for (const field of ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"] as const) {
         for (const dep of Object.keys(manifest[field] ?? {})) deps.add(dep);
       }
-      // Ruby and Python packages vendor critiqs's built element bundle without listing it in package.json.
+      // Implicit cross-workspace couplings not declared in package.json:
+      // - Ruby and Python packages vendor critiqs's built element bundle.
+      // - critiqs bundles packages/react/src/mount.tsx directly.
+      // - web, review-proxy, and extension import packages/react/src directly.
       if (["critiqs-rails", "critiqs-django", "critiqs-flask"].includes(manifest.name)) {
         deps.add("critiqs");
+      }
+      if (["critiqs", "@critiqs/web", "@critiqs/review-proxy", "@critiqs/extension"].includes(manifest.name)) {
+        deps.add("critiqs-react");
       }
       result.push({ dir, name: manifest.name, deps: [...deps] });
     }
@@ -177,15 +183,25 @@ export function detectAffectedJobs(paths: readonly string[], workspaces: readonl
       continue;
     }
 
-    // Documentation & non-code repo guides (release-docs-guard runs in test_release).
+    // Documentation & non-code repo guides (release-docs-guard runs in test_release;
+    // extension documents.test.ts checks docs/technical-direction.md; check-package compares LICENSE).
     if (path.startsWith("docs/") || DOC_ONLY_ROOT.has(path)) {
       flags.test_release = true;
+      if (path === "docs/technical-direction.md") {
+        flags.test_packages_apps = true;
+      }
+      if (path === "LICENSE") {
+        flags.check_package = true;
+      }
       continue;
     }
 
-    // Website & docs generator.
+    // Website & docs generator (`apps/web` tests import `site-src/host-rules.ts` and `site/analytics.js`,
+    // and `packages/extension` tests verify `site-src/content/pages/privacy.md`).
     if (path.startsWith("site/") || path.startsWith("site-src/")) {
       flags.site_pages = true;
+      flags.typecheck = true;
+      flags.test_packages_apps = true;
       flags.test_release = true;
       continue;
     }
@@ -196,26 +212,14 @@ export function detectAffectedJobs(paths: readonly string[], workspaces: readonl
       continue;
     }
 
-    // Scripts under scripts/: always run test_release, plus any check the script owns.
+    // Scripts under scripts/: test-only files only need test_release; non-test scripts
+    // (shared test guards, consumer/package/release helpers) fail open to full CI.
     if (path.startsWith("scripts/")) {
-      flags.test_release = true;
-      if (path === "scripts/check-package.ts" || path === "scripts/package-tarball.ts" || path === "scripts/release.ts" || path === "scripts/publish.ts") {
-        flags.check_package = true;
+      if (/\.test\.[cm]?[jt]sx?$/.test(path)) {
+        flags.test_release = true;
+        continue;
       }
-      if (path === "scripts/bundled-dependencies.ts" || path === "scripts/bundled-dependencies.json" || path === "scripts/record-build.ts" || path === "scripts/shipped-changes.ts" || path === "scripts/release.ts" || path === "scripts/publish.ts") {
-        flags.check_bundled = true;
-      }
-      if (path === "scripts/check-consumers.ts" || path === "scripts/package-tarball.ts") {
-        flags.consumers = true;
-      }
-      if (path === "scripts/consumer-kit.ts" || path === "scripts/package-tarball.ts") {
-        flags.frameworks_svelte = true;
-        flags.frameworks_solid = true;
-        flags.frameworks_angular_astro = true;
-        flags.frameworks_nuxt_vue = true;
-        flags.frameworks_core_polyglot = true;
-      }
-      continue;
+      return { ...ALL_TRUE };
     }
 
     // Workspace files: match `<parent>/<pkg>/...`.
@@ -251,6 +255,16 @@ export function detectAffectedJobs(paths: readonly string[], workspaces: readonl
       flags.test_postgres = true;
     }
     if (APPS.has(pkg)) {
+      flags.test_packages_apps = true;
+    }
+    // Cross-workspace test file reads not reflected in package.json dependencies:
+    // - packages/core/test/panel-sign-in.test.ts reads packages/backend/convex/http.ts.
+    // - packages/backend contract tests import packages/critiqs/bin/*.mjs and
+    //   packages/extension/test/build.test.ts reads packages/critiqs/package.json.
+    if (pkg === "@critiqs/backend") {
+      flags.test_packages_core_server = true;
+    }
+    if (pkg === "critiqs") {
       flags.test_packages_apps = true;
     }
     if (pkg === "critiqs-react") {

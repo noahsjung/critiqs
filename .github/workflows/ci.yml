@@ -253,6 +253,7 @@ jobs:
       - name: Verify all required check jobs succeeded
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
+          CHANGES_JSON: ${{ toJSON(needs.changes.outputs) }}
         run: |
           set -euo pipefail
           changes_result=$(jq -r '.changes.result' <<< "$NEEDS_JSON")
@@ -260,7 +261,25 @@ jobs:
             echo "::error::changes job did not succeed ($changes_result)."
             exit 1
           fi
-          failed=$(jq -r 'to_entries[] | select(.key != "changes" and (.value.result != "success" and .value.result != "skipped")) | "\(.key): \(.value.result)"' <<< "$NEEDS_JSON")
+          # A skipped job is accepted only when `changes` explicitly set its gate output to "false".
+          failed=$(jq -r --argjson changes "$CHANGES_JSON" '
+            {
+              "typecheck": "typecheck",
+              "test-postgres": "test_postgres",
+              "test-react": "test_react",
+              "test-packages": "has_test_packages",
+              "test-release": "test_release",
+              "check-package": "check_package",
+              "check-bundled": "check_bundled"
+            } as $gates |
+            to_entries[] |
+            select(.key != "changes") |
+            select(
+              .value.result != "success" and
+              (.value.result != "skipped" or $changes[$gates[.key]] != "false")
+            ) |
+            "\(.key): \(.value.result) (gate \($gates[.key])=\($changes[$gates[.key]] // "unset"))"
+          ' <<< "$NEEDS_JSON")
           if [ -n "$failed" ]; then
             echo "::error::One or more check jobs did not succeed:"
             echo "$failed"
