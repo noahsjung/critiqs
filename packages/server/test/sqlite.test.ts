@@ -41,6 +41,9 @@ function sqliteBackend(plans?: Record<string, Plan>): ContractBackend {
       for (const name of Object.keys(live)) delete live[name];
       Object.assign(live, next);
     },
+    deleteUser: async (userId) => {
+      await store.withSql((sql) => sql.run("DELETE FROM users WHERE id = ?", [userId]));
+    },
   };
 }
 
@@ -832,47 +835,32 @@ test("SQLite: readVersion uses a queued read-only SELECT without BEGIN IMMEDIATE
   expect(execCalls.filter((s) => s === "BEGIN IMMEDIATE")).toHaveLength(1);
 });
 
-test("SQLite: listThreads memoizes store.users.get per author within each call", async () => {
-  const store = new SqliteStore(bunDriver(new Database(":memory:")));
-  const dana = reviewer("Dana");
-  const lee = reviewer("Lee");
-  const sam = reviewer("Sam");
-  const projectId = await store.transaction((s) => operations.createProject(s, dana, { name: "Memo", reviewAccess: "anyone" }));
-  for (const [author, count] of [
-    [dana, 3],
-    [lee, 4],
-    [sam, 2],
-  ] as const) {
-    for (let i = 0; i < count; i++) {
-      await store.transaction((s) =>
-        operations.createThread(s, author, {
-          projectId,
-          anchor,
-          body: `${author.name} thread ${i}`,
-          tags: [],
-          capture: { status: "failed", failureReason: "x" },
-        }),
-      );
-    }
-  }
-  const calls: string[] = [];
-  const listed = await store.transaction((s) => {
-    const wrapped = {
-      ...s,
-      users: {
-        ...s.users,
-        get: (id: string) => {
-          calls.push(id);
-          return s.users.get(id);
-        },
-      },
-    };
-    return operations.listThreads(wrapped, dana, { projectId }, { numItems: 40, cursor: null });
+test("SQLite: listThreads reads a page's first messages, read states, and authors in one statement each", async () => {
+  const base = bunDriver(new Database(":memory:"));
+  const statements: string[] = [];
+  const store = new SqliteStore({
+    ...base,
+    get: (sql, params) => (statements.push(sql), base.get(sql, params)),
+    all: (sql, params) => (statements.push(sql), base.all(sql, params)),
   });
-  expect(listed.page).toHaveLength(9);
-  // Dana is the viewer (already resolved), Lee and Sam each fetched at most once across 6 threads.
-  expect(calls).toHaveLength(2);
-  expect(new Set(calls).size).toBe(2);
+  const dana = reviewer("Dana");
+  const people = [dana, reviewer("Lee"), reviewer("Sam")];
+  const projectId = await store.transaction((s) => operations.createProject(s, dana, { name: "Batched", reviewAccess: "anyone" }));
+  const list = async () => {
+    statements.length = 0;
+    const listed = await store.transaction((s) => operations.listThreads(s, dana, { projectId }, { numItems: 40, cursor: null }));
+    return { authors: listed.page.map((thread) => thread.preview?.authorName), tables: statements.map((sql) => /FROM (\w+)/.exec(sql)![1]!) };
+  };
+  expect(await list()).toEqual({ authors: [], tables: ["users", "projects", "threads"] });
+  const create = (author: typeof dana) =>
+    store.transaction((s) => operations.createThread(s, author, { projectId, anchor, body: "Hi", tags: [], capture: { status: "failed", failureReason: "x" } }));
+  // Dana's own record is already read, so her threads need no author read.
+  await create(dana);
+  await create(dana);
+  const before = ["users", "projects", "threads", "threads", "read_states"];
+  expect(await list()).toEqual({ authors: ["Dana", "Dana"], tables: before });
+  for (let i = 0; i < 9; i++) await create(people[i % 3]!);
+  expect(await list()).toEqual({ authors: ["Dana", "Dana", ...Array(3).fill(["Dana", "Lee", "Sam"]).flat()], tables: [...before, "users"] });
 });
 
 test("SQLite: openStore from file path drains queued work, closes deterministically and idempotently, and never closes external drivers", async () => {
