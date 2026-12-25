@@ -269,10 +269,10 @@ if (DATABASE_URL === undefined) {
   test.skip("Postgres: contracts, migrations, transactions, and servers sharing a database (set CRITIQS_TEST_POSTGRES_URL to run)", () => {});
   console.warn("Skipping the Postgres database tests: set CRITIQS_TEST_POSTGRES_URL to a Postgres database to run them.");
 } else {
-  definePostgresTests(DATABASE_URL);
+  await definePostgresTests(DATABASE_URL);
 }
 
-function definePostgresTests(adminUrl: string) {
+async function definePostgresTests(adminUrl: string) {
   const run = crypto.randomUUID().replace(/-/g, "").slice(0, 10);
   /** A database of this run's own, dropped at the end, so runs never see each other's data. */
   const databaseUrl = (name: string) => {
@@ -291,24 +291,13 @@ function definePostgresTests(adminUrl: string) {
     return databaseUrl(name);
   };
   const ready = createDatabase("main");
-  let sql: InstanceType<typeof Bun.SQL> | null = null;
   const closers: (() => Promise<void>)[] = [];
   const closeHandler = (handler: CritiqsHandler) => async () => {
     handler.close();
     await handler.store.close();
   };
-  /** The driver every store uses, each in a schema of its own. */
-  const shared: PgDriver = {
-    query: async (text, params) => (await connect()).query(text, params),
-    transaction: async (work) => (await connect()).transaction(work),
-  };
-  let connected: PgDriver | null = null;
-  async function connect(): Promise<PgDriver> {
-    if (connected !== null) return connected;
-    sql = new Bun.SQL({ url: await ready, max: 16, bigint: true });
-    connected = bunPgDriver(sql);
-    return connected;
-  }
+  /** The driver every store uses, each in a schema of its own, opened as a server given a URL opens it. */
+  const shared = await openPostgres(await ready);
   let schemas = 0;
   const freshSchema = () => `store_${++schemas}`;
 
@@ -318,7 +307,7 @@ function definePostgresTests(adminUrl: string) {
 
   afterAll(async () => {
     for (const close of closers.splice(0)) await close().catch(() => undefined);
-    await sql?.close();
+    await shared.close!();
     for (const name of databases) await admin.unsafe(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
     for (const role of roles) await admin.unsafe(`DROP ROLE IF EXISTS "${role}"`);
     await admin.close();
