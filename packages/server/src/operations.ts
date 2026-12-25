@@ -40,7 +40,7 @@ import { installedOn, siteLoads } from "./installs.ts";
 import { siteOf } from "./site-key.ts";
 import { planFor, requireRoom, usageDay, usageSummary, useQuota } from "./limits.ts";
 import { checkThreadMockup } from "./mockups.ts";
-import { acceptInvites, canOpenThreadPage, canReview, homeOrganization, isProjectDeleted, ORGANIZATION_ONLY, projectAccess, projectQuota, projectRole } from "./organizations.ts";
+import { acceptPendingInvites, canOpenThreadPage, canReview, homeOrganization, isProjectDeleted, ORGANIZATION_ONLY, projectAccess, projectQuota, projectRole } from "./organizations.ts";
 import {
   changePreferences,
   enqueueMentions,
@@ -113,8 +113,8 @@ export async function currentReviewer(store: Store, identity: Identity | null) {
   return { identity, user };
 }
 
-/** The signed-in reviewer's record, created or refreshed from their sign-in. */
-export async function requireUser(store: Store, identity: Identity | null): Promise<UserRecord> {
+/** The signed-in reviewer's record, created or refreshed from their sign-in, plus whether the record changed. */
+async function syncUser(store: Store, identity: Identity | null): Promise<{ user: UserRecord; changed: boolean }> {
   const { user } = await currentReviewer(store, identity);
   const signedIn = identity!;
   const version = signedIn.profileVersion ?? undefined;
@@ -128,7 +128,7 @@ export async function requireUser(store: Store, identity: Identity | null): Prom
   };
   if (user === null) {
     const id = await store.users.insert(profile);
-    return { _id: id, ...profile };
+    return { user: { _id: id, ...profile }, changed: true };
   }
   // A sign-in from before the reviewer's latest rename still authorizes them,
   // but must not put back their previous name. Sign-ins without a version
@@ -147,8 +147,24 @@ export async function requireUser(store: Store, identity: Identity | null): Prom
     user.profileVersion !== next.profileVersion
   ) {
     await store.users.patch(user._id, next);
+    return { user: { ...user, ...next }, changed: true };
   }
-  return { ...user, ...next };
+  return { user, changed: false };
+}
+
+/** The signed-in reviewer's record, created or refreshed from their sign-in. */
+export async function requireUser(store: Store, identity: Identity | null): Promise<UserRecord> {
+  return (await syncUser(store, identity)).user;
+}
+
+/**
+ * Updates the reviewer's record from their sign-in, and joins the
+ * organizations that invited their address; reports whether anything changed.
+ */
+export async function syncReviewerResult(store: Store, identity: Identity | null): Promise<{ name: string; changed: boolean }> {
+  const { user, changed: userChanged } = await syncUser(store, identity);
+  const invitesChanged = await acceptPendingInvites(store, user, Date.now());
+  return { name: user.name, changed: userChanged || invitesChanged };
 }
 
 /**
@@ -156,9 +172,7 @@ export async function requireUser(store: Store, identity: Identity | null): Prom
  * organizations that invited their address; returns the name it now shows.
  */
 export async function syncReviewer(store: Store, identity: Identity | null): Promise<string> {
-  const user = await requireUser(store, identity);
-  await acceptInvites(store, user, Date.now());
-  return user.name;
+  return (await syncReviewerResult(store, identity)).name;
 }
 
 // ---------------------------------------------------------------------------
@@ -616,7 +630,17 @@ export async function listThreads(
   const project = await requireProject(store, user, args.projectId);
   const result = await store.threads.listVisible(project._id, boundedPage(request), args.order);
   const lastKnown = lastKnownStatus(store);
-  const page = await Promise.all(result.page.map((thread) => threadSummary(store, user, thread, lastKnown)));
+  const authors = new Map<string, Promise<UserRecord | null>>();
+  if (user !== null) authors.set(user._id, Promise.resolve(user));
+  const getUser = (userId: string) => {
+    let pending = authors.get(userId);
+    if (pending === undefined) {
+      pending = store.users.get(userId);
+      authors.set(userId, pending);
+    }
+    return pending;
+  };
+  const page = await Promise.all(result.page.map((thread) => threadSummary(store, user, thread, lastKnown, getUser)));
   return { page, isDone: result.isDone, continueCursor: result.continueCursor };
 }
 
@@ -626,10 +650,11 @@ export async function threadSummary(
   user: UserRecord | null,
   thread: ThreadRecord,
   lastKnown: (link: TicketLinkRecord) => Promise<boolean> = lastKnownStatus(store),
+  getUser: (userId: string) => Promise<UserRecord | null> = (userId) => store.users.get(userId),
 ): Promise<ThreadSummary> {
   const first = await store.messages.first(thread._id);
   const readState = user === null ? null : await store.readStates.find(user._id, thread._id);
-  const author = first === null ? null : await store.users.get(first.authorId);
+  const author = first === null ? null : await getUser(first.authorId);
   return {
     _id: thread._id,
     status: visibleStatus(thread),
@@ -1209,6 +1234,21 @@ export async function toggleReaction(
 }
 
 /**
+ * Marks the thread read through the newest message the reviewer has seen,
+ * returning whether anything changed in storage.
+ */
+export async function markReadResult(
+  store: Store,
+  identity: Identity | null,
+  args: { threadId: string; seenThrough: number },
+): Promise<boolean> {
+  const { user, changed: userChanged } = await syncUser(store, identity);
+  const { thread } = await requireThread(store, user, args.threadId);
+  const readChanged = await markReadThrough(store, user._id, thread._id, Math.min(args.seenThrough, thread.lastMessageAt));
+  return userChanged || readChanged;
+}
+
+/**
  * Marks the thread read through the newest message the reviewer has seen.
  * Clients pass that message's time so replies arriving unseen stay unread (F5).
  */
@@ -1217,17 +1257,21 @@ export async function markRead(
   identity: Identity | null,
   args: { threadId: string; seenThrough: number },
 ): Promise<void> {
-  const user = await requireUser(store, identity);
+  await markReadResult(store, identity, args);
+}
+
+/** Marks the thread unread, returning whether anything changed in storage. */
+export async function markUnreadResult(store: Store, identity: Identity | null, args: { threadId: string }): Promise<boolean> {
+  const { user, changed: userChanged } = await syncUser(store, identity);
   const { thread } = await requireThread(store, user, args.threadId);
-  await markReadThrough(store, user._id, thread._id, Math.min(args.seenThrough, thread.lastMessageAt));
+  const existing = await store.readStates.find(user._id, thread._id);
+  if (existing === null || existing.manualUnread) return userChanged; // Never opened or already manually unread.
+  await store.readStates.patch(existing._id, { manualUnread: true });
+  return true;
 }
 
 export async function markUnread(store: Store, identity: Identity | null, args: { threadId: string }): Promise<void> {
-  const user = await requireUser(store, identity);
-  const { thread } = await requireThread(store, user, args.threadId);
-  const existing = await store.readStates.find(user._id, thread._id);
-  if (existing === null) return; // Never opened, so already unread.
-  await store.readStates.patch(existing._id, { manualUnread: true });
+  await markUnreadResult(store, identity, args);
 }
 
 // ---------------------------------------------------------------------------
@@ -1258,13 +1302,16 @@ async function mentionViews(store: Store, mentions: StoredMention[]) {
   return views;
 }
 
-async function markReadThrough(store: Store, userId: string, threadId: string, time: number) {
+async function markReadThrough(store: Store, userId: string, threadId: string, time: number): Promise<boolean> {
   const existing = await store.readStates.find(userId, threadId);
   if (existing === null) {
     await store.readStates.insert({ userId, threadId, lastReadAt: time, manualUnread: false });
-  } else {
-    await store.readStates.patch(existing._id, { lastReadAt: Math.max(existing.lastReadAt, time), manualUnread: false });
+    return true;
   }
+  const nextLastReadAt = Math.max(existing.lastReadAt, time);
+  if (existing.lastReadAt === nextLastReadAt && !existing.manualUnread) return false;
+  await store.readStates.patch(existing._id, { lastReadAt: nextLastReadAt, manualUnread: false });
+  return true;
 }
 
 /** Status of a thread already checked not to be deleted. */

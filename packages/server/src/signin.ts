@@ -184,12 +184,16 @@ export function senderAs(from: string, name: string): string {
   return `"${shown}" <${address}>`;
 }
 
+/** Longest a Resend API request may take, allowing up to 10 MB attachments over slower links. */
+export const RESEND_TIMEOUT_MS = 45_000;
+
 /**
  * Sends mail through Resend's API with a team's or Critiqs's own key. A
  * message and the same message prepared earlier produce identical requests.
  */
-export function resendMailer(options: { apiKey: string; from: string; fetch?: typeof fetch }): Mailer {
+export function resendMailer(options: { apiKey: string; from: string; fetch?: typeof fetch; timeoutMs?: number }): Mailer {
   const fetcher = options.fetch ?? fetch;
+  const timeoutMs = options.timeoutMs ?? RESEND_TIMEOUT_MS;
   const post = async (body: BodyInit, idempotencyKey: string) => {
     let response: Response;
     try {
@@ -201,6 +205,7 @@ export function resendMailer(options: { apiKey: string; from: string; fetch?: ty
           "Idempotency-Key": idempotencyKey,
         },
         body,
+        signal: AbortSignal.timeout(timeoutMs),
       });
     } catch {
       throw new MailError("The email service couldn't be reached.");

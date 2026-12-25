@@ -7,6 +7,8 @@ import { type CookieSession, REQUEST_HEADER } from "./session.ts";
 
 /** How often to ask a server in the host app whether anything changed. */
 export const POLL_MS = 3000;
+/** Longest one poll cycle (`/changes` + `/me`) may stay open before aborting and retrying on the next interval. */
+export const POLL_TIMEOUT_MS = 15_000;
 
 /**
  * Critiqs on a server inside the host app, storing feedback in SQLite. There
@@ -14,8 +16,14 @@ export const POLL_MS = 3000;
  * changed, and right after the reviewer's own changes, then reloads what the
  * interface shows.
  */
-export function httpTransport(deployment: Deployment, session: CookieSession, fetchFn: (input: string, init?: RequestInit) => Promise<Response> = (input, init) => fetch(input, init)): CritiqsTransport {
+export function httpTransport(
+  deployment: Deployment,
+  session: CookieSession,
+  fetchFn: (input: string, init?: RequestInit) => Promise<Response> = (input, init) => fetch(input, init),
+  options?: { pollTimeoutMs?: number },
+): CritiqsTransport {
   const base = deployment.backendUrl;
+  const pollTimeoutMs = options?.pollTimeoutMs ?? POLL_TIMEOUT_MS;
 
   // The server's change counter, and the components waiting on it.
   let version = 0;
@@ -27,45 +35,93 @@ export function httpTransport(deployment: Deployment, session: CookieSession, fe
   let seen: number | null = null;
   /** Queries that failed, retried once the server answers again, even if nothing changed. */
   const retries = new Set<() => void>();
-  let polling: ReturnType<typeof setInterval> | null = null;
+  let active = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let pollController: AbortController | null = null;
+  let pollRunId = 0;
+  let unsubSession: (() => void) | null = null;
+
+  const stopPolling = () => {
+    active = false;
+    pollRunId++;
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (pollController !== null) {
+      pollController.abort();
+      pollController = null;
+    }
+    if (unsubSession !== null) {
+      unsubSession();
+      unsubSession = null;
+    }
+  };
+
   const poll = async () => {
-    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    if (!active) return;
+    const runId = ++pollRunId;
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+      timer = setTimeout(() => {
+        timer = null;
+        if (active && pollRunId === runId) void poll();
+      }, POLL_MS);
+      return;
+    }
+    const controller = new AbortController();
+    pollController = controller;
+    const deadline = setTimeout(() => controller.abort(), pollTimeoutMs);
     try {
-      const response = await fetchFn(`${base}/changes`, { credentials: "same-origin", headers: REQUEST_HEADER });
-      if (!response.ok) return;
+      const response = await fetchFn(`${base}/changes`, {
+        credentials: "same-origin",
+        headers: REQUEST_HEADER,
+        signal: controller.signal,
+      });
+      if (!active || pollRunId !== runId || controller.signal.aborted || !response.ok) return;
       const { version: current } = (await response.json()) as { version: number };
+      if (!active || pollRunId !== runId || controller.signal.aborted) return;
       // The first answer reloads too: what loaded before it may predate this version.
       if (seen === null || current !== seen) changed();
       seen = current;
       const waiting = [...retries];
       retries.clear();
       for (const retry of waiting) retry();
-      await session.refresh();
-    } catch {}
+      await session.refresh({ signal: controller.signal });
+    } catch {} finally {
+      clearTimeout(deadline);
+      if (pollRunId === runId) {
+        pollController = null;
+        if (active) {
+          timer = setTimeout(() => {
+            timer = null;
+            if (active && pollRunId === runId) void poll();
+          }, POLL_MS);
+        }
+      }
+    }
   };
+
   const subscribe = (listener: () => void) => {
     listeners.add(listener);
-    if (polling === null) {
+    if (!active) {
+      active = true;
+      // Reviewers change who is signed in through the sign-in window; reload then too.
+      unsubSession = session.subscribe(changed);
       void poll();
-      polling = setInterval(poll, POLL_MS);
     }
     return () => {
       listeners.delete(listener);
-      if (listeners.size === 0 && polling !== null) {
-        clearInterval(polling);
-        polling = null;
-      }
+      if (listeners.size === 0) stopPolling();
     };
   };
-  // Reviewers change who is signed in through the sign-in window; reload then too.
-  session.subscribe(changed);
 
-  async function call<T>(name: string, args: Record<string, unknown>): Promise<T> {
+  async function call<T>(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
     const response = await fetchFn(`${base}/api/${name}`, {
       method: "POST",
       credentials: "same-origin",
       headers: { ...REQUEST_HEADER, "Content-Type": "application/json" },
       body: JSON.stringify(args),
+      ...(signal === undefined ? {} : { signal }),
     });
     const body = (await response.json().catch(() => null)) as { value?: T; error?: { code: string; message: string } } | null;
     if (!response.ok || body === null || body.error !== undefined) {
@@ -92,17 +148,24 @@ export function httpTransport(deployment: Deployment, session: CookieSession, fe
     useEffect(() => {
       if (args === "skip") return;
       const request = ++latest.current;
+      const controller = new AbortController();
       let retry: (() => void) | null = null;
-      call<T>(name, args).then(
-        (data) => request === latest.current && setState({ key, value: { status: "ready", data } }),
+      call<T>(name, args, controller.signal).then(
+        (data) => {
+          if (request === latest.current && !controller.signal.aborted) {
+            setState({ key, value: { status: "ready", data } });
+          }
+        },
         (error: unknown) => {
-          if (request !== latest.current) return;
+          if (request !== latest.current || controller.signal.aborted) return;
           setState({ key, value: describeError(error) });
           retry = () => setAttempt((count) => count + 1);
           retries.add(retry);
         },
       );
       return () => {
+        latest.current++;
+        controller.abort();
         if (retry !== null) retries.delete(retry);
       };
     }, [key, current, attempt]);
@@ -113,9 +176,9 @@ export function httpTransport(deployment: Deployment, session: CookieSession, fe
   return {
     wrap: (children: ReactNode) => children,
     useAuth: () => {
-      const { reviewer } = useSyncExternalStore(session.subscribe, session.getSnapshot);
+      const { reviewer, loaded } = useSyncExternalStore(session.subscribe, session.getSnapshot);
       useSyncExternalStore(subscribe, () => version);
-      return { isLoading: !session.loaded, isAuthenticated: reviewer !== null, rejected: false };
+      return { isLoading: !loaded, isAuthenticated: reviewer !== null, rejected: false };
     },
     useProject: (projectId) => useQuery("project", projectId === null ? "skip" : { projectId }),
     useMyProjects: (enabled) => useQuery("myProjects", enabled ? {} : "skip"),

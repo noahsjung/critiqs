@@ -1629,3 +1629,343 @@ test("createThread validates and preserves optional anchor.trigger while staying
   expect(badFlag.status).toBe(400);
   expect(badFlag.body.error?.code).toBe("invalid");
 });
+
+test("publicUrl is always used for pre-request email links and webhook capture URLs, preserves proxy prefix, and resists forged Host headers", async () => {
+  const database = new Database(":memory:");
+  const sent: MailMessage[] = [];
+  const handler = await createCritiqsHandler({
+    database: bunDriver(database),
+    publicUrl: "https://example.test/outside",
+    basePath: "/critiqs",
+    mailer: { send: async (message) => void sent.push(message) },
+  });
+  handlers.push(handler);
+
+  // Seed users, project, capture, thread, and due mention delivery directly via store (BEFORE any HTTP request arrives).
+  const dana = { tokenIdentifier: "https://auth.example|dana", name: "Dana", email: "dana@example.com", emailVerified: true, pictureUrl: null, profileVersion: null };
+  const lee = { tokenIdentifier: "https://auth.example|lee", name: "Lee", email: "lee@example.com", emailVerified: true, pictureUrl: null, profileVersion: null };
+  const { createProject, createThread, reply, requireUser } = await import("../src/operations.ts");
+  const { pngFile } = await import("./images.ts");
+  const png = pngFile();
+
+  const projectId = await handler.store.transaction((s) => createProject(s, dana, { name: "Proxy App", reviewUrl: "https://example.test/outside/app", reviewAccess: "anyone" }));
+  const leeUser = await handler.store.transaction((s) => requireUser(s, lee));
+  const captureFileId = await handler.store.saveFile(png, "image/png");
+  const threadId = await handler.store.transaction((s) =>
+    createThread(s, lee, { projectId, anchor, body: "First comment", tags: [], capture: { status: "captured", fileId: captureFileId } }),
+  );
+  await handler.store.transaction((s) =>
+    reply(s, dana, { threadId, body: "@Lee check this", revision: null, mentions: [{ userId: leeUser._id, label: "Lee" }] }),
+  );
+  await handler.store.transaction(async (s) => {
+    for (const delivery of await s.deliveries.due(Date.now() + 120_000, 10)) await s.deliveries.patch(delivery._id, { dueAt: 0 });
+  });
+
+  // Deliver BEFORE any HTTP request has ever touched this handler.
+  await handler.deliverMentionEmails();
+  expect(sent).toHaveLength(1);
+  // Preserves /outside proxy prefix and appends /critiqs exactly once.
+  expect(sent[0]!.text).toContain("https://example.test/outside/critiqs/notifications/preferences?token=");
+  expect(sent[0]!.text).not.toContain("/critiqs/critiqs");
+
+  // Send a hostile first HTTP request with an attacker Host header, then send another mention email and verify it still uses publicUrl.
+  await handler.fetch(new Request("https://attacker.evil/critiqs/critiqs/config"));
+  await handler.store.transaction((s) =>
+    reply(s, dana, { threadId, body: "@Lee second check after hostile host", revision: null, mentions: [{ userId: leeUser._id, label: "Lee" }] }),
+  );
+  await handler.store.transaction(async (s) => {
+    for (const delivery of await s.deliveries.due(Date.now() + 120_000, 10)) await s.deliveries.patch(delivery._id, { dueAt: 0 });
+  });
+  await handler.deliverMentionEmails();
+  expect(sent).toHaveLength(2);
+  expect(sent[1]!.text).toContain("https://example.test/outside/critiqs/notifications/preferences?token=");
+  expect(sent[1]!.text).not.toContain("attacker.evil");
+
+  // Use identify-backed handler to test webhook capture URL through API cleanly with forged Host.
+  const hookSent: string[] = [];
+  const handlerWithHost = await createCritiqsHandler({
+    database: bunDriver(new Database(":memory:")),
+    publicUrl: "https://example.test/outside",
+    basePath: "/critiqs",
+    identify: () => ({ id: "dana", name: "Dana", email: "dana@example.com" }),
+    webhookFetch: (async (_url: string, init?: RequestInit) => {
+      hookSent.push(String(init?.body ?? ""));
+      return new Response("ok", { status: 200 });
+    }) as unknown as typeof fetch,
+  });
+  handlers.push(handlerWithHost);
+  const p2 = (
+    await (
+      await handlerWithHost.fetch(
+        new Request("https://attacker.evil/critiqs/api/createProject", {
+          method: "POST",
+          headers: { "X-Critiqs-Request": "1", "Content-Type": "application/json", Origin: "https://attacker.evil" },
+          body: JSON.stringify({ name: "Hook App" }),
+        }),
+      )
+    ).json()
+  ).value as string;
+  const hookRes = await handlerWithHost.fetch(
+    new Request("https://attacker.evil/critiqs/api/createWebhook", {
+      method: "POST",
+      headers: { "X-Critiqs-Request": "1", "Content-Type": "application/json", Origin: "https://attacker.evil" },
+      body: JSON.stringify({
+        projectId: p2,
+        name: "Hook",
+        url: "https://agent.example.test/hook",
+        triggers: { commentCreated: true, replyCreated: false, mode: "all", tags: [], anyAgent: false, agentHandles: [] },
+      }),
+    }),
+  );
+  expect(hookRes.status).toBe(200);
+  const file2 = await handlerWithHost.store.saveFile(png, "image/png");
+  await handlerWithHost.fetch(
+    new Request("https://attacker.evil/critiqs/api/createThread", {
+      method: "POST",
+      headers: { "X-Critiqs-Request": "1", "Content-Type": "application/json", Origin: "https://attacker.evil" },
+      body: JSON.stringify({ projectId: p2, anchor, body: "With capture", tags: [], capture: { status: "captured", fileId: file2 } }),
+    }),
+  );
+  await handlerWithHost.deliverWebhooks();
+  expect(hookSent).toHaveLength(1);
+  const payload = JSON.parse(hookSent[0]!);
+  expect(payload.thread.screenshotUrl).toStartWith("https://example.test/outside/critiqs/capture?threadId=");
+  expect(payload.thread.screenshotUrl).not.toContain("attacker.evil");
+  expect(payload.thread.screenshotUrl).not.toContain("/critiqs/critiqs");
+});
+
+test("email without publicUrl logs a startup warning, and due emails wait instead of being skipped before the first request", async () => {
+  const warnings: string[] = [];
+  const origWarn = console.warn;
+  console.warn = (...args: unknown[]) => warnings.push(args.map(String).join(" "));
+  const sent: MailMessage[] = [];
+  let handler!: CritiqsHandler;
+  try {
+    handler = await createCritiqsHandler({
+      database: bunDriver(new Database(":memory:")),
+      email: { resendApiKey: "re_test", from: "Critiqs <sign-in@example.com>" },
+      mailer: { send: async (message) => void sent.push(message) },
+    });
+    handlers.push(handler);
+  } finally {
+    console.warn = origWarn;
+  }
+  expect(warnings.some((line) => line.includes("publicUrl"))).toBe(true);
+
+  const dana = { tokenIdentifier: "https://auth.example|dana", name: "Dana", email: "dana@example.com", emailVerified: true, pictureUrl: null, profileVersion: null };
+  const lee = { tokenIdentifier: "https://auth.example|lee", name: "Lee", email: "lee@example.com", emailVerified: true, pictureUrl: null, profileVersion: null };
+  const { createProject, createThread, reply, requireUser } = await import("../src/operations.ts");
+  const projectId = await handler.store.transaction((s) => createProject(s, dana, { name: "Fallback App", reviewAccess: "anyone" }));
+  const leeUser = await handler.store.transaction((s) => requireUser(s, lee));
+  const threadId = await handler.store.transaction((s) =>
+    createThread(s, lee, { projectId, anchor, body: "Hi", tags: [], capture: { status: "failed", failureReason: "x" } }),
+  );
+  await handler.store.transaction((s) =>
+    reply(s, dana, { threadId, body: "@Lee wait for origin", revision: null, mentions: [{ userId: leeUser._id, label: "Lee" }] }),
+  );
+  await handler.store.transaction(async (s) => {
+    for (const delivery of await s.deliveries.due(Date.now() + 120_000, 10)) await s.deliveries.patch(delivery._id, { dueAt: 0 });
+  });
+
+  // Before any HTTP request arrives: returns before claiming, so delivery stays pending (NOT skipped).
+  await handler.deliverMentionEmails();
+  expect(sent).toHaveLength(0);
+  const stillPending = await handler.store.transaction((s) => s.deliveries.due(Date.now(), 10));
+  expect(stillPending).toHaveLength(1);
+  expect(stillPending[0]!.status).toBe("pending");
+
+  // Once a request arrives, fallback origin is learned and the next delivery succeeds with that origin.
+  await handler.fetch(new Request(`${SITE}/critiqs/critiqs/config`));
+  await handler.deliverMentionEmails();
+  expect(sent).toHaveLength(1);
+  expect(sent[0]!.text).toContain(`${SITE}/critiqs/notifications/preferences?token=`);
+});
+
+test("unparseable Origin headers return 403 without 500 or error logs", async () => {
+  const { handler } = await server();
+  const errors: unknown[] = [];
+  const origError = console.error;
+  console.error = (...args: unknown[]) => errors.push(args);
+  try {
+    for (const badOrigin of ["null", "", "not a url", "http://[invalid"]) {
+      const res = await handler.fetch(
+        new Request(`${SITE}/critiqs/api/myProjects`, {
+          method: "POST",
+          headers: { "X-Critiqs-Request": "1", "Content-Type": "application/json", Origin: badOrigin },
+          body: "{}",
+        }),
+      );
+      expect(res.status).toBe(403);
+      expect(await res.json()).toEqual({ error: { code: "forbidden", message: "Not allowed." } });
+    }
+  } finally {
+    console.error = origError;
+  }
+  expect(errors).toEqual([]);
+});
+
+test("no-op sync, markRead, and markUnread skip bumping version while real changes still bump it", async () => {
+  const { handler, sent } = await server();
+  const dana = await signIn(handler, sent, "dana@example.com", "Dana");
+  const lee = await signIn(handler, sent, "lee@example.com", "Lee");
+  const version = async () => (await (await handler.fetch(new Request(`${SITE}/critiqs/changes`))).json()).version as number;
+
+  // Initial sync for an already-synced user with no pending invites: no-op -> no bump.
+  await dana.api("sync", {});
+  const vAfterFirstSync = await version();
+  await dana.api("sync", {});
+  expect(await version()).toBe(vAfterFirstSync);
+
+  // Real invite acceptance on sync DOES bump version.
+  const projectId = (await dana.api("createProject", { name: "Hygiene App", reviewAccess: "anyone" })).body.value as string;
+  const project = (await dana.api("project", { projectId })).body.value as { organization: { id: string } };
+  await dana.api("inviteMember", { organizationId: project.organization.id, email: "lee@example.com", role: "member", projectId });
+  const vBeforeInviteSync = await version();
+  await lee.api("sync", {});
+  expect(await version()).toBe(vBeforeInviteSync + 1);
+  // Repeating lee's sync now has no pending invites -> no bump.
+  const vAfterInviteSync = await version();
+  await lee.api("sync", {});
+  expect(await version()).toBe(vAfterInviteSync);
+
+  // Thread read/unread transitions.
+  const threadId = (await dana.api("createThread", { projectId, anchor, body: "First", tags: [], capture: { status: "failed", failureReason: "x" } })).body.value as string;
+  const thread = (await lee.api("thread", { threadId })).body.value as { lastMessageAt: number };
+
+  // Lee has never opened the thread: markUnread is a no-op -> no bump.
+  const vBeforeUnreadNoop = await version();
+  await lee.api("markUnread", { threadId });
+  expect(await version()).toBe(vBeforeUnreadNoop);
+
+  // Lee marks thread read -> real change -> bumps version.
+  const vBeforeMarkRead = await version();
+  await lee.api("markRead", { threadId, seenThrough: thread.lastMessageAt });
+  expect(await version()).toBe(vBeforeMarkRead + 1);
+
+  // Repeating markRead with same or older seenThrough -> no-op -> no bump.
+  const vAfterMarkRead = await version();
+  await lee.api("markRead", { threadId, seenThrough: thread.lastMessageAt });
+  await lee.api("markRead", { threadId, seenThrough: thread.lastMessageAt - 100 });
+  expect(await version()).toBe(vAfterMarkRead);
+
+  // Lee marks thread unread -> real change -> bumps version.
+  await lee.api("markUnread", { threadId });
+  expect(await version()).toBe(vAfterMarkRead + 1);
+
+  // Repeating markUnread when already manually unread -> no-op -> no bump.
+  const vAfterMarkUnread = await version();
+  await lee.api("markUnread", { threadId });
+  expect(await version()).toBe(vAfterMarkUnread);
+
+  // Marking read again clears manualUnread -> real change -> bumps version.
+  await lee.api("markRead", { threadId, seenThrough: thread.lastMessageAt });
+  expect(await version()).toBe(vAfterMarkUnread + 1);
+});
+
+test("wholeThread aggregates reactions linearly across messages, preserving first-seen emoji order, counts, and mine flags", async () => {
+  const { handler, sent } = await server();
+  const dana = await signIn(handler, sent, "dana@example.com", "Dana");
+  const lee = await signIn(handler, sent, "lee@example.com", "Lee");
+  const projectId = (await dana.api("createProject", { name: "Reactions", reviewAccess: "anyone" })).body.value as string;
+  const threadId = (await dana.api("createThread", { projectId, anchor, body: "M1", tags: [], capture: { status: "failed", failureReason: "x" } })).body.value as string;
+  await lee.api("reply", { threadId, body: "M2", revision: null, mentions: [] });
+  const initial = (await dana.api("thread", { threadId })).body.value as { messages: { _id: string }[] };
+  const [m1, m2] = initial.messages.map((m) => m._id) as [string, string];
+
+  await dana.api("toggleReaction", { messageId: m1, emoji: "❤️" });
+  await lee.api("toggleReaction", { messageId: m1, emoji: "👍" });
+  await lee.api("toggleReaction", { messageId: m1, emoji: "❤️" });
+  await lee.api("toggleReaction", { messageId: m2, emoji: "🎉" });
+
+  const asDana = (await dana.api("thread", { threadId })).body.value as { messages: { _id: string; reactions: { emoji: string; count: number; mine: boolean }[] }[] };
+  expect(asDana.messages[0]!.reactions).toEqual([
+    { emoji: "❤️", count: 2, mine: true },
+    { emoji: "👍", count: 1, mine: false },
+  ]);
+  expect(asDana.messages[1]!.reactions).toEqual([{ emoji: "🎉", count: 1, mine: false }]);
+
+  const asLee = (await lee.api("thread", { threadId })).body.value as { messages: { _id: string; reactions: { emoji: string; count: number; mine: boolean }[] }[] };
+  expect(asLee.messages[0]!.reactions).toEqual([
+    { emoji: "❤️", count: 2, mine: true },
+    { emoji: "👍", count: 1, mine: true },
+  ]);
+  expect(asLee.messages[1]!.reactions).toEqual([{ emoji: "🎉", count: 1, mine: true }]);
+});
+
+test("deliverMentionEmails persists each delivery outcome promptly as it finishes rather than waiting for the whole batch", async () => {
+  const database = new Database(":memory:");
+  let sentCount = 0;
+  let statusOfFirstDuringSecond: string | null = null;
+  let firstDeliveryId = "";
+  const mailer: Mailer = {
+    send: async () => {
+      sentCount++;
+      if (sentCount === 2) {
+        statusOfFirstDuringSecond = database.query<{ status: string }, [string]>("SELECT status FROM deliveries WHERE id = ?").get(firstDeliveryId)?.status ?? null;
+        throw new Error("unexpected crash on second delivery");
+      }
+    },
+  };
+  const { handler } = await server({ database, publicUrl: "https://app.example.com", mailer });
+  const dana = { tokenIdentifier: "https://auth.example|dana", name: "Dana", email: "dana@example.com", emailVerified: true, pictureUrl: null, profileVersion: null };
+  const lee = { tokenIdentifier: "https://auth.example|lee", name: "Lee", email: "lee@example.com", emailVerified: true, pictureUrl: null, profileVersion: null };
+  const sam = { tokenIdentifier: "https://auth.example|sam", name: "Sam", email: "sam@example.com", emailVerified: true, pictureUrl: null, profileVersion: null };
+  const { createProject, createThread, reply, requireUser } = await import("../src/operations.ts");
+  const projectId = await handler.store.transaction((s) => createProject(s, dana, { name: "Prompt Persist", reviewAccess: "anyone" }));
+  const leeUser = await handler.store.transaction((s) => requireUser(s, lee));
+  const samUser = await handler.store.transaction((s) => requireUser(s, sam));
+  const threadId = await handler.store.transaction((s) =>
+    createThread(s, lee, { projectId, anchor, body: "Lee starts", tags: [], capture: { status: "failed", failureReason: "x" } }),
+  );
+  await handler.store.transaction((s) =>
+    createThread(s, sam, { projectId, anchor, body: "Sam comments", tags: [], capture: { status: "failed", failureReason: "x" } }),
+  );
+  await handler.store.transaction((s) =>
+    reply(s, dana, {
+      threadId,
+      body: "@Lee @Sam please review",
+      revision: null,
+      mentions: [
+        { userId: leeUser._id, label: "Lee" },
+        { userId: samUser._id, label: "Sam" },
+      ],
+    }),
+  );
+  await handler.store.transaction(async (s) => {
+    const due = await s.deliveries.due(Date.now() + 120_000, 10);
+    firstDeliveryId = due[0]!._id;
+    for (const delivery of due) await s.deliveries.patch(delivery._id, { dueAt: 0 });
+  });
+
+  const origError = console.error;
+  console.error = () => {};
+  try {
+    await handler.deliverMentionEmails();
+  } finally {
+    console.error = origError;
+  }
+  expect(sentCount).toBe(2);
+  // First delivery was already persisted as `sent` BEFORE the second delivery even finished/crashed.
+  expect(statusOfFirstDuringSecond as string | null).toBe("sent");
+});
+
+test("HTTP server periodic tick prunes expired sign_in_counters and sweeps >24h orphan files", async () => {
+  const database = new Database(":memory:");
+  const { handler } = await server({ database, publicUrl: "https://app.example.com" });
+  const { pngFile } = await import("./images.ts");
+  const orphanId = await handler.store.saveFile(pngFile(), "image/png");
+  const staleAt = Date.now() - 25 * 60 * 60_000;
+  database.query("UPDATE files SET created_at = ? WHERE id = ?").run(staleAt, orphanId);
+  await handler.store.withServer(async (records) => {
+    await records.counters.put("email:expired@example.com", { count: 1, expiresAt: Date.now() - 1000 });
+    await records.counters.put("email:live@example.com", { count: 1, expiresAt: Date.now() + 60_000 });
+  });
+
+  // Trigger tick() via deliverMentionEmails() and allow the queued maintenance step to finish.
+  await handler.deliverMentionEmails();
+  await handler.store.transaction(async () => undefined);
+
+  expect(await handler.store.readFile(orphanId)).toBeNull();
+  expect(await handler.store.withServer((records) => records.counters.get("email:expired@example.com"))).toBeNull();
+  expect(await handler.store.withServer((records) => records.counters.get("email:live@example.com"))).not.toBeNull();
+});

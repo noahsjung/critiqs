@@ -1,5 +1,6 @@
 import { EVERY_DESTINATION, type TicketDestination, type TicketStatus, type TicketStatusCategory, TRACKER_LIMITS, type TrackerTemplateGroup, type WebAddress, webAddress } from "@critiqs/core";
 import { CritiqsError, fail } from "../../errors.ts";
+import { isRecord } from "../../is-record.ts";
 import {
   checkedAdapter,
   type CreatedTicket,
@@ -229,10 +230,6 @@ const UPLOAD_HEADER = /^(?:x-goog-[a-z0-9-]+|x-amz-[a-z0-9-]+|content-dispositio
 
 const unreachable = () => new CritiqsError("unavailable", "Critiqs couldn't reach Linear. Try again in a moment.");
 const unexpected = (what: string) => new CritiqsError("unavailable", `Linear's answer wasn't what Critiqs expected (${what}). Try again in a moment.`);
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 /** Linear's answer to one request, before Critiqs decides what it means. */
 interface Answer {

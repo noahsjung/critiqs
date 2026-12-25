@@ -1955,6 +1955,10 @@ interface WebhookDeliveryRow {
 }
 
 const DEFAULT_PURGE_BATCH = 100;
+/** Generous age margin before an unattached upload is eligible for orphan sweep (uploads fail attachment after 60 minutes). */
+export const ORPHAN_FILE_MAX_AGE_MS = 24 * 60 * 60_000;
+const DEFAULT_ORPHAN_SWEEP_BATCH = 50;
+const DEFAULT_COUNTER_PRUNE_BATCH = 100;
 
 function deliveryPayloadFileId(raw: string | null): string | null {
   if (raw === null) return null;
@@ -2258,6 +2262,42 @@ export function sqlServerRecords(sql: Sql, store: Store): ServerRecords {
         [now],
       );
       return { more: nextDue !== undefined, purgedProjects: 1 };
+    },
+    pruneExpiredSignInCounters: async (now, limit = DEFAULT_COUNTER_PRUNE_BATCH): Promise<number> => {
+      const bounded = Math.min(500, Math.max(1, Math.floor(limit)));
+      const rows = await sql.all<{ key: string }>("SELECT key FROM sign_in_counters WHERE expires_at <= ? LIMIT ?", [now, bounded]);
+      if (rows.length === 0) return 0;
+      await sql.run(
+        `DELETE FROM sign_in_counters WHERE expires_at <= ? AND key IN (${rows.map(() => "?").join(", ")})`,
+        [now, ...rows.map((row) => row.key)],
+      );
+      return rows.length;
+    },
+    sweepOrphanFiles: async (now, options): Promise<number> => {
+      const bounded = Math.min(500, Math.max(1, Math.floor(options?.limit ?? DEFAULT_ORPHAN_SWEEP_BATCH)));
+      const maxAgeMs = Math.max(0, options?.maxAgeMs ?? ORPHAN_FILE_MAX_AGE_MS);
+      const cutoff = now - maxAgeMs;
+      // Exclude every referrer in the shared files table:
+      // 1) threads.capture_file (including soft-deleted threads)
+      // 2) projects.thumbnail_file (including soft-deleted projects)
+      // 3) deliveries.payload JSON fileId (every status while the delivery row exists)
+      const candidates = await sql.all<{ id: string }>(
+        `SELECT f.id
+         FROM files f
+         WHERE f.created_at < ?
+           AND NOT EXISTS (SELECT 1 FROM threads t WHERE t.capture_file = f.id)
+           AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.thumbnail_file = f.id)
+           AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.payload IS NOT NULL AND d.payload LIKE '%' || f.id || '%')
+         ORDER BY f.seq ASC
+         LIMIT ?`,
+        [cutoff, bounded],
+      );
+      if (candidates.length === 0) return 0;
+      await sql.run(
+        `DELETE FROM files WHERE id IN (${candidates.map(() => "?").join(", ")})`,
+        candidates.map((row) => row.id),
+      );
+      return candidates.length;
     },
   };
 }

@@ -1,5 +1,6 @@
 import { decodeBase64Url, decodeBase64UrlText, type TicketDestination, type TicketField, type TicketFieldValue, type TicketStatus, type TicketStatusCategory, TRACKER_LIMITS, webAddress } from "@critiqs/core";
 import { CritiqsError, fail } from "../../errors.ts";
+import { isRecord } from "../../is-record.ts";
 import { markdownToAdf, plainAdf } from "./adf.ts";
 import {
   checkedAdapter,
@@ -160,10 +161,6 @@ function authorization(token: TrackerToken): string {
 
 const unreachable = () => new CritiqsError("unavailable", "Critiqs couldn't reach Jira. Try again in a moment.");
 const unexpected = (what: string) => new CritiqsError("unavailable", `Jira's answer wasn't what Critiqs expected (${what}). Try again in a moment.`);
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function text(value: unknown): value is string {
   return typeof value === "string" && value.trim() !== "";
