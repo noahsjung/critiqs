@@ -4,6 +4,7 @@ import { connect as connectSocket, createServer } from "node:net";
 import { createCritiqsHandler, type CritiqsHandler } from "../src/http/index.ts";
 import type { Plan } from "../src/limits.ts";
 import * as operations from "../src/operations.ts";
+import { ORGANIZATION_ONLY, removeMember } from "../src/organizations.ts";
 import * as projectDeletion from "../src/project-deletion.ts";
 import {
   bunPgDriver,
@@ -32,6 +33,7 @@ import { defineWorkspaceContract } from "./contract-workspace.ts";
 import { defineSqlProjectPurgeTests } from "./sql-project-purge.ts";
 import { defineSqlMaintenanceTests } from "./sql-maintenance.ts";
 import { expectBatchedSearch } from "./sql-search.ts";
+import { addThreads, defineSqlThreadListTests, membersOnly, pagedThreads } from "./sql-thread-list.ts";
 import { browser, signIn, SITE } from "./http-browser.ts";
 
 // Critiqs on a real Postgres: every contract the SQLite store passes, and what
@@ -385,6 +387,61 @@ async function definePostgresTests(adminUrl: string) {
   defineSitesContract("Postgres", () => postgresBackend());
   defineThumbnailsContract("Postgres", () => postgresBackend());
   defineWebhooksContract("Postgres", () => postgresBackend());
+
+  for (const [name, driver] of [["Postgres", async () => shared], ["Postgres through pg", async () => {
+    const pg = await openWithPg(await ready, () => import("pg"));
+    closers.push(() => pg.close!());
+    return pg;
+  }]] as const) {
+    defineSqlThreadListTests(name, async () => {
+      const opened: PgDriver = await driver();
+      const statements: string[] = [];
+      const counted: PgDriver = {
+        ...opened,
+        transaction: (work) =>
+          opened.transaction((client) =>
+            work({
+              query: (text, params) => {
+                statements.push(text);
+                return client.query<never>(text, params);
+              },
+            }),
+          ),
+      };
+      return { store: new PostgresStore(counted, { schema: freshSchema() }), statements };
+    });
+  }
+
+  test("Postgres: access that ends while a list is being read ends with the next request, whether each page is checked or only the first", async () => {
+    const riley = reviewer("Riley");
+    for (const read of [pagedThreads, operations.listAllThreads]) {
+      const schema = freshSchema();
+      const [store, elsewhere] = [new PostgresStore(shared, { schema }), new PostgresStore(shared, { schema })];
+      const { projectId, removeRiley } = await membersOnly(store);
+      await addThreads(store, projectId, 81);
+      let removed = 0;
+      const listed = await store.transaction((s) =>
+        read(
+          {
+            ...s,
+            threads: {
+              ...s.threads,
+              listVisible: async (...args) => {
+                const result = await s.threads.listVisible(...args);
+                // Another server removes Riley, and commits, once the first page is read.
+                if (removed++ === 0) await elsewhere.transaction((other) => removeMember(other, reviewer("Dana"), removeRiley));
+                return result;
+              },
+            },
+          },
+          riley,
+          { projectId },
+        ),
+      );
+      expect([listed.length, removed]).toEqual([81, 3]);
+      await expect(store.transaction((s) => read(s, riley, { projectId }))).rejects.toThrow(ORGANIZATION_ONLY);
+    }
+  }, 30_000);
 
   const freshStore = () => new PostgresStore(shared, { schema: freshSchema() });
 

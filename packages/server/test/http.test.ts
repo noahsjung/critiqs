@@ -368,6 +368,46 @@ test("lists a project's threads newest created first with `order: \"newest\"`, a
   expect((await dana.api("mockupsListPage", { projectId, scope: { all: true } })).status).toBe(404);
 });
 
+test("lists every thread of a project after one access check a request, and refuses the next request once access ends", async () => {
+  const base = bunDriver(new Database(":memory:"));
+  let statements: string[] = [];
+  const sent: MailMessage[] = [];
+  const handler = await createCritiqsHandler({
+    database: { ...base, get: (sql, params) => (statements.push(sql), base.get(sql, params)), all: (sql, params) => (statements.push(sql), base.all(sql, params)) },
+    mailer: { send: async (message) => void sent.push(message) },
+  });
+  handlers.push(handler);
+  const dana = await signIn(handler, sent, "dana@example.com", "Dana");
+  const projectId = (await dana.api("createProject", { name: "Pilot" })).body.value as string;
+  for (let i = 0; i < 121; i++) await dana.api("createThread", { projectId, anchor, body: `Thread ${i}`, tags: [], capture: { status: "failed", failureReason: "x" } });
+  const organizationId = (await dana.api("project", { projectId })).body.value.organization.id as string;
+  await dana.api("inviteMember", { organizationId, email: "riley@example.com", role: "member" });
+  const riley = await signIn(handler, sent, "riley@example.com", "Riley");
+  await riley.api("sync");
+
+  statements = [];
+  const listed = await riley.api("threads", { projectId });
+  expect(listed.body.value.map((thread: { preview: { body: string } }) => thread.preview.body)).toEqual(Array.from({ length: 121 }, (_, i) => `Thread ${i}`));
+  expect(statements.filter((sql) => sql.includes("FROM memberships"))).toHaveLength(1);
+  expect(statements.filter((sql) => sql.includes("FROM projects"))).toHaveLength(1);
+  // The server pages by itself: a request can't start it from a cursor.
+  expect((await riley.api("threads", { projectId, cursor: "1" })).status).toBe(400);
+
+  const answer = async (who: ReturnType<typeof browser>) => {
+    const { status, body } = await who.api("threads", { projectId });
+    return [status, body.error?.code ?? body.value.length];
+  };
+  const sam = await signIn(handler, sent, "sam@example.com", "Sam");
+  expect(await answer(sam)).toEqual([403, "forbidden"]);
+  expect(await answer(browser(handler))).toEqual([401, "unauthenticated"]);
+  const userId = (await dana.api("organization", { organizationId })).body.value.members.find((member: { name: string }) => member.name === "Riley").userId;
+  expect((await dana.api("removeMember", { organizationId, userId })).status).toBe(200);
+  expect(await answer(riley)).toEqual([403, "forbidden"]);
+  expect(await answer(dana)).toEqual([200, 121]);
+  await dana.api("deleteProject", { projectId });
+  expect(await answer(dana)).toEqual([404, "not-found"]);
+});
+
 test("stores uploaded images and serves them after the same checks as the thread", async () => {
   const { handler, sent } = await server();
   const dana = await signIn(handler, sent, "dana@example.com", "Dana");

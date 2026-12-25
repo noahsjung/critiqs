@@ -628,7 +628,32 @@ export async function listThreads(
 ): Promise<Page<ThreadSummary>> {
   const { user } = await currentReviewer(store, identity);
   const project = await requireProject(store, user, args.projectId);
-  const result = await store.threads.listVisible(project._id, boundedPage(request), args.order);
+  return await threadsPage(store, user, project, args.order, request);
+}
+
+/**
+ * Every page of `listThreads`, for backends that read them all in one
+ * transaction. Access is checked once, before anything is read: the pages come
+ * from the same transaction, so a check for each would only read the same
+ * answer again. A backend that reads each page in a transaction of its own
+ * calls `listThreads`, which checks every time.
+ */
+export async function listAllThreads(store: Store, identity: Identity | null, args: { projectId: string; order?: ThreadOrder }): Promise<ThreadSummary[]> {
+  const { user } = await currentReviewer(store, identity);
+  const project = await requireProject(store, user, args.projectId);
+  const threads: ThreadSummary[] = [];
+  let cursor: string | null = null;
+  for (;;) {
+    const result: Page<ThreadSummary> = await threadsPage(store, user, project, args.order, { numItems: PAGE_SIZE, cursor });
+    threads.push(...result.page);
+    if (result.isDone) return threads;
+    cursor = result.continueCursor;
+  }
+}
+
+/** One page of a project's threads, without checking access. Never export it: `listThreads` and `listAllThreads` check first, in the same transaction. */
+async function threadsPage(store: Store, user: UserRecord | null, project: ProjectRecord, order: ThreadOrder | undefined, request: PageRequest): Promise<Page<ThreadSummary>> {
+  const result = await store.threads.listVisible(project._id, boundedPage(request), order);
   return { page: await threadSummaries(store, user, result.page), isDone: result.isDone, continueCursor: result.continueCursor };
 }
 
