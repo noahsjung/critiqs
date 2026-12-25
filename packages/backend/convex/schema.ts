@@ -958,7 +958,7 @@ export default defineSchema({
     mutedProjects: v.array(v.id("projects")),
   }).index("by_user", ["userId"]),
 
-  /** Values a deployment generates for itself, such as the key that signs mute and unsubscribe links. */
+  /** Values a deployment keeps for itself, such as the key that signs mute and unsubscribe links, and each background worker's last run. */
   settings: defineTable({ key: v.string(), value: v.string() }).index("by_key", ["key"]),
 
   /** Named `@agent` handles configured on a project for tagging bots/agents in comments and replies. */
