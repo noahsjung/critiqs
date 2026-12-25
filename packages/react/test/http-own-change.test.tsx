@@ -165,7 +165,7 @@ test("someone else's comment that arrives while a call that isn't a change runs 
     });
     const expected = ["First"];
     for (const [name, call] of Object.entries<() => Promise<unknown>>({
-      search: () => transport.search({ projectId, question: "First", scope: "feedback" } as never),
+      search: () => transport.search({ projectId, question: "First", scope: { status: "all", screen: null } }),
       recordProjectOpened: () => transport.recordProjectOpened(projectId),
       threadPageKey: () => transport.threadPageKey(threadId),
       sync: () => transport.syncReviewer(),
@@ -174,8 +174,7 @@ test("someone else's comment that arrives while a call that isn't a change runs 
     })) {
       await bobReplies(`Bob, during ${name}`);
       expected.push(`Bob, during ${name}`);
-      // Some of these are refused here, without AI; the answer still arrives.
-      await act(async () => void (await call().catch(() => {})));
+      await act(async () => void (await call()));
       await settle();
       expect(loads()).toEqual({});
       await check();

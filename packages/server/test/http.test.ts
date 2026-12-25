@@ -1901,7 +1901,7 @@ test("only the answer to a change names the version it left, and a change whose 
     sync: {},
     threadPageKey: { threadId },
     recordProjectOpened: { projectId },
-    search: { projectId, question: "Look", scope: "feedback" },
+    search: { projectId, question: "Look", scope: { status: "all", screen: null } },
     testAiConnection: { projectId },
     testPersonalAiConnection: {},
     listAiModels: { projectId },
@@ -1910,7 +1910,9 @@ test("only the answer to a change names the version it left, and a change whose 
     // Refused, so it changed nothing.
     reply: { threadId: "t_00000000000000000000000000000000", body: "Nowhere", revision: null },
   })) {
-    expect([name, (await call(name, args)).named]).toEqual([name, null]);
+    const answer = await call(name, args);
+    // Answered, not refused before it ran: only the last one is refused.
+    expect([name, answer.status, answer.named]).toEqual([name, name === "reply" ? 404 : 200, null]);
   }
   expect(await version()).toBe(before);
   expect((await dana.request("/critiqs/me")).headers.get("X-Critiqs-Version")).toBeNull();
