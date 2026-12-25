@@ -1103,6 +1103,62 @@ function definePostgresTests(adminUrl: string) {
       expect({ statements, mostAtOnce }).toEqual({ statements: 6, mostAtOnce: 1 });
     }
   });
+
+  test("Postgres: mention suggestions over 200 people read candidate users in bounded batches on Bun.SQL and pg", async () => {
+    const pg = await openWithPg(await ready, () => import("pg"));
+    closers.push(() => pg.close!());
+    const dana = reviewer("Dana");
+    for (const driver of [shared, pg]) {
+      let statements = 0;
+      let running = 0;
+      let mostAtOnce = 0;
+      const store = new PostgresStore(
+        {
+          ...driver,
+          transaction: (work) =>
+            driver.transaction((client) =>
+              work({
+                query: async (text, params) => {
+                  if (!text.startsWith("SET ")) statements++;
+                  mostAtOnce = Math.max(mostAtOnce, ++running);
+                  return await client.query<never>(text, params).finally(() => running--);
+                },
+              }),
+            ),
+        },
+        { schema: freshSchema() },
+      );
+      const projectId = await store.transaction((s) => operations.createProject(s, dana, { name: "Batched Mentions", reviewAccess: "anyone" }));
+      await store.transaction(async (s) => {
+        for (let i = 1; i <= 250; i++) {
+          const userId = await s.users.insert({
+            tokenIdentifier: `https://auth.example|pg-person-${i}`,
+            name: `Person${String(i).padStart(3, "0")}`,
+            email: `pg-person-${i}@example.com`,
+            imageUrl: null,
+          });
+          await s.participants.insert({ projectId, userId, lastActiveAt: 1_000 + i });
+        }
+      });
+
+      statements = 0;
+      mostAtOnce = 0;
+      const empty = await store.transaction((s) => operations.listParticipants(s, dana, { projectId, query: "" }));
+      expect(empty.map((person) => person.name)).toEqual(["Person250", "Person249", "Person248", "Person247", "Person246", "Person245", "Person244", "Person243"]);
+      expect({ statements, mostAtOnce }).toEqual({ statements: 14, mostAtOnce: 1 });
+
+      statements = 0;
+      mostAtOnce = 0;
+      expect(await store.transaction((s) => operations.listParticipants(s, dana, { projectId, query: "zzz" }))).toEqual([]);
+      expect({ statements, mostAtOnce }).toEqual({ statements: 9, mostAtOnce: 1 });
+
+      statements = 0;
+      mostAtOnce = 0;
+      const named = await store.transaction((s) => operations.listParticipantsNamed(s, dana, { projectId, name: "Person001" }));
+      expect(named.people.map((person) => person.name)).toEqual(["Person001"]);
+      expect({ statements, mostAtOnce }).toEqual({ statements: 5, mostAtOnce: 1 });
+    }
+  });
 }
 
 /** The schema a test store was given. */
