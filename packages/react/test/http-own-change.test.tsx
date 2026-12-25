@@ -255,11 +255,12 @@ test("a slow check answered after an own change brings back neither the older ve
 
 test("an answer without a whole number for a version, as from an older server or through a proxy, reloads again on the next check, as before", async () => {
   await withPage(async ({ transport, threadId, shown, bobReplies, loads, check, settle, network }) => {
-    for (const named of [null, "", "abc", "-1", "1.5", "1e3", "0x10", "12, 12", "99999999999999999999"]) {
+    // `v` is the version the server named: nothing beside it is guessed around.
+    for (const named of [null, "", "abc", "0", "-v", "v.0", "v, v", "vabc", "0xv", "99999999999999999999"]) {
       network(async (url, init, server) => {
         const response = await server(url, init);
         if (named === null) response.headers.delete(VERSION);
-        else if (response.headers.has(VERSION)) response.headers.set(VERSION, named);
+        else if (response.headers.has(VERSION)) response.headers.set(VERSION, named.replaceAll("v", response.headers.get(VERSION)!));
         return response;
       });
       await act(async () => void (await transport.markUnread(threadId)));
