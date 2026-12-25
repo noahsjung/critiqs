@@ -537,7 +537,7 @@ async function withTab(
     shown: { count: number | null };
     /** Lets answered requests reach the page. */
     settle: () => Promise<void>;
-    /** Moves the clock, one second at a time. */
+    /** Moves the clock, up to one second at a time. */
     pass: (seconds: number) => Promise<void>;
     /** `/changes` and `/me` requests since the last call. */
     checks: () => { changes: number; me: number };
@@ -545,16 +545,22 @@ async function withTab(
     hold: () => () => void;
     /** Timers waiting to check again. */
     waiting: () => number;
+    /** Turns the system clock back, which timers don't follow. */
+    turnBack: (seconds: number) => void;
+    /** Makes `/changes` fail from now on. */
+    fail: () => void;
     signedOut: () => void;
     unmount: () => Promise<void>;
   }) => Promise<void>,
 ) {
-  // Only the wait between checks runs on the test's clock.
+  // Only the wait between checks and the system clock run on the test's clock.
   let now = 0;
+  let turnedBack = 0;
+  const systemClock = spyOn(Date, "now").mockImplementation(() => 1_000_000_000_000 + now - turnedBack);
   const timers = new Map<unknown, { due: number; callback: () => void }>();
   const { setTimeout: set, clearTimeout: clear } = globalThis;
   globalThis.setTimeout = ((callback: () => void, delay?: number) => {
-    if (delay !== POLL_MS) return set(callback, delay);
+    if (delay === undefined || delay <= 0 || delay > POLL_MS) return set(callback, delay);
     const id = Symbol();
     timers.set(id, { due: now + delay, callback });
     return id;
@@ -565,9 +571,11 @@ async function withTab(
   const server = fakeServer();
   let held: Promise<void> | null = null;
   let signedIn = true;
+  let failing = false;
   const fetchFn = async (url: string, init?: RequestInit) => {
     const response = await server.fetchFn(url, init);
     if (url.endsWith("/changes") && held !== null) await held;
+    if (url.endsWith("/changes") && failing) return new Response("Offline", { status: 503 });
     return url.endsWith("/me") && !signedIn ? Response.json({ reviewer: null }) : response;
   };
   const session = new CookieSession(deployment.backendUrl, "email", fetchFn);
@@ -586,8 +594,8 @@ async function withTab(
       shown,
       settle,
       pass: async (seconds) => {
-        for (let second = 0; second < seconds; second++) {
-          now += 1000;
+        for (let left = seconds * 1000; left > 0; left -= 1000) {
+          now += Math.min(left, 1000);
           for (const [id, timer] of [...timers]) {
             if (timer.due > now) continue;
             timers.delete(id);
@@ -610,11 +618,14 @@ async function withTab(
         };
       },
       waiting: () => timers.size,
+      turnBack: (seconds) => (turnedBack += seconds * 1000),
+      fail: () => (failing = true),
       signedOut: () => (signedIn = false),
       unmount: () => act(async () => root.unmount()),
     });
   } finally {
     await act(async () => root.unmount());
+    systemClock.mockRestore();
     globalThis.setTimeout = set;
     globalThis.clearTimeout = clear;
     Reflect.deleteProperty(document, "visibilityState");
@@ -677,6 +688,7 @@ test("a session that ended while the tab was hidden is noticed as soon as it is 
 test("hiding and showing the tab while a check is open starts no second one", async () => {
   await withTab("visible", async ({ settle, pass, checks, hold, waiting }) => {
     setTab("hidden");
+    await pass(3);
     checks();
     const release = hold();
     for (let toggle = 0; toggle < 5; toggle++) {
@@ -702,8 +714,89 @@ test("hiding and showing the tab while a check is open starts no second one", as
     expect(waiting()).toBe(0);
     checks();
     setTab("visible");
+    await pass(3);
+    expect(checks()).toEqual({ changes: 1, me: 1 });
+  });
+});
+
+test("quickly hiding and showing the tab brings checks no closer together, whether they succeed or fail", async () => {
+  for (const failing of [false, true]) {
+    await withTab("visible", async ({ settle, pass, checks, fail }) => {
+      if (failing) fail();
+      await pass(3);
+      checks();
+      // 20 toggles in 4 seconds, each long enough for a check to finish.
+      for (let toggle = 0; toggle < 20; toggle++) {
+        setTab("hidden");
+        await pass(0.1);
+        setTab("visible");
+        await settle();
+        await pass(0.1);
+      }
+      expect(checks()).toEqual({ changes: 1, me: failing ? 0 : 1 });
+    });
+  }
+});
+
+test("a tab shown again within 3 seconds of the last check waits only for the rest of them", async () => {
+  await withTab("visible", async ({ server, shown, settle, pass, checks }) => {
+    checks();
+    await pass(0.5);
+    setTab("hidden");
+    server.addElsewhere();
+    await pass(1.5);
+    setTab("visible");
+    await settle();
+    expect(checks()).toEqual({ changes: 0, me: 0 });
+    await pass(0.9);
+    expect(checks()).toEqual({ changes: 0, me: 0 });
+    await pass(0.1);
+    expect(checks()).toEqual({ changes: 1, me: 1 });
+    expect(shown.count).toBe(1);
+
+    // Exactly 3 seconds after the last check, there is nothing left to wait for.
+    setTab("hidden");
+    await pass(3);
+    setTab("visible");
     await settle();
     expect(checks()).toEqual({ changes: 1, me: 1 });
+  });
+});
+
+test("a system clock turned back doesn't hold up the next check", async () => {
+  await withTab("visible", async ({ settle, pass, checks, turnBack }) => {
+    checks();
+    setTab("hidden");
+    turnBack(3600);
+    await pass(1);
+    setTab("visible");
+    await settle();
+    expect(checks()).toEqual({ changes: 1, me: 1 });
+    await pass(3);
+    expect(checks()).toEqual({ changes: 1, me: 1 });
+  });
+});
+
+test("without a document, it still checks every 3 seconds and stops cleanly", async () => {
+  await withTab("visible", async ({ server, session, pass, checks, waiting, unmount }) => {
+    // Rendering needs a document, so take it away around the transport's own start and stop.
+    await unmount();
+    checks();
+    const { fetchFn } = server;
+    const transport = httpTransport(deployment, session, fetchFn);
+    const root = createRoot(document.createElement("div"));
+    const kept = Object.getOwnPropertyDescriptor(globalThis, "document")!;
+    Reflect.deleteProperty(globalThis, "document");
+    try {
+      expect(typeof document).toBe("undefined");
+      await act(async () => root.render(<Threads transport={transport} onState={() => {}} />));
+      await pass(3);
+      expect(checks().changes).toBe(2);
+      await act(async () => root.unmount());
+      expect(waiting()).toBe(0);
+    } finally {
+      Object.defineProperty(globalThis, "document", kept);
+    }
   });
 });
 
