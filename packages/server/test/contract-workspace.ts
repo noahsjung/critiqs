@@ -202,6 +202,60 @@ export function defineWorkspaceContract(name: string, fresh: () => ContractBacke
     expect(await activity(backend, lee, projectId)).toEqual({ open: MAX_ACTIVITY_THREADS, unread: MAX_ACTIVITY_THREADS, partial: true });
   });
 
+  test(`${name}: activity over open, resolved, and deleted threads counts the same for a reader and someone without a record`, async () => {
+    const backend = fresh();
+    const projectId = await create(backend, dana, "Mixed", undefined, "anyone");
+    const threadIds: string[] = [];
+    // More than are counted, even after four are deleted.
+    for (let batch = 0; batch < MAX_ACTIVITY_THREADS + 10; batch += 25) {
+      await backend.run(async (store) => {
+        for (let index = batch; index < Math.min(batch + 25, MAX_ACTIVITY_THREADS + 10); index++) {
+          threadIds.push(await ops.createThread(store, dana, { projectId, anchor, body: `Thread ${index}`, tags: [], capture: failed }));
+        }
+      });
+    }
+    // Of the newest: 4 deleted, 6 resolved, 10 read by Lee, one of those replied to since.
+    const newest = threadIds.slice(-20);
+    await backend.run(async (store) => {
+      for (const threadId of newest.slice(0, 4)) await ops.removeThread(store, dana, { threadId });
+      for (const threadId of newest.slice(4, 10)) await ops.setStatus(store, dana, { threadId, status: "resolved" });
+      for (const threadId of newest.slice(10)) await ops.markRead(store, lee, { threadId, seenThrough: (await store.threads.get(threadId))!.lastMessageAt });
+      await ops.reply(store, dana, { threadId: newest[10]!, body: "One more thing", revision: null });
+    });
+    const open = MAX_ACTIVITY_THREADS - 6;
+    expect(await activity(backend, dana, projectId)).toEqual({ open, unread: 0, partial: true });
+    expect(await activity(backend, lee, projectId)).toEqual({ open, unread: open - 9, partial: true });
+    expect(await activity(backend, riley, projectId)).toEqual({ open, unread: open, partial: true });
+  });
+
+  test(`${name}: activity looks up every open thread's read state together, once each, and none without a record`, async () => {
+    const backend = fresh();
+    const projectId = await create(backend, dana, "Together", undefined, "anyone");
+    const opened: string[] = [];
+    for (let index = 0; index < 12; index++) opened.push(await comment(backend, dana, projectId, `Thread ${index}`));
+    const resolved = opened.pop()!;
+    await backend.run((store) => ops.setStatus(store, dana, { threadId: resolved, status: "resolved" }));
+    const lookups = (who: Identity) =>
+      backend.run(async (store) => {
+        const looked: string[] = [];
+        let inFlight = 0;
+        let most = 0;
+        const find: typeof store.readStates.find = async (userId, threadId) => {
+          looked.push(threadId);
+          most = Math.max(most, ++inFlight);
+          try {
+            return await store.readStates.find(userId, threadId);
+          } finally {
+            inFlight--;
+          }
+        };
+        await getProjectActivity({ ...store, readStates: { ...store.readStates, find } }, who, { projectId });
+        return { looked: looked.sort(), most };
+      });
+    expect(await lookups(dana)).toEqual({ looked: [...opened].sort(), most: opened.length });
+    expect(await lookups(riley)).toEqual({ looked: [], most: 0 });
+  });
+
   test(`${name}: activity is refused exactly as the thread list is`, async () => {
     const backend = fresh();
     const projectId = await create(backend, dana, "Limited");

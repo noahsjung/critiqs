@@ -103,13 +103,10 @@ export async function getProjectActivity(store: Store, identity: Identity | null
   const { user } = await currentReviewer(store, identity);
   const project = await requireProject(store, user, args.projectId);
   const threads = await store.threads.recent(project._id, MAX_ACTIVITY_THREADS + 1);
-  let open = 0;
-  let unread = 0;
-  for (const thread of threads.slice(0, MAX_ACTIVITY_THREADS)) {
-    if (visibleStatus(thread) !== "open") continue;
-    open++;
-    const readState = user === null ? null : await store.readStates.find(user._id, thread._id);
-    if (isUnread(thread.lastMessageAt, readState)) unread++;
-  }
-  return { open, unread, partial: threads.length > MAX_ACTIVITY_THREADS };
+  const open = threads.slice(0, MAX_ACTIVITY_THREADS).filter((thread) => visibleStatus(thread) === "open");
+  // Looked up together, not one after another: there can be `MAX_ACTIVITY_THREADS` of them.
+  const unread = await Promise.all(
+    open.map(async (thread) => isUnread(thread.lastMessageAt, user === null ? null : await store.readStates.find(user._id, thread._id))),
+  );
+  return { open: open.length, unread: unread.filter(Boolean).length, partial: threads.length > MAX_ACTIVITY_THREADS };
 }
