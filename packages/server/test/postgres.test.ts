@@ -286,6 +286,9 @@ function definePostgresTests(adminUrl: string) {
   const createDatabase = async (suffix: string) => {
     const name = `critiqs_test_${run}_${suffix}`;
     await admin.unsafe(`CREATE DATABASE "${name}"`);
+    // Throwaway test databases don't need crash durability; skipping WAL fsync waits on commit
+    // preserves full ACID/SERIALIZABLE semantics while avoiding overlayfs commit stalls.
+    await admin.unsafe(`ALTER DATABASE "${name}" SET synchronous_commit = off`);
     databases.push(name);
     return databaseUrl(name);
   };
