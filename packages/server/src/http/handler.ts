@@ -592,7 +592,7 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     myProjects: () => (s, id) => all((page) => ops.listMyProjects(s, id, page)),
     myOrganizations: () => (s, id) => listMyOrganizations(s, id),
     organization: (args) => (s, id) => getOrganization(s, id, args),
-    threads: (args) => (s, id) => all((page) => ops.listThreads(s, id, args, page)),
+    threads: (args) => (s, id) => ops.listAllThreads(s, id, args),
     thread: (args) => (s, id) => loadThread(s, id, args),
     threadPage: (args) => (s, id) => loadThreadPage(s, id, args),
     participants: (args) => (s, id) => ops.listParticipants(s, id, args),
