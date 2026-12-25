@@ -1232,8 +1232,16 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
     expect(JSON.stringify(delivery).length).toBeLessThan(1_000);
   });
 
+  // An email of a long discussion is tens of megabytes, and the next one is built before the last is collected.
+  let builtLongThread = false;
+  afterEach(() => {
+    if (builtLongThread) Bun.gc(true);
+    builtLongThread = false;
+  });
+
   /** Dana's thread mentioning Lee at its end, with `count` comments of 10,000 characters that escape to four bytes each. */
   async function longThread(backend: ContractBackend, projectId: string, leeId: string, count: number, capture: CaptureInput) {
+    builtLongThread = true;
     const body = (i: number) => `#${i}#`.padEnd(10_000, "<");
     await quietReplies(backend, projectId);
     const threadId = await backend.run((store) => ops.createThread(store, dana, { projectId, anchor, body: body(0), tags: [], capture }));
