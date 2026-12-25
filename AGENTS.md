@@ -21,11 +21,12 @@ screenshots, reuse the verification skill in
 instead of writing one-off startup or walk scripts.
 
 Checks share the machine with other agents' work. While working, run only the
-test files the change can break, and typecheck only the package you changed
-(`bun run typecheck --checkers 1` in its folder; in `packages/svelte`, without
-the flag). Run `bun run check` when the change is ready for its pull request,
+test files the change can break, and typecheck only the package you changed:
+`bun run typecheck --checkers 1` in its folder (in `packages/svelte`, without
+the flag), after a `bun run build` that includes your changes to the packages
+it imports. Run `bun run check` when the change is ready for its pull request,
 and again only after fixing what it found; CI runs the same checks on every
-push. Write a long check's output to a file
+push to a pull request. Write a long check's output to a file
 (`mkdir -p .local && bun run check > .local/check.log 2>&1`) and search the
 file; don't run the check again to see another part of its output. Stop every
 stack, server, and browser you started when its proof is done.
