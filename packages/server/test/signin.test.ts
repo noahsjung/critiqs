@@ -8,6 +8,7 @@ import {
   MailError,
   normalizeEmail,
   preparedMessage,
+  RESEND_TIMEOUT_MS,
   resendMailer,
   sameDigest,
   signInCodeMessage,
@@ -152,4 +153,33 @@ test("a prepared email reaches Resend as the identical request whether sent prep
   const request = JSON.parse(bodies[0]!);
   expect(request.from).toBe("Critiqs <mentions@example.com>");
   expect(Uint8Array.from(atob(request.attachments[0].content), (char) => char.charCodeAt(0))).toEqual(image);
+});
+
+test("resendMailer enforces a bounded timeout (default 45s) and preserves idempotency and unconfirmed MailError semantics", async () => {
+  expect(RESEND_TIMEOUT_MS).toBe(45_000);
+  const seenSignals: (AbortSignal | null | undefined)[] = [];
+  const seenKeys: (string | null)[] = [];
+  const stalledFetch = (async (_url: string, init: RequestInit) => {
+    seenSignals.push(init.signal);
+    seenKeys.push(new Headers(init.headers).get("Idempotency-Key"));
+    return await new Promise<Response>((_resolve, reject) => {
+      init.signal?.addEventListener("abort", () => reject(init.signal?.reason ?? new DOMException("Timed out", "TimeoutError")), { once: true });
+    });
+  }) as unknown as typeof fetch;
+
+  const mailer = resendMailer({ apiKey: "re_key", from: "Critiqs <mentions@example.com>", fetch: stalledFetch, timeoutMs: 25 });
+  const sendError = await mailer
+    .send({ to: "lee@example.com", subject: "s", text: "t", html: "<p>t</p>", idempotencyKey: "k-timeout-1" })
+    .catch((error: unknown) => error);
+  expect(sendError).toBeInstanceOf(MailError);
+  expect((sendError as MailError).confirmed).toBe(false);
+
+  const preparedError = await mailer
+    .sendPrepared!(new Blob([JSON.stringify({ to: ["lee@example.com"], subject: "s", text: "t", html: "<p>t</p>" })]), "k-timeout-2")
+    .catch((error: unknown) => error);
+  expect(preparedError).toBeInstanceOf(MailError);
+  expect((preparedError as MailError).confirmed).toBe(false);
+
+  expect(seenSignals.every((signal) => signal instanceof AbortSignal && signal.aborted)).toBe(true);
+  expect(seenKeys).toEqual(["k-timeout-1", "k-timeout-2"]);
 });

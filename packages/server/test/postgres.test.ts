@@ -29,6 +29,7 @@ import { defineThumbnailsContract } from "./contract-thumbnails.ts";
 import { defineWebhooksContract } from "./contract-webhooks.ts";
 import { defineWorkspaceContract } from "./contract-workspace.ts";
 import { defineSqlProjectPurgeTests } from "./sql-project-purge.ts";
+import { defineSqlMaintenanceTests } from "./sql-maintenance.ts";
 import { browser, signIn, SITE } from "./http-browser.ts";
 
 // Critiqs on a real Postgres: every contract the SQLite store passes, and what
@@ -200,6 +201,69 @@ test("Postgres: auto-bootstrap and first-user claim retry cleanly on serializati
   }
 });
 
+// Exercise PostgresStore's parameter translation ($1..$N) and maintenance sweep queries without requiring a live Postgres daemon.
+defineSqlMaintenanceTests("Postgres (translated SQL)", async () => {
+  const sqlite = new Database(":memory:");
+  const { bunDriver, SqliteStore } = await import("../src/sqlite/index.ts");
+  new SqliteStore(bunDriver(sqlite));
+  sqlite.exec("CREATE TABLE change_buckets (bucket INTEGER PRIMARY KEY, n INTEGER NOT NULL DEFAULT 0);");
+
+  const translateFromPg = (text: string) =>
+    text
+      .replace(/^SET\b.+$/i, "")
+      .replace(/^CREATE SCHEMA IF NOT EXISTS .+$/i, "")
+      .replace(/"[^"]+"\./g, "")
+      .replace(/abs\(mod\(pg_backend_pid\(\), 64\)\)/g, "0")
+      .replace(/COALESCE\(sum\(n\), 0\)::bigint/g, "COALESCE(sum(n), 0)")
+      .replace(/\$\d+/g, "?");
+
+  const runOnSqlite = (text: string, params: unknown[] = []) => {
+    const trimmed = text.trim();
+    if (/^SELECT 1::bigint AS one$/i.test(trimmed)) return [{ one: 1 }];
+    if (/^SELECT pg_advisory_xact_lock/i.test(trimmed)) return [];
+    if (/^SELECT 1 FROM pg_namespace/i.test(trimmed)) return [{ 1: 1 }];
+    if (/^CREATE TABLE IF NOT EXISTS critiqs_meta/i.test(trimmed)) return [];
+    if (/FROM critiqs_meta/i.test(trimmed)) return [{ value: String(SCHEMA_VERSION) }];
+    const sql = translateFromPg(trimmed);
+    if (sql === "") return [];
+    if (/^(SELECT|WITH)\b/i.test(sql)) return sqlite.query(sql).all(...(params as never[]));
+    sqlite.query(sql).run(...(params as never[]));
+    return [];
+  };
+
+  let queue: Promise<unknown> = Promise.resolve();
+  const fakePgDriver: PgDriver = {
+    query: async <T>(text: string, params: unknown[] = []) => runOnSqlite(text, params) as T[],
+    transaction: <T>(work: (client: { query<R>(text: string, params?: unknown[]): Promise<R[]> }) => Promise<T>): Promise<T> => {
+      const execute = async (): Promise<T> => {
+        sqlite.exec("BEGIN IMMEDIATE");
+        try {
+          const result = await work({
+            query: async <R>(text: string, params: unknown[] = []) => runOnSqlite(text, params) as R[],
+          });
+          sqlite.exec("COMMIT");
+          return result;
+        } catch (error) {
+          try {
+            sqlite.exec("ROLLBACK");
+          } catch {}
+          throw error;
+        }
+      };
+      const next = queue.then(execute, execute);
+      queue = next.catch(() => undefined);
+      return next;
+    },
+  };
+
+  const store = await PostgresStore.open(fakePgDriver);
+  return {
+    store,
+    exec: async (sqlText, params = []) => void sqlite.query(sqlText).run(...(params as never[])),
+    count: async (sqlText, params = []) => (sqlite.query(sqlText).get(...(params as never[])) as { count: number } | null)?.count ?? 0,
+  };
+});
+
 if (DATABASE_URL === undefined) {
   test.skip("Postgres: contracts, migrations, transactions, and servers sharing a database (set CRITIQS_TEST_POSTGRES_URL to run)", () => {});
   console.warn("Skipping the Postgres database tests: set CRITIQS_TEST_POSTGRES_URL to a Postgres database to run them.");
@@ -295,6 +359,28 @@ function definePostgresTests(adminUrl: string) {
         return await shared.transaction(async (client) => {
           await client.query(`SET LOCAL search_path TO "${schema}", pg_temp`);
           const [row] = await client.query<{ count: number }>(numberParameters(sql), params);
+          return Number(row?.count ?? 0);
+        });
+      },
+    };
+  });
+  defineSqlMaintenanceTests("Postgres", () => {
+    const schema = freshSchema();
+    const store = new PostgresStore(shared, { schema });
+    return {
+      store,
+      exec: async (query, params = []) => {
+        await store.migrate();
+        await shared.transaction(async (client) => {
+          await client.query(`SET LOCAL search_path TO "${schema}", pg_temp`);
+          await client.query(numberParameters(query), params);
+        });
+      },
+      count: async (query, params = []) => {
+        await store.migrate();
+        return await shared.transaction(async (client) => {
+          await client.query(`SET LOCAL search_path TO "${schema}", pg_temp`);
+          const [row] = await client.query<{ count: number }>(numberParameters(query), params);
           return Number(row?.count ?? 0);
         });
       },

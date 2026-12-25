@@ -804,6 +804,9 @@ export class SqliteStore implements ServerStore {
   private queue: Promise<unknown> = Promise.resolve();
   private readonly store: Store;
   private readonly records: ServerRecords;
+  private readonly closeOwned: (() => void) | null;
+  private closed = false;
+  private closing: Promise<void> | null = null;
   /**
    * The operation whose transaction is open, seen from work it starts. Work
    * that outlives its operation, such as a timer it set, sees it closed.
@@ -813,7 +816,9 @@ export class SqliteStore implements ServerStore {
   constructor(
     private readonly sql: SqlDriver,
     options: SqliteOptions = {},
+    closeOwned?: () => void,
   ) {
+    this.closeOwned = closeOwned ?? null;
     migrate(sql);
     const db = asyncSql(sql);
     this.store = sqlStore(db, sqliteDialect(sql), options);
@@ -849,6 +854,7 @@ export class SqliteStore implements ServerStore {
   private run<T>(work: (transaction: Transaction) => Promise<T>): Promise<T> {
     const current = this.active.getStore();
     if (current?.open === true) return join(current, () => work(current));
+    if (this.closed) return Promise.reject(new Error("This Critiqs store is closed."));
     const transaction: Transaction = { open: true, joined: [], store: this.store, records: this.records };
     transaction.store = guard(this.store, () => transaction.open);
     transaction.records = guard(this.records, () => transaction.open);
@@ -890,6 +896,7 @@ export class SqliteStore implements ServerStore {
 
   /** A stored file's bytes and type, or null when there is none. */
   readFile(fileId: string): StoredFile | null {
+    if (this.closed && this.active.getStore()?.open !== true) throw new Error("This Critiqs store is closed.");
     if (!ID_PATTERN.test(fileId)) return null;
     const row = this.sql.get<{ data: Uint8Array; content_type: string | null }>(
       "SELECT data, content_type FROM files WHERE id = ?",
@@ -898,9 +905,33 @@ export class SqliteStore implements ServerStore {
     return row === undefined ? null : { data: row.data, contentType: row.content_type };
   }
 
-  /** The version clients poll, kept in the database so every server on it shares it; starts at the current time. */
+  /**
+   * The version clients poll, kept in the database so every server on it shares it; starts at the current time.
+   * Runs as a queued read-only SELECT so it never reads uncommitted writes on SQLite's shared connection
+   * without taking a BEGIN IMMEDIATE write lock; falls back to a write transaction only if the row is missing.
+   */
   readVersion(): Promise<number> {
-    return this.transaction(async () => this.version());
+    const current = this.active.getStore();
+    if (current?.open === true) return Promise.resolve(this.version());
+    if (this.closed) return Promise.reject(new Error("This Critiqs store is closed."));
+    const read = async () => {
+      const row = this.sql.get<{ value: string }>("SELECT value FROM settings WHERE key = ?", [VERSION_KEY]);
+      if (row !== undefined) return Number(row.value);
+      this.sql.exec("BEGIN IMMEDIATE");
+      try {
+        const value = this.version();
+        this.sql.exec("COMMIT");
+        return value;
+      } catch (error) {
+        try {
+          this.sql.exec("ROLLBACK");
+        } catch {}
+        throw error;
+      }
+    };
+    const result = this.queue.then(read, read);
+    this.queue = result.catch(() => undefined);
+    return result;
   }
 
   bumpVersion(): Promise<void> {
@@ -918,8 +949,24 @@ export class SqliteStore implements ServerStore {
     return start;
   }
 
-  /** Nothing to close: the driver belongs to whoever opened it. */
-  async close(): Promise<void> {}
+  /** Drains queued operations and closes the database when opened by path; externally supplied drivers stay open. */
+  async close(): Promise<void> {
+    if (this.closing !== null) return await this.closing;
+    const owned = this.closeOwned;
+    if (owned === null) {
+      await this.queue;
+      return;
+    }
+    this.closed = true;
+    this.closing = (async () => {
+      try {
+        await this.queue;
+      } finally {
+        owned();
+      }
+    })();
+    return await this.closing;
+  }
 }
 
 /** The synchronous driver, as the shared store's queries. */

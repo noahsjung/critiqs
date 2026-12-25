@@ -22,22 +22,47 @@ export async function openStore(database: string | SqlDriver | PgDriver): Promis
     return await PostgresStore.open(database);
   }
   const { SqliteStore } = await import("./sqlite/store.ts");
-  return new SqliteStore(typeof database === "string" ? await openDatabase(database) : database);
+  if (typeof database === "string") {
+    const opened = await openDatabase(database);
+    try {
+      return new SqliteStore(opened.driver, {}, opened.close);
+    } catch (error) {
+      try {
+        opened.close();
+      } catch {}
+      throw error;
+    }
+  }
+  return new SqliteStore(database);
 }
 
-async function openDatabase(path: string): Promise<SqlDriver> {
+async function openDatabase(path: string): Promise<{ driver: SqlDriver; close: () => void }> {
   const { bunDriver, preparedDriver } = await import("./sqlite/driver.ts");
   if (typeof (globalThis as { Bun?: unknown }).Bun !== "undefined") {
     const { Database } = await import("bun:sqlite");
     const db = new Database(path, { create: true });
-    db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
-    return bunDriver(db);
+    try {
+      db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
+    } catch (error) {
+      try {
+        db.close();
+      } catch {}
+      throw error;
+    }
+    return { driver: bunDriver(db), close: () => db.close() };
   }
   const { DatabaseSync } = await import("node:sqlite").catch((error: unknown) => {
     if ((error as { code?: string }).code !== "ERR_UNKNOWN_BUILTIN_MODULE") throw error;
     throw new Error("Critiqs's built-in SQLite server requires Node.js 22.13 or later, or Bun. Node.js 20 supports the browser package and CLI, but not this SQLite server.", { cause: error });
   });
   const db = new DatabaseSync(path);
-  db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
-  return preparedDriver(db as never);
+  try {
+    db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
+  } catch (error) {
+    try {
+      db.close();
+    } catch {}
+    throw error;
+  }
+  return { driver: preparedDriver(db as never), close: () => db.close() };
 }
