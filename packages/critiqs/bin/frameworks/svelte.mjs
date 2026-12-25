@@ -8,8 +8,6 @@ import { createRequire } from "node:module";
 import { dirname, extname, join, relative, resolve } from "node:path";
 import { applyEdits, dependsOn, describeProjectId, lineAt, posix, readText } from "./shared.mjs";
 
-export { lineAt };
-
 export const PACKAGE = "critiqs-svelte";
 /** The modules <Critiqs> comes from: the package, and its SvelteKit entry with the router. */
 export const KIT_MODULE = `${PACKAGE}/kit`;

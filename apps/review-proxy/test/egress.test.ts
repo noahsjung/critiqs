@@ -315,3 +315,21 @@ test("a browser that goes away aborts the request", async () => {
   expect(await egress(web).fetch(get("http://proto.example.com/", { signal: controller.signal }))).toEqual({ kind: "refused", reason: "unreachable" });
   expect(web.connected).toEqual([]);
 });
+
+test("aborting during an in-flight reputation lookup refuses as unreachable, not unsafe", async () => {
+  const controller = new AbortController();
+  let resolveLookup!: (value: ReadonlyMap<string, "safe" | "unsafe">) => void;
+  const provider: ReputationProvider = {
+    lookup: () =>
+      new Promise((resolve) => {
+        resolveLookup = resolve;
+      }),
+  };
+  const web = network();
+  const pending = egress(web, provider).fetch(get("http://proto.example.com/", { signal: controller.signal }));
+  await Bun.sleep(10);
+  controller.abort();
+  expect(await pending).toEqual({ kind: "refused", reason: "unreachable" });
+  expect(web.connected).toEqual([]);
+  resolveLookup(new Map([["http://proto.example.com/", "safe"]]));
+});

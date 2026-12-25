@@ -10,8 +10,6 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, extname, join, relative, resolve } from "node:path";
 import { lineAt, posix } from "./shared.mjs";
 
-export { lineAt };
-
 export const SOURCE_EXTENSIONS = new Set([".tsx", ".jsx", ".ts", ".js", ".mts", ".mjs"]);
 export const IGNORED_DIRECTORIES = new Set(["node_modules", "dist", "build", "coverage"]);
 

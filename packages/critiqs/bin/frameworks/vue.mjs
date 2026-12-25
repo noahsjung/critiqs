@@ -7,8 +7,6 @@ import { readdirSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { applyEdits, dependsOn, describeProjectId, lineAt, readText } from "./shared.mjs";
 
-export { lineAt };
-
 const PACKAGE = "critiqs-vue";
 const ENTRY = "src/App.vue";
 /** The script setup binding that holds a project ID read from the environment. */

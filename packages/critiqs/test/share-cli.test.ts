@@ -283,6 +283,14 @@ test("oversized files and folders fail fast from lstat before reading file conte
       { ...SITE, "a.mp4": 15 * 1024 * 1024, "b.mp4": 15 * 1024 * 1024, "c.mp4": 15 * 1024 * 1024, "d.mp4": 6 * 1024 * 1024 },
       /A shared build can hold at most 50 MiB; this one has 51\.0 MiB\./,
     ],
+    [
+      "folder well over 50 MiB reports full lstat total without reading files",
+      {
+        ...SITE,
+        ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`clip-${i}.mp4`, 12 * 1024 * 1024])),
+      },
+      /A shared build can hold at most 50 MiB; this one has 120\.0 MiB\./,
+    ],
   ];
   for (const [label, files, pattern] of cases) {
     const dir = folderWith(files);

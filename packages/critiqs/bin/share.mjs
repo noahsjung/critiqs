@@ -108,7 +108,6 @@ export function readBuild(folder, { readFile = readFileSync } = {}) {
   if (source !== undefined) throw new SetupError(`${folder} looks like the app's source (it has ${source}), not its build output. Build the prototype first, then share the folder the build writes, such as dist/.`);
   const entries = [];
   const skipped = [];
-  let statBytes = 0;
   const walk = (dir) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const full = join(dir, entry.name);
@@ -129,10 +128,6 @@ export function readBuild(folder, { readFile = readFileSync } = {}) {
       const limit = limitFor(path);
       if (info.size > limit.bytes) throw new SetupError(`${JSON.stringify(path)} is larger than ${limit.bytes / 1024 / 1024} MiB, the most a shared ${limit.what} can be.`);
       if (entries.length >= BUILD_LIMITS.files) throw new SetupError(`A shared build can have at most ${BUILD_LIMITS.files} files.`);
-      statBytes += info.size;
-      if (statBytes > BUILD_LIMITS.totalBytes) {
-        throw new SetupError(`A shared build can hold at most ${BUILD_LIMITS.totalBytes / 1024 / 1024} MiB; this one has ${(statBytes / 1024 / 1024).toFixed(1)} MiB.`);
-      }
       entries.push({ full, path, size: info.size, limit });
     }
   };

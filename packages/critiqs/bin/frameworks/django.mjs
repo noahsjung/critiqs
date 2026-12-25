@@ -9,8 +9,6 @@ import { readdirSync } from "node:fs";
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 import { describeProjectId, lineAt, lineStart, readText } from "./shared.mjs";
 
-export { lineAt };
-
 const VARIABLE = "CRITIQS_PROJECT_ID";
 const APP = "django_critiqs";
 const README = "https://github.com/noahsjung/critiqs/tree/main/packages/django#readme";
