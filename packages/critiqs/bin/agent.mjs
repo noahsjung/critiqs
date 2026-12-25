@@ -859,18 +859,34 @@ async function allPages(load, maxPages = 500) {
   throw new SetupError("There is too much to read at once.");
 }
 
-/** Runs `work` over items with at most `limit` at a time, keeping order. */
+/** Runs `work` over items with at most `limit` at a time, keeping order. Starts no more once one fails, and throws the earliest item's failure. */
 async function mapLimited(items, limit, work) {
   const results = new Array(items.length);
   let next = 0;
+  let failure = null;
   const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (next < items.length) {
+    while (next < items.length && failure === null) {
       const index = next++;
-      results[index] = await work(items[index], index);
+      try {
+        results[index] = await work(items[index], index);
+      } catch (error) {
+        if (failure === null || index < failure.index) failure = { index, error };
+      }
     }
   });
   await Promise.all(workers);
+  if (failure !== null) throw failure.error;
   return results;
+}
+
+/**
+ * A read started while others run. Its failure is thrown where it is awaited,
+ * so the order of the awaits decides which failure is reported, and one that
+ * is never awaited isn't an unhandled rejection.
+ */
+function alongside(read) {
+  read.catch(() => undefined);
+  return read;
 }
 
 /** A Critiqs link from the thread's or message's ID, as sign-in and the sidebar read it. */
@@ -1144,13 +1160,14 @@ async function readExport(query, projectId, threadId) {
 export async function readThread(args, { env = process.env, fetchFn = fetch, now = Date.now } = {}) {
   const { threadId, messageId } = threadIdOf(args.thread ?? args.threadId ?? args.link);
   const { query } = await connect({ backendUrl: args.backend, env, fetchFn, now });
+  const reactionsRead = alongside(allPages((paginationOpts) => query("threads:listReactions", { threadId, paginationOpts })));
   let detail = null;
   const { items: pages } = await allPages(async (paginationOpts) => {
     const result = await query("threads:get", { threadId, paginationOpts });
     detail ??= result;
     return result;
   });
-  const { items: reactions } = await allPages((paginationOpts) => query("threads:listReactions", { threadId, paginationOpts }));
+  const { items: reactions } = await reactionsRead;
   const project = await query("projects:get", { projectId: detail.projectId });
   const base = project.reviewUrl ?? detail.anchor.evidence?.url ?? null;
   const links = (id) => feedbackLink(base, threadId, id);
@@ -1294,8 +1311,9 @@ export async function listMockups(args, { env = process.env, fetchFn = fetch, no
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_MOCKUPS) throw new SetupError(`limit must be a whole number from 1 to ${MAX_MOCKUPS}.`);
   const { backend, query } = await connect({ backendUrl: args.backend, env, fetchFn, now });
   await requireFeature(backend, fetchFn, "mockups", MOCKUPS_MISSING);
+  const listRead = alongside(query("mockups:list", { projectId }));
   const project = await query("projects:get", { projectId });
-  const matching = (await query("mockups:list", { projectId }))
+  const matching = (await listRead)
     .filter((mockup) => screen === null || mockup.source.screen === screen)
     .filter((mockup) => title === null || mockup.title.toLowerCase().includes(title.toLowerCase()));
   const mockups = matching.slice(0, limit).map((mockup) => ({
@@ -1377,17 +1395,22 @@ export async function readMockup(args, { cwd = process.cwd(), env = process.env,
   const chosen = detail.versions.find((version) => version.number === number) ?? null;
   const editsOf = (snapshotId) => chosen?.edits[snapshotId] ?? [];
 
-  const project = await query("projects:get", { projectId: detail.projectId });
-  const threadRows = await query("mockups:threads", { mockupId });
-  const discussions = await mapLimited(threadRows, 6, async (row) => {
-    let thread = null;
-    const { items } = await allPages(async (paginationOpts) => {
-      const result = await query("threads:get", { threadId: row._id, paginationOpts });
-      thread ??= result;
-      return result;
+  const readDiscussions = async () =>
+    await mapLimited(await query("mockups:threads", { mockupId }), 6, async (row) => {
+      let thread = null;
+      const { items } = await allPages(async (paginationOpts) => {
+        const result = await query("threads:get", { threadId: row._id, paginationOpts });
+        thread ??= result;
+        return result;
+      });
+      return { thread, messages: items };
     });
-    return { thread, messages: items };
-  });
+  const discussionsRead = alongside(readDiscussions());
+  const linkedRead = alongside(
+    mapLimited(detail.linkedThreadIds, 6, (threadId) => query("threads:get", { threadId, paginationOpts: { numItems: 1, cursor: null } })),
+  );
+  const project = await query("projects:get", { projectId: detail.projectId });
+  const discussions = await discussionsRead;
 
   // Each copy is read once, only when its markup is needed or it is saved.
   const saveTo = nonEmpty(args.saveCopies);
@@ -1399,12 +1422,12 @@ export async function readMockup(args, { cwd = process.cwd(), env = process.env,
   }
   const html = new Map();
   const found = new Map();
-  for (const snapshot of detail.snapshots) {
-    if (wanted.get(snapshot._id).size === 0 && saveTo === null) continue;
+  const needed = detail.snapshots.filter((snapshot) => wanted.get(snapshot._id).size > 0 || saveTo !== null);
+  await mapLimited(needed, 6, async (snapshot) => {
     const copy = await readCopy(backend, accessToken, fetchFn, snapshot._id);
     html.set(snapshot._id, copy);
     found.set(snapshot._id, findElements(copy, wanted.get(snapshot._id)));
-  }
+  });
   /** The element as the original copy has it; null when an earlier change added it, or it was never there. */
   const original = (snapshotId, node) => {
     const scan = found.get(snapshotId);
@@ -1438,8 +1461,8 @@ export async function readMockup(args, { cwd = process.cwd(), env = process.env,
     };
   });
 
-  const linkedThreads = await mapLimited(detail.linkedThreadIds, 6, async (threadId) => {
-    const first = await query("threads:get", { threadId, paginationOpts: { numItems: 1, cursor: null } });
+  const linkedThreads = (await linkedRead).map((first, index) => {
+    const threadId = detail.linkedThreadIds[index];
     const message = first.page[0];
     return {
       id: threadId,
@@ -1576,11 +1599,13 @@ export async function postReply(args, { env = process.env, fetchFn = fetch, now 
   // Older backends would refuse the agent mark, or post without telling anyone.
   await requireFeature(backend, fetchFn, "agentReplies", "can't post agent replies");
   let detail = null;
-  const { items: messages } = await allPages(async (paginationOpts) => {
+  const readPage = async (paginationOpts) => {
     const result = await query("threads:get", { threadId, paginationOpts });
     detail ??= result;
     return result;
-  });
+  };
+  // Every message is read only to find who a mention means. Otherwise one confirms the thread can be read.
+  const messages = wanted.length > 0 ? (await allPages(readPage)).items : (await readPage({ numItems: 1, cursor: null })).page;
   // The people in this thread, by ID, as an agent saw them in critiqs_thread.
   const inThread = new Map();
   for (const message of messages) {
@@ -1597,6 +1622,7 @@ export async function postReply(args, { env = process.env, fetchFn = fetch, now 
   const missing = mentions.filter((person) => !text.includes(`@${person.name}`));
   if (missing.length > 0) text = `${missing.map((person) => `@${person.name}`).join(" ")} ${text}`;
   if (text.length > MAX_REPLY_LENGTH) throw new SetupError(`Replies are limited to ${MAX_REPLY_LENGTH} characters.`);
+  const projectRead = alongside(query("projects:get", { projectId: detail.projectId }));
   const messageId = await mutate("threads:reply", {
     threadId,
     body: text,
@@ -1604,7 +1630,7 @@ export async function postReply(args, { env = process.env, fetchFn = fetch, now 
     mentions: mentions.map((person) => ({ userId: person.id, label: person.name })),
     via: "agent",
   });
-  const project = await query("projects:get", { projectId: detail.projectId });
+  const project = await projectRead;
   return {
     project: { id: detail.projectId, name: project.name, reviewUrl: project.reviewUrl ?? null },
     threadId,
