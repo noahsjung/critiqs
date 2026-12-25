@@ -16,9 +16,25 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  check:
+  typecheck:
     runs-on: ubuntu-latest
-    # A real Postgres, so the server's Postgres tests (packages/server/test/postgres.test.ts) always run here.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+
+  test-server:
+    runs-on: ubuntu-latest
+    # A real Postgres on tmpfs, so the server's Postgres tests (packages/server/test/postgres.test.ts)
+    # run in full without Docker overlayfs fsync overhead on throwaway test schemas.
     services:
       postgres:
         image: postgres:16-alpine@sha256:16bc17c64a573ef34162af9298258d1aec548232985b33ed7b1eac33ba35c229
@@ -28,6 +44,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
+          --tmpfs /var/lib/postgresql/data:rw,size=2g
           --health-cmd "pg_isready -U postgres -d critiqs"
           --health-interval 5s
           --health-timeout 5s
@@ -44,7 +61,65 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
-      # Gem and Python packages run their own tests in `bun run test`.
+      - run: bun install --frozen-lockfile
+      - working-directory: packages/server
+        run: |
+          bun test --parallel
+          node --experimental-transform-types --no-warnings --test test/address-pinning.test.ts
+
+  test-react:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1/2", "2/2"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - run: bun install --frozen-lockfile
+      - working-directory: packages/react
+        run: bun test --parallel --shard=${{ matrix.shard }}
+
+  test-workspaces:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - run: >-
+          bun run --parallel
+          --filter '*'
+          --filter '!@critiqs/server'
+          --filter '!critiqs-react'
+          --filter '!critiqs-rails'
+          --filter '!critiqs-django'
+          --filter '!critiqs-flask'
+          test
+
+  test-polyglot-scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
       - uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4 # v1.346.0
         with:
           ruby-version: "3.4"
@@ -52,8 +127,80 @@ jobs:
         with:
           python-version: "3.13"
       - run: bun install --frozen-lockfile
-      - run: bun run typecheck
-      - run: bun run test
+      - run: bun run build
+      - name: Run Ruby, Python, and release script tests in parallel
+        run: |
+          log_dir=$(mktemp -d)
+          pids=() titles=()
+          start() {
+            titles+=("$1")
+            shift
+            "$@" > "$log_dir/${#pids[@]}" 2>&1 &
+            pids+=($!)
+          }
+
+          start "critiqs-rails test" bun run --filter critiqs-rails test
+          start "critiqs-django test" bun run --filter critiqs-django test
+          start "critiqs-flask test" bun run --filter critiqs-flask test
+          start "test:release" bun run test:release
+
+          failed=0
+          for i in "${!pids[@]}"; do
+            status=0
+            wait "${pids[$i]}" || status=$?
+            echo "::group::${titles[$i]} (exit $status)"
+            cat "$log_dir/$i"
+            echo "::endgroup::"
+            if [ "$status" -ne 0 ]; then
+              echo "::error::${titles[$i]} failed with exit code $status"
+              failed=1
+            fi
+          done
+          exit "$failed"
+
+  test-packaging:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4 # v1.346.0
+        with:
+          ruby-version: "3.4"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - run: bun run check:package
+      - run: bun run check:bundled
+
+  # Branch protection requires this job by its exact name (`check`). It passes
+  # only when every parallel check job above succeeds, so splitting or sharding
+  # jobs requires no ruleset change.
+  check:
+    if: ${{ always() }}
+    needs:
+      - typecheck
+      - test-server
+      - test-react
+      - test-workspaces
+      - test-polyglot-scripts
+      - test-packaging
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every check job to pass
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$RESULTS" | jq -e 'to_entries | all(.value.result == "success")' > /dev/null
 
   # Real Vite and Next.js apps built against the packed package; needs the npm registry.
   consumers:
