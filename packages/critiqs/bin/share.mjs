@@ -94,7 +94,7 @@ export function manifestProblem(files) {
  * size and SHA-256. Symbolic links and anything that isn't a file or folder
  * are refused, never followed, so nothing outside the folder is read.
  */
-export function readBuild(folder) {
+export function readBuild(folder, { readFile = readFileSync } = {}) {
   const root = resolve(folder);
   let stat;
   try {
@@ -106,7 +106,7 @@ export function readBuild(folder) {
   // An app's own folder, not what its build writes: say so before naming its first odd file.
   const source = SOURCE_MARKS.find((name) => existsSync(join(root, name)));
   if (source !== undefined) throw new SetupError(`${folder} looks like the app's source (it has ${source}), not its build output. Build the prototype first, then share the folder the build writes, such as dist/.`);
-  const files = [];
+  const entries = [];
   const skipped = [];
   const walk = (dir) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -125,17 +125,32 @@ export function readBuild(folder) {
       if (!info.isFile()) throw new SetupError(`${JSON.stringify(path)} isn't a plain file, so it can't be shared.`);
       const problem = buildPathProblem(path);
       if (problem !== null) throw new SetupError(`${JSON.stringify(path)} ${problem}. Remove it from the folder, or share only the build's output.`);
-      if (info.size > BUILD_LIMITS.fileBytes) throw new SetupError(`${JSON.stringify(path)} is larger than ${BUILD_LIMITS.fileBytes / 1024 / 1024} MiB, the most a shared file can be.`);
-      if (files.length >= BUILD_LIMITS.files) throw new SetupError(`A shared build can have at most ${BUILD_LIMITS.files} files.`);
-      const bytes = readFileSync(full);
-      files.push({ path, size: bytes.byteLength, sha256: createHash("sha256").update(bytes).digest("hex"), bytes });
+      const limit = limitFor(path);
+      if (info.size > limit.bytes) throw new SetupError(`${JSON.stringify(path)} is larger than ${limit.bytes / 1024 / 1024} MiB, the most a shared ${limit.what} can be.`);
+      if (entries.length >= BUILD_LIMITS.files) throw new SetupError(`A shared build can have at most ${BUILD_LIMITS.files} files.`);
+      entries.push({ full, path, size: info.size, limit });
     }
   };
   walk(root);
-  files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  entries.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  const preflight = manifestProblem(entries);
+  if (preflight !== null) throw new SetupError(preflight);
+  const files = [];
+  let actualBytes = 0;
+  for (const entry of entries) {
+    const bytes = readFile(entry.full);
+    if (bytes.byteLength > entry.limit.bytes) {
+      throw new SetupError(`${JSON.stringify(entry.path)} is larger than ${entry.limit.bytes / 1024 / 1024} MiB, the most a shared ${entry.limit.what} can be.`);
+    }
+    actualBytes += bytes.byteLength;
+    if (actualBytes > BUILD_LIMITS.totalBytes) {
+      throw new SetupError(`A shared build can hold at most ${BUILD_LIMITS.totalBytes / 1024 / 1024} MiB; this one has ${(actualBytes / 1024 / 1024).toFixed(1)} MiB.`);
+    }
+    files.push({ path: entry.path, size: bytes.byteLength, sha256: createHash("sha256").update(bytes).digest("hex"), bytes });
+  }
   const problem = manifestProblem(files);
   if (problem !== null) throw new SetupError(problem);
-  return { files, skipped, bytes: files.reduce((total, file) => total + file.size, 0) };
+  return { files, skipped, bytes: actualBytes };
 }
 
 /** Whether a build is a single-page app by default: index.html is its only page besides 404.html. */

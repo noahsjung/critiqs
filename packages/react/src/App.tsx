@@ -258,16 +258,16 @@ interface AppProps {
   initialStartupVisibility?: { projectId: string; value: StartupVisibility };
 }
 
-/**
- * Critiqs's interface: the panel, connected to a page layer. Installed, both
- * run here and the host's `getContext` and `restoreContext` go to the page
- * layer.
- */
 /** A thread's tickets as the page layer's pins take them: exactly these fields, which it checks, so nothing else is sent. */
 function pinTickets(tickets: ThreadSummary["tickets"]): TicketBadge[] {
   return (tickets ?? []).map(({ tracker, key, status }) => ({ tracker, key, status }));
 }
 
+/**
+ * Critiqs's interface: the panel, connected to a page layer. Installed, both
+ * run here and the host's `getContext` and `restoreContext` go to the page
+ * layer.
+ */
 export function App({ page, secretScreens, ...args }: AppProps) {
   const own = useInDocumentPage(page === undefined ? args.host : null, args.shadow, args.props, args.trustedEventsOnly === true);
   const link = page ?? own;
@@ -513,7 +513,7 @@ function PanelApp({
         const sameView = sameViewState(location.viewState, context.viewState);
         return { summary, location, located, sameView };
       }),
-    [pageSummaries, pageState],
+    [pageSummaries, pageState.located, context],
   );
   const byId = useMemo(() => new Map(threads.map((thread) => [thread.summary._id as string, thread])), [threads]);
   // Mockup is offered where the backend stores mockups and the project is set up; signed out, it asks to sign in, as Comment does.
@@ -811,9 +811,6 @@ function PanelApp({
       cancelled = true;
     };
   }, [signedIn, reviewerName, transport]);
-
-  // Extension discovery is limited to projects in organizations the reviewer belongs to, so the component doesn't record opens.
-  void projectQuery;
 
   // Loading with a project tells the backend, so onboarding on the Critiqs website can say Connected, before anyone signs in.
   // A review link's page isn't the prototype's own page, and the prototype's frame there reports nothing either.
@@ -1371,8 +1368,9 @@ function PanelApp({
     }
   };
   const dismissScopeHelp = useRef<(() => void) | null>(null);
-  const keys = useRef({ mode, reattaching, picked, needsSetup, cancelComment, closeThread, hidden, toggleAllVisibility, toggleSidePanel, unavailable: required && projectMissing, inMockup, mockupsOffered, chooseMode, signedIn, authLoading, signIn, closeMockupPanel });
-  keys.current = { mode, reattaching, picked, needsSetup, cancelComment, closeThread, hidden, toggleAllVisibility, toggleSidePanel, unavailable: required && projectMissing, inMockup, mockupsOffered, chooseMode, signedIn, authLoading, signIn, closeMockupPanel };
+  const latestKeys = { mode, reattaching, picked, needsSetup, cancelComment, closeThread, hidden, toggleAllVisibility, toggleSidePanel, unavailable: required && projectMissing, inMockup, mockupsOffered, chooseMode, signedIn, authLoading, signIn, closeMockupPanel };
+  const keys = useRef(latestKeys);
+  keys.current = latestKeys;
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (keys.current.unavailable || madeUp(event, trustedEventsOnly)) return;

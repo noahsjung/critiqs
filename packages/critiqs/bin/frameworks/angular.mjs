@@ -5,7 +5,7 @@
 // edits need; anything it can't follow is refused with manual instructions.
 import { readdirSync } from "node:fs";
 import { extname, isAbsolute, join, relative, resolve } from "node:path";
-import { dependsOn, describeProjectId, readText } from "./shared.mjs";
+import { applyEdits, dependsOn, describeProjectId, lineAt, lineStart, readText } from "./shared.mjs";
 
 const PACKAGE = "critiqs-angular";
 const CONFIG = "app/app.config.ts";
@@ -124,8 +124,6 @@ function parts(mask, start, end) {
   return ranges;
 }
 
-const lineAt = (source, index) => source.slice(0, index).split("\n").length;
-const lineStart = (source, index) => source.lastIndexOf("\n", index - 1) + 1;
 /** The whitespace that starts the line holding `index`. */
 const indentAt = (source, index) => /^[ \t]*/.exec(source.slice(lineStart(source, index)))[0];
 
@@ -380,11 +378,6 @@ function callText(texts, indent, unit, callee = "provideCritiqs") {
 /** The file's indentation step, from its first indented line. */
 const unitOf = (source) => /^([ \t]+)\S/m.exec(source)?.[1] ?? "  ";
 
-/** Applies [start, end, text] edits to `source`, last first. */
-function splice(source, edits) {
-  return [...edits].sort((a, b) => b[0] - a[0]).reduce((text, [start, end, insert]) => text.slice(0, start) + insert + text.slice(end), source);
-}
-
 /** Text that adds `items` after the last of `ranges` inside brackets at [open, close), matching the layout. */
 function appendItems(source, open, close, ranges, items, unit) {
   const multiline = source.slice(open, close).includes("\n");
@@ -518,7 +511,7 @@ function planUpdate({ file, source, call }, settings, where) {
   }
   const { open, close, ranges } = call.object;
   if (added.length > 0) edits.push(...appendItems(source, open, close, ranges, added, unit));
-  const updated = splice(source, edits);
+  const updated = applyEdits(source, edits);
   if (changed.length === 0) return { ok: true, action: "unchanged", writes: [], file, line: call.line, changed, preview: "", next: [] };
   const check = readsBack(updated, settings);
   if (check === null) return refuse("unreadable", `Couldn't safely edit ${at}, so nothing was changed.`, settings);
@@ -613,8 +606,8 @@ function planInstall(root, settings, entry, where) {
   const indent = multiline ? itemIndent(source, open, ranges, unit) : indentAt(source, open);
   const texts = settingTexts(settings, quoteOf(source));
   // An import already there names the call; otherwise the import goes above the providers, so it is added second, to the edited text.
-  const listed = splice(source, appendItems(source, open, close, ranges, [callText(texts, indent, unit, callees[0])], unit));
-  const updated = callees.length === 0 ? splice(listed, [importEdit(listed, codeMask(listed), quoteOf(source))]) : listed;
+  const listed = applyEdits(source, appendItems(source, open, close, ranges, [callText(texts, indent, unit, callees[0])], unit));
+  const updated = callees.length === 0 ? applyEdits(listed, [importEdit(listed, codeMask(listed), quoteOf(source))]) : listed;
   const check = readsBack(updated, settings);
   if (check === null) return refuse("unreadable", `Couldn't safely edit ${relative(root, file)}, so nothing was changed.`, settings);
   return {

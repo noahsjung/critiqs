@@ -1,6 +1,7 @@
 import { markdownCodeBlock, markdownLink, markdownText, type TicketDestination, type TicketMarkdown, type TicketStatus, ticketLinkComment, type TrackerTemplateGroup, webAddress } from "@critiqs/core";
 import { parse as parseYaml } from "yaml";
 import { CritiqsError, fail } from "../../errors.ts";
+import { isRecord } from "../../is-record.ts";
 import {
   checkedAdapter,
   type CreatedTicket,
@@ -106,10 +107,6 @@ const unexpected = (what: string) => new CritiqsError("unavailable", `GitHub's a
 const notFound = () => new CritiqsError("not-found", "GitHub can't find this issue, or you can't see it.");
 /** A write to an issue GitHub no longer has, or the person can't see: refused, so nothing was written. */
 const gone = () => new TrackerRefusal("invalid", "GitHub can't find this issue any more, or you can't see it.");
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function text(value: unknown): value is string {
   return typeof value === "string" && value.trim() !== "";

@@ -1,4 +1,4 @@
-import { pageChain } from "../page-chain.ts";
+import { pageChain, sameCursors } from "../page-chain.ts";
 import { describeError, type QueryState } from "../transport.ts";
 import { useQueries } from "convex/react";
 import { type FunctionArgs, type FunctionReference, type FunctionReturnType, getFunctionName } from "convex/server";
@@ -6,6 +6,8 @@ import { type FunctionArgs, type FunctionReference, type FunctionReturnType, get
 import { useEffect, useMemo, useRef, useState } from "react";
 
 type RequestForQueries = Parameters<typeof useQueries>[0];
+
+const LOADING: QueryState<never> = { status: "loading" };
 
 /**
  * Like `useQuery`, but reports Critiqs's errors (signed out, deleted thread,
@@ -23,7 +25,7 @@ export function useQueryState<Query extends FunctionReference<"query">>(
     [name, key],
   );
   const result = useQueries(queries).result;
-  if (args === "skip" || result === undefined) return { status: "loading" };
+  if (args === "skip" || result === undefined) return LOADING;
   if (result instanceof Error) return describeError(result);
   return { status: "ready", data: result };
 }
@@ -34,31 +36,65 @@ export function useAllPages<Query extends FunctionReference<"query">>(
   args: Omit<FunctionArgs<Query>, "paginationOpts"> | "skip",
 ): QueryState<FunctionReturnType<Query>[]> {
   const name = getFunctionName(query);
-  const key = args === "skip" ? "skip" : JSON.stringify(args);
-  const lastComplete = useRef<{ key: string; data: FunctionReturnType<Query>[] } | null>(null);
-  const [chain, setChain] = useState<{ key: string; cursors: (string | null)[] }>({ key, cursors: [null] });
-  const cursors = chain.key === key ? chain.cursors : [null];
-  const requests = useMemo((): RequestForQueries => args === "skip" ? {} : Object.fromEntries(
-    cursors.map((cursor, i) => [String(i), { query, args: { ...args, paginationOpts: { numItems: 40, cursor } } }]),
-  ), [name, key, JSON.stringify(cursors)]);
+  const argsKey = args === "skip" ? "skip" : JSON.stringify(args);
+  const queryKey = args === "skip" ? "skip" : `${name}\0${argsKey}`;
+  const lastComplete = useRef<{
+    key: string;
+    cursors: readonly (string | null)[];
+    data: FunctionReturnType<Query>[];
+  } | null>(null);
+  const [chain, setChain] = useState<{ key: string; cursors: (string | null)[] }>({ key: queryKey, cursors: [null] });
+  const cursors = chain.key === queryKey ? chain.cursors : [null];
+  const cursorsKey = JSON.stringify(cursors);
+  const requests = useMemo(
+    (): RequestForQueries =>
+      args === "skip"
+        ? {}
+        : Object.fromEntries(
+            cursors.map((cursor, i) => [String(i), { query, args: { ...args, paginationOpts: { numItems: 40, cursor } } }]),
+          ),
+    [name, argsKey, cursorsKey],
+  );
   const results = useQueries(requests);
-  const { pages, next, failure, complete } = pageChain<FunctionReturnType<Query>>(cursors, results);
+  const previous =
+    lastComplete.current?.key === queryKey
+      ? { cursors: lastComplete.current.cursors, pages: lastComplete.current.data }
+      : undefined;
+  const { pages, next, failure, complete } = pageChain<FunctionReturnType<Query>>(cursors, results, previous);
   const nextKey = JSON.stringify(next);
+  const skipped = args === "skip";
   useEffect(() => {
-    if (args === "skip") {
-      if (chain.key !== key) setChain({ key, cursors: [null] });
+    if (skipped) {
+      if (chain.key !== queryKey) setChain({ key: queryKey, cursors: [null] });
       return;
     }
-    if (failure === null && (chain.key !== key || JSON.stringify(chain.cursors) !== nextKey)) {
-      setChain({ key, cursors: next });
+    if (failure === null && (chain.key !== queryKey || !sameCursors(chain.cursors, next))) {
+      setChain({ key: queryKey, cursors: next });
     }
-  }, [key, nextKey, failure]);
-  if (failure !== null) return describeError(failure);
-  if (args === "skip") lastComplete.current = null;
-  else if (complete) lastComplete.current = { key, data: pages };
+  }, [queryKey, skipped, nextKey, failure]);
+
+  if (failure === null) {
+    if (skipped) lastComplete.current = null;
+    else if (
+      complete &&
+      (lastComplete.current === null ||
+        lastComplete.current.key !== queryKey ||
+        lastComplete.current.data !== pages ||
+        !sameCursors(lastComplete.current.cursors, next))
+    ) {
+      lastComplete.current = { key: queryKey, cursors: next, data: pages };
+    }
+  }
+
   // Keep the current sidebar/pins and a discussion's draft mounted while a
   // live boundary update loads replacement pages. Never reuse another project.
-  return args !== "skip" && lastComplete.current?.key === key
-    ? { status: "ready", data: lastComplete.current.data }
-    : { status: "loading" };
+  const readyData =
+    failure === null && !skipped && lastComplete.current?.key === queryKey ? lastComplete.current.data : null;
+  const readyState = useMemo(
+    (): QueryState<FunctionReturnType<Query>[]> =>
+      readyData === null ? LOADING : { status: "ready", data: readyData },
+    [readyData],
+  );
+  if (failure !== null) return describeError(failure);
+  return readyState;
 }

@@ -105,6 +105,13 @@ export interface ServerRecords {
   lastDelivery(): Promise<{ status: string; finishedAt: number } | null>;
   /** Permanently erases up to one bounded batch of expired soft-deleted project data (`deleted_at IS NOT NULL AND purge_after <= now`). */
   purgeExpiredProjectsStep(now: number, options?: PurgeStepOptions): Promise<PurgeStepResult>;
+  /** Deletes up to one bounded batch of expired `sign_in_counters` rows (`expires_at <= now`). */
+  pruneExpiredSignInCounters(now: number, limit?: number): Promise<number>;
+  /**
+   * Deletes up to one bounded batch of unattached `files` rows older than `maxAgeMs` (default 24h),
+   * strictly excluding every thread capture, project thumbnail, and prepared email payload file.
+   */
+  sweepOrphanFiles(now: number, options?: { maxAgeMs?: number; limit?: number }): Promise<number>;
 }
 
 export interface ServerStore {

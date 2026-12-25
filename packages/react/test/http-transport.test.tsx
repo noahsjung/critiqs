@@ -276,3 +276,248 @@ test("sites are asked for only from a server that reports them; it serves no rev
   }
   expect([...new Set(asked)].sort()).toEqual(["projectAddressEntries", "projectSites"]);
 });
+
+test("CookieSession sequences refresh responses so older answers never overwrite newer state", async () => {
+  const resolvers: ((response: Response) => void)[] = [];
+  const fetchFn = async (_url: string) =>
+    await new Promise<Response>((resolve) => {
+      resolvers.push(resolve);
+    });
+  const session = new CookieSession(deployment.backendUrl, "email", fetchFn);
+  const first = session.refresh();
+  const second = session.refresh();
+  // Second (newer) response returns Dana first; first (older) response returns null later.
+  resolvers[1]!(Response.json({ reviewer: { id: "u1", name: "Dana", email: "d@example.com", pictureUrl: null } }));
+  await second;
+  expect(session.getSnapshot()).toEqual({
+    reviewer: { id: "u1", name: "Dana", email: "d@example.com", pictureUrl: null },
+    loaded: true,
+  });
+  resolvers[0]!(Response.json({ reviewer: null }));
+  await first;
+  expect(session.getSnapshot()).toEqual({
+    reviewer: { id: "u1", name: "Dana", email: "d@example.com", pictureUrl: null },
+    loaded: true,
+  });
+});
+
+test("CookieSession notifies subscribers when the first anonymous response flips loaded from false to true", async () => {
+  const fetchFn = async (url: string) => {
+    if (url.endsWith("/me")) return Response.json({ reviewer: null });
+    return Response.json({ version: 1 });
+  };
+  const session = new CookieSession(deployment.backendUrl, "email", fetchFn);
+  let notifications = 0;
+  session.subscribe(() => notifications++);
+  expect(session.loaded).toBe(false);
+  expect(session.getSnapshot()).toEqual({ reviewer: null, loaded: false });
+
+  await session.refresh();
+  expect(session.loaded).toBe(true);
+  expect(session.getSnapshot()).toEqual({ reviewer: null, loaded: true });
+  expect(notifications).toBe(1);
+
+  // Subsequent identical anonymous refresh does not notify again.
+  await session.refresh();
+  expect(notifications).toBe(1);
+
+  // Also verify useAuth transitions from isLoading: true -> false on anonymous response.
+  const freshSession = new CookieSession(deployment.backendUrl, "email", fetchFn);
+  const transport = httpTransport(deployment, freshSession, fetchFn);
+  const authStates: { isLoading: boolean; isAuthenticated: boolean }[] = [];
+  function AuthView() {
+    const auth = transport.useAuth();
+    authStates.push({ isLoading: auth.isLoading, isAuthenticated: auth.isAuthenticated });
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  await act(async () => root.render(<AuthView />));
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
+  expect(authStates[0]).toEqual({ isLoading: true, isAuthenticated: false });
+  expect(authStates.at(-1)).toEqual({ isLoading: false, isAuthenticated: false });
+  await act(async () => root.unmount());
+});
+
+test("CookieSession signOut invalidates in-flight refreshes on success and keeps signed-in state without rejecting on failure", async () => {
+  const dana = { id: "u1", name: "Dana", email: "d@example.com", pictureUrl: null };
+  let mode: "ok" | "500" | "network" = "500";
+  const meResolvers: ((response: Response) => void)[] = [];
+  let deferMe = false;
+
+  const fetchFn = async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/auth/sign-out") && init?.method === "POST") {
+      if (mode === "network") throw new TypeError("network down");
+      if (mode === "500") return new Response("error", { status: 500 });
+      return Response.json({ ok: true });
+    }
+    if (url.endsWith("/me")) {
+      if (deferMe) {
+        return await new Promise<Response>((resolve) => {
+          meResolvers.push(resolve);
+        });
+      }
+      return Response.json({ reviewer: mode === "ok" ? null : dana });
+    }
+    return new Response("not found", { status: 404 });
+  };
+
+  const session = new CookieSession(deployment.backendUrl, "email", fetchFn);
+  await session.refresh();
+  expect(session.getSnapshot().reviewer).toEqual(dana);
+
+  // HTTP 500 on signOut: does not silently sign out AND does not reject.
+  mode = "500";
+  await expect(session.signOut()).resolves.toBeUndefined();
+  expect(session.getSnapshot().reviewer).toEqual(dana);
+
+  // Network error on signOut: does not silently sign out AND does not reject.
+  mode = "network";
+  await expect(session.signOut()).resolves.toBeUndefined();
+  expect(session.getSnapshot().reviewer).toEqual(dana);
+
+  // Successful signOut invalidates an older in-flight /me returning Dana.
+  mode = "ok";
+  deferMe = true;
+  const staleRefresh = session.refresh();
+  deferMe = false;
+  await session.signOut();
+  expect(session.getSnapshot()).toEqual({ reviewer: null, loaded: true });
+  meResolvers[0]!(Response.json({ reviewer: dana }));
+  await staleRefresh;
+  expect(session.getSnapshot()).toEqual({ reviewer: null, loaded: true });
+});
+
+test("CookieSession signIn completion invalidates an older in-flight anonymous refresh", async () => {
+  const dana = { id: "u1", name: "Dana", email: "d@example.com", pictureUrl: null };
+  const meResolvers: ((response: Response) => void)[] = [];
+  const fetchFn = async (url: string) => {
+    if (url.endsWith("/me")) {
+      return await new Promise<Response>((resolve) => {
+        meResolvers.push(resolve);
+      });
+    }
+    return new Response("not found", { status: 404 });
+  };
+
+  const fakePopup = { closed: false } as unknown as Window;
+  const origOpen = window.open;
+  let capturedState = "";
+  window.open = ((url: string) => {
+    capturedState = new URL(url).searchParams.get("state") ?? "";
+    return fakePopup;
+  }) as unknown as typeof window.open;
+
+  try {
+    const session = new CookieSession(deployment.backendUrl, "email", fetchFn);
+    // Start an older refresh before sign-in completes.
+    const olderRefresh = session.refresh();
+    const signingIn = session.signIn();
+    window.dispatchEvent(new MessageEvent("message", { source: fakePopup, origin: window.location.origin, data: { type: "critiqs:sign-in", state: capturedState } }));
+    // Sign-in's refresh resolves with Dana first, then the pre-sign-in refresh resolves with null.
+    expect(meResolvers).toHaveLength(2);
+    meResolvers[1]!(Response.json({ reviewer: dana }));
+    await signingIn;
+    expect(session.getSnapshot()).toEqual({ reviewer: dana, loaded: true });
+    meResolvers[0]!(Response.json({ reviewer: null }));
+    await olderRefresh;
+    expect(session.getSnapshot()).toEqual({ reviewer: dana, loaded: true });
+  } finally {
+    window.open = origOpen;
+  }
+});
+
+test("httpTransport prevents overlapping polls and aborts outstanding poll and query requests on unmount", async () => {
+  let activeChanges = 0;
+  let maxConcurrentChanges = 0;
+  let abortedChanges = 0;
+  let abortedQueries = 0;
+  const releaseChanges: (() => void)[] = [];
+
+  const fetchFn = async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/changes")) {
+      activeChanges++;
+      maxConcurrentChanges = Math.max(maxConcurrentChanges, activeChanges);
+      return await new Promise<Response>((resolve, reject) => {
+        init?.signal?.addEventListener(
+          "abort",
+          () => {
+            abortedChanges++;
+            activeChanges--;
+            reject(new DOMException("Aborted", "AbortError"));
+          },
+          { once: true },
+        );
+        releaseChanges.push(() => {
+          activeChanges--;
+          resolve(Response.json({ version: 1 }));
+        });
+      });
+    }
+    if (url.endsWith("/api/threads")) {
+      return await new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener(
+          "abort",
+          () => {
+            abortedQueries++;
+            reject(new DOMException("Aborted", "AbortError"));
+          },
+          { once: true },
+        );
+      });
+    }
+    if (url.endsWith("/me")) return Response.json({ reviewer: null });
+    return Response.json({ value: [] });
+  };
+
+  const session = new CookieSession(deployment.backendUrl, "email", fetchFn);
+  const transport = httpTransport(deployment, session, fetchFn);
+  const root = createRoot(document.createElement("div"));
+  await act(async () => root.render(<Threads transport={transport} onState={() => {}} />));
+  // Wait longer than POLL_MS (3000ms) while the first /changes request is still stalled: zero overlapping polls should fire.
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 3200)));
+  expect(maxConcurrentChanges).toBe(1);
+  expect(releaseChanges).toHaveLength(1);
+
+  // Unmounting aborts both the stalled /changes poll and the stalled /api/threads query.
+  await act(async () => root.unmount());
+  expect(abortedChanges).toBe(1);
+  expect(abortedQueries).toBe(1);
+});
+
+test("httpTransport aborts a stalled poll after its timeout and recovers live updates on the next poll", async () => {
+  const server = fakeServer();
+  let changesCalls = 0;
+  let firstAborted = false;
+  const fetchFn = async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/changes")) {
+      changesCalls++;
+      if (changesCalls === 1) {
+        return await new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener(
+            "abort",
+            () => {
+              firstAborted = true;
+              reject(new DOMException("Aborted", "AbortError"));
+            },
+            { once: true },
+          );
+        });
+      }
+    }
+    return await server.fetchFn(url, init);
+  };
+
+  const session = new CookieSession(deployment.backendUrl, "email", fetchFn);
+  const transport = httpTransport(deployment, session, fetchFn, { pollTimeoutMs: 50 });
+  const shown = { count: null as number | null };
+  const root = createRoot(document.createElement("div"));
+  await act(async () => root.render(<Threads transport={transport} onState={(value) => (shown.count = value)} />));
+  server.addElsewhere();
+  // Wait past the 50ms poll timeout + one 3000ms poll interval so the recovery poll runs.
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 3300)));
+  expect(firstAborted).toBe(true);
+  expect(changesCalls).toBeGreaterThanOrEqual(2);
+  expect(shown.count).toBe(1);
+  expect(session.loaded).toBe(true);
+  await act(async () => root.unmount());
+});

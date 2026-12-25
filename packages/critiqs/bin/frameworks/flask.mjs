@@ -12,7 +12,6 @@ import {
   finishPlan,
   importsOs,
   indent,
-  lineAt,
   matchBracket,
   placeTemplateTag,
   preferredQuote,
@@ -25,7 +24,7 @@ import {
   valueText,
   walk,
 } from "./django.mjs";
-import { readText } from "./shared.mjs";
+import { lineAt, lineStart, readText } from "./shared.mjs";
 
 const VARIABLE = "CRITIQS_PROJECT_ID";
 const CALL = /\{\{-?\s*critiqs\([^)]*\)\s*-?\}\}/g;
@@ -313,7 +312,6 @@ function addExtension(source, desired, elsewhere) {
 const ASSIGNS_APP_ONE = new RegExp(ASSIGNS_APP.source, "m");
 
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const lineStartOf = (code, index) => code.lastIndexOf("\n", index - 1) + 1;
 const nextLine = (code, index) => {
   const end = code.indexOf("\n", index);
   return end === -1 ? code.length : end + 1;
@@ -401,7 +399,7 @@ function sameBlock(code, from, to, indent) {
   const start = nextLine(code, from);
   if (start >= to) return true;
   return code
-    .slice(start, lineStartOf(code, to))
+    .slice(start, lineStart(code, to))
     .split("\n")
     .every((line) => line.trim() === "" || /^[ \t]*/.exec(line)[0].length >= indent.length);
 }

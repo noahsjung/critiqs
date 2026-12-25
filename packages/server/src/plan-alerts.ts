@@ -1,7 +1,7 @@
 import { ceilingOf, type OrganizationLimit, type OrganizationPlan } from "./limits.ts";
 import { LEASE_MS, MAX_ATTEMPTS, RETRY_MINUTES } from "./notify.ts";
 import { isProjectDeleted } from "./organizations.ts";
-import { MailError, type Mailer, type MailMessage } from "./signin.ts";
+import { escapeHtml, MailError, type Mailer, type MailMessage } from "./signin.ts";
 import type { PlanAlertKind, PlanAlertRecord, Store } from "./store.ts";
 
 // Emails to an organization's admins when its Critiqs AI credits run out:
@@ -148,8 +148,4 @@ export function alertEmail(
   const link = reviewUrl === null ? "" : ` <a href="${escapeHtml(reviewUrl)}">${escapeHtml(reviewUrl)}</a>`;
   const html = `<p>${escapeHtml(what)}</p><p>${escapeHtml(next)}</p><p>${escapeHtml(where)}${link}</p><p>${escapeHtml(why)}</p>`;
   return { subject, text, html };
-}
-
-function escapeHtml(text: string): string {
-  return text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
 }

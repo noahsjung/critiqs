@@ -1,5 +1,9 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { openStore } from "../src/open-store.ts";
 import { bunDriver, migrate, SCHEMA_VERSION, SqliteStore } from "../src/sqlite/index.ts";
 import { MIGRATIONS } from "../src/sqlite/store.ts";
 import { shortenProjectName } from "@critiqs/core";
@@ -19,6 +23,7 @@ import { defineThumbnailsContract } from "./contract-thumbnails.ts";
 import { defineWebhooksContract } from "./contract-webhooks.ts";
 import { defineWorkspaceContract } from "./contract-workspace.ts";
 import { defineSqlProjectPurgeTests } from "./sql-project-purge.ts";
+import { defineSqlMaintenanceTests } from "./sql-maintenance.ts";
 
 function sqliteBackend(plans?: Record<string, Plan>): ContractBackend {
   const live = { ...plans };
@@ -52,6 +57,15 @@ defineSqlProjectPurgeTests("SQLite", (plans) => {
   return {
     store,
     count: async (sql, params = []) => driver.get<{ count: number }>(sql, params)?.count ?? 0,
+  };
+});
+defineSqlMaintenanceTests("SQLite", () => {
+  const driver = bunDriver(new Database(":memory:"));
+  const store = new SqliteStore(driver);
+  return {
+    store,
+    exec: async (sql, params = []) => driver.run(sql, params as never[]),
+    count: async (sql, params = []) => driver.get<{ count: number }>(sql, params as never[])?.count ?? 0,
   };
 });
 defineSitesContract("SQLite", () => sqliteBackend());
@@ -771,4 +785,145 @@ test("SQLite: upgrading a version 28 database adds startup_visibility with null 
   expect((await store.transaction((s) => operations.getProject(s, id, { projectId: project }))).startupVisibility).toBe("remember");
   await store.transaction((s) => operations.setStartupVisibility(s, id, { projectId: project, startupVisibility: "hidden" }));
   expect((await store.transaction((s) => operations.getProject(s, id, { projectId: project }))).startupVisibility).toBe("hidden");
+});
+
+test("SQLite: readVersion uses a queued read-only SELECT without BEGIN IMMEDIATE once initialized and never sees uncommitted writes", async () => {
+  const db = new Database(":memory:");
+  const inner = bunDriver(db);
+  const execCalls: string[] = [];
+  const instrumented = {
+    ...inner,
+    exec: (sql: string) => {
+      execCalls.push(sql);
+      inner.exec(sql);
+    },
+  };
+  const store = new SqliteStore(instrumented);
+  execCalls.length = 0;
+
+  // First read initializes the revision row inside a write transaction.
+  const initial = await store.readVersion();
+  expect(typeof initial).toBe("number");
+  expect(execCalls.filter((s) => s === "BEGIN IMMEDIATE")).toHaveLength(1);
+  execCalls.length = 0;
+
+  // Subsequent reads run a queued read-only SELECT with zero BEGIN IMMEDIATE write locks.
+  expect(await store.readVersion()).toBe(initial);
+  expect(execCalls.filter((s) => s === "BEGIN IMMEDIATE")).toHaveLength(0);
+
+  // A readVersion queued during a rolling-back transaction waits for rollback and never reads the uncommitted bump.
+  let releaseWrite!: () => void;
+  const writeHold = new Promise<void>((resolve) => (releaseWrite = resolve));
+  let bumped!: () => void;
+  const bumpedReady = new Promise<void>((resolve) => (bumped = resolve));
+  const rollingBack = store
+    .transaction(async () => {
+      await store.bumpVersion();
+      bumped();
+      await writeHold;
+      throw new Error("rollback");
+    })
+    .catch(() => "rolled-back");
+  await bumpedReady;
+  const queuedRead = store.readVersion();
+  releaseWrite();
+  expect(await rollingBack).toBe("rolled-back");
+  expect(await queuedRead).toBe(initial);
+  expect(execCalls.filter((s) => s === "BEGIN IMMEDIATE")).toHaveLength(1);
+});
+
+test("SQLite: listThreads memoizes store.users.get per author within each call", async () => {
+  const store = new SqliteStore(bunDriver(new Database(":memory:")));
+  const dana = reviewer("Dana");
+  const lee = reviewer("Lee");
+  const sam = reviewer("Sam");
+  const projectId = await store.transaction((s) => operations.createProject(s, dana, { name: "Memo", reviewAccess: "anyone" }));
+  for (const [author, count] of [
+    [dana, 3],
+    [lee, 4],
+    [sam, 2],
+  ] as const) {
+    for (let i = 0; i < count; i++) {
+      await store.transaction((s) =>
+        operations.createThread(s, author, {
+          projectId,
+          anchor,
+          body: `${author.name} thread ${i}`,
+          tags: [],
+          capture: { status: "failed", failureReason: "x" },
+        }),
+      );
+    }
+  }
+  const calls: string[] = [];
+  const listed = await store.transaction((s) => {
+    const wrapped = {
+      ...s,
+      users: {
+        ...s.users,
+        get: (id: string) => {
+          calls.push(id);
+          return s.users.get(id);
+        },
+      },
+    };
+    return operations.listThreads(wrapped, dana, { projectId }, { numItems: 40, cursor: null });
+  });
+  expect(listed.page).toHaveLength(9);
+  // Dana is the viewer (already resolved), Lee and Sam each fetched at most once across 6 threads.
+  expect(calls).toHaveLength(2);
+  expect(new Set(calls).size).toBe(2);
+});
+
+test("SQLite: openStore from file path drains queued work, closes deterministically and idempotently, and never closes external drivers", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "critiqs-close-"));
+  try {
+    const dbPath = join(dir, "owned.sqlite");
+    const owned = await openStore(dbPath);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const events: string[] = [];
+    const inFlight = owned.transaction(async () => {
+      events.push("tx-start");
+      await gate;
+      events.push("tx-end");
+      return "ok";
+    });
+    // Start closing while a transaction is active; new work rejects immediately while queued work drains cleanly.
+    const close1 = owned.close().then(() => events.push("closed-1"));
+    const close2 = owned.close().then(() => events.push("closed-2"));
+    await expect(owned.transaction(async () => "late")).rejects.toThrow("closed");
+    await expect(owned.readVersion()).rejects.toThrow("closed");
+    release();
+    expect(await inFlight).toBe("ok");
+    await Promise.all([close1, close2]);
+    // A subsequent close is also an idempotent no-op.
+    await owned.close();
+    expect(events.slice(0, 2)).toEqual(["tx-start", "tx-end"]);
+
+    // Init failure on a newer schema version closes the file handle rather than leaking it.
+    const futurePath = join(dir, "future.sqlite");
+    const prep = new Database(futurePath, { create: true });
+    prep.exec(`PRAGMA user_version = ${SCHEMA_VERSION + 1}`);
+    prep.close();
+    await expect(openStore(futurePath)).rejects.toThrow("upgrade Critiqs");
+
+    // External driver: close() drains work but NEVER closes the caller's Database instance.
+    const externalDb = new Database(":memory:");
+    let externalClosed = false;
+    const origClose = externalDb.close.bind(externalDb);
+    externalDb.close = (...args: Parameters<typeof externalDb.close>) => {
+      externalClosed = true;
+      return origClose(...args);
+    };
+    const externalStore = await openStore(bunDriver(externalDb));
+    await externalStore.readVersion();
+    await externalStore.close();
+    expect(externalClosed).toBe(false);
+    // Caller can still query the external database directly.
+    expect(externalDb.query<{ one: number }, []>("SELECT 1 AS one").get()?.one).toBe(1);
+    origClose();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

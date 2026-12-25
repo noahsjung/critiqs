@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { describeTarget, locateTarget } from "../src/anchor.ts";
+import { buildPurposeIndex, describeTarget, locateTarget } from "../src/anchor.ts";
 
 function render(html: string): HTMLElement {
   document.body.innerHTML = `<main id="app">${html}</main>`;
@@ -76,6 +76,38 @@ describe("locateTarget", () => {
     const root = render(`<span data-critiqs-id='odd"id'>x</span>`);
     const target = { purposeId: 'odd"id', recordKey: null, clues: anyClues };
     expect(locateTarget(target, "shared", root).status).toBe("found");
+  });
+
+  test("purposeIndex preserves duplicate IDs, visibility, scope, and record matching", () => {
+    const root = render(`
+      <div data-critiqs-record="r1"><span data-critiqs-id="dup">First</span></div>
+      <div data-critiqs-record="r1" hidden><span data-critiqs-id="dup">Hidden</span></div>
+      <div data-critiqs-record="r2"><span data-critiqs-id="dup">Second</span></div>
+      <div data-critiqs-record="r3"><span data-critiqs-id="amb">A</span><span data-critiqs-id="amb">B</span></div>
+      <span data-critiqs-id='odd"id'>Special</span>
+    `);
+    const index = buildPurposeIndex(root);
+    const isVisible = (element: Element) => element.closest("[hidden]") === null;
+
+    const shared = locateTarget({ purposeId: "dup", recordKey: "r1", clues: anyClues }, "shared", root, isVisible, index);
+    expect(shared.status).toBe("found");
+    expect(shared.status === "found" ? shared.elements.map((el) => el.textContent) : []).toEqual(["First", "Second"]);
+
+    const record = locateTarget({ purposeId: "dup", recordKey: "r2", clues: anyClues }, "record", root, isVisible, index);
+    expect(record.status).toBe("found");
+    expect(record.status === "found" ? record.elements[0]?.textContent : null).toBe("Second");
+
+    expect(locateTarget({ purposeId: "dup", recordKey: "r9", clues: anyClues }, "record", root, isVisible, index)).toEqual({
+      status: "wrong-record",
+    });
+    expect(locateTarget({ purposeId: "amb", recordKey: "r3", clues: anyClues }, "record", root, isVisible, index)).toEqual({
+      status: "ambiguous",
+      candidates: 2,
+    });
+    expect(locateTarget({ purposeId: "missing", recordKey: null, clues: anyClues }, "shared", root, isVisible, index)).toEqual({
+      status: "not-found",
+    });
+    expect(locateTarget({ purposeId: 'odd"id', recordKey: null, clues: anyClues }, "shared", root, isVisible, index).status).toBe("found");
   });
 });
 

@@ -542,15 +542,21 @@ async function requireMember(store: Store, organizationId: string, rawUserId: st
  * Joins every organization that invited the signed-in person's address and
  * marks those invites accepted.
  */
-export async function acceptInvites(store: Store, user: UserRecord, now: number): Promise<void> {
+export async function acceptPendingInvites(store: Store, user: UserRecord, now: number): Promise<boolean> {
   const email = user.email === null ? null : normalizeEmail(user.email);
-  if (email === null) return;
-  for (const invite of await store.invites.pendingForEmail(email, MAX_ACCEPTED)) {
+  if (email === null) return false;
+  const pending = await store.invites.pendingForEmail(email, MAX_ACCEPTED);
+  for (const invite of pending) {
     if ((await store.memberships.find(invite.organizationId, user._id)) === null) {
       await store.memberships.insert({ organizationId: invite.organizationId, userId: user._id, role: invite.role, createdAt: now });
     }
     await store.invites.patch(invite._id, { acceptedAt: now });
   }
+  return pending.length > 0;
+}
+
+export async function acceptInvites(store: Store, user: UserRecord, now: number): Promise<void> {
+  await acceptPendingInvites(store, user, now);
 }
 
 /**

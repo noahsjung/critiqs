@@ -35,35 +35,80 @@ export interface ReputationCacheOptions {
   unsafeMs?: number;
   /** Answers kept at most; the oldest go first. */
   maxEntries?: number;
+  /** How long one shared provider lookup may run before failing closed. */
+  timeoutMs?: number;
   now?: () => number;
 }
 
+const DEFAULT_LOOKUP_TIMEOUT_MS = 10_000;
+
 /**
  * A provider's answers, cached. Each answer is kept for its time and the cache
- * holds at most `maxEntries`. An error from the provider is never cached and
- * refuses the URL.
+ * holds at most `maxEntries`. Concurrent requests for the same normalized key
+ * share one in-flight lookup on its own bounded timeout; an error from the
+ * provider is never cached and refuses the URL.
  */
 export function cachedReputation(provider: ReputationProvider, options: ReputationCacheOptions = {}): ReputationCheck {
   const safeMs = options.safeMs ?? 30 * 60_000;
   const unsafeMs = options.unsafeMs ?? 5 * 60_000;
   const maxEntries = options.maxEntries ?? 10_000;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_LOOKUP_TIMEOUT_MS;
   const now = options.now ?? Date.now;
   const cache = new Map<string, { verdict: Verdict; until: number }>();
+  const inFlight = new Map<string, Promise<Verdict | undefined>>();
+  const startLookup = (key: string): Promise<Verdict | undefined> => {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let settled = false;
+    let pending: Promise<Verdict | undefined> | undefined;
+    pending = new Promise<Verdict | undefined>((resolve) => {
+      const finish = (verdict: Verdict | undefined) => {
+        if (settled) return;
+        settled = true;
+        if (timer !== undefined) clearTimeout(timer);
+        if (pending !== undefined && inFlight.get(key) === pending) inFlight.delete(key);
+        if (verdict !== undefined) {
+          cache.delete(key);
+          cache.set(key, { verdict, until: now() + (verdict === "safe" ? safeMs : unsafeMs) });
+          while (cache.size > maxEntries) cache.delete(cache.keys().next().value!);
+        }
+        resolve(verdict);
+      };
+      timer = setTimeout(() => {
+        controller.abort(new Error("The URL reputation lookup took too long."));
+        finish(undefined);
+      }, timeoutMs);
+      let raw: Promise<ReadonlyMap<string, Verdict>>;
+      try {
+        raw = provider.lookup([key], controller.signal);
+      } catch {
+        finish(undefined);
+        return;
+      }
+      raw.then(
+        (verdicts) => finish(verdicts.get(key)),
+        () => finish(undefined),
+      );
+    });
+    if (!settled) inFlight.set(key, pending);
+    return pending;
+  };
   return {
     async allows(url, signal) {
+      if (signal.aborted) return false;
       const key = reputationKey(url);
       const cached = cache.get(key);
       if (cached !== undefined && cached.until > now()) return cached.verdict === "safe";
       cache.delete(key);
-      let verdict: Verdict | undefined;
-      try {
-        verdict = (await provider.lookup([key], signal)).get(key);
-      } catch {
-        return false;
-      }
-      if (verdict === undefined) return false;
-      cache.set(key, { verdict, until: now() + (verdict === "safe" ? safeMs : unsafeMs) });
-      while (cache.size > maxEntries) cache.delete(cache.keys().next().value!);
+      const pending = inFlight.get(key) ?? startLookup(key);
+      const verdict = await new Promise<Verdict | undefined>((resolve) => {
+        const onAbort = () => resolve(undefined);
+        signal.addEventListener("abort", onAbort, { once: true });
+        pending.then((value) => {
+          signal.removeEventListener("abort", onAbort);
+          resolve(value);
+        });
+      });
       return verdict === "safe";
     },
   };

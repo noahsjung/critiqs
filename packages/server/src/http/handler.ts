@@ -96,7 +96,6 @@ import {
   beginDelivery,
   advanceReplyEmails,
   claimDue,
-  type DeliveryResult,
   makeDeliveryPageKey,
   cleanUpDeliveries,
   completeDeliveries,
@@ -278,9 +277,12 @@ export interface CritiqsHandlerOptions {
   webUrl?: string;
   /**
    * The public address of the app this server runs in, such as
-   * `https://app.example.com`: HTTPS, or HTTP on this computer. Report links
-   * in developer setup emails start with it, then `basePath`. Without it,
-   * `webUrl`, or `email`, this server sends no setup emails.
+   * `https://app.example.com` (or `https://example.test/prefix` behind a reverse
+   * proxy): HTTPS, or HTTP on this computer. Outbound email preference links,
+   * webhook capture URLs, and developer setup report links start with it, then
+   * `basePath`. Without it, `webUrl`, or `email`, this server sends no setup
+   * emails, and outbound mention/webhook links fall back to the first request's
+   * Host header.
    */
   publicUrl?: string;
   /**
@@ -324,7 +326,7 @@ export interface CritiqsHandler {
   /** Permanently erases expired soft-deleted projects now; also runs every minute. */
   purgeExpiredProjects(): Promise<void>;
   store: ServerStore;
-  /** Stops the mention email and grouping timer, and closes the database connections the handler opened from a Postgres URL. */
+  /** Stops the mention email and grouping timer, and closes the database connections the handler opened from a SQLite path or Postgres URL. */
   close(): void;
 }
 
@@ -411,17 +413,6 @@ function parseBootstrapProject(project: CritiqsBootstrapProject | undefined): Bo
 export async function createCritiqsHandler(options: CritiqsHandlerOptions): Promise<CritiqsHandler> {
   const base = (options.basePath ?? "/critiqs").replace(/\/$/, "");
   const bootstrapSpec = parseBootstrapProject(options.project);
-  const store = await openStore(options.database);
-  let unclaimedProjectId: string | null = null;
-  if (bootstrapSpec !== null) {
-    const state = await store.withServer(async (records) => {
-      const outcome = await records.bootstrap.ensureProject(bootstrapSpec);
-      if (outcome === "created") await store.bumpVersion();
-      return outcome;
-    });
-    if (state === "created" || state === "unclaimed") unclaimedProjectId = bootstrapSpec.id;
-  }
-  const mailer = options.mailer ?? (options.email ? resendMailer({ apiKey: options.email.resendApiKey, from: options.email.from }) : null);
   const aiOptions = options.ai ?? {};
   const deployment: AiDeployment = {
     // Critiqs-managed AI belongs to Critiqs Cloud; a server in the host app connects its own.
@@ -441,6 +432,36 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
   if (aiOptions.encryptionKey && deployment.encryptionKey === null) {
     throw new Error("Critiqs's ai.encryptionKey must have at least 32 characters, such as from `openssl rand -base64 32`.");
   }
+  const web = webBase(options.webUrl, null);
+  if (options.webUrl !== undefined && web === null) {
+    throw new Error("Critiqs's webUrl must be an https:// address (or http:// on this computer) with no query or hash.");
+  }
+  // Never learned from requests: the first one can come from inside the network, under another host name.
+  const publicBase = webBase(options.publicUrl, null);
+  if (options.publicUrl !== undefined && publicBase === null) {
+    throw new Error("Critiqs's publicUrl must be an https:// address (or http:// on this computer) with no query or hash.");
+  }
+  if (options.email !== undefined && publicBase === null) {
+    console.warn(
+      "Critiqs: `email` is configured without `publicUrl`; outbound email links will fall back to the first request's Host header. Set `publicUrl` to your app's public URL.",
+    );
+  }
+  const store = await openStore(options.database);
+  let unclaimedProjectId: string | null = null;
+  if (bootstrapSpec !== null) {
+    try {
+      const state = await store.withServer(async (records) => {
+        const outcome = await records.bootstrap.ensureProject(bootstrapSpec);
+        if (outcome === "created") await store.bumpVersion();
+        return outcome;
+      });
+      if (state === "created" || state === "unclaimed") unclaimedProjectId = bootstrapSpec.id;
+    } catch (error) {
+      if (typeof options.database === "string") await store.close().catch(() => undefined);
+      throw error;
+    }
+  }
+  const mailer = options.mailer ?? (options.email ? resendMailer({ apiKey: options.email.resendApiKey, from: options.email.from }) : null);
   const credits: CreditSteps = {
     reserve: (payer, amount) => store.transaction((s) => reserveCredits(s, payer, amount, Date.now())),
     settle: (hold, charge) => store.transaction((s) => settleCredits(s, hold, charge, Date.now())),
@@ -471,21 +492,15 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     ...(aiOptions.timeoutMs === undefined ? {} : { timeoutMs: aiOptions.timeoutMs }),
     ...(options.aiFetch === undefined ? {} : { fetch: options.aiFetch }),
   };
-  const web = webBase(options.webUrl, null);
-  if (options.webUrl !== undefined && web === null) {
-    throw new Error("Critiqs's webUrl must be an https:// address (or http:// on this computer) with no query or hash.");
-  }
-  // Never learned from requests: the first one can come from inside the network, under another host name.
-  const publicBase = webBase(options.publicUrl, null);
-  if (options.publicUrl !== undefined && publicBase === null) {
-    throw new Error("Critiqs's publicUrl must be an https:// address (or http:// on this computer) with no query or hash.");
-  }
   /** What developer setup emails need: email, the website setup links open, and this server's public address; null without one. */
   const developerEmails = mailer !== null && web !== null && publicBase !== null ? { mailer, web, publicBase } : null;
   const addressCheckDeps = options.addressCheck ?? nodeNetwork({ http, https, Resolver });
   const addressCheckOn = addressCheckDeps !== false;
-  /** The address people reach this server at, learned from requests, for links in emails. */
-  let publicOrigin: string | null = null;
+  /** Fallback origin learned from the first request only when `publicUrl` is not configured. */
+  let learnedOrigin: string | null = null;
+  /** Base URL for outbound email links and webhook capture URLs, preserving any proxy prefix and appending `basePath` once. */
+  const outboundBase = (): string | null =>
+    publicBase !== null ? `${publicBase}${base}` : learnedOrigin === null ? null : `${learnedOrigin}${base}`;
 
   const secret = (key: string) => store.withServer((records) => records.secret(key, () => randomToken()));
   /**
@@ -633,9 +648,8 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     allowLocalWebhooks
       ? { mode: "self-hosted", fetch: options.webhookFetch }
       : { mode: "cloud", publicWeb: nodeNetwork({ http, https, Resolver }) };
-  const webhookUrlContext = () => ({ website: null, captureBaseUrl: publicOrigin === null ? null : `${publicOrigin}${base}` });
+  const webhookUrlContext = () => ({ website: null, captureBaseUrl: outboundBase() });
   const changes: Record<string, (args: any) => Run> = {
-    sync: () => (s, id) => ops.syncReviewer(s, id),
     createProject: (args) => (s, id) => ops.createProject(s, id, args),
     saveAboutYou: (args) => (s, id) => saveAboutYou(s, id, args),
     clearConnected: (args) => (s, id) => clearConnected(s, id, args),
@@ -660,8 +674,6 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     setTags: (args) => (s, id) => ops.setTags(s, id, args),
     reattach: (args) => (s, id) => ops.reattach(s, id, args),
     attachScreenshot: (args) => (s, id) => ops.attachScreenshot(s, id, args),
-    markRead: (args) => (s, id) => ops.markRead(s, id, args),
-    markUnread: (args) => (s, id) => ops.markUnread(s, id, args),
     setNotificationSettings: (args) => (s, id) => ops.setNotificationSettings(s, id, args),
     createTagGroup: (args) => (s, id) => ops.createGroup(s, id, args),
     renameTagGroup: (args) => (s, id) => ops.renameGroup(s, id, args),
@@ -681,8 +693,18 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     updateWebhook: (args: WebhookUpdateInput) => (s, id) => updateWebhook(s, id, args, { allowLocalUrls: allowLocalWebhooks, now: Date.now() }),
     deleteWebhook: (args) => (s, id) => deleteWebhook(s, id, args, Date.now()),
   };
-  /** Calls that run in several transactions, with work between them such as a model request or an email. */
+  /** Calls that run in several transactions, with work between them such as a model request or an email, or that bump the version conditionally. */
   const actions: Record<string, (args: any, identity: Identity | null) => Promise<unknown>> = {
+    sync: async (_args, identity) => {
+      const { name } = await change((s) => ops.syncReviewerResult(s, identity), (result) => result.changed);
+      return name;
+    },
+    markRead: async (args: { threadId: string; seenThrough: number }, identity) => {
+      await change((s) => ops.markReadResult(s, identity, args), (changed) => changed);
+    },
+    markUnread: async (args: { threadId: string }, identity) => {
+      await change((s) => ops.markUnreadResult(s, identity, args), (changed) => changed);
+    },
     deleteProject: async (args: { projectId: string }, identity) => {
       const result = await change((s) => deleteProject(s, identity, args, Date.now()), (deleted) => deleted.status === "deleted");
       if (result.status === "deleted" && mailer !== null) {
@@ -853,20 +875,28 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     }
     const { page: _page, isDone: _done, continueCursor: _cursor, ...thread } = pages[0]!;
     const reactions: ReactionRow[] = await all((page) => ops.listReactions(s, identity, { threadId: thread._id }, page));
+    const reactionsByMessage = new Map<string, Map<string, { emoji: string; count: number; mine: boolean }>>();
+    for (const reaction of reactions) {
+      let byEmoji = reactionsByMessage.get(reaction.messageId);
+      if (byEmoji === undefined) {
+        byEmoji = new Map();
+        reactionsByMessage.set(reaction.messageId, byEmoji);
+      }
+      const entry = byEmoji.get(reaction.emoji);
+      if (entry === undefined) {
+        byEmoji.set(reaction.emoji, { emoji: reaction.emoji, count: 1, mine: reaction.mine });
+      } else {
+        entry.count++;
+        entry.mine ||= reaction.mine;
+      }
+    }
     return {
       ...thread,
       messages: pages
         .flatMap((page) => page.page)
         .map((message) => {
-          const byEmoji = new Map<string, { emoji: string; count: number; mine: boolean }>();
-          for (const reaction of reactions) {
-            if (reaction.messageId !== message._id) continue;
-            const entry = byEmoji.get(reaction.emoji) ?? { emoji: reaction.emoji, count: 0, mine: false };
-            entry.count++;
-            entry.mine ||= reaction.mine;
-            byEmoji.set(reaction.emoji, entry);
-          }
-          return { ...message, reactions: [...byEmoji.values()] };
+          const byEmoji = reactionsByMessage.get(message._id);
+          return { ...message, reactions: byEmoji === undefined ? [] : [...byEmoji.values()] };
         }),
     };
   }
@@ -875,7 +905,9 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
   function sameSite(request: Request): boolean {
     if (request.headers.get(REQUEST_HEADER) !== "1") return false;
     const origin = request.headers.get("Origin");
-    return origin === null || new URL(origin).host === new URL(request.url).host;
+    if (origin === null) return true;
+    if (!URL.canParse(origin)) return false;
+    return new URL(origin).host === new URL(request.url).host;
   }
 
   function failure(error: unknown): Response {
@@ -1182,21 +1214,29 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
   async function deliverMentionEmails(): Promise<void> {
     await queueReplyEmails();
     for (;;) {
+      const endpointBase = outboundBase();
+      // Without `publicUrl`, wait until a request teaches this server's origin so due emails stay pending instead of being skipped.
+      if (mailer !== null && endpointBase === null) return;
       const claimToken = crypto.randomUUID();
       const now = Date.now();
       const ids = await store.transaction((s) => claimDue(s, now, BATCH, claimToken));
       if (ids.length === 0) break;
+      if (mailer === null) {
+        const skipped = ids.map((deliveryId) => ({
+          deliveryId,
+          claimToken,
+          result: "skipped" as const,
+          reason: "Email isn't set up for this server.",
+        }));
+        await store.transaction((s) => completeDeliveries(s, skipped, Date.now()));
+        if (ids.length < BATCH) break;
+        continue;
+      }
       const linkSecret = await secret("preference-links");
-      const origin = publicOrigin;
       const preferenceUrl = async (scope: LinkScope) =>
-        `${origin ?? ""}${base}/notifications/preferences?token=${encodeURIComponent(await preferenceToken(linkSecret, scope))}`;
-      const outcomes: { deliveryId: string; claimToken: string; result: DeliveryResult; reason?: string }[] = [];
+        `${endpointBase}/notifications/preferences?token=${encodeURIComponent(await preferenceToken(linkSecret, scope))}`;
+      const sender = mailer;
       for (const id of ids) {
-        if (mailer === null || origin === null) {
-          outcomes.push({ deliveryId: id, claimToken, result: "skipped", reason: "Email isn't set up for this server." });
-          continue;
-        }
-        const sender = mailer;
         // Each step is its own transaction, so other requests run between pages of a long discussion.
         const outcome = await deliverOne({
           begin: () => store.transaction((s) => beginDelivery(s, { id, claimToken, preferenceUrl })),
@@ -1216,11 +1256,11 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
             sender.sendPrepared ? await sender.sendPrepared(body, idempotencyKey) : await sender.send(preparedMessage(await body.text(), idempotencyKey)),
           sendMessage: (message) => sender.send(message),
         });
-        // An email that isn't ready goes back in line at once, with its attempt, rather than after the rest of the batch.
-        if (outcome?.result === "deferred") await store.transaction((s) => completeDeliveries(s, [{ deliveryId: id, claimToken, ...outcome }], Date.now()));
-        else if (outcome !== null) outcomes.push({ deliveryId: id, claimToken, ...outcome });
+        // Persist each delivery outcome promptly so a slow or failing later item never leaves earlier sends stuck in `sending`.
+        if (outcome !== null) {
+          await store.transaction((s) => completeDeliveries(s, [{ deliveryId: id, claimToken, ...outcome }], Date.now()));
+        }
       }
-      await store.transaction((s) => completeDeliveries(s, outcomes, Date.now()));
       if (ids.length < BATCH) break;
     }
     await store.transaction((s) => cleanUpDeliveries(s, Date.now(), 100));
@@ -1229,6 +1269,8 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
   let deliveringWebhooks: Promise<void> | null = null;
   let grouping: Promise<void> | null = null;
   let purging: Promise<void> | null = null;
+  let cleaning: Promise<void> | null = null;
+  let closed = false;
 
   async function deliverDueWebhooks(): Promise<void> {
     let anyUpdated = false;
@@ -1307,6 +1349,21 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
       .catch((error) => console.error("Critiqs couldn't purge expired projects:", error instanceof Error ? error.message : "unknown error"))
       .finally(() => (purging = null));
   };
+  const runMaintenance = async () => {
+    if (closed) return;
+    const now = Date.now();
+    await store.withServer((records) => records.pruneExpiredSignInCounters(now));
+    if (closed) return;
+    await store.withServer((records) => records.sweepOrphanFiles(now));
+  };
+  const startCleanup = () => {
+    if (closed) return;
+    cleaning ??= runMaintenance()
+      .catch((error) => {
+        if (!closed) console.error("Critiqs couldn't clean up expired data:", error instanceof Error ? error.message : "unknown error");
+      })
+      .finally(() => (cleaning = null));
+  };
   const tick = () => {
     delivering ??= deliverMentionEmails()
       .catch((error) => console.error("Critiqs couldn't send mention emails:", error))
@@ -1314,6 +1371,7 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     startWebhooks();
     startGrouping();
     startPurge();
+    startCleanup();
   };
   const timer = setInterval(tick, WORKER_MS);
   (timer as { unref?: () => void }).unref?.();
@@ -1407,7 +1465,9 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
   async function handle(request: Request): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname !== base && !url.pathname.startsWith(`${base}/`)) return new Response("Not found", { status: 404 });
-    publicOrigin ??= `${secure(request) ? "https" : url.protocol.slice(0, -1)}://${url.host}`;
+    if (publicBase === null) {
+      learnedOrigin ??= `${secure(request) ? "https" : url.protocol.slice(0, -1)}://${url.host}`;
+    }
     const path = url.pathname.slice(base.length);
     const get = request.method === "GET";
     if (path === "/critiqs/config" && get) {
@@ -1523,8 +1583,9 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     },
     store,
     close: () => {
+      closed = true;
       clearInterval(timer);
-      // Connections the handler opened from a URL; a driver the host passed stays open for it to close.
+      // Connections the handler opened from a path or URL; a driver the host passed stays open for it to close.
       if (typeof options.database === "string") void store.close().catch(() => undefined);
     },
   };

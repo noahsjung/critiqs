@@ -185,6 +185,7 @@ const backend: FakeBackend = {
 let root: Root | null = null;
 let host: HTMLElement | null = null;
 let page: HTMLElement | null = null;
+let rerenderMounted: (() => Promise<void>) | null = null;
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 afterEach(async () => {
   await act(async () => root?.unmount());
@@ -193,9 +194,11 @@ afterEach(async () => {
   host = null;
   page?.remove();
   page = null;
+  rerenderMounted = null;
   replies = [];
   backend.authenticated = true;
   backend.authLoading = false;
+  backend.rejected = false;
   localStorage.clear();
   (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL(originalUrl);
 });
@@ -235,18 +238,26 @@ async function mount({ sidebarOpen, deployment = {} }: { sidebarOpen: boolean; d
   shadow.append(container);
   root = createRoot(container);
   const session = new Session(SIGN_IN, localStorage, async () => new Response(null, { status: 204 }));
-  await act(async () =>
-    root!.render(
-      <TransportContext.Provider value={fakeTransport(backend)}>
-        <App
-          props={{ projectId: "project", getContext: () => ({ screen: "pilot" }) }}
-          deployment={{ backendUrl: "https://backend.convex.cloud", siteUrl: "https://backend.convex.site", signInUrl: SIGN_IN, transport: "convex", signIn: null, ...deployment }}
-          session={session}
-          host={host!} shadow={host!.shadowRoot!}
-        />
-      </TransportContext.Provider>,
-    ),
-  );
+  const transport = fakeTransport(backend);
+  const resolvedDeployment: Deployment = {
+    backendUrl: "https://backend.convex.cloud",
+    siteUrl: "https://backend.convex.site",
+    signInUrl: SIGN_IN,
+    transport: "convex",
+    signIn: null,
+    ...deployment,
+  };
+  const props = { projectId: "project", getContext: () => ({ screen: "pilot" }) };
+  const renderApp = () =>
+    act(async () =>
+      root!.render(
+        <TransportContext.Provider value={transport}>
+          <App props={props} deployment={resolvedDeployment} session={session} host={host!} shadow={host!.shadowRoot!} />
+        </TransportContext.Provider>,
+      ),
+    );
+  rerenderMounted = renderApp;
+  await renderApp();
   // Pins and the window follow the page every animation frame.
   await frames();
   // The comments list is Comment mode's side panel; Browse mode's shows the project.
@@ -646,12 +657,12 @@ test("re-authenticating the same reviewer, such as after a rename, keeps the ope
   await type(commentField(threadWindow(shadow)!, "Reply")!, "Half-written reply");
 
   // The backend briefly stops accepting the token while it switches to the renamed one.
-  // A storage event re-reads the session; a resize re-renders the interface, as a real backend's auth change would.
+  // A storage event re-reads the session; re-rendering the tree delivers the fake transport's auth change.
   const rerender = async () => {
     await act(async () => {
       window.dispatchEvent(new StorageEvent("storage", { key: storageKey }));
-      window.dispatchEvent(new Event("resize"));
     });
+    await rerenderMounted!();
     await frames();
   };
   backend.authenticated = false;
@@ -673,9 +684,7 @@ test("a backend that refuses the sign-in clears the open thread and its draft", 
   await frames();
   await type(commentField(threadWindow(shadow)!, "Reply")!, "Private draft");
   const rerender = async () => {
-    await act(async () => {
-      window.dispatchEvent(new Event("resize"));
-    });
+    await rerenderMounted!();
     await frames();
   };
   backend.authenticated = false;
@@ -698,9 +707,7 @@ test("a token that couldn't be fetched, such as while offline, keeps the open th
   await frames();
   await type(commentField(threadWindow(shadow)!, "Reply")!, "Offline draft");
   const rerender = async () => {
-    await act(async () => {
-      window.dispatchEvent(new Event("resize"));
-    });
+    await rerenderMounted!();
     await frames();
   };
   backend.authenticated = false;
