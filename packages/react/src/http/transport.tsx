@@ -41,13 +41,26 @@ export function httpTransport(
   let pollRunId = 0;
   let unsubSession: (() => void) | null = null;
 
-  const stopPolling = () => {
-    active = false;
-    pollRunId++;
+  const tabHidden = () => document.visibilityState === "hidden";
+
+  const clearTimer = () => {
     if (timer !== null) {
       clearTimeout(timer);
       timer = null;
     }
+  };
+
+  /** No timer runs while the tab is hidden; showing it checks at once, unless a check is still open. */
+  const onVisibilityChange = () => {
+    clearTimer();
+    if (pollController === null) void poll();
+  };
+
+  const stopPolling = () => {
+    active = false;
+    pollRunId++;
+    document.removeEventListener("visibilitychange", onVisibilityChange);
+    clearTimer();
     if (pollController !== null) {
       pollController.abort();
       pollController = null;
@@ -59,15 +72,8 @@ export function httpTransport(
   };
 
   const poll = async () => {
-    if (!active) return;
+    if (!active || tabHidden()) return;
     const runId = ++pollRunId;
-    if (typeof document !== "undefined" && document.visibilityState === "hidden") {
-      timer = setTimeout(() => {
-        timer = null;
-        if (active && pollRunId === runId) void poll();
-      }, POLL_MS);
-      return;
-    }
     const controller = new AbortController();
     pollController = controller;
     const deadline = setTimeout(() => controller.abort(), pollTimeoutMs);
@@ -91,7 +97,7 @@ export function httpTransport(
       clearTimeout(deadline);
       if (pollRunId === runId) {
         pollController = null;
-        if (active) {
+        if (active && !tabHidden()) {
           timer = setTimeout(() => {
             timer = null;
             if (active && pollRunId === runId) void poll();
@@ -107,6 +113,7 @@ export function httpTransport(
       active = true;
       // Reviewers change who is signed in through the sign-in window; reload then too.
       unsubSession = session.subscribe(changed);
+      document.addEventListener("visibilitychange", onVisibilityChange);
       void poll();
     }
     return () => {
