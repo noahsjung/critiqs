@@ -329,7 +329,7 @@ export async function startRecording(page, name) {
 const LOCAL_FFMPEG = new URL("../.local/tools/node_modules/ffmpeg-static/ffmpeg", import.meta.url).pathname;
 const FFMPEG = process.env.FFMPEG ?? (existsSync(LOCAL_FFMPEG) ? LOCAL_FFMPEG : "ffmpeg");
 
-/** Turns timestamped frames into a 30 fps H.264 MP4 plus a poster JPEG, shortening marked waits. */
+/** Turns timestamped frames into a 30 fps H.264 MP4 plus a WebP poster, shortening marked waits. */
 function encode(frames, waits, outFile, tail) {
   if (frames.length === 0) throw new Error("No frames recorded");
   // Map recording time to clip time: each wait shrinks to `keep` seconds.
@@ -364,5 +364,5 @@ function encode(frames, waits, outFile, tail) {
     "-vf", "fps=30,scale=1920:1200:flags=lanczos,format=yuv420p", "-c:v", "libx264", "-preset", "slow", "-crf", "24",
     "-tune", "stillimage", "-movflags", "+faststart", "-an", outFile]);
   rmSync(list);
-  execFileSync(FFMPEG, ["-y", "-loglevel", "error", "-i", frames.at(-1).file, "-vf", "scale=1920:1200", "-q:v", "3", outFile.replace(/\.mp4$/, ".jpg")]);
+  execFileSync(FFMPEG, ["-y", "-loglevel", "error", "-i", frames.at(-1).file, "-vf", "scale=1920:1200", "-c:v", "libwebp", "-quality", "82", "-compression_level", "6", outFile.replace(/\.mp4$/, ".webp")]);
 }
