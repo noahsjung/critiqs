@@ -3176,9 +3176,13 @@ page snapshots come later and do not recreate working React state.
 `modern-screenshot`, crops it to the reviewer's visible view, and outlines the
 target. Critiqs's own interface is left out: every mounted Critiqs, not only
 the one saving the comment, is skipped while the page is copied, so nothing on
-screen is hidden or changed. Images already saved are left as they are. The pilot shows that dimmed
-backdrops behind dialogs can be missing. Failures save the comment with the
-reason and offer an attached screenshot. Uploaded images must be used by a
+screen is hidden or changed. It is saved as a JPEG (quality 0.92) when that is
+at least 100 KB smaller than the exact PNG, and as the PNG otherwise, painted
+over the page's and the browser's background color so nothing in it is
+see-through.
+Screenshots people attach, and images already saved, are left as they are. The
+pilot shows that dimmed backdrops behind dialogs can be missing. Failures
+save the comment with the reason and offer an attached screenshot. Uploaded images must be used by a
 thread within an hour and only once.
 
 **Proposed:** record only explicitly allowed context and hide sensitive regions

@@ -97,6 +97,13 @@ let lastCanvas: { width: number; height: number } | null = null;
 let drawImageCalls: number[][] = [];
 let strokeRectCalls: number[][] = [];
 let scaleCalls: number[][] = [];
+/** What was drawn on the capture's canvas, in order: the fill color, then the page. */
+let painted: string[] = [];
+/** The type and quality each encoding asked for. */
+let encodings: [string, number | undefined][] = [];
+/** What the browser's encoder answers for each type; by default a JPEG far smaller than the PNG, as for a page with a photo. */
+let encoded: Record<string, Blob | null> = {};
+const imageOf = (type: string, size: number) => new Blob([new Uint8Array(size)], { type });
 
 beforeEach(() => {
   copyElements = async () => {};
@@ -109,16 +116,22 @@ beforeEach(() => {
   drawImageCalls = [];
   strokeRectCalls = [];
   scaleCalls = [];
+  painted = [];
+  encodings = [];
+  encoded = { "image/png": imageOf("image/png", 400_000), "image/jpeg": imageOf("image/jpeg", 150_000) };
   HTMLImageElement.prototype.decode = () => (decodes ? Promise.resolve() : Promise.reject(new Error("EncodingError")));
   const drawing = {
-    clearRect() {},
+    fillStyle: "",
     drawImage(_image: unknown, ...args: number[]) {
+      painted.push("page");
       drawImageCalls.push(args);
     },
     scale(x: number, y: number) {
       scaleCalls.push([x, y]);
     },
-    fillRect() {},
+    fillRect(...area: number[]) {
+      painted.push(`${this.fillStyle} ${area.join(",")}`);
+    },
     strokeRect(x: number, y: number, w: number, h: number) {
       strokeRectCalls.push([x, y, w, h]);
     },
@@ -127,8 +140,9 @@ beforeEach(() => {
     lastCanvas = { width: this.width, height: this.height };
     return drawing;
   } as never;
-  HTMLCanvasElement.prototype.toBlob = function (callback: BlobCallback) {
-    callback(new Blob(["png"], { type: "image/png" }));
+  HTMLCanvasElement.prototype.toBlob = function (callback: BlobCallback, type = "image/png", quality?: number) {
+    encodings.push([type, quality]);
+    callback(encoded[type] ?? null);
   };
 });
 
@@ -456,4 +470,140 @@ test("markSuppliedCapture also crops the pushed right-hand strip while keeping m
   expect(lastCanvas).toEqual({ width: 1840, height: 1600 });
   expect(scaleCalls).toEqual([[2, 2]]);
   expect(strokeRectCalls).toEqual([[300 - 20 - 2, 180 - 50 - 2, 84, 28]]);
+});
+
+/** The view as the page's own capture and as a screenshot from outside the page, such as the extension's. */
+const captures = {
+  "the page's own capture": () => captureView(document.createElement("critiqs-root"), null),
+  "a supplied screenshot": () => {
+    globalThis.createImageBitmap = (async () => ({ width: 1280, height: 800, close() {} })) as unknown as typeof createImageBitmap;
+    return markSuppliedCapture(imageOf("image/png", 10), { marker: null, scroll: { x: 0, y: 0 }, viewport: { width: 1280, height: 800 } });
+  },
+};
+const PNG = "image/png";
+const JPEG = "image/jpeg";
+const captured = (type: string, size: number) => ({ status: "captured", type, size });
+
+for (const [name, capture] of Object.entries(captures)) {
+  const saved = async () => {
+    const result = await capture();
+    return result.status === "captured" ? { status: "captured", type: result.image.type, size: result.image.size } : result;
+  };
+
+  test(`${name} is saved as a JPEG only when that is at least 100 KB smaller than the exact PNG`, async () => {
+    expect(await saved()).toEqual(captured(JPEG, 150_000));
+    expect(encodings).toEqual([[PNG, undefined], [JPEG, 0.92]]);
+
+    encoded = { [PNG]: imageOf(PNG, 250_000), [JPEG]: imageOf(JPEG, 150_000) };
+    expect(await saved()).toEqual(captured(JPEG, 150_000));
+    encoded = { [PNG]: imageOf(PNG, 249_999), [JPEG]: imageOf(JPEG, 150_000) };
+    expect(await saved()).toEqual(captured(PNG, 249_999));
+    encoded = { [PNG]: imageOf(PNG, 20_000), [JPEG]: imageOf(JPEG, 60_000) };
+    expect(await saved()).toEqual(captured(PNG, 20_000));
+  });
+
+  test(`${name} stays a PNG when the browser can't encode a JPEG`, async () => {
+    // The standard answer to a type the browser can't encode is a PNG.
+    encoded = { [PNG]: imageOf(PNG, 400_000), [JPEG]: imageOf(PNG, 150_000) };
+    expect(await saved()).toEqual(captured(PNG, 400_000));
+    encoded = { [PNG]: imageOf(PNG, 400_000), [JPEG]: null };
+    expect(await saved()).toEqual(captured(PNG, 400_000));
+  });
+
+  test(`${name} fails when it can't be encoded, and only when what would be saved is over 8 MB`, async () => {
+    encoded = { [PNG]: imageOf(PNG, 9 * 1024 * 1024), [JPEG]: imageOf(JPEG, 900_000) };
+    expect(await saved()).toEqual(captured(JPEG, 900_000));
+    encoded = { [PNG]: imageOf(PNG, 9 * 1024 * 1024), [JPEG]: null };
+    expect(await saved()).toEqual({ status: "failed", reason: "The capture was too large to save." });
+    encoded = {};
+    expect(await saved()).toEqual({ status: "failed", reason: "The capture could not be encoded." });
+  });
+}
+
+const NONE = "rgba(0, 0, 0, 0)";
+
+/** Runs `run` while the page's elements have these computed background colors; `probe` is the browser's own color, which the test DOM doesn't know. */
+async function withPageColors<T>({ probe = "rgb(255, 255, 255)", html = NONE, body = NONE }: { probe?: string; html?: string; body?: string }, run: () => Promise<T>): Promise<T> {
+  const globals = globalThis as { getComputedStyle: typeof getComputedStyle };
+  const original = globals.getComputedStyle;
+  const colors: Record<string, string> = { "critiqs-probe": probe, html, body };
+  globals.getComputedStyle = ((element: Element, pseudo?: string | null) => {
+    const style = original.call(window, element, pseudo);
+    const color = colors[element.localName];
+    if (color === undefined) return style;
+    return new Proxy(style, {
+      get(target, name) {
+        if (name === "backgroundColor") return color;
+        if (name === "backgroundImage") return "none";
+        const value = Reflect.get(target, name, target) as unknown;
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+  }) as typeof getComputedStyle;
+  try {
+    return await run();
+  } finally {
+    globals.getComputedStyle = original;
+  }
+}
+
+test("a page shorter than the window is captured on the background the browser shows below it: <html>'s, or <body>'s where <html> has none", async () => {
+  const own = "rgba(200, 0, 0, 0.5)";
+  /** The last color painted over the whole view before the page, and the color left on the copied <body>. */
+  const capture = async (colors: { html?: string; body?: string }) => {
+    painted = [];
+    const copy = document.createElement("html");
+    const body = copy.appendChild(document.createElement("body"));
+    body.style.backgroundColor = colors.body ?? NONE;
+    copyElements = async (options) => void (await options.onCloneNode?.(copy));
+    expect(await withPageColors(colors, captures["the page's own capture"])).toMatchObject({ status: "captured" });
+    return { behind: painted.at(-2)?.replace(/ [\d,]+$/, ""), body: body.style.backgroundColor };
+  };
+
+  // Painted once: a see-through color on the copied <body> too would come out darker than on screen.
+  expect(await capture({ body: own })).toEqual({ behind: own, body: "transparent" });
+  // A solid one is copied as it is: painting it twice changes nothing.
+  expect(await capture({ body: "rgb(15, 17, 21)" })).toEqual({ behind: "rgb(15, 17, 21)", body: "rgb(15, 17, 21)" });
+  // <html>'s own color goes behind everything, and <body> keeps its own.
+  expect(await capture({ html: "rgb(15, 17, 21)", body: own })).toEqual({ behind: "rgb(15, 17, 21)", body: own });
+  expect(await capture({ html: "rgb(0, 0, 0)" })).toEqual({ behind: "rgb(0, 0, 0)", body: NONE });
+
+  // A masked <body> keeps its cover.
+  document.body.setAttribute("data-critiqs-mask", "");
+  try {
+    expect(await capture({ body: own })).toEqual({ behind: own, body: own });
+  } finally {
+    document.body.removeAttribute("data-critiqs-mask");
+  }
+});
+
+test("a capture that fails while reading the browser's background leaves nothing in the page", async () => {
+  const before = document.documentElement.innerHTML;
+  const globals = globalThis as { getComputedStyle: typeof getComputedStyle };
+  const original = globals.getComputedStyle;
+  globals.getComputedStyle = ((element: Element, pseudo?: string | null) => {
+    if (element.localName === "critiqs-probe") throw new Error("No styles.");
+    return original.call(window, element, pseudo);
+  }) as typeof getComputedStyle;
+  try {
+    expect(await captures["the page's own capture"]()).toEqual({ status: "failed", reason: "No styles." });
+  } finally {
+    globals.getComputedStyle = original;
+  }
+  expect(document.documentElement.innerHTML).toBe(before);
+});
+
+test("paints the browser's own background before the page, so a page with none doesn't turn black in a JPEG", async () => {
+  Object.defineProperty(window, "innerWidth", { value: 1280, configurable: true, writable: true });
+  Object.defineProperty(window, "innerHeight", { value: 800, configurable: true, writable: true });
+  Object.defineProperty(window, "devicePixelRatio", { value: 1, configurable: true, writable: true });
+  const before = document.documentElement.innerHTML;
+
+  await withPageColors({ probe: "rgb(18, 18, 18)" }, captures["the page's own capture"]);
+  expect(painted).toEqual(["#ffffff 0,0,1280,800", "rgb(18, 18, 18) 0,0,1280,800", `${NONE} 0,0,1280,800`, "page"]);
+  expect(document.documentElement.innerHTML).toBe(before);
+
+  painted = [];
+  await captures["a supplied screenshot"]();
+  expect(painted).toEqual(["#ffffff 0,0,1280,800", "page"]);
 });

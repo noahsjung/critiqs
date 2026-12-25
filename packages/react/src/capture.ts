@@ -1,5 +1,6 @@
 import type { Rect } from "@critiqs/core";
 import { createContext, destroyContext, domToForeignObjectSvg, type Context } from "modern-screenshot";
+import { encodeCapture } from "./capture-encode.ts";
 import { isCritiqsHostElement, MASK_ATTRIBUTE } from "./constants.ts";
 import { activeViewportPushWidth } from "./ui/viewport-push.ts";
 
@@ -79,10 +80,18 @@ async function renderViewport(exclude: Element, marker: Rect | null, deadline: n
     checkTime();
   };
 
+  // Behind the whole view the browser shows <html>'s background color, or
+  // <body>'s where <html> has no background. It is painted there below, so a
+  // see-through one is left out of the copy, which would paint it twice.
+  const root = getComputedStyle(document.documentElement);
+  const fromBody = root.backgroundImage === "none" && /^rgba\(.*, 0\)$|\/ 0\)$/.test(root.backgroundColor);
+  const background = (fromBody ? getComputedStyle(document.body) : root).backgroundColor;
+  const seeThrough = /^rgba|\//.test(background);
+
   const styleFrame = document.createElement("iframe");
   const context = await createContext(document.documentElement, {
     scale,
-    backgroundColor: getComputedStyle(document.body).backgroundColor || "#ffffff",
+    backgroundColor: seeThrough ? "transparent" : background,
     filter: (node) => {
       if (node === exclude || node === styleFrame || isCritiqsHost(node) || isInsideMask(node)) return false;
       // The renderer replaces these source nodes without their attributes.
@@ -107,7 +116,10 @@ async function renderViewport(exclude: Element, marker: Rect | null, deadline: n
     timeout: PAGE_MEDIA_WAIT_MS,
     includeStyleProperties: standardProperties(),
     onCloneEachNode: pace,
-    onCloneNode: checkTime,
+    onCloneNode: (copy) => {
+      checkTime();
+      if (fromBody && seeThrough && !document.body.hasAttribute(MASK_ATTRIBUTE)) (copy as Element).querySelector<HTMLElement>(":scope > body")?.style.setProperty("background-color", "transparent", "important");
+    },
     onEmbedNode: checkTime,
     onCreateForeignObjectSvg: checkTime,
   });
@@ -143,8 +155,14 @@ async function renderViewport(exclude: Element, marker: Rect | null, deadline: n
   canvas.height = Math.round(innerHeight * scale);
   const drawing = canvas.getContext("2d");
   if (drawing === null) throw new Error("The browser could not create a drawing surface.");
+  // Without it a see-through page would turn black in a JPEG. White comes first
+  // in case the browser doesn't name its own color.
+  const behind = ["#ffffff", browserBackground(), background];
   const drawPage = () => {
-    drawing.clearRect(0, 0, canvas.width, canvas.height);
+    for (const color of behind) {
+      drawing.fillStyle = color;
+      drawing.fillRect(0, 0, canvas.width, canvas.height);
+    }
     drawing.drawImage(page, 0, 0, context.width * scale, context.height * scale);
   };
   drawPage();
@@ -163,9 +181,22 @@ async function renderViewport(exclude: Element, marker: Rect | null, deadline: n
     drawing.strokeRect(marker.x - scrollX - 2, marker.y - scrollY - 2, marker.width + 4, marker.height + 4);
   }
 
-  return await new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob((blob) => (blob === null ? reject(new Error("The capture could not be encoded.")) : resolve(blob)), "image/png");
-  });
+  const image = await encodeCapture(canvas);
+  if (image === null) throw new Error("The capture could not be encoded.");
+  return image;
+}
+
+/** The color the browser shows behind the page: white, or dark where the page's `color-scheme` is dark. */
+function browserBackground(): string {
+  const probe = document.createElement("critiqs-probe");
+  probe.style.setProperty("display", "none", "important");
+  probe.style.setProperty("background-color", "Canvas", "important");
+  try {
+    document.documentElement.appendChild(probe);
+    return getComputedStyle(probe).backgroundColor;
+  } finally {
+    probe.remove();
+  }
 }
 
 /** `HTMLMediaElement.HAVE_CURRENT_DATA`: the video has a frame to show. */

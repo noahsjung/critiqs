@@ -132,7 +132,7 @@ export const TOOLS = [
       type: "object",
       properties: {
         thread: threadProperty,
-        file: { type: "string", description: "Also save the image to this path, relative to the project root. Images over 5 MB can only be saved, so they need a file." },
+        file: { type: "string", description: "Also save the image to this path, relative to the project root. The image is usually a PNG or JPEG; mimeType in the answer says which. Images over 5 MB can only be saved, so they need a file." },
         backend: backendProperty,
       },
       required: ["thread"],

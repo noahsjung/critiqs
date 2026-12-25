@@ -128,10 +128,13 @@ test("Jira sign-in: the site is chosen first, Atlassian's window comes back with
   expect((await t.fetch("/trackers/jira/start")).status).toBe(400);
 });
 
-test("a reviewer creates a Jira issue: project and issue type, ADF text, labels from tags, the capture attached, the thread as a remote link; everyone sees it", async () => {
+for (const [kind, extension, head] of [
+  ["PNG", "png", [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]],
+  ["JPEG", "jpg", [0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]],
+] as const) test(`a reviewer creates a Jira issue: project and issue type, ADF text, labels from tags, the ${kind} capture attached, the thread as a remote link; everyone sees it`, async () => {
   withSignIn();
   const { t, lee, sam, projectId, threadId } = await project();
-  const storageId = await upload(lee, projectId, new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2]));
+  const storageId = await upload(lee, projectId, new Uint8Array([...head, 1, 2]), { type: `image/${kind.toLowerCase()}` });
   await lee.mutation(api.threads.attachScreenshot, { threadId, storageId });
   await signIn(t, lee, "acme");
   expect((await lee.action(api.tickets.destinations, { tracker: "jira" })).map((destination) => destination.name)).toEqual([
@@ -151,7 +154,7 @@ test("a reviewer creates a Jira issue: project and issue type, ADF text, labels 
   expect(validAdf(issue.description)).toBeNull();
   expect(adfText(issue.description)).toContain("Created from Critiqs by Lee");
   expect(issue.labels).toEqual(["copy"]);
-  expect(jira.attachments).toEqual([{ issueId: issue.id, filename: "critiqs-capture.png", mimeType: "image/png", size: 10 }]);
+  expect(jira.attachments).toEqual([{ issueId: issue.id, filename: `critiqs-capture.${extension}`, mimeType: `image/${kind.toLowerCase()}`, size: 10 }]);
   expect(jira.remoteLinks).toEqual([{ issueId: issue.id, globalId: expect.stringMatching(/^critiqs-thread=/), url: `https://review.example/app?critiqs=${threadId}`, title: "Department is wrong" }]);
   // The retry is the same ticket.
   expect((await lee.action(api.tickets.create, create))._id).toBe(view._id);

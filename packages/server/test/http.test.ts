@@ -11,6 +11,7 @@ import { MailError, type Mailer, type MailMessage } from "../src/signin.ts";
 import { bunDriver } from "../src/sqlite/index.ts";
 import { anchor } from "./contract.ts";
 import { browser, signIn, SITE } from "./http-browser.ts";
+import { jpegFile } from "./images.ts";
 const handlers: CritiqsHandler[] = [];
 afterEach(() => {
   for (const handler of handlers.splice(0)) handler.close();
@@ -584,7 +585,7 @@ test("a self-hosted server keeps emails and Share on the prototype's links, even
 });
 
 /** Dana's captured thread mentioning Lee, with a later reply that doesn't, ready to send. */
-async function capturedMention(beforeSending: (database: Database) => void = () => {}) {
+async function capturedMention(beforeSending: (database: Database) => void = () => {}, image = { type: "image/png", bytes: new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3]) }) {
   const database = new Database(":memory:");
   const { handler, sent } = await server({ database });
   const dana = await signIn(handler, sent, "dana@example.com", "Dana");
@@ -592,11 +593,10 @@ async function capturedMention(beforeSending: (database: Database) => void = () 
   const projectId = (await dana.api("createProject", { name: "Pilot", reviewUrl: `${SITE}/app`, reviewAccess: "anyone" })).body.value;
   await lee.api("createThread", { projectId, anchor, body: "Hi", tags: [], capture: { status: "failed", failureReason: "x" } });
   const leeId = (await (await lee.request("/critiqs/me")).json()).reviewer.id;
-  const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3]);
   const uploaded = await dana.request(`/critiqs/upload?projectId=${projectId}`, {
     method: "POST",
-    headers: { "X-Critiqs-Request": "1", "Content-Type": "image/png", Origin: SITE },
-    body: png,
+    headers: { "X-Critiqs-Request": "1", "Content-Type": image.type, Origin: SITE },
+    body: image.bytes,
   });
   const { fileId } = await uploaded.json();
   const threadId = (
@@ -616,8 +616,18 @@ async function capturedMention(beforeSending: (database: Database) => void = () 
   beforeSending(database);
   const before = sent.length;
   await handler.deliverMentionEmails();
-  return { handler, threadId, fileId, png, emails: sent.slice(before) };
+  return { handler, dana, threadId, fileId, png: image.bytes, emails: sent.slice(before) };
 }
+
+test("a JPEG capture is served, and embedded in a mention email, as a JPEG", async () => {
+  const bytes = jpegFile(2880, 1800);
+  const { dana, threadId, emails } = await capturedMention(undefined, { type: "image/jpeg", bytes });
+  const served = await dana.request(`/critiqs/capture?threadId=${threadId}`);
+  expect(served.headers.get("Content-Type")).toBe("image/jpeg");
+  expect(new Uint8Array(await served.arrayBuffer())).toEqual(bytes);
+  expect(emails[0]!.attachments).toEqual([{ filename: "capture.jpg", contentType: "image/jpeg", content: bytes, contentId: "critiqs-capture" }]);
+  expect(emails[0]!.html).toContain(`<img src="cid:critiqs-capture"`);
+});
 
 test("a mention email embeds the thread's capture and shows its whole discussion, without linking the capture", async () => {
   const { handler, threadId, png, emails } = await capturedMention();
