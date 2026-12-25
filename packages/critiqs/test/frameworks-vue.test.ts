@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { FRAMEWORKS } from "../bin/frameworks/index.mjs";
 import type { Plan, Settings } from "../bin/frameworks/types.d.mts";
+import { tempFolder } from "./temp-folder.ts";
 
 const vue = FRAMEWORKS.find((adapter) => adapter.id === "vue")!;
 const PROJECT = "j12345678901234567890123456789012";
@@ -110,7 +110,7 @@ const BARE_APP = `<script setup lang="ts"></script>
 `;
 
 function app(files: Record<string, string>) {
-  const root = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "critiqs-vue-"));
+  const root = tempFolder("critiqs-vue-");
   const all = { "package.json": PACKAGE_JSON, "vite.config.ts": VITE_CONFIG, "tsconfig.json": "{}\n", ...files };
   for (const [name, text] of Object.entries(all)) {
     mkdirSync(dirname(join(root, name)), { recursive: true });

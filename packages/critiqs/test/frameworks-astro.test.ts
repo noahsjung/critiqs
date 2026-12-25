@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { detectApp, FRAMEWORKS } from "../bin/frameworks/index.mjs";
 import type { EnvConvention, Plan, PlanOptions, Settings } from "../bin/frameworks/types.d.mts";
+import { tempFolder } from "./temp-folder.ts";
 
 const astro = FRAMEWORKS.find((adapter) => adapter.id === "astro")!;
 
@@ -21,7 +21,7 @@ export default defineConfig({});
 `;
 
 function app(files: Record<string, string>) {
-  const root = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "critiqs-astro-"));
+  const root = tempFolder("critiqs-astro-");
   for (const [name, text] of Object.entries({ "package.json": STARTER_PACKAGE, ...files })) writeFileSync(join(root, name), text);
   return root;
 }

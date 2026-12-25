@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { FRAMEWORKS } from "../bin/frameworks/index.mjs";
 import { runInit } from "../bin/init.mjs";
 import type { FileWrite, Plan, PlanOptions, Settings } from "../bin/frameworks/types.d.mts";
+import { tempFolder } from "./temp-folder.ts";
 
 const rails = FRAMEWORKS.find((adapter) => adapter.id === "rails")!;
 
@@ -58,7 +58,7 @@ end
 `;
 
 function app(files: Record<string, string | null> = {}) {
-  const root = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "critiqs-rails-"));
+  const root = tempFolder("critiqs-rails-");
   for (const [name, text] of Object.entries({ Gemfile: GEMFILE, [LAYOUT_PATH]: LAYOUT, ...files })) {
     if (text === null) continue;
     mkdirSync(dirname(join(root, name)), { recursive: true });

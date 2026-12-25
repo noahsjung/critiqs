@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { FRAMEWORKS } from "../bin/frameworks/index.mjs";
 import { runInit } from "../bin/init.mjs";
 import type { EnvConvention, Plan, Settings } from "../bin/frameworks/types.d.mts";
+import { tempFolder } from "./temp-folder.ts";
 
 const django = FRAMEWORKS.find((adapter) => adapter.id === "django")!;
 const PROJECT = "j12345678901234567890123456789012";
@@ -179,7 +179,7 @@ const HOME = `{% extends "base.html" %}
 `;
 
 function app(files: Record<string, string | null>) {
-  const root = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "critiqs-django-"));
+  const root = tempFolder("critiqs-django-");
   for (const [name, text] of Object.entries(files)) {
     if (text === null) continue;
     mkdirSync(dirname(join(root, name)), { recursive: true });
