@@ -353,6 +353,11 @@ async function wantsEmail(store: Store, userId: string, projectId: string, kind:
 // ---------------------------------------------------------------------------
 // What reviewers see and choose
 
+/** First batch of candidate users read for `@` suggestions: small so common matches read few records on Convex. */
+const FIRST_USER_BATCH = 16;
+/** Largest batch of user IDs sent in one `users.getMany` call, well under SQLite's 999-parameter limit. */
+const MAX_USER_BATCH = 200;
+
 /**
  * Mention suggestions: the people `mentionRule` lets this person mention in
  * this thread (null: a new one), whose name contains the query. The project's
@@ -370,20 +375,37 @@ export async function listParticipants(
   const rule = await mentionRule(store, project, thread, user?._id ?? null);
   const found: ParticipantInfo[] = [];
   const seen = new Set<string>(user === null ? [] : [user._id]);
-  const candidates = async function* () {
-    for (const participant of await store.participants.recent(project._id, SUGGESTION_POOL)) yield participant.userId;
-    if (thread === null) return;
-    yield thread.createdBy;
-    for (const follower of (await store.followers.list(thread._id, { numItems: SUGGESTION_POOL, cursor: null })).page) yield follower.userId;
+  let batchSize = FIRST_USER_BATCH;
+
+  const collect = async (source: readonly string[]): Promise<void> => {
+    let batch: string[] = [];
+    const flush = async (): Promise<boolean> => {
+      if (batch.length === 0) return false;
+      const users = await store.users.getMany(batch);
+      for (const personId of batch) {
+        const person = users.get(personId);
+        if (person === undefined || !person.name.toLowerCase().includes(needle) || !(await rule.allows(person._id))) continue;
+        found.push({ _id: person._id, name: person.name, imageUrl: person.imageUrl });
+        if (found.length === MAX_SUGGESTIONS) return true;
+      }
+      batch = [];
+      batchSize = Math.min(batchSize * 2, MAX_USER_BATCH);
+      return false;
+    };
+    for (const personId of source) {
+      if (seen.has(personId)) continue;
+      seen.add(personId);
+      batch.push(personId);
+      if (batch.length === batchSize && (await flush())) return;
+    }
+    await flush();
   };
-  for await (const personId of candidates()) {
-    if (seen.has(personId)) continue;
-    seen.add(personId);
-    const person = await store.users.get(personId);
-    if (person === null || !person.name.toLowerCase().includes(needle) || !(await rule.allows(person._id))) continue;
-    found.push({ _id: person._id, name: person.name, imageUrl: person.imageUrl });
-    if (found.length === MAX_SUGGESTIONS) break;
-  }
+
+  const participants = (await store.participants.recent(project._id, SUGGESTION_POOL)).map((participant) => participant.userId);
+  // The thread's creator comes before its followers, so when they complete the list the followers aren't read.
+  await collect(thread === null ? participants : [...participants, thread.createdBy]);
+  if (found.length === MAX_SUGGESTIONS || thread === null) return found;
+  await collect((await store.followers.list(thread._id, { numItems: SUGGESTION_POOL, cursor: null })).page.map((follower) => follower.userId));
   return found;
 }
 
@@ -402,10 +424,17 @@ export async function participantsNamed(
 ): Promise<{ people: ParticipantInfo[]; complete: boolean }> {
   const wanted = name.trim().toLowerCase();
   const pool = await store.participants.recent(project._id, NAMED_POOL + 1);
+  const searched = pool.slice(0, NAMED_POOL);
   const people: ParticipantInfo[] = [];
-  for (const participant of pool.slice(0, NAMED_POOL)) {
-    const person = await store.users.get(participant.userId);
-    if (person !== null && person.name.trim().toLowerCase() === wanted && (await canReview(store, project, person._id))) people.push({ _id: person._id, name: person.name, imageUrl: person.imageUrl });
+  for (let offset = 0; offset < searched.length; offset += MAX_USER_BATCH) {
+    const ids = searched.slice(offset, offset + MAX_USER_BATCH).map((participant) => participant.userId);
+    const users = await store.users.getMany(ids);
+    for (const userId of ids) {
+      const person = users.get(userId);
+      if (person !== undefined && person.name.trim().toLowerCase() === wanted && (await canReview(store, project, person._id))) {
+        people.push({ _id: person._id, name: person.name, imageUrl: person.imageUrl });
+      }
+    }
   }
   return { people, complete: pool.length <= NAMED_POOL };
 }

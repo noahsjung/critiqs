@@ -863,6 +863,68 @@ test("SQLite: listThreads reads a page's first messages, read states, and author
   expect(await list()).toEqual({ authors: ["Dana", "Dana", ...Array(3).fill(["Dana", "Lee", "Sam"]).flat()], tables: [...before, "users"] });
 });
 
+test("SQLite: listParticipants and listParticipantsNamed read candidate users in bounded batches", async () => {
+  const base = bunDriver(new Database(":memory:"));
+  const queries: { sql: string; paramCount: number }[] = [];
+  const store = new SqliteStore({
+    ...base,
+    get: (sql, params) => (queries.push({ sql, paramCount: params?.length ?? 0 }), base.get(sql, params)),
+    all: (sql, params) => (queries.push({ sql, paramCount: params?.length ?? 0 }), base.all(sql, params)),
+  });
+  const dana = reviewer("Dana");
+  const projectId = await store.transaction((s) => operations.createProject(s, dana, { name: "Batched Mentions", reviewAccess: "anyone" }));
+  await store.transaction(async (s) => {
+    for (let i = 1; i <= 250; i++) {
+      const userId = await s.users.insert({
+        tokenIdentifier: `https://auth.example|person-${i}`,
+        name: `Person${String(i).padStart(3, "0")}`,
+        email: `person-${i}@example.com`,
+        imageUrl: null,
+      });
+      await s.participants.insert({ projectId, userId, lastActiveAt: 1_000 + i });
+    }
+  });
+  const userBatches = () => queries.filter((entry) => /FROM users WHERE id IN/.test(entry.sql)).map((entry) => entry.paramCount);
+
+  // Empty query reads one small batch (16) and stops at 8 matches.
+  queries.length = 0;
+  const empty = await store.transaction((s) => operations.listParticipants(s, dana, { projectId, query: "" }));
+  expect(empty.map((person) => person.name)).toEqual(["Person250", "Person249", "Person248", "Person247", "Person246", "Person245", "Person244", "Person243"]);
+  expect(userBatches()).toEqual([16]);
+  expect(queries).toHaveLength(14);
+
+  // Non-matching query scans all 200 candidates in 4 growing batches, never one-by-one.
+  queries.length = 0;
+  expect(await store.transaction((s) => operations.listParticipants(s, dana, { projectId, query: "zzz" }))).toEqual([]);
+  expect(userBatches()).toEqual([16, 32, 64, 88]);
+  expect(queries).toHaveLength(9);
+
+  // Exact-name lookup across 250 participants chunks into batches of at most 200 IDs.
+  queries.length = 0;
+  const named = await store.transaction((s) => operations.listParticipantsNamed(s, dana, { projectId, name: "Person001" }));
+  expect(named.complete).toBe(true);
+  expect(named.people.map((person) => person.name)).toEqual(["Person001"]);
+  expect(userBatches()).toEqual([200, 50]);
+  expect(queries).toHaveLength(5);
+
+  // A thread's creator who completes the list ends the search before the thread's followers are read.
+  const kim = reviewer("Kim Creator");
+  const threadId = await store.transaction((s) =>
+    operations.createThread(s, kim, { projectId, anchor, body: "Hi", tags: [], capture: { status: "failed", failureReason: "x" } }),
+  );
+  await store.transaction(async (s) => {
+    for (let i = 1; i <= 200; i++) {
+      const name = i <= 7 ? `Kim ${i}` : `Later ${i}`;
+      const userId = await s.users.insert({ tokenIdentifier: `https://auth.example|later-${i}`, name, email: `later-${i}@example.com`, imageUrl: null });
+      await s.participants.insert({ projectId, userId, lastActiveAt: Date.now() + 1_000 + i });
+    }
+  });
+  queries.length = 0;
+  const suggested = await store.transaction((s) => operations.listParticipants(s, dana, { projectId, threadId, query: "kim" }));
+  expect(suggested.map((person) => person.name)).toEqual([...[7, 6, 5, 4, 3, 2, 1].map((i) => `Kim ${i}`), "Kim Creator"]);
+  expect(queries.filter((entry) => /FROM thread_followers/.test(entry.sql))).toEqual([]);
+});
+
 test("SQLite: openStore from file path drains queued work, closes deterministically and idempotently, and never closes external drivers", async () => {
   const dir = mkdtempSync(join(tmpdir(), "critiqs-close-"));
   try {

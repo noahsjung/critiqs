@@ -658,6 +658,94 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
     expect(matching.map((person) => person.name)).toEqual(["Riley"]);
   });
 
+  test(`${name}: mention suggestions and exact-name lookups keep recency order across batches, stop at 8, skip deleted users, and include thread people past 200`, async () => {
+    const backend = fresh();
+    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Crowded", reviewAccess: "anyone" }));
+    const seeded = await backend.run(async (store) => {
+      const addParticipant = async (slug: string, displayName: string, lastActiveAt: number) => {
+        const userId = await store.users.insert({
+          tokenIdentifier: `https://auth.example|${slug}`,
+          name: displayName,
+          email: `${slug}@example.com`,
+          imageUrl: null,
+        });
+        await store.participants.insert({ projectId, userId, lastActiveAt });
+        return userId;
+      };
+      const oldCreatorId = await addParticipant("old-creator", "Archive Creator", 1);
+      const oldFollowerId = await addParticipant("old-follower", "Archive Follower", 2);
+      const oldNamedId = await addParticipant("old-named", "Shared Name", 3);
+      const threadId = await store.threads.insert({
+        projectId,
+        status: "open",
+        anchor,
+        tags: [],
+        capture: failed,
+        createdBy: oldCreatorId,
+        createdAt: 1,
+        lastMessageAt: 2,
+        messageCount: 1,
+        followersReady: true,
+      });
+      await store.followers.insert({ threadId, userId: oldFollowerId, since: 1 });
+      const recentIds: string[] = [];
+      for (let i = 1; i <= 203; i++) {
+        const label = `Recent${String(i).padStart(3, "0")}`;
+        recentIds.push(await addParticipant(`recent-${i}`, label, 1_000 + i));
+      }
+      const deletedNamedId = await addParticipant("deleted-named", "Shared Name", 1_204);
+      const recentNamedId = await addParticipant("recent-named", "Shared Name", 1_205);
+      return { threadId, recent203Id: recentIds[202]!, oldNamedId, deletedNamedId, recentNamedId };
+    });
+
+    // Empty query stops at 8 in exact recency order.
+    expect((await backend.run((store) => ops.listParticipants(store, dana, { projectId, query: "" }))).map((person) => person.name)).toEqual([
+      "Shared Name",
+      "Shared Name",
+      "Recent203",
+      "Recent202",
+      "Recent201",
+      "Recent200",
+      "Recent199",
+      "Recent198",
+    ]);
+
+    // A query matching deep in the 200-person pool spans multiple batches and still keeps exact recency order and stops at 8.
+    expect((await backend.run((store) => ops.listParticipants(store, dana, { projectId, query: "Recent05" }))).map((person) => person.name)).toEqual([
+      "Recent059",
+      "Recent058",
+      "Recent057",
+      "Recent056",
+      "Recent055",
+      "Recent054",
+      "Recent053",
+      "Recent052",
+    ]);
+
+    // A thread's own people beyond the 200 most recent participants are missed without the thread and included with it in order.
+    expect(await backend.run((store) => ops.listParticipants(store, dana, { projectId, query: "Archive" }))).toEqual([]);
+    expect(
+      (await backend.run((store) => ops.listParticipants(store, dana, { projectId, threadId: seeded.threadId, query: "Archive" }))).map((person) => person.name),
+    ).toEqual(["Archive Creator", "Archive Follower"]);
+
+    // Deleted users are skipped in both suggestions and multi-batch exact-name lookups.
+    await backend.deleteUser(seeded.deletedNamedId);
+    await backend.deleteUser(seeded.recent203Id);
+    expect((await backend.run((store) => ops.listParticipants(store, dana, { projectId, query: "" }))).map((person) => person.name)).toEqual([
+      "Shared Name",
+      "Recent202",
+      "Recent201",
+      "Recent200",
+      "Recent199",
+      "Recent198",
+      "Recent197",
+      "Recent196",
+    ]);
+    const named = await backend.run((store) => ops.listParticipantsNamed(store, dana, { projectId, name: " shared name " }));
+    expect(named.complete).toBe(true);
+    expect(named.people.map((person) => person._id)).toEqual([seeded.recentNamedId, seeded.oldNamedId]);
+  });
+
   test(`${name}: mentions owe one gathering email per person and thread, never to the author`, async () => {
     const backend = fresh();
     const { threadId, leeId, rileyId, danaId } = await discussion(backend);
