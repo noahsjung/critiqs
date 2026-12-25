@@ -24,6 +24,7 @@ import { defineWebhooksContract } from "./contract-webhooks.ts";
 import { defineWorkspaceContract } from "./contract-workspace.ts";
 import { defineSqlProjectPurgeTests } from "./sql-project-purge.ts";
 import { defineSqlMaintenanceTests } from "./sql-maintenance.ts";
+import { expectBatchedSearch } from "./sql-search.ts";
 
 function sqliteBackend(plans?: Record<string, Plan>): ContractBackend {
   const live = { ...plans };
@@ -923,6 +924,37 @@ test("SQLite: listParticipants and listParticipantsNamed read candidate users in
   const suggested = await store.transaction((s) => operations.listParticipants(s, dana, { projectId, threadId, query: "kim" }));
   expect(suggested.map((person) => person.name)).toEqual([...[7, 6, 5, 4, 3, 2, 1].map((i) => `Kim ${i}`), "Kim Creator"]);
   expect(queries.filter((entry) => /FROM thread_followers/.test(entry.sql))).toEqual([]);
+});
+
+test("SQLite: a search with 50 results takes at most 35 statements", async () => {
+  const base = bunDriver(new Database(":memory:"));
+  const statements: string[] = [];
+  const store = new SqliteStore({
+    ...base,
+    run: (sql, params) => (statements.push(sql), base.run(sql, params)),
+    get: (sql, params) => (statements.push(sql), base.get(sql, params)),
+    all: (sql, params) => (statements.push(sql), base.all(sql, params)),
+  });
+  await expectBatchedSearch(store, statements);
+});
+
+test("SQLite: reading by a list of IDs sends one statement for 200, and never more than 200 IDs in one", async () => {
+  const base = bunDriver(new Database(":memory:"));
+  const listed: number[] = [];
+  const store = new SqliteStore({ ...base, all: (sql, params) => (listed.push(params?.length ?? 0), base.all(sql, params)) });
+  const ids = (prefix: string, count: number) => Array.from({ length: count }, (_, i) => `${prefix}_${i.toString(16).padStart(32, "0")}`);
+  await store.transaction(async (s) => {
+    for (const read of [(count: number) => s.threads.getMany(ids("t", count)), (count: number) => s.users.getMany(ids("u", count)), (count: number) => s.messages.firstForThreads(ids("t", count))]) {
+      for (const [count, expected] of [[0, []], [40, [40]], [200, [200]], [201, [200, 1]], [1_000, [200, 200, 200, 200, 200]]] as const) {
+        listed.length = 0;
+        await read(count);
+        expect(listed).toEqual([...expected]);
+      }
+    }
+    listed.length = 0;
+    await s.users.getMany([...ids("u", 150), ...ids("u", 150)]);
+    expect(listed).toEqual([150]);
+  });
 });
 
 test("SQLite: openStore from file path drains queued work, closes deterministically and idempotently, and never closes external drivers", async () => {

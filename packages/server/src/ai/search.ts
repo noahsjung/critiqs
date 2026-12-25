@@ -185,9 +185,10 @@ export async function retrieveSearch(
     if (recent.length >= RECENT_THREADS) truncated = true;
     threads.push(...recent);
   } else {
+    const found = await store.threads.getMany(ids);
     for (const id of ids) {
-      const thread = await store.threads.get(id);
-      if (thread !== null) threads.push(thread);
+      const thread = found.get(id);
+      if (thread !== undefined) threads.push(thread);
     }
   }
   const filtered = threads.filter((thread) => {
@@ -204,12 +205,15 @@ export async function retrieveSearch(
   filtered.sort((a, b) => score(b) - score(a) || b.lastMessageAt - a.lastMessageAt);
   if (filtered.length > SEARCH_RESULTS) truncated = true;
   const shown = filtered.slice(0, SEARCH_RESULTS);
+  const quoted = (thread: ThreadRecord) => (matched.get(thread._id) ?? []).slice(0, 3);
+  const firsts = await store.messages.firstForThreads(shown.map((thread) => thread._id));
+  const authors = await store.users.getMany([...firsts.values(), ...shown.flatMap(quoted)].map((message) => message.authorId));
+  const authorName = (message: MessageRecord) => authors.get(message.authorId)?.name ?? "Unknown";
   const results: SearchResult[] = [];
   const candidates: InsightCandidate[] = [];
   for (const thread of shown) {
-    const first = await store.messages.first(thread._id);
-    const author = first === null ? null : await store.users.get(first.authorId);
-    const hits = (matched.get(thread._id) ?? []).slice(0, 3);
+    const first = firsts.get(thread._id);
+    const hits = quoted(thread);
     const screen = thread.reattachment?.location.screen ?? thread.anchor.screen;
     const tags = threadTags(thread);
     results.push({
@@ -219,13 +223,11 @@ export async function retrieveSearch(
       tags,
       lastMessageAt: thread.lastMessageAt,
       messageCount: thread.messageCount,
-      preview: first === null ? null : { body: first.body, authorName: author?.name ?? "Unknown" },
+      preview: first === undefined ? null : { body: first.body, authorName: authorName(first) },
       matches: hits.map((message) => ({ messageId: message._id, excerpt: excerpt(message.body, query.terms) })),
     });
-    const messages = [first, ...hits.filter((hit) => hit._id !== first?._id)].filter((message) => message !== null);
-    const named = [];
-    for (const message of messages) named.push({ author: (await store.users.get(message.authorId))?.name ?? "Unknown", body: message.body });
-    candidates.push({ threadId: thread._id, status: thread.status, screen, tags, messages: named });
+    const messages = [first, ...hits.filter((hit) => hit._id !== first?._id)].filter((message) => message !== undefined);
+    candidates.push({ threadId: thread._id, status: thread.status, screen, tags, messages: messages.map((message) => ({ author: authorName(message), body: message.body })) });
   }
   return { query, results, truncated, candidates };
 }
@@ -238,11 +240,13 @@ export async function retrieveSearch(
 export async function finalizeSearch(store: Store, identity: Identity | null, args: { projectId: string; response: SearchResponse }): Promise<SearchResponse> {
   const { user } = await currentReviewer(store, identity);
   const project = await requireProject(store, user, args.projectId);
+  const threadId = (result: SearchResult) => store.normalizeId("threads", result.threadId);
+  const found = await store.threads.getMany(args.response.results.map(threadId).filter((id) => id !== null));
   const results: SearchResult[] = [];
   for (const result of args.response.results) {
-    const id = store.normalizeId("threads", result.threadId);
-    const thread = id === null ? null : await store.threads.get(id);
-    if (thread === null || thread.projectId !== project._id || thread.status === "deleted" || thread.mockup !== undefined) continue;
+    const id = threadId(result);
+    const thread = id === null ? undefined : found.get(id);
+    if (thread === undefined || thread.projectId !== project._id || thread.status === "deleted" || thread.mockup !== undefined) continue;
     results.push({ ...result, status: thread.status === "resolved" ? "resolved" : "open", tags: threadTags(thread) });
   }
   const shown = new Set(results.map((result) => result.threadId));
