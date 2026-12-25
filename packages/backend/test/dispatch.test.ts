@@ -1,5 +1,5 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { GATHER_MS, GROUPING_LEASE_MS } from "@critiqs/server";
+import { GATHER_MS, GROUPING_LEASE_MS, LEASE_MS } from "@critiqs/server";
 import { convexTest } from "convex-test";
 import { api, internal } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
@@ -576,4 +576,196 @@ test("dispatch schedules and delivers a real due mention email end to end", asyn
   });
   const [delivery] = await t.run((ctx) => ctx.db.query("deliveries").collect());
   expect(delivery).toMatchObject({ status: "sent" });
+});
+
+/** Mocks the clock and Resend: each request takes `seconds`, with `dispatch` checking at every minute that passes, and then answers with `answer`. */
+function slowMail(t: ReturnType<typeof setup>, seconds: number, answer: () => Response) {
+  process.env.RESEND_API_KEY = "re_key";
+  process.env.CRITIQS_EMAIL_FROM = "Critiqs <mentions@example.com>";
+  process.env.CONVEX_SITE_URL = "https://backend.example.site";
+  const mail = { to: [] as string[], elapsed: 0, checks: 0, pass: async (ms: number) => {} };
+  const clock = spyOn(Date, "now").mockImplementation(() => realNow() + mail.elapsed);
+  mail.pass = async (ms) => {
+    mail.elapsed += ms;
+    for (; mail.checks < Math.floor(mail.elapsed / 60_000); mail.checks++) {
+      await t.mutation(internal.dispatch.run, {});
+      // Lets a worker the check started claim what it can before this request ends.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  };
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    if (!String(input).startsWith("https://api.resend.com/")) return realFetch(input as Request, init);
+    mail.to.push(JSON.parse(await new Response(init?.body).text()).to[0]);
+    await mail.pass(seconds * 1_000);
+    return answer();
+  }) as typeof fetch;
+  return { mail, [Symbol.dispose]: () => clock.mockRestore() };
+}
+
+const five = ["ana", "bo", "cy", "di", "ed"].map((name) => `${name}@example.com`);
+
+/** Five mention emails due now, one for each of `five`. */
+async function fiveMentions(t: ReturnType<typeof setup>) {
+  const dana = t.withIdentity(reviewer("Dana"));
+  const projectId = await dana.mutation(api.projects.create, { name: "Pilot", reviewUrl: "https://proto.example/", reviewAccess: "anyone" });
+  const thread = { projectId, anchor, tags: [], capture: { status: "failed" as const, failureReason: "Blocked" } };
+  const mentions = [];
+  for (const name of ["Ana", "Bo", "Cy", "Di", "Ed"]) {
+    await t.withIdentity(reviewer(name)).mutation(api.threads.create, { ...thread, body: "Hi" });
+    const [person] = await dana.query(api.projects.participants, { projectId, query: name.toLowerCase() });
+    mentions.push({ userId: person!._id as Id<"users">, label: name });
+  }
+  await dana.mutation(api.threads.create, { ...thread, body: "@Ana @Bo @Cy @Di @Ed please check", mentions });
+}
+
+const startedRuns = (t: ReturnType<typeof setup>) =>
+  t.run(async (ctx) => (await ctx.db.system.query("_scheduled_functions").collect()).map((job) => job.name));
+
+test("a mail service slow enough to outlast the lease gets each mention email once, from one worker", async () => {
+  const t = setup();
+  await fiveMentions(t);
+  using slow = slowMail(t, 40, () => Response.json({ id: "email" }));
+  await slow.mail.pass(GATHER_MS);
+  await t.finishAllScheduledFunctions(() => {});
+
+  expect(slow.mail.elapsed - GATHER_MS).toBeGreaterThan(LEASE_MS);
+  expect(slow.mail.to.sort()).toEqual(five);
+  expect(await startedRuns(t)).toEqual(["notificationEmails:deliver"]);
+  const deliveries = await t.run((ctx) => ctx.db.query("deliveries").collect());
+  expect(deliveries.map(({ status, attempts }) => ({ status, attempts }))).toEqual(five.map(() => ({ status: "sent", attempts: 1 })));
+});
+
+test("a mail service that hangs costs each mention email one attempt a run, and its pause before the retry is kept", async () => {
+  const t = setup();
+  await fiveMentions(t);
+  using slow = slowMail(t, 45, () => new Response(null, { status: 503 }));
+  await slow.mail.pass(GATHER_MS);
+  await t.finishAllScheduledFunctions(() => {});
+
+  expect(slow.mail.to.sort()).toEqual(five);
+  const deliveries = await t.run((ctx) => ctx.db.query("deliveries").collect());
+  expect(deliveries.map(({ status, attempts, reason }) => ({ status, attempts, reason }))).toEqual(
+    five.map(() => ({ status: "pending", attempts: 1, reason: "The email service refused the message (503)." })),
+  );
+  expect(deliveries.every((delivery) => delivery.dueAt > Date.now())).toBe(true);
+
+  // Once the pause ends, the next check starts the next run.
+  await slow.mail.pass(2 * 60_000);
+  await t.finishAllScheduledFunctions(() => {});
+  expect(slow.mail.to).toHaveLength(10);
+  expect((await t.run((ctx) => ctx.db.query("deliveries").collect())).map((delivery) => delivery.attempts)).toEqual([2, 2, 2, 2, 2]);
+});
+
+test("a mail service slow enough to outlast the lease gets each plan alert once, from one worker", async () => {
+  const t = setup();
+  const now = realNow();
+  const { userId, organizationId } = await seedParents(t, now);
+  await t.run(async (ctx) => {
+    await ctx.db.insert("memberships", { organizationId, userId, role: "admin", createdAt: now });
+    for (const month of ["2026-08", "2026-09", "2026-10", "2026-11", "2026-12"]) {
+      await ctx.db.insert("planAlerts", {
+        organizationId,
+        kind: "included",
+        month,
+        plan: "plus",
+        planLabel: "Plus",
+        included: 2_000,
+        status: "pending",
+        attempts: 0,
+        dueAt: now,
+        createdAt: now,
+      });
+    }
+  });
+  using slow = slowMail(t, 40, () => Response.json({ id: "email" }));
+  await slow.mail.pass(60_000);
+  await t.finishAllScheduledFunctions(() => {});
+
+  expect(slow.mail.elapsed - 60_000).toBeGreaterThan(LEASE_MS);
+  expect(slow.mail.to).toHaveLength(5);
+  expect(await startedRuns(t)).toEqual(["notificationEmails:deliverPlanAlerts"]);
+  const alerts = await t.run((ctx) => ctx.db.query("planAlerts").collect());
+  expect(alerts.map(({ status, attempts }) => ({ status, attempts }))).toEqual(alerts.map(() => ({ status: "sent", attempts: 1 })));
+});
+
+test("a worker that dies partway holds nothing up: the first check after its lease starts another", async () => {
+  const t = setup();
+  await fiveMentions(t);
+  let dies = true;
+  // An answer the worker can't read stops the whole run, as a crash does, with its results unrecorded.
+  using slow = slowMail(t, 1, () => (dies ? (undefined as unknown as Response) : Response.json({ id: "email" })));
+  const errors = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await slow.mail.pass(GATHER_MS);
+    await t.finishAllScheduledFunctions(() => {});
+  } finally {
+    errors.mockRestore();
+  }
+  dies = false;
+  expect(slow.mail.to).toHaveLength(1);
+
+  await slow.mail.pass(LEASE_MS - 60_000);
+  await t.finishAllScheduledFunctions(() => {});
+  expect(slow.mail.to).toHaveLength(1);
+
+  await slow.mail.pass(2 * 60_000);
+  await t.finishAllScheduledFunctions(() => {});
+  expect([...new Set(slow.mail.to)].sort()).toEqual(five);
+  const deliveries = await t.run((ctx) => ctx.db.query("deliveries").collect());
+  expect(deliveries.map(({ status, attempts }) => ({ status, attempts }))).toEqual(five.map(() => ({ status: "sent", attempts: 2 })));
+});
+
+test("no worker starts twice while its last run waits to start or is still going", async () => {
+  const now = realNow();
+  const t = setup();
+  const { userId, organizationId, projectId, threadId, messageId, webhookId } = await seedParents(t, now);
+  await t.run(async (ctx) => {
+    await ctx.db.insert("deliveries", { recipientId: userId, projectId, threadId, status: "pending", attempts: 0, dueAt: now, createdAt: now });
+    await ctx.db.insert("planAlerts", {
+      organizationId,
+      kind: "included",
+      month: "2026-12",
+      plan: "plus",
+      planLabel: "Plus",
+      included: 2_000,
+      status: "pending",
+      attempts: 0,
+      dueAt: now,
+      createdAt: now,
+    });
+    await ctx.db.insert("projectTags", {
+      projectId,
+      key: "layout",
+      label: "layout",
+      firstUsedAt: now,
+      lastUsedAt: now,
+      groupIds: [],
+      grouping: "pending",
+      epoch: 1,
+      attempts: 0,
+      nextAttemptAt: now,
+    });
+    await ctx.db.insert("webhookDeliveries", {
+      projectId,
+      webhookId,
+      event: "comment.created",
+      threadId,
+      messageId,
+      status: "pending",
+      attempts: 0,
+      maxAttempts: 6,
+      dueAt: now,
+      payloadJson: "{}",
+      createdAt: now,
+    });
+  });
+  const all = ["ai:groupTags", "notificationEmails:deliver", "notificationEmails:deliverPlanAlerts", "webhookDelivery:deliver"];
+  await t.run(async (ctx) => {
+    await ctx.runMutation(internal.dispatch.run, {});
+    await ctx.runMutation(internal.dispatch.run, {});
+  });
+  // The second and third checks start nothing; the runs they found are then canceled before doing any work.
+  expect(await dispatchAndInspect(t)).toEqual(all);
+  // Every row is still due, and no run is going any more.
+  expect(await dispatchAndInspect(t)).toEqual([...all, ...all].sort());
 });

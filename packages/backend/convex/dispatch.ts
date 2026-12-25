@@ -1,13 +1,35 @@
+import type { SchedulableFunctionReference } from "convex/server";
 import { internal } from "./_generated/api";
-import { internalMutation } from "./_generated/server";
+import type { Id } from "./_generated/dataModel";
+import { internalMutation, type MutationCtx } from "./_generated/server";
 import { convexStore } from "./lib/store";
 
 // Every-minute dispatcher for the four Node-runtime background workers.
 // Runs in Convex's default runtime with indexed limit-1 lookups so an idle
 // deployment starts no Node actions; each queue keeps its own action, claim,
-// lease, retry, and timing.
+// lease, and retry.
 
-/** Checks the four minute-cadence queues and schedules an existing worker only when work or an expired lease is due. */
+/**
+ * Starts a worker unless the last run started here is still going, as a cron
+ * skips a tick while its last run is. A slow mail service can hold a run past
+ * its claims' leases; a second run would then take over emails the first is
+ * still sending, use up their attempts, and lose the first one's results.
+ */
+async function start(ctx: MutationCtx, name: string, worker: SchedulableFunctionReference) {
+  const key = `last-run:${name}`;
+  const last = await ctx.db
+    .query("settings")
+    .withIndex("by_key", (q) => q.eq("key", key))
+    .unique();
+  // A run that crashed or reached Convex's time limit has failed, and Convex forgets finished runs after a while: neither holds up the next.
+  const state = last === null ? undefined : (await ctx.db.system.get(last.value as Id<"_scheduled_functions">))?.state.kind;
+  if (state === "pending" || state === "inProgress") return;
+  const value = await ctx.scheduler.runAfter(0, worker, {});
+  if (last === null) await ctx.db.insert("settings", { key, value });
+  else await ctx.db.patch(last._id, { value });
+}
+
+/** Checks the four minute-cadence queues and starts a worker only when work or an expired lease is due. */
 export const run = internalMutation({
   args: {},
   handler: async (ctx) => {
@@ -20,17 +42,9 @@ export const run = internalMutation({
       store.tags.due(now, 1),
       store.webhookDeliveries.due(now, 1),
     ]);
-    if (replyJob !== null || deliveries.length > 0) {
-      await ctx.scheduler.runAfter(0, internal.notificationEmails.deliver, {});
-    }
-    if (planAlerts.length > 0) {
-      await ctx.scheduler.runAfter(0, internal.notificationEmails.deliverPlanAlerts, {});
-    }
-    if (tags.length > 0) {
-      await ctx.scheduler.runAfter(0, internal.ai.groupTags, {});
-    }
-    if (webhooks.length > 0) {
-      await ctx.scheduler.runAfter(0, internal.webhookDelivery.deliver, {});
-    }
+    if (replyJob !== null || deliveries.length > 0) await start(ctx, "mention-emails", internal.notificationEmails.deliver);
+    if (planAlerts.length > 0) await start(ctx, "plan-alerts", internal.notificationEmails.deliverPlanAlerts);
+    if (tags.length > 0) await start(ctx, "tag-grouping", internal.ai.groupTags);
+    if (webhooks.length > 0) await start(ctx, "webhooks", internal.webhookDelivery.deliver);
   },
 });
