@@ -559,12 +559,18 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     const token = cookieValue(request, SESSION_COOKIE);
     if (token === null) return null;
     const tokenHash = await sha256(token);
-    const user = await store.withServer(async (records, s) => {
-      const session = await records.sessions.find(tokenHash);
-      if (session === null || session.endsAt <= Date.now()) return null;
-      return await s.users.get(session.userId);
-    });
-    if (user === null) return null;
+    const user = await store.withServer((records, s) => sessionUser(records, s, tokenHash));
+    return user === null ? null : userIdentity(user);
+  }
+
+  /** Whose session it is, as stored now, inside the current transaction; null once the session ended. */
+  async function sessionUser(records: ServerRecords, s: Store, tokenHash: string): Promise<UserRecord | null> {
+    const session = await records.sessions.find(tokenHash);
+    if (session === null || session.endsAt <= Date.now()) return null;
+    return await s.users.get(session.userId);
+  }
+
+  function userIdentity(user: UserRecord): Identity {
     return {
       tokenIdentifier: user.tokenIdentifier,
       name: user.name,
@@ -573,6 +579,34 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
       pictureUrl: user.imageUrl,
       profileVersion: user.profileVersion ?? null,
     };
+  }
+
+  /** Who made a request: a session still to be looked up, by its token's hash, or someone already identified. */
+  type Caller = { session: string } | { identity: Identity | null };
+
+  /**
+   * Leaves a session for the transaction that answers the request to look up, which saves a transaction. The host
+   * app's sign-in is asked first, outside any transaction, and while the server's project waits to be claimed, a
+   * session is looked up first too, since claiming is a change of its own.
+   */
+  async function callerOf(request: Request): Promise<Caller> {
+    const token = options.identify || unclaimedProjectId !== null ? null : cookieValue(request, SESSION_COOKIE);
+    return token === null ? { identity: await identityOf(request) } : { session: await sha256(token) };
+  }
+
+  /**
+   * Runs one operation as the caller, in one transaction. A session is looked up inside it, so the operation never
+   * sees data from after the session ended, and a transaction that runs again after a conflict looks it up again.
+   */
+  async function runAs<T>(caller: Caller, operation: (s: Store, identity: Identity | null) => Promise<T>): Promise<T> {
+    if ("session" in caller) {
+      return await store.withServer(async (records, s) => {
+        const user = await sessionUser(records, s, caller.session);
+        return await operation(s, user === null ? null : userIdentity(user));
+      });
+    }
+    await claimIfNeeded(caller.identity);
+    return await store.transaction((s) => operation(s, caller.identity));
   }
 
   // -------------------------------------------------------------------------
@@ -927,16 +961,18 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     try {
       const args = JSON.parse(new TextDecoder().decode(await readBody(request, MAX_JSON_BYTES)));
       shape(args, "args");
-      const identity = await identityOf(request);
-      await claimIfNeeded(identity);
       // Recording an opened project changes nothing anyone is shown.
       const changing = name in changes && name !== "recordProjectOpened";
-      const value =
-        action !== undefined
-          ? await action(args, identity)
-          : changing
-            ? await change((s) => make!(args)(s, identity))
-            : await store.transaction((s) => make!(args)(s, identity));
+      let value: unknown;
+      if (action !== undefined) {
+        const identity = await identityOf(request);
+        await claimIfNeeded(identity);
+        value = await action(args, identity);
+      } else {
+        const run = make!(args);
+        // `change` joins the transaction the caller is looked up in.
+        value = await runAs(await callerOf(request), (s, identity) => (changing ? change((inner) => run(inner, identity)) : run(s, identity)));
+      }
       // Read after the change commits, so whatever the page loads once it has this answer includes every change the
       // version counts. The change is saved either way: without the version, the page's next check reloads as before.
       const version = changing || changingActions.has(name) ? await store.readVersion().catch(() => null) : null;
@@ -980,11 +1016,10 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     const params = new URL(request.url).searchParams;
     const key = request.headers.get("X-Critiqs-Thread-Page") ?? params.get("threadPage");
     const threadId = params.get("threadId") ?? "";
-    const identity = await identityOf(request);
+    const caller = await callerOf(request);
     try {
-      await claimIfNeeded(identity);
       // Read in the transaction that checks access, so no change to access can come between them.
-      const file = await store.transaction(async (s) => {
+      const file = await runAs(caller, async (s, identity) => {
         const fileId = key === null ? await ops.authorizedCapture(s, identity, { threadId }) : await ops.authorizedPageCapture(s, identity, { key });
         return fileId === null ? null : await store.readFile(fileId);
       });
@@ -1005,9 +1040,17 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
   }
 
   async function me(request: Request): Promise<Response> {
-    const identity = await identityOf(request);
-    if (identity === null) return json({ reviewer: null });
+    const caller = await callerOf(request);
     try {
+      if ("session" in caller) {
+        // A session's person is already on record, so looking the session up is the whole answer.
+        const user = await store.withServer((records, s) => sessionUser(records, s, caller.session));
+        if (user === null) return json({ reviewer: null });
+        ops.requireVerified(userIdentity(user));
+        return json({ reviewer: { id: user._id, name: user.name, email: user.email, pictureUrl: user.imageUrl } });
+      }
+      const { identity } = caller;
+      if (identity === null) return json({ reviewer: null });
       await claimIfNeeded(identity);
       // Records a host-app reviewer the first time, so their ID never changes between answers.
       const user = await store.transaction((s) => ops.requireUser(s, identity));
