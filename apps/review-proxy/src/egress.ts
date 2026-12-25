@@ -113,8 +113,11 @@ export function createEgress(deps: EgressDeps): Egress {
         const timer = setTimeout(() => hop.abort(new Error("The upstream hop took too long.")), Math.min(deps.limits.hopTimeoutMs, left));
         let response: Awaited<ReturnType<PublicWeb["fetchPinned"]>>;
         try {
+          signal.throwIfAborted();
           const asked = (deps.reputationScope ?? "path") === "path" ? url : new URL("/", url);
-          if (!(await deps.reputation.allows(asked, signal))) return { kind: "refused", reason: "unsafe" };
+          const allowedUrl = await deps.reputation.allows(asked, signal);
+          signal.throwIfAborted();
+          if (!allowedUrl) return { kind: "refused", reason: "unsafe" };
           const address = await resolvePublicAddress(url, deps.web.resolve, signal, deps.policy);
           if (address === null) return { kind: "refused", reason: "unreachable" };
           signal.throwIfAborted();

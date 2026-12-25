@@ -1200,7 +1200,7 @@ export function shortenProjectName(name) {
  * `.env` files, or the shell's environment for a framework that loads none,
  * as doctor reads it. A missing or malformed setting names no project.
  */
-function connectedProject(root, wiring, shell) {
+export function connectedProject(root, wiring, shell) {
   const located = readUsage(root);
   if ("error" in located) return null;
   const { projectId: id, backend } = located.usage;

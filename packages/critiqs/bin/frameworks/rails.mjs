@@ -7,7 +7,7 @@
 import { readdirSync } from "node:fs";
 import { join, relative } from "node:path";
 import { codeDefinitions } from "../env.mjs";
-import { describeProjectId, readText } from "./shared.mjs";
+import { describeProjectId, lineStart, readText } from "./shared.mjs";
 
 const DEVELOPMENT = "config/environments/development.rb";
 const GEM = "critiqs-rails";
@@ -379,9 +379,8 @@ const callText = (args) => (args.length === 0 ? "critiqs_tag" : `critiqs_tag(${a
 // Editing a call in place. Setup never joins lines, so comments keep their place.
 
 const splice = (code, start, end, text = "") => code.slice(0, start) + text + code.slice(end);
-const lineStartOf = (code, index) => code.lastIndexOf("\n", index - 1) + 1;
 /** Whether only whitespace comes before `index` on its line. */
-const startsLine = (code, index) => /^[ \t]*$/.test(code.slice(lineStartOf(code, index), index));
+const startsLine = (code, index) => /^[ \t]*$/.test(code.slice(lineStart(code, index), index));
 /** Where the line holding `index` ends, before its line break. */
 function lineEndOf(code, index) {
   const newline = code.indexOf("\n", index);
@@ -390,8 +389,8 @@ function lineEndOf(code, index) {
 }
 /** Where the line break before `index`'s line starts. */
 const breakBefore = (code, index) => {
-  const lineStart = lineStartOf(code, index);
-  return code[lineStart - 2] === "\r" ? lineStart - 2 : lineStart - 1;
+  const start = lineStart(code, index);
+  return code[start - 2] === "\r" ? start - 2 : start - 1;
 };
 
 /** The call with `text` added as its last argument: on a line of its own when the last argument has one, else after it. */
@@ -406,7 +405,7 @@ function addArgument(code, call, text) {
   if (!startsLine(code, last.start)) {
     return call.trailingComma ? splice(code, last.comma + 1, last.comma + 1, ` ${text},`) : splice(code, last.end, last.end, `, ${text}`);
   }
-  const line = `${code.includes("\r\n") ? "\r\n" : "\n"}${code.slice(lineStartOf(code, last.start), last.start)}${text}`;
+  const line = `${code.includes("\r\n") ? "\r\n" : "\n"}${code.slice(lineStart(code, last.start), last.start)}${text}`;
   const after = call.trailingComma ? last.comma + 1 : last.end;
   const lineEnd = lineEndOf(code, after);
   // Only whitespace or a comment follows on the line: the new argument goes on the next line, the comment stays put.

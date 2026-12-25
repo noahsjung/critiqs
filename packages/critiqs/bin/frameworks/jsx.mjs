@@ -7,7 +7,8 @@
  * the CLI writes the plans.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, extname, join, relative, resolve, sep } from "node:path";
+import { dirname, extname, join, relative, resolve } from "node:path";
+import { lineAt, posix } from "./shared.mjs";
 
 export const SOURCE_EXTENSIONS = new Set([".tsx", ".jsx", ".ts", ".js", ".mts", ".mjs"]);
 export const IGNORED_DIRECTORIES = new Set(["node_modules", "dist", "build", "coverage"]);
@@ -311,13 +312,6 @@ export function scanSource(source, { jsx = true, tagName = "Critiqs" } = {}) {
   return { elements, all, comments, literals };
 }
 
-/** 1-based line number of a character index. */
-export function lineAt(source, index) {
-  let line = 1;
-  for (let i = source.indexOf("\n"); i !== -1 && i < index; i = source.indexOf("\n", i + 1)) line++;
-  return line;
-}
-
 const IMPORT_PATTERN =
   /\bimport\s+(?:[\p{ID_Start}$_][\p{ID_Continue}$]*\s*,\s*)?\{([^}]*)\}\s*from\s*(["'])critiqs-react\2/gu;
 
@@ -496,7 +490,6 @@ export const MOUNT_KINDS = {
   chosen: "chosen element",
 };
 
-const posix = (path) => path.split(sep).join("/");
 const outside = (index, ranges) => !ranges.some(([start, end]) => index >= start && index < end);
 const matchesOutside = (source, pattern, ranges) => [...source.matchAll(pattern)].some((match) => outside(match.index ?? 0, ranges));
 

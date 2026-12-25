@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BUILD_LIMITS as SERVER_LIMITS, BUILD_TYPES, buildPathProblem as serverPathProblem, checkBuildManifest } from "@critiqs/server/review-builds";
 import { runCli } from "../bin/cli.mjs";
@@ -271,4 +271,66 @@ test("a file in __critiqs/, the folder review links keep for themselves, is refu
   const { code, out } = await cli(["share", folderWith({ ...SITE, "__critiqs/app.js": "x" }), "--backend", BACKEND, "--project", "p1"], stand);
   expect([code, out]).toEqual([1, '"__critiqs/app.js" is in __critiqs/, a folder review links keep for themselves, so it could never be served. Remove it from the folder, or share only the build\'s output.']);
   expect(stand.calls).toEqual([]);
+});
+
+test("oversized files and folders fail fast from lstat before reading file contents", () => {
+  const cases: [string, Record<string, string | number>, RegExp][] = [
+    ["oversized HTML page", { ...SITE, "index.html": BUILD_LIMITS.htmlBytes + 1 }, /"index\.html" is larger than 2 MiB, the most a shared page can be\./],
+    ["oversized CSS stylesheet", { ...SITE, "assets/app.css": BUILD_LIMITS.cssBytes + 1 }, /"assets\/app\.css" is larger than 1 MiB, the most a shared stylesheet can be\./],
+    ["oversized general file", { ...SITE, "video.mp4": BUILD_LIMITS.fileBytes + 1 }, /"video\.mp4" is larger than 16 MiB, the most a shared file can be\./],
+    [
+      "oversized total folder",
+      { ...SITE, "a.mp4": 15 * 1024 * 1024, "b.mp4": 15 * 1024 * 1024, "c.mp4": 15 * 1024 * 1024, "d.mp4": 6 * 1024 * 1024 },
+      /A shared build can hold at most 50 MiB; this one has 51\.0 MiB\./,
+    ],
+    [
+      "folder well over 50 MiB reports full lstat total without reading files",
+      {
+        ...SITE,
+        ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`clip-${i}.mp4`, 12 * 1024 * 1024])),
+      },
+      /A shared build can hold at most 50 MiB; this one has 120\.0 MiB\./,
+    ],
+  ];
+  for (const [label, files, pattern] of cases) {
+    const dir = folderWith(files);
+    const readPaths: string[] = [];
+    expect(() =>
+      readBuild(dir, {
+        readFile: (path) => {
+          readPaths.push(path);
+          return readFileSync(path);
+        },
+      }),
+    ).toThrow(pattern);
+    expect([label, readPaths]).toEqual([label, []]);
+  }
+});
+
+test("files that grow between lstat and read are caught on recheck before reading remaining files", () => {
+  const dir = folderWith({ "a.html": "<h1>ok</h1>", "index.html": "<h1>home</h1>", "z.js": "1" });
+  const readPaths: string[] = [];
+  expect(() =>
+    readBuild(dir, {
+      readFile: (path) => {
+        readPaths.push(path);
+        if (path.endsWith("a.html")) return new Uint8Array(BUILD_LIMITS.htmlBytes + 1);
+        return readFileSync(path);
+      },
+    }),
+  ).toThrow(/"a\.html" is larger than 2 MiB, the most a shared page can be\./);
+  expect(readPaths).toHaveLength(1);
+
+  const growingTotal = folderWith({ "a.mp4": "1", "b.mp4": "1", "c.mp4": "1", "d.mp4": "1", "index.html": "<h1>home</h1>", "z.mp4": "1" });
+  const totalReads: string[] = [];
+  expect(() =>
+    readBuild(growingTotal, {
+      readFile: (path) => {
+        totalReads.push(path);
+        return path.endsWith(".mp4") ? new Uint8Array(15 * 1024 * 1024) : readFileSync(path);
+      },
+    }),
+  ).toThrow(/A shared build can hold at most 50 MiB; this one has 60\.0 MiB\./);
+  // Stopped at d.mp4 without reading index.html or z.mp4.
+  expect(totalReads).toHaveLength(4);
 });

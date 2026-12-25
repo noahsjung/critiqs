@@ -72,7 +72,6 @@ export declare function scanSource(
   source: string,
   options?: { jsx?: boolean; tagName?: string | string[] },
 ): { elements: JsxElement[]; all: AnyJsxElement[]; comments: [number, number][]; literals: [number, number][] };
-export declare function lineAt(source: string, index: number): number;
 /** `excluded` ranges (comments and strings) default to those found by `scanSource`. */
 export declare function critiqsNames(source: string, excluded?: [number, number][]): string[];
 export declare function importsCritiqs(source: string, excluded?: [number, number][]): boolean;

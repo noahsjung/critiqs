@@ -7,7 +7,7 @@
 // The Python and template helpers at the end are shared with flask.mjs.
 import { readdirSync } from "node:fs";
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
-import { describeProjectId, readText } from "./shared.mjs";
+import { describeProjectId, lineAt, lineStart, readText } from "./shared.mjs";
 
 const VARIABLE = "CRITIQS_PROJECT_ID";
 const APP = "django_critiqs";
@@ -298,10 +298,6 @@ export function changedLines(before, after) {
   return ops.filter(({ op }) => op !== "=").map(({ op, text }) => `${op} ${text}`);
 }
 
-export function lineAt(source, index) {
-  return source.slice(0, index).split("\n").length;
-}
-
 export function indent(text, prefix) {
   return text.split("\n").map((line) => (line === "" ? line : prefix + line)).join("\n");
 }
@@ -533,10 +529,6 @@ export function splitItems(source, open, close) {
   }
   finish(-1);
   return items;
-}
-
-function lineStart(source, index) {
-  return source.lastIndexOf("\n", index - 1) + 1;
 }
 
 /** Adds `text` as the last item of a bracketed list, on its own line when the list is laid out one item per line. */

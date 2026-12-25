@@ -201,7 +201,7 @@ export function createReviewProxy(config: ProxyConfig, deps: ProxyDeps) {
   let slowReads = 0;
   const slowPerLease = new Map<string, number>();
   const usage = new Map<string, { requests: number; bytes: number }>();
-  const builds = deps.builds ?? buildSource(deps.directory);
+  const builds = deps.builds ?? buildSource(deps.directory, { readTimeoutMs: limits.headersTimeoutMs + limits.bodyTimeoutMs });
 
   /** Headers every response carries; anything that isn't one of the proxy's documents is inert and may be framed only by the website. */
   const common = (headers: Headers) => {

@@ -8,7 +8,7 @@ import { frameCsp } from "../src/pages.ts";
 import { cachedReputation, fixtureReputation } from "../src/reputation.ts";
 import { createReviewProxy } from "../src/server.ts";
 import { budget } from "../src/limits.ts";
-import { limitedByProxy, passedByProxy, staysInFrame } from "../runtime/shim.ts";
+import { enterSubmitForm, limitedByProxy, passedByProxy, staysInFrame } from "../runtime/shim.ts";
 import { close, listen, PUBLIC_A, testWeb, v4 } from "./fixtures.ts";
 
 // How the proxy treats the people it serves, each reproduced against the real
@@ -509,5 +509,15 @@ describe("the frame's policy", () => {
     expect(directive("frame-src")).toBe("frame-src 'none'");
     expect(directive("object-src")).toBe("object-src 'none'");
     expect(directive("connect-src")).toBe("connect-src 'self'");
+  });
+
+  test("the shim's Enter keydown form handler ignores IME composition events", () => {
+    const form = { id: "search-form" };
+    expect(enterSubmitForm({ key: "Enter", isComposing: true }, { form, type: "text" })).toBeNull();
+    expect(enterSubmitForm({ key: "Enter", isComposing: false }, { form, type: "text" })).toBe(form);
+    expect(enterSubmitForm({ key: "Enter" }, { form, type: "search" })).toBe(form);
+    expect(enterSubmitForm({ key: "Enter", isComposing: false }, { form, type: "checkbox" })).toBeNull();
+    expect(enterSubmitForm({ key: "Enter", isComposing: false }, { form: null, type: "text" })).toBeNull();
+    expect(enterSubmitForm({ key: "a", isComposing: false }, { form, type: "text" })).toBeNull();
   });
 });

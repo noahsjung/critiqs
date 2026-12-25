@@ -5,8 +5,8 @@
 // scanner of object literals; anything it can't follow, it refuses with
 // complete instructions.
 import { isAbsolute, join, relative } from "node:path";
-import { dependsOn, describeProjectId, readText } from "./shared.mjs";
-import { changedLines, lineAt, maskScript, vue } from "./vue.mjs";
+import { applyEdits, dependsOn, describeProjectId, lineAt, readText } from "./shared.mjs";
+import { changedLines, maskScript, vue } from "./vue.mjs";
 
 const PACKAGE = "critiqs-nuxt";
 const CONFIGS = ["nuxt.config.ts", "nuxt.config.js", "nuxt.config.mjs", "nuxt.config.mts"];
@@ -536,8 +536,7 @@ export const nuxt = {
     if (edits.length === 0) {
       return { ok: true, action: "unchanged", writes: [], file, line: lineAt(src, read.listed.start), changed: [], preview: "", next: [] };
     }
-    let updated = src;
-    for (const [start, end, text] of [...edits].sort((a, b) => b[0] - a[0])) updated = updated.slice(0, start) + text + updated.slice(end);
+    const updated = applyEdits(src, edits);
     const after = readConfig(updated);
     return {
       ok: true,

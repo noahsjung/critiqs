@@ -152,6 +152,67 @@ describe("reputation", () => {
     expect(await fixture.allows(new URL("https://evil.example/any"), AbortSignal.timeout(1_000))).toBe(false);
     expect(await fixture.allows(new URL("https://fine.example/"), AbortSignal.timeout(1_000))).toBe(true);
   });
+
+  test("concurrent lookups for the same normalized key dedup into one provider call and survive an independent caller abort", async () => {
+    let calls = 0;
+    let providerSignal: AbortSignal | undefined;
+    let resolveLookup!: (value: ReadonlyMap<string, "safe" | "unsafe">) => void;
+    const check = cachedReputation({
+      lookup: async (keys, signal) => {
+        calls++;
+        providerSignal = signal;
+        return new Promise((resolve) => {
+          resolveLookup = resolve;
+        });
+      },
+    });
+    const firstAbort = new AbortController();
+    const secondAbort = new AbortController();
+    const first = check.allows(new URL("https://fine.example/page?a=1"), firstAbort.signal);
+    const second = check.allows(new URL("https://FINE.EXAMPLE./page?b=2"), secondAbort.signal);
+    await Bun.sleep(10);
+    expect(calls).toBe(1);
+    firstAbort.abort(new Error("caller 1 stopped"));
+    expect(await first).toBe(false);
+    expect(providerSignal?.aborted).toBe(false);
+    resolveLookup(new Map([["https://fine.example/page", "safe"]]));
+    expect(await second).toBe(true);
+    // The resolved verdict was cached for subsequent requests.
+    expect(await check.allows(new URL("https://fine.example/page?c=3"), AbortSignal.timeout(1_000))).toBe(true);
+    expect(calls).toBe(1);
+  });
+
+  test("concurrent errors and shared lookup timeouts fail closed without caching", async () => {
+    let calls = 0;
+    let mode: "throw" | "hang" | "safe" = "throw";
+    const check = cachedReputation(
+      {
+        lookup: async (keys, signal) => {
+          calls++;
+          if (mode === "throw") {
+            await Bun.sleep(10);
+            throw new Error("provider down");
+          }
+          if (mode === "hang") {
+            return new Promise((_resolve, reject) => {
+              signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+            });
+          }
+          return new Map(keys.map((key) => [key, "safe"] as const));
+        },
+      },
+      { timeoutMs: 40 },
+    );
+    const url = new URL("https://fine.example/x");
+    const [a, b] = await Promise.all([check.allows(url, AbortSignal.timeout(1_000)), check.allows(url, AbortSignal.timeout(1_000))]);
+    expect([a, b, calls]).toEqual([false, false, 1]);
+    mode = "hang";
+    expect(await check.allows(url, AbortSignal.timeout(1_000))).toBe(false);
+    expect(calls).toBe(2);
+    mode = "safe";
+    expect(await check.allows(url, AbortSignal.timeout(1_000))).toBe(true);
+    expect(calls).toBe(3);
+  });
 });
 
 describe("limits", () => {
