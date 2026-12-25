@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { detectApp, FRAMEWORKS } from "../bin/frameworks/index.mjs";
+import { tempFolder } from "./temp-folder.ts";
 
 const angular = FRAMEWORKS.find((adapter) => adapter.id === "angular")!;
 
@@ -43,7 +43,7 @@ export const appConfig: ApplicationConfig = {
 `;
 
 function app(files: Record<string, string>) {
-  const root = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "critiqs-angular-"));
+  const root = tempFolder("critiqs-angular-");
   for (const [name, text] of Object.entries({ "package.json": PACKAGE, "angular.json": WORKSPACE, ...files })) {
     mkdirSync(dirname(join(root, name)), { recursive: true });
     writeFileSync(join(root, name), text);
