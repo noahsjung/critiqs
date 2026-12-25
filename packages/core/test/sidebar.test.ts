@@ -45,6 +45,24 @@ test("unread and tag filters combine", () => {
   expect(ids(groupThreads(threads, view, filters))).toEqual([["other-screen", ["elsewhere"]]]);
 });
 
+test("tag filtering matches normalized keys across many threads while preserving newest-first order", () => {
+  const batch = Array.from({ length: 60 }, (_, index) =>
+    thread({
+      id: `live-${index}`,
+      lastActivityAt: index,
+      tags: index % 3 === 0 ? ["  BUG  "] : index % 5 === 0 ? ["ux"] : ["other"],
+    }),
+  );
+  const groups = groupThreads(batch, view, { ...DEFAULT_FILTERS, tags: ["bug", "UX"] });
+  expect(groups).toHaveLength(1);
+  expect(groups[0]!.placement).toBe("current-view");
+  const expected = batch
+    .filter((_, index) => index % 3 === 0 || index % 5 === 0)
+    .sort((a, b) => b.lastActivityAt - a.lastActivityAt)
+    .map((item) => item.id);
+  expect(groups[0]!.threads.map((item) => item.id)).toEqual(expected);
+});
+
 test("Has ticket shows only threads linked to a ticket, with the other filters", () => {
   const linked = [
     thread({ id: "live-ticket", lastActivityAt: 5, hasTicket: true }),

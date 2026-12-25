@@ -69,6 +69,10 @@ export function provideCritiqs(options: Settings): EnvironmentProviders {
   return makeEnvironmentProviders([provideEnvironmentInitializer(() => startCritiqs(options))]);
 }
 
+function wanted(options: CritiqsAngularOptions): boolean {
+  return options.requireProjectId !== true || (typeof options.projectId === "string" && options.projectId.trim() !== "");
+}
+
 function startCritiqs(options: Settings): void {
   if (!isPlatformBrowser(inject(PLATFORM_ID))) return;
   const zone = inject(NgZone);
@@ -76,6 +80,7 @@ function startCritiqs(options: Settings): void {
   let settings: CritiqsAngularOptions | null = null;
   let critiqs: Critiqs | null = null;
   let instance: CritiqsInstance | null = null;
+  let loading = false;
   let destroyed = false;
   let reported = false;
 
@@ -93,7 +98,27 @@ function startCritiqs(options: Settings): void {
 
   // Mounts once both the settings and the module are ready; afterwards replaces the settings.
   const apply = () => {
-    if (destroyed || settings === null || critiqs === null) return;
+    if (destroyed || settings === null) return;
+    if (critiqs === null) {
+      if (loading || !wanted(settings)) return;
+      loading = true;
+      // Outside the zone, so loading Critiqs never delays the app becoming stable.
+      zone
+        .runOutsideAngular(() => import("critiqs"))
+        .then(
+          (module) => {
+            loading = false;
+            critiqs = module;
+            apply();
+          },
+          (error: unknown) => {
+            loading = false;
+            console.error("Critiqs: couldn't load critiqs.", error);
+          },
+        );
+      return;
+    }
+    if (instance === null && !wanted(settings)) return;
     const { router = true, ...shared } = settings;
     const { mountCritiqs } = critiqs;
     if (router && routes !== null) shared.restoreContext ??= routes.restore;
@@ -113,18 +138,8 @@ function startCritiqs(options: Settings): void {
     });
   } else {
     settings = options;
+    apply();
   }
-
-  // Outside the zone, so loading Critiqs never delays the app becoming stable.
-  zone
-    .runOutsideAngular(() => import("critiqs"))
-    .then(
-      (module) => {
-        critiqs = module;
-        apply();
-      },
-      (error: unknown) => console.error("Critiqs: couldn't load critiqs.", error),
-    );
 
   inject(DestroyRef).onDestroy(() => {
     destroyed = true;

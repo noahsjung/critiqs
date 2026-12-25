@@ -1,53 +1,17 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { eventPath } from "./root.ts";
 
-/**
- * Increments whenever the prototype's page changes: elements added or
- * removed, attributes changed, the URL changed, or resizing. Critiqs's own shadow
- * root is not observed. Changes within a frame are combined.
- */
-export function usePageVersion(): number {
-  const [version, setVersion] = useState(0);
-  useEffect(() => {
-    let frame = 0;
-    const bump = () => {
-      if (frame !== 0) return;
-      frame = requestAnimationFrame(() => {
-        frame = 0;
-        setVersion((value) => value + 1);
-      });
-    };
-    const observer = new MutationObserver(bump);
-    // The whole document, not today's <body>: client routers such as Astro's replace the body on navigation.
-    observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, characterData: true });
-    window.addEventListener("popstate", bump);
-    window.addEventListener("hashchange", bump);
-    window.addEventListener("resize", bump);
-    // pushState and replaceState fire no event, so notice URL changes by checking.
-    let href = window.location.href;
-    const poll = setInterval(() => {
-      if (window.location.href === href) return;
-      href = window.location.href;
-      bump();
-    }, 500);
-    return () => {
-      clearInterval(poll);
-      cancelAnimationFrame(frame);
-      observer.disconnect();
-      window.removeEventListener("popstate", bump);
-      window.removeEventListener("hashchange", bump);
-      window.removeEventListener("resize", bump);
-    };
-  }, []);
-  return version;
-}
-
 /** Calls `read` every frame while active and re-renders when its result changes. */
-export function useFrameValue<T>(read: () => T, active: boolean, equal: (a: T, b: T) => boolean): T {
-  const [value, setValue] = useState(read);
+export function useFrameValue<T>(
+  read: () => T,
+  active: boolean,
+  equal: (a: T, b: T) => boolean,
+  inactiveInitial?: T,
+): T {
+  const [value, setValue] = useState<T>(() => (!active && inactiveInitial !== undefined ? inactiveInitial : read()));
   const readRef = useRef(read);
   readRef.current = read;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!active) return;
     let frame = 0;
     const tick = () => {

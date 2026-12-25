@@ -1,8 +1,8 @@
 import { api } from "@critiqs/backend/api";
-import { loadExport, type Page, type ReactionRow, type ThreadDetail, type ThreadDetailPage } from "@critiqs/core";
+import { aggregateReactionsByMessage, loadExport, type Page, type ReactionRow, type ThreadDetail, type ThreadDetailPage } from "@critiqs/core";
 import { ConvexProviderWithAuth, type ConvexReactClient, useConvexAuth, usePaginatedQuery } from "convex/react";
 import { ConvexError, type GenericId as Id } from "convex/values";
-import { type ReactNode, useCallback, useSyncExternalStore } from "react";
+import { type ReactNode, useCallback, useMemo, useSyncExternalStore } from "react";
 import { anchorForBackend, creditsArg, type Deployment, locationForBackend, madeWithArg, mentionThreadArg, type PanelSurface, portalReturnArg } from "../deployment.ts";
 import { uploadCapture, uploadFile } from "../capture-upload.ts";
 import { useUtcDay } from "../hooks.ts";
@@ -79,7 +79,7 @@ export function convexTransport(client: ConvexReactClient, deployment: Deploymen
     },
     useProject: (projectId) =>
       useQueryState(api.projects.get, projectId === null ? "skip" : { projectId: projectId as Id<"projects"> }),
-    useMyProjects: (enabled) => flatten(useAllPages(api.projects.listMine, enabled ? {} : "skip")),
+    useMyProjects: (enabled) => useFlattenedPages(useAllPages(api.projects.listMine, enabled ? {} : "skip")),
     useMyOrganizations: (enabled) => useQueryState(api.organizations.mine, enabled ? {} : "skip"),
     useOrganization: (organizationId) => useQueryState(api.organizations.get, organizationId === null ? "skip" : { organizationId }),
     renameOrganization: (organizationId, name) => change(mutation(api.organizations.rename, { organizationId, name })),
@@ -88,7 +88,7 @@ export function convexTransport(client: ConvexReactClient, deployment: Deploymen
     setMemberRole: (args) => change(mutation(api.organizations.setRole, args)),
     removeMember: (args) => change(mutation(api.organizations.removeMember, args)),
     useThreads: (projectId) =>
-      flatten(useAllPages(api.threads.list, projectId === null ? "skip" : { projectId: projectId as Id<"projects"> })),
+      useFlattenedPages(useAllPages(api.threads.list, projectId === null ? "skip" : { projectId: projectId as Id<"projects"> })),
     useParticipants: (projectId, query, threadId = null) => {
       const thread = mentionThreadArg(deployment, threadId);
       return useQueryState(
@@ -106,7 +106,9 @@ export function convexTransport(client: ConvexReactClient, deployment: Deploymen
       change(mutation(api.notifications.setSettings, { projectId: projectId as Id<"projects">, ...settings })),
     useThread: (threadId) => {
       const args = { threadId: threadId as Id<"threads"> };
-      return combineThread(useAllPages(api.threads.get, args), useAllPages(api.threads.listReactions, args));
+      const pages = useAllPages(api.threads.get, args);
+      const reactions = useAllPages(api.threads.listReactions, args);
+      return useMemo(() => combineThread(pages, reactions), [pages, reactions]);
     },
 
     syncReviewer: () => mutation(api.users.sync, {}),
@@ -517,8 +519,14 @@ function recentUploads<F>(keep = 4): Map<string, F> {
   return files;
 }
 
-function flatten<T>(state: QueryState<{ page: T[] }[]>): QueryState<T[]> {
-  return state.status === "ready" ? { status: "ready", data: state.data.flatMap((page) => page.page) } : state;
+function useFlattenedPages<T>(state: QueryState<{ page: T[] }[]>): QueryState<T[]> {
+  const pages = state.status === "ready" ? state.data : null;
+  const ready = useMemo(
+    (): QueryState<T[]> | null => (pages === null ? null : { status: "ready", data: pages.flatMap((page) => page.page) }),
+    [pages],
+  );
+  if (state.status !== "ready") return state;
+  return ready ?? { status: "ready", data: [] };
 }
 
 /** One discussion from its message pages and reaction pages. */
@@ -528,7 +536,7 @@ function combineThread(
 ): QueryState<ThreadDetail> {
   if (pages.status !== "ready") return pages;
   if (reactions.status !== "ready") return reactions;
-  const rows = reactions.data.flatMap((page) => page.page);
+  const reactionsByMessage = aggregateReactionsByMessage(reactions.data.flatMap((page) => page.page));
   const { page: _page, isDone: _isDone, continueCursor: _cursor, ...thread } = pages.data[0]!;
   return {
     status: "ready",
@@ -536,17 +544,10 @@ function combineThread(
       ...thread,
       messages: pages.data
         .flatMap((page) => page.page)
-        .map((message) => {
-          const byEmoji = new Map<string, { emoji: string; count: number; mine: boolean }>();
-          for (const reaction of rows) {
-            if (reaction.messageId !== message._id) continue;
-            const entry = byEmoji.get(reaction.emoji) ?? { emoji: reaction.emoji, count: 0, mine: false };
-            entry.count++;
-            entry.mine ||= reaction.mine;
-            byEmoji.set(reaction.emoji, entry);
-          }
-          return { ...message, reactions: [...byEmoji.values()] };
-        }),
+        .map((message) => ({
+          ...message,
+          reactions: reactionsByMessage.get(message._id) ?? [],
+        })),
     },
   };
 }

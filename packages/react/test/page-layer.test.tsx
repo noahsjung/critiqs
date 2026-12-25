@@ -307,3 +307,162 @@ test("without the Navigation API, going back or forward and a new fragment are s
   window.dispatchEvent(new Event("hashchange"));
   expect(addresses()).toEqual(["/other", "/other#reviews"]);
 });
+
+test("page changes are noticed after a client router replaces <body>", async () => {
+  const { panel, events } = await start();
+  const initial = await act(async () =>
+    panel.request("display", {
+      ...NOTHING,
+      watch: [{ threadId: "shown", location: at("save") }],
+      pins: [{ threadId: "shown", authorName: "Dana", unread: false, resolved: false, tickets: [] }],
+    }),
+  );
+  expect(initial.located.shown?.status).toBe("found");
+
+  const swapped = document.createElement("body");
+  document.documentElement.replaceChild(swapped, document.body);
+  // Keep host attached in the new body, as Astro's persisted host does.
+  swapped.append(host!);
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 40)));
+  const afterSwap = events.state!.at(-1)!;
+  expect(afterSwap.version).toBeGreaterThan(initial.version);
+  expect(afterSwap.located.shown).toEqual({ status: "not-found" });
+
+  // A watched element added to the new body is also observed.
+  const replacement = button("save");
+  swapped.append(replacement);
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 40)));
+  const afterAdd = events.state!.at(-1)!;
+  expect(afterAdd.version).toBeGreaterThan(afterSwap.version);
+  expect(afterAdd.located.shown?.status).toBe("found");
+});
+
+test("unrelated DOM mutations keep PageLink state identity stable while still notifying activity listeners", async () => {
+  const transports = directTransports();
+  await start({ transports });
+  const link = new PageLink(panelEndpoint(transports[0], { channel: CHANNEL }), { initial: layer!.state() });
+  link.display({
+    ...NOTHING,
+    watch: [{ threadId: "shown", location: at("save") }],
+    pins: [{ threadId: "shown", authorName: "Dana", unread: false, resolved: false, tickets: [] }],
+  });
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 40)));
+
+  const beforeState = link.getState();
+  let notifications = 0;
+  const stop = link.subscribe(() => void notifications++);
+
+  const noise = document.createElement("span");
+  noise.textContent = "typing...";
+  page!.append(noise);
+  noise.textContent = "still typing...";
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 40)));
+
+  // Subscribers (such as thumbnail settling) still hear page activity, while getState()
+  // keeps its exact object identity so useSyncExternalStore consumers skip re-rendering.
+  expect(notifications).toBeGreaterThan(0);
+  expect(link.getState()).toBe(beforeState);
+  stop();
+  link.close();
+});
+
+test("replacing an anchor or trigger DOM node re-draws pins onto the new live node even when triggers boolean state is equal", async () => {
+  const transports = directTransports();
+  const { events, shadow } = await start({ transports });
+  const link = new PageLink(panelEndpoint(transports[0], { channel: CHANNEL }), { initial: layer!.state() });
+  const triggerBtn = button("trigger-btn");
+  triggerBtn.setAttribute("aria-expanded", "false");
+  triggerBtn.getBoundingClientRect = () => new DOMRect(40, 80, 120, 30);
+  page!.append(triggerBtn);
+
+  const trigger = {
+    target: { purposeId: "trigger-btn", recordKey: null, clues: { tagName: "button", role: null, label: "trigger-btn", path: "" } },
+    surface: "popover" as const,
+    safeAutoOpen: true,
+  };
+
+  link.display({
+    ...NOTHING,
+    watch: [
+      { threadId: "live", location: at("save") },
+      { threadId: "hidden", location: at("inside-popover"), trigger },
+    ],
+    pins: [
+      { threadId: "live", authorName: "Dana", unread: false, resolved: false, tickets: [] },
+      { threadId: "hidden", authorName: "Sam", unread: false, resolved: false, tickets: [] },
+    ],
+  });
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+  const initial = link.getState();
+  expect(initial.located.live?.status).toBe("found");
+  expect(initial.located.hidden).toEqual({ status: "not-found" });
+  expect(initial.triggers).toEqual({ hidden: true });
+
+  // 1. Replace the trigger button with a new DOM node at a different position.
+  //    state.triggers stays `{ hidden: true }` (equal measured state!), so PageLink keeps its
+  //    state object identity, yet the hint pin MUST move to the new live trigger node.
+  const freshTrigger = button("trigger-btn");
+  freshTrigger.setAttribute("aria-expanded", "false");
+  freshTrigger.getBoundingClientRect = () => new DOMRect(300, 220, 120, 30);
+  triggerBtn.replaceWith(freshTrigger);
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+
+  expect(link.getState()).toBe(initial);
+  const hintPin = shadow.querySelector<HTMLButtonElement>(".pin.hint")!;
+  expect(hintPin).not.toBeNull();
+  expect(hintPin.style.left).toBe("420px");
+  expect(hintPin.style.top).toBe("220px");
+  await act(async () => hintPin.click());
+  const clickedHint = events.pin!.at(-1)!;
+  expect(clickedHint.threadId).toBe("hidden");
+  expect(clickedHint.hint).toBe(true);
+  expect(layer!.element(clickedHint.occurrence.ref) === freshTrigger).toBe(true);
+
+  // 2. Replace the live anchor node with a new DOM node carrying the same data-critiqs-id.
+  const oldAnchor = page!.querySelector('[data-critiqs-id="save"]')!;
+  const freshAnchor = button("save");
+  freshAnchor.getBoundingClientRect = () => new DOMRect(120, 160, 100, 30);
+  oldAnchor.replaceWith(freshAnchor);
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+
+  const livePin = shadow.querySelector<HTMLButtonElement>(".pin:not(.hint)")!;
+  expect(livePin).not.toBeNull();
+  expect(livePin.style.left).toBe("220px");
+  expect(livePin.style.top).toBe("160px");
+  await act(async () => livePin.click());
+  const clickedLive = events.pin!.at(-1)!;
+  expect(clickedLive.threadId).toBe("live");
+  expect(layer!.element(clickedLive.occurrence.ref) === freshAnchor).toBe(true);
+  link.close();
+});
+
+test("PageLink preserves located and context identity across URL changes while still notifying listeners", async () => {
+  setURL("https://shop.example/settings");
+  const transports = apartTransports();
+  await start({ transports });
+  const link = new PageLink(panelEndpoint(transports[0], { channel: CHANNEL }));
+  await link.connect();
+  link.display({
+    ...NOTHING,
+    watch: [{ threadId: "shown", location: at("save") }],
+    pins: [],
+  });
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+
+  const before = link.getState();
+  let notifications = 0;
+  const stop = link.subscribe(() => void notifications++);
+
+  window.history.pushState(null, "", "/settings?tab=billing");
+  window.dispatchEvent(new Event("popstate"));
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+
+  const after = link.getState();
+  expect(notifications).toBeGreaterThan(0);
+  expect(after.version).toBeGreaterThan(before.version);
+  expect(after.url).toBe("https://shop.example/settings?tab=billing");
+  expect(after.context).toBe(before.context);
+  expect(after.located).toBe(before.located);
+  stop();
+  link.close();
+});

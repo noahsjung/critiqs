@@ -3,6 +3,7 @@ export * from "./base64url.ts";
 export * from "./anchor.ts";
 export * from "./trigger.ts";
 export * from "./read-state.ts";
+export * from "./reactions.ts";
 export * from "./sidebar.ts";
 export * from "./sites.ts";
 export * from "./public-suffix.ts";

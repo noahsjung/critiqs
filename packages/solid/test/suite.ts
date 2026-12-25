@@ -47,6 +47,45 @@ export function critiqsSuite(label: string, solid: SolidApi) {
     calls.length = 0;
   };
 
+  test(`${label}: with requireProjectId and no project ID, does not load Critiqs until an ID arrives`, async () => {
+    reset();
+    const loadsBefore = loads.count;
+    const [projectId, setProjectId] = solid.createSignal<string | undefined>("   ");
+    const dispose = solid.createRoot((dispose) => {
+      solid.createComponent(Critiqs, {
+        get projectId() {
+          return projectId();
+        },
+        requireProjectId: true,
+      });
+      return dispose;
+    });
+    await settle(solid);
+    expect(loads.count).toBe(loadsBefore);
+    expect(calls).toEqual([]);
+
+    setProjectId("p-late");
+    await settle(solid);
+    expect(calls).toEqual([
+      ["mount", { projectId: "p-late", requireProjectId: true, backend: undefined, version: undefined, getContext: undefined, restoreContext: undefined }],
+    ]);
+    dispose();
+    expect(calls.at(-1)).toEqual(["destroy"]);
+  });
+
+  test(`${label}: without requireProjectId, loads Critiqs for optional setup`, async () => {
+    reset();
+    const dispose = solid.createRoot((dispose) => {
+      solid.createComponent(Critiqs, {});
+      return dispose;
+    });
+    await settle(solid);
+    expect(calls.map(([kind, options]) => [kind, options?.projectId, options?.requireProjectId])).toEqual([
+      ["mount", undefined, undefined],
+    ]);
+    dispose();
+  });
+
   test(`${label}: renders nothing and starts Critiqs with every setting after the first render`, async () => {
     reset();
     const app = render();

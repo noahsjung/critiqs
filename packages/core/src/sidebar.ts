@@ -62,16 +62,25 @@ const GROUP_ORDER: ThreadPlacement[] = ["current-view", "other-view", "other-scr
  */
 export function groupThreads(threads: SidebarThread[], view: SidebarView, filters: SidebarFilters = DEFAULT_FILTERS): SidebarGroup[] {
   const groups = new Map<ThreadPlacement, SidebarThread[]>();
+  const wantedTags = filters.tags.length > 0 ? new Set(filters.tags.map(tagKey)) : null;
   for (const thread of threads) {
     const placement = placementOf(thread, view);
-    if (!matchesFilters(thread, placement, filters)) continue;
-    groups.set(placement, [...(groups.get(placement) ?? []), thread]);
+    if (!matchesFilters(thread, placement, filters, wantedTags)) continue;
+    let grouped = groups.get(placement);
+    if (grouped === undefined) {
+      grouped = [];
+      groups.set(placement, grouped);
+    }
+    grouped.push(thread);
   }
-  return GROUP_ORDER.flatMap((placement) => {
+  const result: SidebarGroup[] = [];
+  for (const placement of GROUP_ORDER) {
     const grouped = groups.get(placement);
-    if (grouped === undefined) return [];
-    return [{ placement, threads: grouped.sort((a, b) => b.lastActivityAt - a.lastActivityAt) }];
-  });
+    if (grouped === undefined) continue;
+    grouped.sort((a, b) => b.lastActivityAt - a.lastActivityAt);
+    result.push({ placement, threads: grouped });
+  }
+  return result;
 }
 
 /**
@@ -97,15 +106,17 @@ function placementOf(thread: SidebarThread, view: SidebarView): ThreadPlacement 
   return view.isLive(thread.id) ? "current-view" : "other-view";
 }
 
-function matchesFilters(thread: SidebarThread, placement: ThreadPlacement, filters: SidebarFilters): boolean {
+function matchesFilters(
+  thread: SidebarThread,
+  placement: ThreadPlacement,
+  filters: SidebarFilters,
+  wantedTags: ReadonlySet<string> | null,
+): boolean {
   if (thread.status === "deleted") return false;
   if (filters.status !== "all" && thread.status !== filters.status) return false;
   if (filters.unreadOnly && !thread.unread) return false;
   if (filters.hasTicket === true && thread.hasTicket !== true) return false;
-  if (filters.tags.length > 0) {
-    const wanted = new Set(filters.tags.map(tagKey));
-    if (!thread.tags.some((tag) => wanted.has(tagKey(tag)))) return false;
-  }
+  if (wantedTags !== null && !thread.tags.some((tag) => wantedTags.has(tagKey(tag)))) return false;
   if (filters.screens === "current" && placement !== "current-view" && placement !== "other-view") return false;
   return true;
 }

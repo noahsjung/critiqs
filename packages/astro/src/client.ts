@@ -5,7 +5,8 @@
 // so it stays mounted (sidebar, sign-in, drafts) across navigations, once per
 // page. Each page's route is reported as the screen, and a thread on another
 // page is shown by navigating there.
-import { type CritiqsInstance, type CritiqsOptions, type HostContext, mountCritiqs, ROUTE_PARAM_PREFIX, type RestoreRequest, routeContext, routePath } from "critiqs";
+import type { CritiqsInstance, CritiqsOptions, HostContext, RestoreRequest } from "critiqs";
+import { ROUTE_PARAM_PREFIX, routeContext, routePath } from "critiqs/router";
 import { ROUTE_META } from "./marker.js";
 
 /** The settings that are functions, so they come from a script on the page rather than astro.config. */
@@ -40,6 +41,8 @@ interface State {
   hooks: CritiqsHooks;
   router: Router | null;
   instance: CritiqsInstance | null;
+  loading: boolean;
+  listening: boolean;
 }
 
 /** The element Critiqs puts its shadow root on, appended to the page's body. */
@@ -52,7 +55,12 @@ const PERSIST_ID = "critiqs";
 // dev server reloads it.
 const store = globalThis as { [key: symbol]: State | undefined };
 const KEY = Symbol.for("critiqs-astro");
-const state: State = (store[KEY] ??= { settings: null, hooks: {}, router: null, instance: null });
+const state: State = (store[KEY] ??= { settings: null, hooks: {}, router: null, instance: null, loading: false, listening: false });
+
+/** Whether these settings want Critiqs loaded: always, unless `requireProjectId` is set with no project ID. */
+function wanted(settings: Settings): boolean {
+  return settings.requireProjectId !== true || (typeof settings.projectId === "string" && settings.projectId.trim() !== "");
+}
 
 /**
  * Starts Critiqs with the settings from astro.config, or updates it when it
@@ -67,9 +75,24 @@ export function startCritiqs(settings: Settings, router: Router | null = null): 
     reportRoute();
     return;
   }
-  state.instance = mountCritiqs(options(settings));
-  reportRoute();
-  keepAcrossNavigations();
+  if (state.loading || !wanted(settings)) return;
+  state.loading = true;
+  import("critiqs").then(
+    (loaded) => {
+      state.loading = false;
+      if (state.instance !== null || state.settings === null || !wanted(state.settings)) return;
+      state.instance = loaded.mountCritiqs(options(state.settings));
+      reportRoute();
+      if (!state.listening) {
+        state.listening = true;
+        keepAcrossNavigations();
+      }
+    },
+    (error: unknown) => {
+      state.loading = false;
+      console.error("Critiqs: couldn't load Critiqs.", error);
+    },
+  );
 }
 
 /**
