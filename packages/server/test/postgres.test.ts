@@ -685,6 +685,98 @@ function definePostgresTests(adminUrl: string) {
     expect(counts.rows[0]).toEqual({ critiqs: 1, app: 1 });
   });
 
+  test("Postgres: one query makes each transaction serializable and sets its search path, on a reused connection, after a rollback, and on a retry", async () => {
+    // One connection each, so every transaction and query reuses it, and a schema name that needs its quoting.
+    const bun = new Bun.SQL({ url: await ready, max: 1, bigint: true });
+    closers.push(() => bun.close());
+    const pool = new (await pgModule()).Pool({ connectionString: await ready, max: 1 });
+    closers.push(() => pool.end());
+    for (const [name, driver] of [["Bun.SQL", bunPgDriver(bun)], ["pg", pgDriver(pool as never)]] as const) {
+      const schema = `${freshSchema()} "odd"; $1 ? 'x' -- \\`;
+      const quoted = `"${schema.replaceAll('"', '""')}"`;
+      const settings = `SELECT current_setting('transaction_isolation') AS isolation, current_setting('search_path') AS path, pg_backend_pid() AS pid`;
+      type Settings = { isolation: string; path: string; pid: number };
+      let queries = 0;
+      let read!: () => Promise<Settings>;
+      let refuse!: () => Promise<unknown>;
+      const recording: PgDriver = {
+        ...driver,
+        transaction: (work) =>
+          driver.transaction((client) => {
+            read = async () => (await client.query<Settings>(settings))[0]!;
+            refuse = () => client.query("DO $$ BEGIN RAISE EXCEPTION 'conflict' USING ERRCODE = 'serialization_failure'; END $$");
+            return work({ query: (text, params) => (queries++, client.query(text, params)) });
+          }),
+      };
+      const store = await PostgresStore.open(recording, { schema });
+      const outside = async () => (await driver.query<Settings>(settings))[0]!;
+      const before = await outside();
+      expect(before.isolation).toBe("read committed");
+      expect(before.path).not.toContain("odd");
+      const inside = { isolation: "serializable", path: `${quoted}, pg_temp`, pid: before.pid };
+
+      queries = 0;
+      await store.transaction(async () => undefined);
+      expect({ name, queries }).toEqual({ name, queries: 1 });
+
+      const committed = await store.transaction(async (s) => {
+        await s.users.insert(user("committed"));
+        return await read();
+      });
+      expect({ name, ...committed }).toEqual({ name, ...inside });
+      expect(await outside()).toEqual(before);
+
+      // A duplicate key rolls the transaction back and, unlike an error of the operation's own, leaves pg's connection in the pool.
+      let rolledBack: Settings | null = null;
+      const duplicate = await store
+        .transaction(async (s) => {
+          rolledBack = await read();
+          await s.users.insert(user("rolled-back"));
+          await s.users.insert(user("committed"));
+        })
+        .catch((error: unknown) => error);
+      expect(sqlState(duplicate)).toBe("23505");
+      expect(rolledBack as Settings | null).toEqual(inside);
+      expect(await outside()).toEqual(before);
+
+      // The database refuses the first attempt as a serialization failure, so the operation runs again.
+      const attempts: Settings[] = [];
+      await store.transaction(async (s) => {
+        attempts.push(await read());
+        await s.users.insert(user("retried"));
+        if (attempts.length === 1) await refuse();
+      });
+      expect({ name, attempts }).toEqual({ name, attempts: [inside, inside] });
+      expect(await outside()).toEqual(before);
+
+      const saved = await driver.query<{ token: string }>(`SELECT token FROM ${quoted}.users ORDER BY seq`);
+      expect({ name, saved: saved.map((row) => row.token) }).toEqual({ name, saved: ["committed", "retried"] });
+    }
+  });
+
+  test("Postgres: a transaction whose isolation or search path can't be set fails before its work starts", async () => {
+    const pg = await openWithPg(await ready, () => import("pg"));
+    closers.push(() => pg.close!());
+    for (const [name, driver] of [["Bun.SQL", shared], ["pg", pg]] as const) {
+      const schema = freshSchema();
+      await migrate(driver, schema);
+      for (const [setting, wrong, code] of [["SERIALIZABLE", "UNKNOWN", "42601"], ["search_path", "work_mem", "22023"]] as const) {
+        let broken = false;
+        const breaking: PgDriver = {
+          ...driver,
+          transaction: (work) => driver.transaction((client) => work({ query: (text, params) => client.query(broken ? text.replace(setting, wrong) : text, params) })),
+        };
+        const store = await PostgresStore.open(breaking, { schema });
+        broken = true;
+        let started = false;
+        const error = await store.transaction(async () => void (started = true)).catch((caught: unknown) => caught);
+        expect({ name, setting, started, code: sqlState(error) }).toEqual({ name, setting, started: false, code });
+        broken = false;
+        expect(await store.transaction((s) => s.users.byToken("nobody"))).toBeNull();
+      }
+    }
+  });
+
   test("Postgres: an operation that catches a failed statement fails, and a duplicate key isn't retried", async () => {
     const pg = await openWithPg(await ready, () => import("pg"));
     closers.push(() => pg.close!());

@@ -6,6 +6,8 @@ export interface PgQueryClient {
   /**
    * Runs one statement with `$1`-style parameters and returns its rows, with
    * `bigint` and `numeric` values as numbers and `bytea` as a Uint8Array.
+   * Without parameters it may hold several statements, as a migration and the
+   * start of every store transaction do.
    */
   query<T>(text: string, params?: PgValue[]): Promise<T[]>;
 }

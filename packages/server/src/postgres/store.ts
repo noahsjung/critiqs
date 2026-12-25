@@ -734,8 +734,8 @@ export class PostgresStore implements ServerStore {
       const state = { conflicted: false };
       try {
         return await this.driver.transaction(async (client) => {
-          await client.query("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE");
-          await client.query(`SET LOCAL search_path TO ${searchPath(this.schema)}`);
+          // Both settings in one query, so a transaction waits for one round trip, not two; each ends with the transaction.
+          await client.query(`SET TRANSACTION ISOLATION LEVEL SERIALIZABLE; SET LOCAL search_path TO ${searchPath(this.schema)}`);
           const sql = connectionSql(client, state);
           const innerStore = sqlStore(sql, dialect, this.options);
           const transaction: Transaction = { open: true, joined: [], sql, store: undefined!, records: undefined! };
