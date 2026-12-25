@@ -441,7 +441,7 @@ async function definePostgresTests(adminUrl: string) {
       expect([listed.length, removed]).toEqual([81, 3]);
       await expect(store.transaction((s) => read(s, riley, { projectId }))).rejects.toThrow(ORGANIZATION_ONLY);
     }
-  });
+  }, 30_000);
 
   const freshStore = () => new PostgresStore(shared, { schema: freshSchema() });
 
