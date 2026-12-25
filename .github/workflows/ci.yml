@@ -74,8 +74,26 @@ jobs:
 
   # One real app per framework package (`check:consumer` in each), built
   # against the packed packages and checked in Chrome; needs the registries.
+  # Sharded across 4 runners so heavy builds (Nuxt, Angular, Svelte, Solid,
+  # Rails) don't contend on one machine, and Ruby/Python only install where needed.
   frameworks:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: nuxt-vue
+            filters: "--filter critiqs-nuxt --filter critiqs-vue"
+            polyglot: false
+          - name: angular-astro
+            filters: "--filter critiqs-angular --filter critiqs-astro"
+            polyglot: false
+          - name: svelte-solid-core
+            filters: "--filter critiqs-svelte --filter critiqs-solid --filter critiqs"
+            polyglot: false
+          - name: rails-python
+            filters: "--filter critiqs-rails --filter critiqs-django --filter critiqs-flask"
+            polyglot: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -86,15 +104,34 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
-      - uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4 # v1.346.0
+      - if: matrix.polyglot
+        uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4 # v1.346.0
         with:
           ruby-version: "3.4"
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - if: matrix.polyglot
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
+      - name: Verify every check:consumer package is assigned to a shard
+        if: matrix.name == 'rails-python'
+        run: |
+          bun -e '
+            const assigned = new Set(["critiqs-nuxt","critiqs-vue","critiqs-angular","critiqs-astro","critiqs-svelte","critiqs-solid","critiqs","critiqs-rails","critiqs-django","critiqs-flask"]);
+            const actual = new Set<string>();
+            for (const p of new Bun.Glob("packages/*/package.json").scanSync()) {
+              const m = await Bun.file(p).json();
+              if (m.scripts?.["check:consumer"]) actual.add(m.name);
+            }
+            const missing = [...actual].filter((n) => !assigned.has(n));
+            const extra = [...assigned].filter((n) => !actual.has(n));
+            if (missing.length || extra.length) {
+              console.error("frameworks shard list out of sync:", { missing, extra });
+              process.exit(1);
+            }
+          '
       - run: bun install --frozen-lockfile
       - run: bun run build
-      - run: bun run --filter './packages/*' check:consumer
+      - run: bun run --parallel ${{ matrix.filters }} check:consumer
 
   release-notes:
     if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
