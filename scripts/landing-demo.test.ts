@@ -1,8 +1,10 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, mock, test } from "bun:test";
+import type { BunPlugin } from "bun";
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fillContact } from "../apps/web/scripts/site-contact.ts";
 import { exportJson, exportMarkdown, exportThread, type FeedbackCollection } from "../packages/core/src/export.ts";
+import { buildDemo, LEFT_OUT } from "../site-src/build-demo.mjs";
 import { createDemoThreadCreator, exitCommentMode } from "../site-src/demo/mode.ts";
 import { DEMO_PROJECT_ID, DEMO_STORAGE_KEY } from "../site-src/demo/seed.ts";
 import { createMemoryBlobStore, DemoStore } from "../site-src/demo/store.ts";
@@ -314,5 +316,95 @@ describe("landing page HTML and demo bundle", () => {
 
     const checkTypes = Bun.spawnSync([join(ROOT, "node_modules/.bin/tsc"), "-p", "site-src/demo/tsconfig.json"], { cwd: ROOT });
     expect(checkTypes.exitCode).toBe(0);
+  });
+});
+
+describe("features left out of the demo bundle", () => {
+  const SRC = join(ROOT, "packages/react/src");
+
+  /** Changes package sources as the build reads them, as a refactor would. */
+  function edit(edits: { file: string; change: (source: string) => string }[]): BunPlugin {
+    return {
+      name: "edit-sources",
+      setup(build) {
+        build.onLoad({ filter: /packages\/react\/src\/.*\.tsx?$/ }, async (args) => {
+          const matching = edits.filter((entry) => entry.file === args.path);
+          if (matching.length === 0) return undefined;
+          const before = await Bun.file(args.path).text();
+          const after = matching.reduce((source, entry) => entry.change(source), before);
+          if (after === before) throw new Error(`The test changed nothing in ${args.path}.`);
+          return { contents: after, loader: args.path.endsWith("x") ? "tsx" : "ts" };
+        });
+      },
+    };
+  }
+
+  const failure = (edits: Parameters<typeof edit>[0]) =>
+    buildDemo({ plugins: [edit(edits)] }).then(
+      () => "built",
+      (error: Error) => [error.message, ...((error as AggregateError).errors ?? []).map(String)].join("\n"),
+    );
+
+  test("the bundle has none of their code", async () => {
+    const { files } = await buildDemo();
+    const ui = (name: string) => `packages/react/src/ui/${name}.tsx`;
+    expect(files).toContain(ui("ThreadView"));
+    for (const name of ["TagsAiDialog", "AiConnectionForm", "WebhookSettings", "TicketSettings", "YourAiDialog", "YourTrackersDialog", "BulkTickets"]) {
+      expect(files).not.toContain(ui(name));
+    }
+    expect(files.filter((file) => file.startsWith("packages/react/src/ui/mockup/"))).toEqual([]);
+  });
+
+  test("the demo keeps every one of them closed", async () => {
+    // site-src has no React of its own; the demo shares packages/react's.
+    mock.module("react", () => require(Bun.resolveSync("react", join(ROOT, "packages/react"))));
+    const { createDemoTransport, DEMO_DEPLOYMENT } = await import("../site-src/demo/transport.tsx");
+    const store = new DemoStore({ storage: memoryStorage(), blobs: createMemoryBlobStore() });
+    const transport = createDemoTransport(store);
+    const values: Record<string, unknown> = {
+      "deployment.mockups": DEMO_DEPLOYMENT.mockups,
+      "deployment.organizationMembers": DEMO_DEPLOYMENT.organizationMembers,
+      "deployment.personalAi": DEMO_DEPLOYMENT.personalAi,
+      "deployment.billing": DEMO_DEPLOYMENT.billing,
+      "deployment.tickets": DEMO_DEPLOYMENT.tickets,
+      "transport.mockups": transport.mockups,
+      "transport.billing": transport.billing,
+      "transport.tickets": transport.tickets,
+      "project.isOwner": store.getProject(DEMO_PROJECT_ID).isOwner,
+    };
+    for (const { from, closedBy } of LEFT_OUT) {
+      for (const name of closedBy.split(" and ")) {
+        expect({ from, name, known: name in values, on: Boolean(values[name]) }).toEqual({ from, name, known: true, on: false });
+      }
+    }
+  });
+
+  test("the build fails when an import they replace moves", async () => {
+    const message = await failure(
+      LEFT_OUT.map(({ importer, from }) => ({
+        file: join(SRC, importer),
+        change: (source: string) => source.replace(`"${from}"`, `"${dirname(from)}/./${from.split("/").at(-1)}"`),
+      })),
+    );
+    expect(message).toContain("The landing demo no longer leaves out:");
+    for (const name of LEFT_OUT.flatMap(({ leave }) => leave)) expect(message).toContain(`  ${name}, from `);
+  });
+
+  test("the build fails when a name they replace or keep is renamed", async () => {
+    const names = LEFT_OUT.flatMap(({ importer, from, leave, keep }) => [...leave, ...keep].map((name) => ({ importer, from, name })));
+    const messages = await Promise.all(
+      names.map(({ importer, from, name }) => {
+        // Everywhere but in a file's name, in both the file that has it and the one that imports it.
+        const change = (source: string) => source.replace(new RegExp(`\\b${name}\\b(?!\\.tsx?")`, "g"), `${name}Renamed`);
+        return failure([{ file: join(SRC, importer), change }, { file: join(SRC, dirname(importer), from), change }]);
+      }),
+    );
+    for (const [index, { name }] of names.entries()) expect(messages[index]).toMatch(new RegExp(`No matching export .* "${name}(Renamed)?"`));
+  });
+
+  test("the build fails when the importer no longer uses one", async () => {
+    const message = await failure([{ file: join(SRC, "App.tsx"), change: (source) => source.replace("<BillingDialog ", "<Toasts ") }]);
+    expect(message).toContain('BillingDialog, from "./ui/BillingDialog.tsx" in packages/react/src/App.tsx');
+    expect(message).not.toContain("TagsAiDialog");
   });
 });
