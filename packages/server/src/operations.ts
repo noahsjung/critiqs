@@ -1052,9 +1052,19 @@ export async function authorizedPageCapture(store: Store, identity: Identity | n
  * is also from before followers were recorded, the email worker records them.
  */
 export async function threadPageKey(store: Store, identity: Identity | null, args: { threadId: string }): Promise<string> {
-  const user = await requireUser(store, identity);
+  return (await threadPageKeyResult(store, identity, args)).key;
+}
+
+/** `threadPageKey`, also returning whether anything changed in storage: not when the thread already has its key. */
+export async function threadPageKeyResult(
+  store: Store,
+  identity: Identity | null,
+  args: { threadId: string },
+): Promise<{ key: string; changed: boolean }> {
+  const { user, changed: userChanged } = await syncUser(store, identity);
   const { thread } = await requireThread(store, user, args.threadId);
-  return await ensureThreadPageKey(store, thread, Date.now());
+  const hadKey = thread.pageKey !== undefined;
+  return { key: await ensureThreadPageKey(store, thread, Date.now()), changed: userChanged || !hadKey };
 }
 
 // ---------------------------------------------------------------------------

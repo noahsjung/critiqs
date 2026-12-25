@@ -176,6 +176,8 @@ const SESSION_COOKIE = "critiqs_session";
 const ATTEMPT_COOKIE = "critiqs_sign_in";
 /** Header every API call carries. Browsers send custom headers cross-site only after a preflight this server never allows. */
 const REQUEST_HEADER = "X-Critiqs-Request";
+/** On the answer to a change: the version `/changes` reports once the change is saved, so the page that made it reloads once. */
+const VERSION_HEADER = "X-Critiqs-Version";
 const WORKER_MS = 60_000;
 /** Largest API call or sign-in form, so requests can't exhaust the host app's memory. */
 const MAX_JSON_BYTES = 1024 * 1024;
@@ -652,7 +654,6 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
       // This server doesn't store mockups yet; its /critiqs/config doesn't offer them.
       args.mockup === undefined ? ops.createThread(s, id, args, webhookUrlContext()) : fail("unavailable", "Mockups aren't available on this Critiqs server."),
     reply: (args) => (s, id) => ops.reply(s, id, args, webhookUrlContext()),
-    threadPageKey: (args) => (s, id) => ops.threadPageKey(s, id, args),
     editMessage: (args) => (s, id) => ops.editMessage(s, id, args),
     toggleReaction: (args) => (s, id) => ops.toggleReaction(s, id, args),
     setStatus: (args) => (s, id) => ops.setStatus(s, id, args),
@@ -691,6 +692,8 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     markUnread: async (args: { threadId: string }, identity) => {
       await change((s) => ops.markUnreadResult(s, identity, args), (changed) => changed);
     },
+    threadPageKey: async (args: { threadId: string }, identity) =>
+      (await change((s) => ops.threadPageKeyResult(s, identity, args), (result) => result.changed)).key,
     deleteProject: async (args: { projectId: string }, identity) => {
       const result = await change((s) => deleteProject(s, identity, args, Date.now()), (deleted) => deleted.status === "deleted");
       if (result.status === "deleted" && mailer !== null) {
@@ -832,6 +835,22 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     },
   };
 
+  /**
+   * The actions after which the component reloads everything it shows. Only these, and `changes`, answer with the
+   * version: a call that changes nothing anyone is shown must never tell a page which changes it has seen.
+   */
+  const changingActions = new Set([
+    "markRead",
+    "markUnread",
+    "deleteProject",
+    "inviteMember",
+    "saveAiSettings",
+    "savePersonalAiSettings",
+    "createWebhook",
+    "rotateWebhookSecret",
+    "sendTestWebhook",
+  ]);
+
   async function loadThread(s: Store, identity: Identity | null, args: { threadId: string }): Promise<ThreadDetail> {
     return await wholeThread(s, identity, (page) => ops.getThread(s, identity, args, page));
   }
@@ -911,16 +930,20 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
       const identity = await identityOf(request);
       await claimIfNeeded(identity);
       // Recording an opened project changes nothing anyone is shown.
+      const changing = name in changes && name !== "recordProjectOpened";
       const value =
         action !== undefined
           ? await action(args, identity)
-          : name in changes && name !== "recordProjectOpened"
+          : changing
             ? await change((s) => make!(args)(s, identity))
             : await store.transaction((s) => make!(args)(s, identity));
+      // Read after the change commits, so whatever the page loads once it has this answer includes every change the
+      // version counts. The change is saved either way: without the version, the page's next check reloads as before.
+      const version = changing || changingActions.has(name) ? await store.readVersion().catch(() => null) : null;
       // A reply's emails to everyone in its thread are queued right away, outside the request.
       if (name === "reply") void queueReplyEmails().catch(() => {});
       if (name === "createThread" || name === "reply") startWebhooks();
-      return json({ value: value ?? null });
+      return json({ value: value ?? null }, 200, version === null ? {} : { [VERSION_HEADER]: String(version) });
     } catch (error) {
       if (error instanceof SyntaxError) return json({ error: { code: "invalid", message: "Bad request." } }, 400);
       return failure(error);
