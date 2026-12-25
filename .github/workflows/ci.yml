@@ -44,7 +44,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --tmpfs /var/lib/postgresql/data:rw,noexec,nosuid,size=1g
+          --tmpfs /var/lib/postgresql/data:rw,noexec,nosuid,size=4g
           --health-cmd "pg_isready -U postgres -d critiqs"
           --health-interval 5s
           --health-timeout 5s
@@ -109,10 +109,13 @@ jobs:
               bun --cwd apps/review-proxy test --parallel &&
               bun --cwd packages/extension test --parallel
           # Catch-all for critiqs, framework adapters (including Ruby/Python),
-          # examples, and any newly added workspace package.
+          # examples, and any newly added workspace package. `bun run build` is
+          # required first because `critiqs-nuxt` tests import `critiqs-vue/router`
+          # from its built dist/.
           - group: adapters
             polyglot: true
             command: >-
+              bun run build &&
               bun run
               --filter '*'
               --filter '!@critiqs/core'
