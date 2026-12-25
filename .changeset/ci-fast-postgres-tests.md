@@ -1,4 +1,4 @@
 ---
 ---
 
-Tests only: disable `synchronous_commit` on throwaway Postgres test databases in `packages/server/test/postgres.test.ts` to eliminate WAL fsync commit stalls; no shipped package files changed.
+Tests only: reuse pre-migrated schemas with `TRUNCATE ... RESTART IDENTITY CASCADE` between sequential Postgres contract tests (plus `synchronous_commit = off` on throwaway test databases) in `packages/server/test/postgres.test.ts`; no shipped package files changed.

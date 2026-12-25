@@ -313,9 +313,52 @@ function definePostgresTests(adminUrl: string) {
   }
   let schemas = 0;
   const freshSchema = () => `store_${++schemas}`;
+  let poolSchemas = 0;
+  const availableSchemas: string[] = [];
+  const leasedSchemas: string[] = [];
+  const touchedSchemas = new Set<string>();
+  let resetTables: string[] | null = null;
+
+  /**
+   * Reuses a small pool of already-migrated schemas across sequential contract
+   * tests instead of running 30+ DDL statements ~400 times (~30,000 relation
+   * files). Each leased schema is truncated back to a clean initial state in
+   * `afterEach`.
+   */
+  const leaseSchema = () => {
+    const schema = availableSchemas.pop() ?? `pool_${++poolSchemas}`;
+    leasedSchemas.push(schema);
+    return schema;
+  };
+
+  async function resetSchema(schema: string) {
+    await shared.transaction(async (client) => {
+      await client.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
+      const [migrated] = await client.query("SELECT 1 FROM pg_tables WHERE schemaname = $1 AND tablename = 'change_buckets'", [schema]);
+      if (migrated === undefined) return;
+      if (resetTables === null) {
+        const rows = await client.query<{ tablename: string }>(
+          "SELECT tablename FROM pg_tables WHERE schemaname = $1 AND tablename NOT IN ('critiqs_meta', 'change_buckets') ORDER BY tablename",
+          [schema],
+        );
+        resetTables = rows.map((row) => row.tablename);
+      }
+      if (resetTables.length > 0) {
+        const list = resetTables.map((table) => `"${schema}"."${table}"`).join(", ");
+        await client.query(`TRUNCATE TABLE ${list} RESTART IDENTITY CASCADE`);
+      }
+      await client.query(
+        `UPDATE "${schema}".change_buckets SET n = CASE WHEN bucket = 0 THEN (extract(epoch FROM pg_catalog.clock_timestamp()) * 1000)::bigint ELSE 0 END`,
+      );
+    });
+  }
 
   afterEach(async () => {
     for (const close of closers.splice(0)) await close().catch(() => undefined);
+    for (const schema of leasedSchemas.splice(0)) {
+      if (touchedSchemas.delete(schema)) await resetSchema(schema);
+      availableSchemas.push(schema);
+    }
   });
 
   afterAll(async () => {
@@ -328,12 +371,23 @@ function definePostgresTests(adminUrl: string) {
 
   function postgresBackend(plans?: Record<string, Plan>): ContractBackend {
     const live = { ...plans };
-    const store = new PostgresStore(shared, { schema: freshSchema(), ...(plans === undefined ? {} : { plans: live }) });
+    const schema = leaseSchema();
+    const store = new PostgresStore(shared, { schema, ...(plans === undefined ? {} : { plans: live }) });
     return {
-      run: (operation) => store.transaction(operation),
-      saveFile: (contentType, content = 64) => store.saveFile(typeof content === "number" ? new Uint8Array(content) : content, contentType),
-      storeFile: async (data) => await store.saveFile(new Uint8Array(await data.arrayBuffer()), data.type === "" ? null : data.type),
+      run: (operation) => {
+        touchedSchemas.add(schema);
+        return store.transaction(operation);
+      },
+      saveFile: (contentType, content = 64) => {
+        touchedSchemas.add(schema);
+        return store.saveFile(typeof content === "number" ? new Uint8Array(content) : content, contentType);
+      },
+      storeFile: async (data) => {
+        touchedSchemas.add(schema);
+        return await store.saveFile(new Uint8Array(await data.arrayBuffer()), data.type === "" ? null : data.type);
+      },
       readFile: async (fileId) => {
+        touchedSchemas.add(schema);
         const file = await store.readFile(fileId);
         return file === null ? null : new Blob([file.data as Uint8Array<ArrayBuffer>]);
       },
@@ -353,7 +407,8 @@ function definePostgresTests(adminUrl: string) {
   defineWorkspaceContract("Postgres", () => postgresBackend());
   defineProjectDeletionContract("Postgres", () => postgresBackend());
   defineSqlProjectPurgeTests("Postgres", (plans) => {
-    const schema = freshSchema();
+    const schema = leaseSchema();
+    touchedSchemas.add(schema);
     const store = new PostgresStore(shared, { schema, ...(plans === undefined ? {} : { plans }) });
     return {
       store,
@@ -368,7 +423,8 @@ function definePostgresTests(adminUrl: string) {
     };
   });
   defineSqlMaintenanceTests("Postgres", () => {
-    const schema = freshSchema();
+    const schema = leaseSchema();
+    touchedSchemas.add(schema);
     const store = new PostgresStore(shared, { schema });
     return {
       store,
