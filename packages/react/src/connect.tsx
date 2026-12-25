@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { type AccountItem, App, type MockupPlace, type ReviewSurface, type SupplyCapture } from "./App.tsx";
 import { convexClient } from "./convex/client.ts";
 import { convexTransport } from "./convex/transport.tsx";
-import { type Deployment, HOSTED_BACKEND_URL, type PanelSurface, readPublicProject, resolveDeployment } from "./deployment.ts";
+import { addressesOf, type Deployment, HOSTED_BACKEND_URL, type PanelSurface, readPublicProject, resolveDeployment } from "./deployment.ts";
 import { writeCachedStartupVisibility } from "./startup-visibility.ts";
 import { attachHost } from "./host-element.ts";
 import type { CritiqsProps } from "./host.ts";
@@ -76,9 +76,9 @@ type Placed = { props: CritiqsProps; host: HTMLElement; shadow: ShadowRoot };
 
 /**
  * Reads the backend's settings. The browser extension passes its own, which reads them by the extension's rule for
- * its service's answers; installed, it is `resolveDeployment`.
+ * its service's answers; installed, it is `resolveDeployment`. `fetchFn` stops its requests once they aren't needed.
  */
-export type ReadSettings = (backendUrl: string) => Promise<Deployment>;
+export type ReadSettings = (backendUrl: string, fetchFn: typeof fetch) => Promise<Deployment>;
 
 export function Connect({ props, host, shadow, readSettings = resolveDeployment, ...page }: Placed & PanelPage & { readSettings?: ReadSettings }) {
   const backendUrl = props.backend ?? HOSTED_BACKEND_URL;
@@ -90,14 +90,17 @@ export function Connect({ props, host, shadow, readSettings = resolveDeployment,
   >(null);
 
   useEffect(() => {
-    let cancelled = false;
+    const stop = new AbortController();
+    const stoppable = ((input: RequestInfo | URL) => fetch(input, { signal: stop.signal })) as typeof fetch;
     setDeployment(null);
     (async () => {
-      const resolved = await readSettings(backendUrl);
+      // Asked together, at the one address both answer from; `readPublicProject` never rejects, so the settings' error always wins.
+      const project = projectId === undefined ? undefined : readPublicProject(addressesOf(backendUrl), projectId, stoppable);
+      const resolved = await readSettings(backendUrl, stoppable);
+      const checked = await project;
       let initialStartupVisibility: { projectId: string; value: StartupVisibility } | undefined;
       // Configured through the environment: a project the backend doesn't know stays hidden from visitors.
-      if (projectId !== undefined) {
-        const checked = await readPublicProject(resolved, projectId);
+      if (projectId !== undefined && checked !== undefined && !stop.signal.aborted) {
         if (checked.status === "missing") {
           throw new Error(`The project ${projectId} doesn't exist on the Critiqs backend at ${resolved.backendUrl}. Check this app's project ID setting and backend.`);
         }
@@ -108,16 +111,15 @@ export function Connect({ props, host, shadow, readSettings = resolveDeployment,
       }
       return { deployment: resolved, initialStartupVisibility };
     })()
-      .then((result) => !cancelled && setDeployment(result))
+      .then((result) => !stop.signal.aborted && setDeployment(result))
       .catch((error) => {
-        if (cancelled) return;
+        if (stop.signal.aborted) return;
+        stop.abort();
         const message = error instanceof Error ? error.message : String(error);
         if (required) console.warn(`Critiqs: ${message} Critiqs stays hidden; run npx critiqs doctor to check the setup.`);
         setDeployment({ error: message });
       });
-    return () => {
-      cancelled = true;
-    };
+    return () => stop.abort();
   }, [backendUrl, required, projectId, readSettings]);
 
   if (deployment === null) return null;

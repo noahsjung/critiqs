@@ -216,14 +216,18 @@ function ticketsOf(value: unknown): TicketsConfig | null {
   return { trackers, threadTickets: true, ...on("drafting", "ticketStatus", "defaultDestinations") };
 }
 
+/** Where a backend answers, known before it is asked: a path such as "/critiqs" names a server in the host app on this site. */
+export function addressesOf(given: string): Pick<Deployment, "backendUrl" | "siteUrl"> {
+  const backendUrl = new URL(given, globalThis.location?.href).toString().replace(/\/$/, "");
+  return { backendUrl, siteUrl: siteUrlOf(backendUrl) };
+}
+
 /**
  * Reads which sign-in service the deployment trusts, and checks both are
  * recent enough for this component. Errors are complete sentences for reviewers.
  */
 export async function resolveDeployment(given: string, fetchFn: typeof fetch = fetch): Promise<Deployment> {
-  // A path such as "/critiqs" names a server in the host app on this site.
-  const backendUrl = new URL(given, globalThis.location?.href).toString().replace(/\/$/, "");
-  const siteUrl = siteUrlOf(backendUrl);
+  const { backendUrl, siteUrl } = addressesOf(given);
   const hosted = backendUrl.replace(/\/$/, "") === HOSTED_BACKEND_URL;
   const backend = await readConfig(siteUrl, fetchFn, `Critiqs can't reach its backend at ${backendUrl}`);
   if (!backend.current) {
@@ -338,7 +342,7 @@ export const PROJECT_ID_PATTERN = /^([a-z0-9]{16,64}|p_[0-9a-f]{32})$/;
  * projects return `"unknown"` with no `startupVisibility` to anonymous callers.
  */
 export async function readPublicProject(
-  deployment: Deployment,
+  deployment: Pick<Deployment, "siteUrl">,
   projectId: string,
   fetchFn: typeof fetch = fetch,
 ): Promise<{ status: "found" | "missing" | "unknown"; startupVisibility?: StartupVisibility }> {

@@ -1,9 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
-import { act } from "react";
+import { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { Connect, mountShadowRoot } from "../src/connect.tsx";
 import { Critiqs } from "../src/Critiqs.tsx";
 import { HOST_TAG } from "../src/constants.ts";
 import type { CritiqsProps } from "../src/host.ts";
+import { projectVisibilityDefaultKey } from "../src/startup-visibility.ts";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -161,5 +163,159 @@ test("a project query failure after successful health stays private in required 
       expect(shownText()).toContain("Open project setup");
     }
     await view.unmount();
+  }
+});
+
+/** A backend that answers only when told to, so a test picks the order; like `fetch`, an aborted request rejects unless `deaf`. */
+function heldBackend({ deaf = false } = {}) {
+  const requests: { url: string; signal: AbortSignal | undefined; answer: (response: Response) => Promise<void> }[] = [];
+  globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) =>
+    new Promise<Response>((resolve, reject) => {
+      const signal = init?.signal ?? undefined;
+      if (!deaf) signal?.addEventListener("abort", () => reject(signal.reason));
+      requests.push({
+        url: String(input),
+        signal,
+        answer: async (response) => {
+          resolve(response);
+          await settle();
+        },
+      });
+    })) as typeof fetch;
+  const to = (part: string, backend = BACKEND) => requests.filter(({ url }) => url.startsWith(`${backend}/critiqs/${part}`));
+  return { requests, config: (backend?: string) => to("config", backend), health: (backend?: string) => to("health", backend) };
+}
+
+const settings = (backend = BACKEND, protocol = 5) => Response.json({ protocol, transport: "http", signIn: "host", signInUrl: backend });
+const project = (status: "found" | "missing", startupVisibility?: string) => Response.json({ project: status, startupVisibility });
+const cachedDefault = () => localStorage.getItem(projectVisibilityDefaultKey(PROJECT));
+
+test("a required project's settings and status are asked for together, once each, and nothing shows until both answer", async () => {
+  for (const first of ["config", "health"] as const) {
+    const backend = heldBackend();
+    const view = await mount({ projectId: PROJECT, requireProjectId: true, backend: BACKEND });
+    // Neither has answered: one waiting for the other would leave a single request here.
+    expect(backend.requests.map(({ url }) => url).sort()).toEqual([`${BACKEND}/critiqs/config`, `${BACKEND}/critiqs/health?projectId=${PROJECT}`]);
+    const answers = { config: () => backend.config()[0]!.answer(settings()), health: () => backend.health()[0]!.answer(project("found", "visible")) };
+    await answers[first]();
+    expect(shownText()).toBe("");
+    expect(backend.requests).toHaveLength(2);
+    await answers[first === "config" ? "health" : "config"]();
+    expect(shownText()).not.toBe("");
+    expect(cachedDefault()).toBe('"visible"');
+    expect(backend.health()).toHaveLength(1);
+    await view.unmount();
+  }
+});
+
+test("the settings' error wins over any project status, whichever answers first, with no unhandled rejection", async () => {
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => void unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    for (const health of [() => project("missing"), () => project("found", "hidden"), () => new Response("", { status: 500 }), () => new Response("not JSON")]) {
+      for (const healthFirst of [true, false]) {
+        const backend = heldBackend();
+        const warned = warnings();
+        const view = await mount({ projectId: PROJECT, requireProjectId: true, backend: BACKEND });
+        if (healthFirst) await backend.health()[0]!.answer(health());
+        expect(warned).toEqual([]);
+        await backend.config()[0]!.answer(settings(BACKEND, 4));
+        // Told without waiting for the project's status, which is no longer needed.
+        expect(warned).toHaveLength(1);
+        expect(warned[0]).toContain("runs an older version");
+        expect(backend.health()[0]!.signal?.aborted).toBe(true);
+        if (!healthFirst) await backend.health()[0]!.answer(health());
+        expect(warned).toHaveLength(1);
+        expect(shownText()).toBe("");
+        expect(cachedDefault()).toBeNull();
+        await view.unmount();
+      }
+    }
+
+    // An address that can't be read is the settings' error too, and nothing is sent.
+    const backend = heldBackend();
+    const warned = warnings();
+    const view = await mount({ projectId: PROJECT, requireProjectId: true, backend: "http://" });
+    expect(backend.requests).toEqual([]);
+    expect(warned).toHaveLength(1);
+    await view.unmount();
+    expect(unhandled).toEqual([]);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
+});
+
+test("a missing project stays hidden whichever answers first", async () => {
+  for (const healthFirst of [true, false]) {
+    const backend = heldBackend();
+    const warned = warnings();
+    const view = await mount({ projectId: PROJECT, requireProjectId: true, backend: BACKEND });
+    if (healthFirst) await backend.health()[0]!.answer(project("missing"));
+    await backend.config()[0]!.answer(settings());
+    expect(shownText()).toBe("");
+    if (!healthFirst) await backend.health()[0]!.answer(project("missing"));
+    expect(shownText()).toBe("");
+    expect(warned.join("\n")).toContain(`The project ${PROJECT} doesn't exist`);
+    await view.unmount();
+  }
+});
+
+test("unmounting, or changing the project or address, stops both requests, and a late answer changes nothing", async () => {
+  const elsewhere = "http://localhost:9998/critiqs";
+  const start: CritiqsProps = { projectId: PROJECT, requireProjectId: true, backend: BACKEND };
+  // `deaf`: answers that arrive although the requests were stopped.
+  for (const deaf of [false, true]) {
+    for (const next of [null, { ...start, projectId: OTHER }, { ...start, backend: elsewhere }]) {
+      localStorage.clear();
+      const backend = heldBackend({ deaf });
+      const warned = warnings();
+      const view = await mount(start);
+      const old = [...backend.requests];
+      expect(old).toHaveLength(2);
+      if (next === null) await view.unmount();
+      else await view.rerender(next);
+      expect(old.map(({ signal }) => signal?.aborted)).toEqual([true, true]);
+      expect(backend.requests).toHaveLength(next === null ? 2 : 4);
+
+      for (const request of old) await request.answer(request.url.includes("/config") ? settings() : project("found", "hidden"));
+      expect(shownText()).toBe("");
+      expect(cachedDefault()).toBeNull();
+      expect(warned).toEqual([]);
+
+      if (next === null) continue;
+      const [config, health] = [backend.config(next.backend).at(-1)!, backend.health(next.backend).at(-1)!];
+      expect(health.url).toContain(`projectId=${next.projectId}`);
+      await config.answer(settings(next.backend));
+      await health.answer(project("found", "visible"));
+      expect(shownText()).not.toBe("");
+      await view.unmount();
+    }
+  }
+});
+
+test("React StrictMode leaves one request of each kind running", async () => {
+  const backend = heldBackend();
+  const { root, host, shadow } = mountShadowRoot();
+  await act(async () =>
+    root.render(
+      <StrictMode>
+        <Connect props={{ projectId: PROJECT, requireProjectId: true, backend: BACKEND }} host={host} shadow={shadow} />
+      </StrictMode>,
+    ),
+  );
+  const running = backend.requests.filter(({ signal }) => signal?.aborted !== true).map(({ url }) => url);
+  expect(running.sort()).toEqual([`${BACKEND}/critiqs/config`, `${BACKEND}/critiqs/health?projectId=${PROJECT}`]);
+  await act(async () => root.unmount());
+  expect(backend.requests.every(({ signal }) => signal?.aborted)).toBe(true);
+});
+
+test("without a required project ID, only the settings are asked for before Critiqs shows", async () => {
+  for (const projectId of [undefined, PROJECT]) {
+    const backend = heldBackend();
+    const view = await mount({ projectId, backend: BACKEND });
+    expect(backend.requests.map(({ url }) => url)).toEqual([`${BACKEND}/critiqs/config`]);
+    await view.unmount();
+    expect(backend.config()[0]!.signal?.aborted).toBe(true);
   }
 });
