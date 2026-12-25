@@ -3,8 +3,20 @@ export interface Page {
   continueCursor: string;
 }
 
+export function sameCursors(a: readonly (string | null)[], b: readonly (string | null)[]): boolean {
+  return a.length === b.length && a.every((cursor, index) => cursor === b[index]);
+}
+
+function samePages<T>(a: readonly T[], b: readonly T[]): boolean {
+  return a.length === b.length && a.every((page, index) => page === b[index]);
+}
+
 /** Plan live page subscriptions from verified boundaries; discard stale tails. */
-export function pageChain<T extends Page>(cursors: (string | null)[], results: Record<string, T | Error | undefined>) {
+export function pageChain<T extends Page>(
+  cursors: readonly (string | null)[],
+  results: Record<string, T | Error | undefined>,
+  previous?: { cursors: readonly (string | null)[]; pages: T[] },
+) {
   const pages: T[] = [];
   const next: (string | null)[] = [null];
   let failure: Error | null = null;
@@ -24,5 +36,9 @@ export function pageChain<T extends Page>(cursors: (string | null)[], results: R
     // page with a downstream page requested from its former boundary.
     if (cursors[i + 1] !== result.continueCursor) break;
   }
-  return { pages, next, failure, complete };
+  const stablePages =
+    complete && previous !== undefined && sameCursors(previous.cursors, next) && samePages(previous.pages, pages)
+      ? previous.pages
+      : pages;
+  return { pages: stablePages, next, failure, complete };
 }

@@ -36,3 +36,31 @@ test("repeated or missing nonterminal cursors fail instead of looping", () => {
   expect(pageChain([null, "a"], { "0": page("a"), "1": page("a") }).failure).toBeInstanceOf(Error);
   expect(pageChain([null], { "0": page("") }).failure).toBeInstanceOf(Error);
 });
+
+test("preserves pages array identity when complete, cursor boundaries match, and page references are unchanged", () => {
+  const first = page("a", ["t1"]);
+  const second = page("", ["t2"], true);
+  const initial = pageChain([null, "a"], { "0": first, "1": second });
+  expect(initial.complete).toBe(true);
+
+  const same = pageChain([null, "a"], { "0": first, "1": second }, { cursors: initial.next, pages: initial.pages });
+  expect(same.pages).toBe(initial.pages);
+
+  // A new object reference for a page (even with identical JSON content) produces a new pages array.
+  const replaced = pageChain(
+    [null, "a"],
+    { "0": first, "1": page("", ["t2"], true) },
+    { cursors: initial.next, pages: initial.pages },
+  );
+  expect(replaced.pages).not.toBe(initial.pages);
+
+  // A shifted boundary produces a new incomplete result and rejects the stale tail.
+  const shifted = pageChain(
+    [null, "a"],
+    { "0": page("b", ["t0"]), "1": second },
+    { cursors: initial.next, pages: initial.pages },
+  );
+  expect(shifted.complete).toBe(false);
+  expect(shifted.pages).not.toBe(initial.pages);
+  expect(shifted.next).toEqual([null, "b"]);
+});

@@ -1,4 +1,4 @@
-import { type Anchor, type AnchorTrigger, type Located, type LocateResult, locateTarget, type TargetLocation, type ThreadSummary } from "@critiqs/core";
+import { type Anchor, type AnchorTrigger, type Located, type LocateResult, locateTarget, type PurposeIndex, type TargetLocation, type ThreadSummary } from "@critiqs/core";
 import { describeViewState } from "./ui/format.ts";
 
 export type { ProjectInfo as Project, ThreadDetail, ThreadSummary } from "@critiqs/core";
@@ -60,8 +60,12 @@ export function isShown(element: Element): boolean {
 }
 
 /** Locates a thread's current target among elements shown on screen. */
-export function locateShown(location: TargetLocation): LocateResult {
-  return locateTarget(location.target, location.scope, document.body, isShown);
+export function locateShown(
+  location: TargetLocation,
+  purposeIndex?: PurposeIndex,
+  isCandidate: (element: Element) => boolean = isShown,
+): LocateResult {
+  return locateTarget(location.target, location.scope, document.body, isCandidate, purposeIndex);
 }
 
 export type TargetState = "live" | "other-view" | "other-record" | "ambiguous" | "missing" | "other-screen";

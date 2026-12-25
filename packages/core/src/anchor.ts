@@ -35,6 +35,29 @@ export function describeTarget(
   };
 }
 
+/** Elements under an anchor root indexed by `data-critiqs-id` in document order. */
+export type PurposeIndex = ReadonlyMap<string, readonly Element[]>;
+
+/**
+ * Builds a single `data-critiqs-id` lookup map under `root` in document order,
+ * preserving duplicate IDs so repeated `locateTarget` calls avoid repeated full
+ * DOM scans within the same measurement pass.
+ */
+export function buildPurposeIndex(root: Element): PurposeIndex {
+  const index = new Map<string, Element[]>();
+  for (const element of root.querySelectorAll(`[${PURPOSE_ATTRIBUTE}]`)) {
+    const id = element.getAttribute(PURPOSE_ATTRIBUTE);
+    if (id === null) continue;
+    let list = index.get(id);
+    if (list === undefined) {
+      list = [];
+      index.set(id, list);
+    }
+    list.push(element);
+  }
+  return index;
+}
+
 /**
  * Locates a target in the live page. Uncertain matches are reported rather
  * than resolved to a nearby element, so callers can show saved context instead.
@@ -45,12 +68,17 @@ export function locateTarget(
   scope: Scope,
   root: Element,
   isCandidate: (element: Element) => boolean = () => true,
+  purposeIndex?: PurposeIndex,
 ): LocateResult {
   if (target.purposeId === null) return locateByClues(target, scope, root, isCandidate);
 
-  const candidates = Array.from(root.querySelectorAll(`[${PURPOSE_ATTRIBUTE}]`)).filter(
-    (element) => element.getAttribute(PURPOSE_ATTRIBUTE) === target.purposeId && isCandidate(element),
-  );
+  const matched =
+    purposeIndex !== undefined
+      ? (purposeIndex.get(target.purposeId) ?? [])
+      : Array.from(root.querySelectorAll(`[${PURPOSE_ATTRIBUTE}]`)).filter(
+          (element) => element.getAttribute(PURPOSE_ATTRIBUTE) === target.purposeId,
+        );
+  const candidates = matched.filter(isCandidate);
   if (candidates.length === 0) return { status: "not-found" };
   if (scope === "shared") return { status: "found", elements: candidates };
 

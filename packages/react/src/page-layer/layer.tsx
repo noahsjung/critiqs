@@ -1,5 +1,6 @@
 import {
   type AnchorTrigger,
+  buildPurposeIndex,
   describeExactTarget,
   type ElementRef,
   findAnchorTrigger,
@@ -43,6 +44,7 @@ import { Highlight, Pins, type PinTarget } from "../ui/Pins.tsx";
 import { type PickedTarget, Picker, useElementRect } from "../ui/Picker.tsx";
 import { activeViewportPushWidth } from "../ui/viewport-push.ts";
 import { notRestoredReason, RESTORE_TIMEOUT_MS, sameViewState, wrongViewReason } from "./view.ts";
+import { sameLocatedRecord, samePageContext, sameTriggersRecord } from "./state.ts";
 
 /** The host app's functions the page layer calls. Changing them is a page-side setting, never a message. */
 export interface PageHost {
@@ -237,37 +239,79 @@ export function createPageLayer({
   const context = (): PageContext => cleanContext(readContext(current.getContext));
 
   /** Locates every watched thread and remembers the page as the panel will see it. */
-  const measure = (): PageState => {
+  const measure = (): { stateChanged: boolean; targetsChanged: boolean } => {
     const now = context();
-    located = new Map(display.watch.map(({ threadId, location }) => [threadId, sameScreen(location.screen, now.screen) ? locateShown(location) : null]));
-    triggerElements = new Map();
-    const triggers: Record<string, boolean> = {};
+    const purposeIndex = document.body === null ? undefined : buildPurposeIndex(document.body);
+    const shownCache = new Map<Element, boolean>();
+    const isShownCached = (element: Element): boolean => {
+      let visible = shownCache.get(element);
+      if (visible === undefined) {
+        visible = isShown(element);
+        shownCache.set(element, visible);
+      }
+      return visible;
+    };
+    const nextLocated = new Map(
+      display.watch.map(({ threadId, location }) => [
+        threadId,
+        sameScreen(location.screen, now.screen) ? locateShown(location, purposeIndex, isShownCached) : null,
+      ]),
+    );
+    const nextTriggerElements = new Map<string, { element: Element; trigger: AnchorTrigger }>();
+    const nextTriggers: Record<string, boolean> = {};
     for (const { threadId, location, trigger } of display.watch) {
       if (trigger === undefined || !sameScreen(location.screen, now.screen)) continue;
-      if (located.get(threadId)?.status !== "not-found") continue;
-      const foundTrigger = locateTarget(trigger.target, "shared", document.body, isShown);
+      if (nextLocated.get(threadId)?.status !== "not-found") continue;
+      const foundTrigger = locateTarget(trigger.target, "shared", document.body, isShownCached, purposeIndex);
       if (foundTrigger.status === "found" && foundTrigger.elements.length === 1) {
         const triggerEl = foundTrigger.elements[0]!;
         if (isAllowedManualTrigger(triggerEl)) {
-          triggerElements.set(threadId, { element: triggerEl, trigger });
-          triggers[threadId] = true;
+          nextTriggerElements.set(threadId, { element: triggerEl, trigger });
+          nextTriggers[threadId] = true;
         }
       }
     }
     prune();
     const shown: Record<string, Located | null> = {};
-    for (const [threadId, result] of located) shown[threadId] = result === null ? null : toLocated(result);
-    state = {
-      document: documentId,
-      version: ++version,
-      url: window.location.href,
-      context: now,
-      viewport: { width: window.innerWidth, height: window.innerHeight },
-      restores: current.restoreContext !== undefined,
-      located: shown,
-      ...(Object.keys(triggers).length === 0 ? {} : { triggers }),
-    };
-    return state;
+    for (const [threadId, result] of nextLocated) shown[threadId] = result === null ? null : toLocated(result);
+
+    const targetsChanged =
+      !sameLocatedElements(located, nextLocated) || !sameTriggerElements(triggerElements, nextTriggerElements);
+    located = nextLocated;
+    triggerElements = nextTriggerElements;
+
+    const url = window.location.href;
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    const restores = current.restoreContext !== undefined;
+    const triggers = Object.keys(nextTriggers).length === 0 ? undefined : nextTriggers;
+
+    const contextChanged = state === undefined || !samePageContext(state.context, now);
+    const locatedChanged = state === undefined || !sameLocatedRecord(state.located, shown);
+    const triggersChanged = state === undefined || !sameTriggersRecord(state.triggers, triggers);
+    const viewportChanged = state === undefined || state.viewport.width !== viewport.width || state.viewport.height !== viewport.height;
+    const stateChanged =
+      state === undefined ||
+      state.url !== url ||
+      state.restores !== restores ||
+      viewportChanged ||
+      contextChanged ||
+      locatedChanged ||
+      triggersChanged;
+
+    if (stateChanged) {
+      const nextTriggersRecord = triggersChanged ? triggers : state.triggers;
+      state = {
+        document: documentId,
+        version: ++version,
+        url,
+        context: contextChanged ? now : state.context,
+        viewport: viewportChanged ? viewport : state.viewport,
+        restores,
+        located: locatedChanged ? shown : state.located,
+        ...(nextTriggersRecord === undefined ? {} : { triggers: nextTriggersRecord }),
+      };
+    }
+    return { stateChanged, targetsChanged };
   };
   const toLocated = (result: LocateResult): Located =>
     result.status === "found" ? { status: "found", occurrences: result.elements.map(occurrenceOf) } : result;
@@ -326,10 +370,11 @@ export function createPageLayer({
   };
 
   /** The page changed: tell the panel and move what's drawn with it. */
-  const changed = () => {
+  const changed = (forceDraw = false) => {
     if (destroyed) return;
-    endpoint.emit("state", measure());
-    draw();
+    const { stateChanged, targetsChanged } = measure();
+    if (stateChanged) endpoint.emit("state", state);
+    if (forceDraw || stateChanged || targetsChanged) draw();
   };
 
   // ---------------------------------------------------------------------------
@@ -339,7 +384,7 @@ export function createPageLayer({
     connect: () => ({ protocol: PAGE_PROTOCOL, state }),
     display(next) {
       display = next;
-      changed();
+      changed(true);
       return state;
     },
     reveal: ({ threadId, location, chosen, trigger, openTrigger }, signal) =>
@@ -703,6 +748,53 @@ function cleanContext(context: PageContext): PageContext {
 }
 
 /**
+ * Compares live DOM element lists per watched thread so `draw()` always runs
+ * when a host re-render replaces an anchor node.
+ */
+function sameLocatedElements(
+  a: ReadonlyMap<string, LocateResult | null>,
+  b: ReadonlyMap<string, LocateResult | null>,
+): boolean {
+  if (a.size !== b.size) return false;
+  for (const [threadId, resA] of a) {
+    if (!b.has(threadId)) return false;
+    const resB = b.get(threadId) ?? null;
+    if (resA === resB) continue;
+    if (resA === null || resB === null || resA.status !== resB.status) return false;
+    if (resA.status === "found" && resB.status === "found") {
+      if (
+        resA.elements.length !== resB.elements.length ||
+        !resA.elements.every((element, index) => element === resB.elements[index])
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+/**
+ * Compares live trigger DOM nodes and hint metadata per watched thread.
+ * `PageState.triggers` only tracks booleans, so equal emitted state does not
+ * guarantee the trigger element reference is unchanged.
+ */
+function sameTriggerElements(
+  a: ReadonlyMap<string, { element: Element; trigger: AnchorTrigger }>,
+  b: ReadonlyMap<string, { element: Element; trigger: AnchorTrigger }>,
+): boolean {
+  if (a.size !== b.size) return false;
+  for (const [threadId, entryA] of a) {
+    const entryB = b.get(threadId);
+    if (entryB === undefined) return false;
+    if (entryA.element !== entryB.element) return false;
+    if (entryA.trigger.surface !== entryB.trigger.surface || triggerLabelOf(entryA.trigger) !== triggerLabelOf(entryB.trigger)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
  * The occurrence to stay with after the prototype re-renders: the chosen
  * element while it still matches, else the match on the same record.
  */
@@ -738,16 +830,18 @@ function Overlay({
 }) {
   const highlight = useStableHighlight(display.highlight);
   const width = display.exposedRight;
+  const hidden = display.hidden || concealed;
   return (
-    <div className="layer page-layer" aria-hidden={display.hidden || concealed || undefined} style={display.hidden || concealed ? { visibility: "hidden" } : undefined}>
+    <div className="layer page-layer" aria-hidden={hidden || undefined} style={hidden ? { visibility: "hidden" } : undefined}>
       <Pins
         targets={pins}
+        hidden={hidden}
         selectedThreadId={display.selected?.threadId ?? null}
         selectedElement={selectedElement}
         exposedRight={width ?? window.innerWidth}
         onSelect={onPin}
       />
-      {highlight !== null && <Highlight key={highlight.id} location={highlight.location} onDone={highlight.done} />}
+      {highlight !== null && <Highlight key={highlight.id} location={highlight.location} hidden={hidden} onDone={highlight.done} />}
       {display.picking !== null && (
         <Picker
           host={host}

@@ -13,6 +13,8 @@ import {
   type RequestOptions,
 } from "@critiqs/core";
 
+import { sameLocatedRecord, samePageContext } from "./state.ts";
+
 /** A display with nothing drawn or watched. */
 const NO_DISPLAY: PageDisplay = { hidden: false, exposedRight: null, watch: [], pins: [], selected: null, highlight: null, picking: null, picked: null };
 
@@ -142,12 +144,26 @@ export class PageLink {
     // Answers and events can cross; only a newer state of the same document replaces the one shown.
     if (this.#state !== null && state.document === this.#state.document && state.version <= this.#state.version) return;
     if (this.#left.has(state.document)) return;
-    if (this.#state !== null && state.document !== this.#state.document) {
-      this.#left.add(this.#state.document);
+    const previous = this.#state;
+    if (previous !== null && state.document !== previous.document) {
+      this.#left.add(previous.document);
       for (const controller of [...this.#waiting]) controller.abort();
       this.#waiting.clear();
     }
-    this.#state = state;
+    if (previous !== null && state.document === previous.document) {
+      const sameContext = samePageContext(previous.context, state.context);
+      const sameLocated = sameLocatedRecord(previous.located, state.located);
+      this.#state =
+        sameContext || sameLocated
+          ? {
+              ...state,
+              context: sameContext ? previous.context : state.context,
+              located: sameLocated ? previous.located : state.located,
+            }
+          : state;
+    } else {
+      this.#state = state;
+    }
     for (const listener of [...this.#listeners]) listener();
   }
 }

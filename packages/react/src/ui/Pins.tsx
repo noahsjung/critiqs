@@ -43,18 +43,23 @@ interface PlacedPin {
   y: number;
 }
 
+const EMPTY_PINS: PlacedPin[] = [];
+
 /**
  * Pins beside targets that can currently be located. They follow layout
  * changes and scrolling. Seeing a pin does not mark its thread read.
  */
 export function Pins({
   targets,
+  hidden = false,
   selectedThreadId,
   selectedElement,
   exposedRight,
   onSelect,
 }: {
   targets: PinTarget[];
+  /** While hidden, pin measurement pauses and resumes immediately when shown again. */
+  hidden?: boolean;
   /** The right edge of the page not covered by Critiqs, such as the open sidebar; pins stay left of it. */
   exposedRight: number;
   selectedThreadId: string | null;
@@ -64,6 +69,7 @@ export function Pins({
 }) {
   const read = useCallback(() => {
     const placed: PlacedPin[] = [];
+    const frame = createFrameMetrics();
     // Elements that carry any cross-site pill pin stack vertically so host badges stay readable.
     const hasCrossSite = new Set<Element>();
     for (const target of targets) {
@@ -74,7 +80,11 @@ export function Pins({
     const stacked = new Map<Element, number>();
     for (const target of targets) {
       target.elements.forEach((element, index) => {
-        const rect = visibleRect(element, exposedRight);
+        let rect = frame.visibleRects.get(element);
+        if (rect === undefined) {
+          rect = visibleRectInFrame(element, exposedRight, frame);
+          frame.visibleRects.set(element, rect);
+        }
         if (rect === null) return;
         const position = stacked.get(element) ?? 0;
         stacked.set(element, position + 1);
@@ -86,7 +96,7 @@ export function Pins({
           // ([rowY - 28, rowY - 2]): cross-site pills use margin-top -28px, while round
           // pins use margin-top -13px and are lifted 15px so stacked pins keep a 4px gap.
           const baseTop = Math.max(rect.top, 30);
-          const rowsBelow = Math.max(0, Math.floor((window.innerHeight - 16 - baseTop) / CROSS_SITE_ROW_SPACING));
+          const rowsBelow = Math.max(0, Math.floor((frame.viewportHeight - 16 - baseTop) / CROSS_SITE_ROW_SPACING));
           const rowY =
             position <= rowsBelow
               ? baseTop + position * CROSS_SITE_ROW_SPACING
@@ -98,7 +108,7 @@ export function Pins({
           x = rect.right - (position % perRow) * PIN_SPACING;
           // Rows go downward while they fit, then continue upward above the target.
           const row = Math.floor(position / perRow);
-          const rowsBelow = Math.max(0, Math.floor((window.innerHeight - 16 - rect.top) / PIN_SPACING));
+          const rowsBelow = Math.max(0, Math.floor((frame.viewportHeight - 16 - rect.top) / PIN_SPACING));
           y = row <= rowsBelow ? rect.top + row * PIN_SPACING : rect.top - (row - rowsBelow) * PIN_SPACING;
         }
         placed.push({ key: `${target.threadId}:${index}`, threadId: target.threadId, element, x, y });
@@ -106,7 +116,8 @@ export function Pins({
     }
     return placed;
   }, [targets, exposedRight]);
-  const pins = useFrameValue(read, targets.length > 0, samePins);
+  const pins = useFrameValue(read, !hidden && targets.length > 0, samePins, EMPTY_PINS);
+  if (pins.length === 0) return null;
   const byThread = new Map(targets.map((target) => [target.threadId, target]));
 
   return (
@@ -171,6 +182,87 @@ export function Pins({
   );
 }
 
+interface AncestorMetrics {
+  fixed: boolean;
+  clips: boolean;
+  fixedContainingBlock?: boolean;
+  clip?: DOMRect;
+}
+
+interface FrameMetrics {
+  viewportWidth: number;
+  viewportHeight: number;
+  visibleRects: Map<Element, DOMRect | null>;
+  styles: Map<Element, CSSStyleDeclaration>;
+  ancestors: Map<Element, AncestorMetrics>;
+}
+
+function createFrameMetrics(): FrameMetrics {
+  return {
+    viewportWidth: window.innerWidth,
+    viewportHeight: window.innerHeight,
+    visibleRects: new Map(),
+    styles: new Map(),
+    ancestors: new Map(),
+  };
+}
+
+function styleOf(element: Element, frame: FrameMetrics): CSSStyleDeclaration {
+  let style = frame.styles.get(element);
+  if (style === undefined) {
+    style = getComputedStyle(element);
+    frame.styles.set(element, style);
+  }
+  return style;
+}
+
+function ancestorMetrics(parent: Element, frame: FrameMetrics): AncestorMetrics {
+  let metrics = frame.ancestors.get(parent);
+  if (metrics === undefined) {
+    const style = styleOf(parent, frame);
+    metrics = {
+      fixed: style.position === "fixed",
+      clips: CLIPPING.test(style.overflowX) || CLIPPING.test(style.overflowY) || CLIPPING.test(style.overflow),
+    };
+    frame.ancestors.set(parent, metrics);
+  }
+  return metrics;
+}
+
+function visibleRectInFrame(element: Element, right: number, frame: FrameMetrics): DOMRect | null {
+  if (!element.isConnected) return null;
+  const rect = element.getBoundingClientRect();
+  if (rect.width === 0 && rect.height === 0) return null;
+  const exposedRight = right;
+  let { left, top, bottom } = rect;
+  right = rect.right;
+  let skipUntilFixedContainingBlock = styleOf(element, frame).position === "fixed";
+  for (let parent = element.parentElement; parent !== null && parent !== document.body; parent = parent.parentElement) {
+    const info = ancestorMetrics(parent, frame);
+    if (skipUntilFixedContainingBlock) {
+      info.fixedContainingBlock ??= establishesFixedContainingBlock(styleOf(parent, frame));
+      if (!info.fixedContainingBlock) continue;
+      skipUntilFixedContainingBlock = false;
+    }
+    if (info.clips) {
+      const clip = (info.clip ??= parent.getBoundingClientRect());
+      left = Math.max(left, clip.left);
+      top = Math.max(top, clip.top);
+      right = Math.min(right, clip.right);
+      bottom = Math.min(bottom, clip.bottom);
+    }
+    if (info.fixed) {
+      skipUntilFixedContainingBlock = true;
+    }
+  }
+  left = Math.max(left, 0);
+  top = Math.max(top, 0);
+  right = Math.min(right, frame.viewportWidth, exposedRight);
+  bottom = Math.min(bottom, frame.viewportHeight);
+  if (right <= left || bottom <= top) return null;
+  return new DOMRect(left, top, right - left, bottom - top);
+}
+
 /**
  * The part of an element that is actually visible: inside the window, left of
  * `right` (such as the edge of Critiqs's open sidebar), and not clipped by a
@@ -180,36 +272,7 @@ export function Pins({
  * block. Null when hidden.
  */
 export function visibleRect(element: Element, right = window.innerWidth): DOMRect | null {
-  if (!element.isConnected) return null;
-  const rect = element.getBoundingClientRect();
-  if (rect.width === 0 && rect.height === 0) return null;
-  const exposedRight = right;
-  let { left, top, bottom } = rect;
-  right = rect.right;
-  let skipUntilFixedContainingBlock = getComputedStyle(element).position === "fixed";
-  for (let parent = element.parentElement; parent !== null && parent !== document.body; parent = parent.parentElement) {
-    const style = getComputedStyle(parent);
-    if (skipUntilFixedContainingBlock) {
-      if (!establishesFixedContainingBlock(style)) continue;
-      skipUntilFixedContainingBlock = false;
-    }
-    if (CLIPPING.test(style.overflowX) || CLIPPING.test(style.overflowY) || CLIPPING.test(style.overflow)) {
-      const clip = parent.getBoundingClientRect();
-      left = Math.max(left, clip.left);
-      top = Math.max(top, clip.top);
-      right = Math.min(right, clip.right);
-      bottom = Math.min(bottom, clip.bottom);
-    }
-    if (style.position === "fixed") {
-      skipUntilFixedContainingBlock = true;
-    }
-  }
-  left = Math.max(left, 0);
-  top = Math.max(top, 0);
-  right = Math.min(right, window.innerWidth, exposedRight);
-  bottom = Math.min(bottom, window.innerHeight);
-  if (right <= left || bottom <= top) return null;
-  return new DOMRect(left, top, right - left, bottom - top);
+  return visibleRectInFrame(element, right, createFrameMetrics());
 }
 
 /** CSS properties that turn an ancestor into a containing block for `position: fixed` descendants. */
@@ -240,11 +303,21 @@ function samePins(a: PlacedPin[], b: PlacedPin[]) {
   );
 }
 
+const EMPTY_RECTS: Rect[] = [];
+
 /**
  * Briefly outlines a thread's target after its view is restored. The target
  * is located again every frame, because the prototype may re-render it.
  */
-export function Highlight({ location, onDone }: { location: TargetLocation; onDone: () => void }) {
+export function Highlight({
+  location,
+  hidden = false,
+  onDone,
+}: {
+  location: TargetLocation;
+  hidden?: boolean;
+  onDone: () => void;
+}) {
   const [visible, setVisible] = useState(true);
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -256,12 +329,13 @@ export function Highlight({ location, onDone }: { location: TargetLocation; onDo
   const read = useCallback(() => {
     const located = locateShown(location);
     if (located.status !== "found") return [];
+    const frame = createFrameMetrics();
     return located.elements.flatMap((element) => {
-      const rect = visibleRect(element);
+      const rect = visibleRectInFrame(element, frame.viewportWidth, frame);
       return rect === null ? [] : [{ x: rect.x, y: rect.y, width: rect.width, height: rect.height }];
     });
   }, [location]);
-  const rects = useFrameValue(read, visible, sameRects);
+  const rects = useFrameValue(read, visible && !hidden, sameRects, EMPTY_RECTS);
   if (!visible) return null;
   return (
     <>

@@ -45,14 +45,9 @@ export function watch<T>(read: () => T, apply: (value: T) => void): void {
   else (Solid.createEffect as unknown as Solid1Effect)(() => apply(read()));
 }
 
-/** Runs `fn` once, after the first render, in the browser only: Solid 1.9's `onMount`, an effect that tracks nothing. */
-function afterRender(fn: () => void): void {
-  watch(
-    () => undefined,
-    () => {
-      Solid.untrack(fn);
-    },
-  );
+/** Whether these settings want Critiqs loaded: always, unless `requireProjectId` is set with no project ID. */
+function wanted(options: CritiqsOptions): boolean {
+  return options.requireProjectId !== true || (typeof options.projectId === "string" && options.projectId.trim() !== "");
 }
 
 /** Whether a route shows the thread's view: the same screen and the same route parameters. */
@@ -75,6 +70,7 @@ function shows(route: Route | null, request: RestoreRequest): boolean {
  */
 export function useCritiqs(props: CritiqsProps, routes?: Routes): null {
   let instance: CritiqsInstance | undefined;
+  let loading = false;
   let removed = false;
 
   const restore =
@@ -100,19 +96,32 @@ export function useCritiqs(props: CritiqsProps, routes?: Routes): null {
   });
   const context = (route: Route | null): HostContext => (route === null ? {} : routeContext(route.pattern, route.params));
 
-  afterRender(() => {
+  const load = () => {
+    if (removed || loading || instance !== undefined) return;
+    loading = true;
     import("critiqs").then(
       (loaded) => {
+        loading = false;
         if (removed) return;
         // Read now: the settings and the route may have changed while Critiqs loaded.
-        instance = loaded.mountCritiqs(options());
+        const latest = Solid.untrack(options);
+        if (!wanted(latest)) return;
+        instance = loaded.mountCritiqs(latest);
         if (routes) instance.setContext(context(Solid.untrack(routes.current)));
       },
-      (error: unknown) => console.error("Critiqs: couldn't load Critiqs.", error),
+      (error: unknown) => {
+        loading = false;
+        console.error("Critiqs: couldn't load Critiqs.", error);
+      },
     );
-  });
+  };
+
   watch(options, (next) => {
-    instance?.update(next);
+    if (instance !== undefined) {
+      instance.update(next);
+      return;
+    }
+    if (wanted(next)) load();
   });
   if (routes) {
     watch(routes.current, (route) => {
