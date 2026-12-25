@@ -10,9 +10,8 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { accessSync, constants, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
-
-const posix = (path) => path.split(sep).join("/");
+import { basename, dirname, join, relative, resolve } from "node:path";
+import { posix } from "./frameworks/shared.mjs";
 
 function readJson(path) {
   try {

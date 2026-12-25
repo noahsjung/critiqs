@@ -6,12 +6,11 @@
 import { randomBytes } from "node:crypto";
 import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
-import { chooseWiring, isFile, isFolder, readLocalValue, readUsage, shown, UNRECOGNIZED, workspaceApps, workspaceRefusal, writeConnection } from "./app.mjs";
+import { chooseWiring, isFile, isFolder, readUsage, shown, UNRECOGNIZED, workspaceApps, workspaceRefusal, writeConnection } from "./app.mjs";
 import { checkWritable, describeApp } from "./env.mjs";
 import { IGNORED_DIRECTORIES } from "./frameworks/jsx.mjs";
 import { dependsOn } from "./frameworks/shared.mjs";
-import { isValidProjectId } from "./init.mjs";
-import { checkProjectName, CLOUD_BACKEND_URL, isLocalAddress, projectInCode, resolveBackend, SetupError, shortenProjectName } from "./setup.mjs";
+import { checkProjectName, CLOUD_BACKEND_URL, connectedProject, isLocalAddress, projectInCode, resolveBackend, SetupError, shortenProjectName } from "./setup.mjs";
 
 /** Self-hosted project ID format: `p_` followed by 32 lowercase hex digits. */
 export const SELF_HOSTED_PROJECT_ID_PATTERN = /^p_[0-9a-f]{32}$/;
@@ -382,19 +381,6 @@ function writeServerScaffold(plan, { root, cwd, dryRun = false }) {
   };
 }
 
-function connectedSelfHosted(root, wiring, shell) {
-  const located = readUsage(root);
-  if ("error" in located) return null;
-  const { projectId: id, backend } = located.usage;
-  if (backend !== null && backend.kind !== "literal") return null;
-  const backendUrl = backend?.value.replace(/\/$/, "") ?? CLOUD_BACKEND_URL;
-  if (id?.kind === "literal") return isValidProjectId(id.value) ? { projectId: id.value, backendUrl } : null;
-  if (wiring.mode !== "env" || id?.kind !== "env" || id.variable !== wiring.env.variable) return null;
-  const found = readLocalValue(wiring, shell);
-  if (found === null || !isValidProjectId(found.value)) return null;
-  return { projectId: found.value, backendUrl, env: { name: wiring.env.variable, file: found.file } };
-}
-
 /**
  * Completes self-hosted setup (SQLite, Postgres, or an already-running self-hosted
  * HTTP server) in one clean pass: wires `<Critiqs />` and `projectId`, scaffolds
@@ -432,7 +418,7 @@ export async function setupSelfHosted({
   if (wiring.problem) throw new SetupError(wiring.problem);
   let configured;
   try {
-    configured = connectedSelfHosted(root, wiring, env);
+    configured = connectedProject(root, wiring, env);
   } catch (error) {
     throw new SetupError(`Couldn't read ${error?.file === undefined ? "this app's .env files" : shown(cwd, error.file)}. Restore access, then run setup again; nothing was changed.`);
   }

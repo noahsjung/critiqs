@@ -5,8 +5,10 @@
 // differs only in where Critiqs goes and how a project ID reaches the browser.
 import { readdirSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, extname, join, relative, resolve, sep } from "node:path";
-import { dependsOn, describeProjectId, readText } from "./shared.mjs";
+import { dirname, extname, join, relative, resolve } from "node:path";
+import { applyEdits, dependsOn, describeProjectId, lineAt, posix, readText } from "./shared.mjs";
+
+export { lineAt };
 
 export const PACKAGE = "critiqs-svelte";
 /** The modules <Critiqs> comes from: the package, and its SvelteKit entry with the router. */
@@ -16,10 +18,8 @@ const IGNORED_DIRECTORIES = new Set(["node_modules", "dist", "build", "coverage"
 const NOT_APP_CODE = /(^|\/)(__tests__|__mocks__|__fixtures__|fixtures|tests?|e2e|stories|\.storybook)\/|\.(test|spec|stories|story)\.[a-z]+$/;
 const CONFIG_EXTENSIONS = ["ts", "mts", "js", "mjs", "cts", "cjs"];
 
-const posix = (path) => path.split(sep).join("/");
 /** A path as the person sees it: relative to the app, with forward slashes. */
 export const shown = (root, file) => posix(relative(root, file));
-export const lineAt = (source, index) => source.slice(0, index).split("\n").length;
 
 /** The first `<name>.config.*` file in `root`, or null. */
 export function configFile(root, name) {
@@ -278,13 +278,6 @@ export function wantedAttributes(settings, binding) {
 
 /** Whether two pieces of code are the same apart from whitespace. */
 const sameCode = (a, b) => a.replace(/\s+/g, "") === b.replace(/\s+/g, "");
-
-/** Applies non-overlapping edits `{ start, end, text }` to `source`. */
-function applyEdits(source, edits) {
-  let result = source;
-  for (const { start, end, text } of [...edits].sort((a, b) => b.start - a.start)) result = result.slice(0, start) + text + result.slice(end);
-  return result;
-}
 
 /**
  * Edits that give one existing <Critiqs> the wanted attributes, or a refusal

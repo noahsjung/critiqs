@@ -5,7 +5,9 @@
 // refuses with complete instructions.
 import { readdirSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
-import { dependsOn, describeProjectId, readText } from "./shared.mjs";
+import { applyEdits, dependsOn, describeProjectId, lineAt, readText } from "./shared.mjs";
+
+export { lineAt };
 
 const PACKAGE = "critiqs-vue";
 const ENTRY = "src/App.vue";
@@ -18,11 +20,6 @@ const SKIP = new Set(["node_modules", "dist", "build", "coverage", "public", ".o
 
 // ---------------------------------------------------------------------------
 // Reading single-file components
-
-/** 1-based line of `index` in `source`. */
-export function lineAt(source, index) {
-  return source.slice(0, index).split("\n").length;
-}
 
 /**
  * The component's root `<template>` and its `<script setup>` and `<script>`
@@ -386,13 +383,6 @@ export function changedLines(before, after) {
 /** Where `offset` in the source lands after `edits`, none of which spans it. */
 function moved(edits, offset) {
   return offset + edits.filter(([start]) => start <= offset).reduce((sum, [start, end, text]) => sum + text.length - (end - start), 0);
-}
-
-/** Applies [start, end, text] replacements, which must not overlap. */
-function applyEdits(source, edits) {
-  let out = source;
-  for (const [start, end, text] of [...edits].sort((x, y) => y[0] - x[0])) out = out.slice(0, start) + text + out.slice(end);
-  return out;
 }
 
 const escapeAttr = (value) => value.replaceAll("&", "&amp;").replaceAll('"', "&quot;");

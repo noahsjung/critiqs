@@ -6,8 +6,8 @@
 import { readdirSync, realpathSync, statSync } from "node:fs";
 import { dirname, extname, join, relative, resolve, sep } from "node:path";
 // The JSX reader React's setup uses; Solid's JSX has the same syntax.
-import { changedLines, configFile, ENV_FILES, findSourceFiles, lineAt, scanSource } from "./jsx.mjs";
-import { dependsOn, readText } from "./shared.mjs";
+import { changedLines, configFile, ENV_FILES, findSourceFiles, scanSource } from "./jsx.mjs";
+import { dependsOn, lineAt, readText } from "./shared.mjs";
 
 const PACKAGE = "critiqs-solid";
 /** The entry that also reports Solid Router's routes and navigates to a thread's. */

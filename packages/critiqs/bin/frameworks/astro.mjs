@@ -4,7 +4,7 @@
 // PUBLIC_CRITIQS_PROJECT_ID, which Astro writes into the site when it builds.
 import { existsSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
-import { dependsOn, describeProjectId, readText } from "./shared.mjs";
+import { dependsOn, describeProjectId, lineAt, readText } from "./shared.mjs";
 
 /** The config files Astro loads. */
 const CONFIG_FILES = ["astro.config.mjs", "astro.config.js", "astro.config.ts", "astro.config.mts", "astro.config.cjs", "astro.config.cts"];
@@ -550,10 +550,6 @@ function propertyName(text) {
 
 function lineIndent(source, index) {
   return /^[ \t]*/.exec(source.slice(source.lastIndexOf("\n", index) + 1))[0];
-}
-
-function lineAt(source, index) {
-  return source.slice(0, index).split("\n").length;
 }
 
 /** The import and the lines with the call, for the person to review. */

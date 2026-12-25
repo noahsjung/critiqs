@@ -85,6 +85,17 @@ export function staysInFrame(destination: URL, here: string): boolean {
   return destination.origin === here && destination.protocol !== "blob:" && destination.protocol !== "data:";
 }
 
+const NON_SUBMIT_INPUT_TYPES = new Set(["button", "checkbox", "radio", "submit", "reset", "file"]);
+
+/** The form an Enter keydown event on an input should submit, or null (never while an IME composition is active). */
+export function enterSubmitForm<TForm>(
+  event: { key: string; isComposing?: boolean },
+  input: { form: TForm | null; type: string } | null,
+): TForm | null {
+  if (event.isComposing || event.key !== "Enter" || input === null || input.form === null || NON_SUBMIT_INPUT_TYPES.has(input.type)) return null;
+  return input.form;
+}
+
 function install(script: HTMLScriptElement): void {
   const map = JSON.parse(script.dataset.critiqsMap ?? "null") as RuntimeMap | null;
   if (map === null) return;
@@ -295,10 +306,10 @@ function install(script: HTMLScriptElement): void {
   document.addEventListener(
     "keydown",
     (event) => {
-      const input = event.target as HTMLInputElement | null;
-      if (event.key !== "Enter" || !(input instanceof HTMLInputElement) || input.form === null || ["button", "checkbox", "radio", "submit", "reset", "file"].includes(input.type)) return;
+      const form = enterSubmitForm(event, event.target instanceof HTMLInputElement ? event.target : null);
+      if (form === null) return;
       event.preventDefault();
-      submit(input.form, null);
+      submit(form, null);
     },
     true,
   );

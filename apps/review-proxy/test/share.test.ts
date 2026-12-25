@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { REVIEW_REFUSED_TIMING } from "@critiqs/core";
 import { BUILD_TYPES } from "@critiqs/server/review-builds";
-import type { BuildSource } from "../src/build-source.ts";
+import { type BuildSource, buildSource } from "../src/build-source.ts";
 import { parseProxyConfig } from "../src/config.ts";
 import { memoryDirectory } from "../src/directory.ts";
 import type { Egress } from "../src/egress.ts";
@@ -297,5 +297,177 @@ describe("a shared build within the proxy's limits", () => {
     // Another viewer opens the build; from then on the flooded client's frames load too.
     expect((await ask(proxy, "/", { client: "203.0.113.9" })).status).toBe(200);
     expect((await ask(proxy, "/", { client: flooder })).status).toBe(200);
+  });
+});
+
+describe("buildSource cache accounting and in-flight coalescing", () => {
+  const deferred = <T,>() => {
+    let resolve!: (value: T) => void;
+    let reject!: (error: unknown) => void;
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  };
+
+  test("concurrent misses on the same host and SHA-256 coalesce to one blob read after each manifest check", async () => {
+    const body = new Uint8Array(32).fill(7);
+    const sha = "a".repeat(64);
+    let fileChecks = 0;
+    let blobReads = 0;
+    const gate = deferred<Uint8Array<ArrayBuffer> | null>();
+    const source = buildSource({
+      async buildFile(label, path) {
+        fileChecks++;
+        if (label !== "v-allowed") return null;
+        return { status: 200, sha256: sha, size: body.byteLength, contentType: "application/javascript" };
+      },
+      async buildBlob() {
+        blobReads++;
+        return gate.promise;
+      },
+    });
+    const first = source.file("v-allowed", "/app.js");
+    const second = source.file("v-allowed", "/alias.js");
+    const denied = source.file("v-denied", "/app.js");
+    await Bun.sleep(10);
+    expect(fileChecks).toBe(3);
+    expect(blobReads).toBe(1);
+    expect(await denied).toBeNull();
+    gate.resolve(body);
+    const [a, b] = await Promise.all([first, second]);
+    expect(a?.body).toEqual(body);
+    expect(b?.body).toEqual(body);
+    // Subsequent hit uses cache with no extra blob read.
+    const third = await source.file("v-allowed", "/app.js");
+    expect(third?.body).toEqual(body);
+    expect(blobReads).toBe(1);
+  });
+
+  test("concurrent misses across hosts replacing the same SHA-256 do not leak held cache bytes", async () => {
+    const shaA = "a".repeat(64);
+    const shaB = "b".repeat(64);
+    const bodyA = new Uint8Array(60).fill(1);
+    const bodyB = new Uint8Array(40).fill(2);
+    const gates = [deferred<Uint8Array<ArrayBuffer> | null>(), deferred<Uint8Array<ArrayBuffer> | null>()];
+    let blobReadsA = 0;
+    let blobReadsB = 0;
+    const source = buildSource(
+      {
+        async buildFile(_label, path) {
+          if (path === "/a.bin") return { status: 200, sha256: shaA, size: bodyA.byteLength, contentType: "application/octet-stream" };
+          return { status: 200, sha256: shaB, size: bodyB.byteLength, contentType: "application/octet-stream" };
+        },
+        async buildBlob(_label, sha256) {
+          if (sha256 === shaA) {
+            const index = blobReadsA++;
+            return gates[index] ? gates[index].promise : bodyA;
+          }
+          blobReadsB++;
+          return bodyB;
+        },
+      },
+      { maxBytes: 100 },
+    );
+    // Two distinct hosts miss concurrently on shaA, so both complete and call keep(shaA, 60).
+    const req1 = source.file("v-host-1", "/a.bin");
+    const req2 = source.file("v-host-2", "/a.bin");
+    await Bun.sleep(10);
+    expect(blobReadsA).toBe(2);
+    gates[0]!.resolve(bodyA);
+    gates[1]!.resolve(bodyA);
+    await Promise.all([req1, req2]);
+    // 60 + 40 = 100 fits inside maxBytes without evicting either entry.
+    expect((await source.file("v-host-1", "/b.bin"))?.body).toEqual(bodyB);
+    expect(blobReadsB).toBe(1);
+    expect((await source.file("v-host-1", "/a.bin"))?.body).toEqual(bodyA);
+    expect((await source.file("v-host-2", "/b.bin"))?.body).toEqual(bodyB);
+    expect(blobReadsA).toBe(2);
+    expect(blobReadsB).toBe(1);
+  });
+
+  test("aborting one coalesced caller does not abort or fail other concurrent waiters, and failures are not cached", async () => {
+    const sha = "c".repeat(64);
+    const body = new Uint8Array(16).fill(9);
+    const gate = deferred<Uint8Array<ArrayBuffer> | null>();
+    let sharedSignal: AbortSignal | undefined;
+    let blobReads = 0;
+    const source = buildSource({
+      async buildFile() {
+        return { status: 200, sha256: sha, size: body.byteLength, contentType: "application/octet-stream" };
+      },
+      async buildBlob(_label, _sha, signal) {
+        blobReads++;
+        sharedSignal = signal;
+        return gate.promise;
+      },
+    });
+    const caller1 = new AbortController();
+    const caller2 = new AbortController();
+    const first = source.file("v-1", "/f.bin", caller1.signal);
+    const second = source.file("v-1", "/f.bin", caller2.signal);
+    await Bun.sleep(10);
+    expect(blobReads).toBe(1);
+    caller1.abort(new Error("caller 1 cancelled"));
+    await expect(first).rejects.toThrow("caller 1 cancelled");
+    expect(sharedSignal?.aborted).toBe(false);
+    gate.resolve(body);
+    expect((await second)?.body).toEqual(body);
+
+    // Failed reads and timeouts are never cached.
+    let attempt = 0;
+    const flaky = buildSource(
+      {
+        async buildFile() {
+          return { status: 200, sha256: sha, size: body.byteLength, contentType: "application/octet-stream" };
+        },
+        async buildBlob(_label, _sha, signal) {
+          attempt++;
+          if (attempt === 1) throw new Error("transient failure");
+          if (attempt === 2) {
+            return new Promise<Uint8Array<ArrayBuffer> | null>((_resolve, reject) => {
+              signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+            });
+          }
+          return body;
+        },
+      },
+      { readTimeoutMs: 40 },
+    );
+    await expect(flaky.file("v-1", "/f.bin")).rejects.toThrow("transient failure");
+    await expect(flaky.file("v-1", "/f.bin")).rejects.toThrow("took too long");
+    expect((await flaky.file("v-1", "/f.bin"))?.body).toEqual(body);
+    expect(attempt).toBe(3);
+  });
+
+  test("aborting the sole waiter cancels the underlying blob read and frees the in-flight slot", async () => {
+    const sha = "d".repeat(64);
+    const body = new Uint8Array(12).fill(3);
+    const signals: (AbortSignal | undefined)[] = [];
+    let attempt = 0;
+    const source = buildSource({
+      async buildFile() {
+        return { status: 200, sha256: sha, size: body.byteLength, contentType: "application/octet-stream" };
+      },
+      async buildBlob(_label, _sha, signal) {
+        attempt++;
+        signals.push(signal);
+        if (attempt === 1) {
+          return new Promise<Uint8Array<ArrayBuffer> | null>((_resolve, reject) => {
+            signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+          });
+        }
+        return body;
+      },
+    });
+    const sole = new AbortController();
+    const first = source.file("v-1", "/f.bin", sole.signal);
+    await Bun.sleep(10);
+    sole.abort(new Error("gone"));
+    await expect(first).rejects.toThrow("gone");
+    expect(signals[0]?.aborted).toBe(true);
+    expect((await source.file("v-1", "/f.bin"))?.body).toEqual(body);
+    expect(attempt).toBe(2);
   });
 });
