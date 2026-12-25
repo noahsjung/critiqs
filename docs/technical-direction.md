@@ -2531,7 +2531,9 @@ SQLite; Convex sends the emails.
   email gathers one reviewer's mentions in one thread for a minute; once a send
   is attempted, its content and its short idempotency key are fixed, retries
   send exactly that email, and later mentions start a new one. A background job
-  (every minute on Convex) claims emails under its own token, so a stalled job
+  (checked every minute on Convex by `dispatch.ts`, which starts the email
+  worker only when work or an expired lease is due) claims emails under its own
+  token, so a stalled job
   can't overwrite another's work; it retries failures after growing pauses and
   gives up after six attempts, counting attempts as it claims. Before every
   attempt, including retries, it checks again that the thread exists, the
@@ -2551,7 +2553,8 @@ SQLite; Convex sends the emails.
   to people who joined before its number. Message counts, not clock times,
   order these, so an edit and a reply in the same millisecond still order
   correctly. Saving a reply queues a job (`replyEmailJobs`) that the email
-  worker, every minute and before sending, advances a step per transaction: a
+  worker, started by the every-minute check before sending, advances a step per
+  transaction: a
   page of 100 people, or, for a thread from before reply emails, a page of its
   messages to record anyone not yet recorded at their first message. Each step makes one paginated read, as a Convex transaction allows.
   Reply emails are due a minute after the reply, like mentions, and gather into
@@ -2632,7 +2635,11 @@ SQLite; Convex sends the emails.
 - **Worker runtime:** on Convex the worker is a Node action
   (`notificationEmails.ts`), whose 512 MiB of memory holds the largest
   emails; building one measured at most about 170 MiB under Node, beyond the
-  default runtime's 64 MiB.
+  default runtime's 64 MiB. An every-minute default-runtime mutation
+  (`dispatch.ts`) checks the four minute-cadence queues (mention/reply emails,
+  plan alerts, tag grouping, and outgoing agent webhooks) with indexed limit-1
+  lookups and schedules each Node action only when its queue has due work or an
+  expired lease.
 - **Images in email:** captures need a signed-in reviewer to view, and Convex
   storage links open for anyone who has them, so emails never link to a
   capture. The worker reads the image from its own storage and attaches it
@@ -2716,8 +2723,9 @@ The plan, status, and checks are in [tags, tag groups, and AI](tags-and-ai.md).
   `text`, `microcopy`, `ux-copy`, and `ux-copy-change`, applied without AI.
 - **Filters.** Choosing a group filters by its tags; the filter summary lists
   the tags each group includes, and a thread with several of them appears once.
-- **Automatic grouping.** A background job, every minute on Convex and in the
-  self-hosted server, claims one project's waiting tags under its own token and
+- **Automatic grouping.** A background job (started by `dispatch.ts` every
+  minute on Convex when tags are due, and every minute in the self-hosted
+  server) claims one project's waiting tags under its own token and
   three-minute lease, asks the project's model to place them in existing groups
   or propose new ones, and applies the answer only to tags still waiting, still
   held by that run, unchanged by any person, and under unchanged AI settings.
