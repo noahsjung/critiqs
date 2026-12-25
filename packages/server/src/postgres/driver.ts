@@ -6,8 +6,6 @@ export interface PgQueryClient {
   /**
    * Runs one statement with `$1`-style parameters and returns its rows, with
    * `bigint` and `numeric` values as numbers and `bytea` as a Uint8Array.
-   * Without parameters it may hold several statements, as a migration and the
-   * start of every store transaction do.
    */
   query<T>(text: string, params?: PgValue[]): Promise<T[]>;
 }
@@ -21,6 +19,23 @@ export interface PgDriver extends PgQueryClient {
 }
 
 export type PgValue = string | number | bigint | boolean | null | Uint8Array;
+
+/**
+ * The built-in drivers' own `transaction` functions, each with one that runs work the same way but serializable from
+ * its BEGIN, which saves a round trip. Keyed by the function itself, so a driver whose `transaction` a host replaced
+ * or wrapped is never found here, even one spread from a built-in driver.
+ */
+const serializable = new WeakMap<PgDriver["transaction"], PgDriver["transaction"]>();
+
+/** Runs `work` in a serializable transaction; a driver not found above is sent the isolation level as a statement of its own. */
+export function serializableTransaction<T>(driver: PgDriver, work: (client: PgQueryClient) => Promise<T>): Promise<T> {
+  const builtIn = serializable.get(driver.transaction);
+  if (builtIn !== undefined) return builtIn(work);
+  return driver.transaction(async (client) => {
+    await client.query("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE");
+    return await work(client);
+  });
+}
 
 /** Postgres type IDs whose text Critiqs reads as a number: int8, and numeric, which `sum` returns. */
 const NUMERIC_TYPES = new Set([20, 1700]);
@@ -51,33 +66,35 @@ export type BunRows = Record<string, unknown>[] & { columns?: readonly { name: s
 
 /** A driver over `Bun.SQL`, Bun's built-in Postgres client: `bunPgDriver(new Bun.SQL({ url, bigint: true }))`. */
 export function bunPgDriver(sql: BunSql & { begin<T>(work: (tx: BunSql) => Promise<T>): Promise<T> }): PgDriver {
-  const client = (target: BunSql): PgQueryClient => ({
+  return { ...bunClient(sql), transaction: (work) => sql.begin((tx) => bunWork(tx, work)) };
+}
+
+function bunClient(target: BunSql): PgQueryClient {
+  return {
     query: async <T>(text: string, params: PgValue[] = []) => {
       const rows = await target.unsafe(text, params);
       const columns = rows.columns ?? [];
       return rows.map((row) => normalize<T>(row, columns));
     },
-  });
-  return {
-    ...client(sql),
-    transaction: (work) =>
-      sql.begin(async (tx) => {
-        // After a statement fails, even one whose error the work caught, Postgres aborts the transaction.
-        // Bun 1.4.2 resolves `begin` when COMMIT answers ROLLBACK, so track failed statements here too.
-        let failed = false;
-        const inner = client(tx);
-        const watched: PgQueryClient = {
-          query: <T>(text: string, params?: PgValue[]) =>
-            inner.query<T>(text, params).catch((error: unknown) => {
-              failed = true;
-              throw error;
-            }),
-        };
-        const result = await work(watched);
-        if (failed) throw new RolledBackError();
-        return result;
+  };
+}
+
+/** Runs `work` in the transaction `begin` opened. */
+async function bunWork<T>(tx: BunSql, work: (client: PgQueryClient) => Promise<T>): Promise<T> {
+  // After a statement fails, even one whose error the work caught, Postgres aborts the transaction.
+  // Bun 1.4.2 resolves `begin` when COMMIT answers ROLLBACK, so track failed statements here too.
+  let failed = false;
+  const inner = bunClient(tx);
+  const watched: PgQueryClient = {
+    query: <T>(text: string, params?: PgValue[]) =>
+      inner.query<T>(text, params).catch((error: unknown) => {
+        failed = true;
+        throw error;
       }),
   };
+  const result = await work(watched);
+  if (failed) throw new RolledBackError();
+  return result;
 }
 
 /** The part of a `pg` Pool or Client the driver uses. */
@@ -109,8 +126,8 @@ export function pgDriver(pool: PgPool | PgClient): PgDriver {
       return result.rows.map((row) => normalize<T>(row, columns));
     },
   });
-  const inTransaction = async <T>(connection: PgClient, work: (client: PgQueryClient) => Promise<T>): Promise<T> => {
-    await connection.query({ text: "BEGIN", values: [] });
+  const inTransaction = async <T>(connection: PgClient, begin: string, work: (client: PgQueryClient) => Promise<T>): Promise<T> => {
+    await connection.query({ text: begin, values: [] });
     try {
       // After a statement fails, even one whose error the work caught, Postgres refuses the rest of the transaction
       // and answers COMMIT by rolling it back. Critiqs never uses savepoints, so one failed statement fails the work.
@@ -134,23 +151,26 @@ export function pgDriver(pool: PgPool | PgClient): PgDriver {
       throw error;
     }
   };
+  /** The driver whose transactions `run` runs, each opened by the statement `run` is given. */
+  const withTransactions = (queries: PgQueryClient, run: (begin: string) => PgDriver["transaction"]): PgDriver => {
+    const transaction = run("BEGIN");
+    serializable.set(transaction, run("BEGIN ISOLATION LEVEL SERIALIZABLE"));
+    return { ...queries, transaction };
+  };
   if (isPool(pool)) {
-    return {
-      ...client(pool),
-      transaction: async (work) => {
-        const connection = await pool.connect();
-        let broken: Error | undefined;
-        try {
-          return await inTransaction(connection, work);
-        } catch (error) {
-          // A connection whose rollback failed may still hold the transaction; the pool drops it.
-          if (!isServerError(error)) broken = error instanceof Error ? error : new Error(String(error));
-          throw error;
-        } finally {
-          connection.release(broken);
-        }
-      },
-    };
+    return withTransactions(client(pool), (begin) => async (work) => {
+      const connection = await pool.connect();
+      let broken: Error | undefined;
+      try {
+        return await inTransaction(connection, begin, work);
+      } catch (error) {
+        // A connection whose rollback failed may still hold the transaction; the pool drops it.
+        if (!isServerError(error)) broken = error instanceof Error ? error : new Error(String(error));
+        throw error;
+      } finally {
+        connection.release(broken);
+      }
+    });
   }
   // One connection holds one query or transaction at a time, so standalone reads
   // (such as polling `/critiqs/changes`) never run inside an open transaction
@@ -162,10 +182,10 @@ export function pgDriver(pool: PgPool | PgClient): PgDriver {
     return result;
   };
   const single = client(pool);
-  return {
-    query: <T>(text: string, params?: PgValue[]) => serialize(() => single.query<T>(text, params)),
-    transaction: (work) => serialize(() => inTransaction(pool, work)),
-  };
+  return withTransactions(
+    { query: <T>(text: string, params?: PgValue[]) => serialize(() => single.query<T>(text, params)) },
+    (begin) => (work) => serialize(() => inTransaction(pool, begin, work)),
+  );
 }
 
 /**
@@ -211,20 +231,29 @@ export function isPostgresUrl(database: string): boolean {
   return /^postgres(?:ql)?:\/\//i.test(database);
 }
 
+/** `Bun.SQL` as Bun makes it, whose `begin` also takes options for the BEGIN it sends. */
+type OpenedBunSql = Parameters<typeof bunPgDriver>[0] & {
+  begin<T>(options: string, work: (tx: BunSql) => Promise<T>): Promise<T>;
+  close(): Promise<void>;
+};
+
 /**
  * Opens a Postgres database by URL: with `Bun.SQL` under Bun, or the `pg`
  * package under Node, which the app installs. The driver closes its
  * connections with `close()`.
  */
 export async function openPostgres(url: string): Promise<PgDriver> {
-  const bun = (globalThis as { Bun?: { SQL: new (options: { url: string; bigint: true }) => Parameters<typeof bunPgDriver>[0] & { close(): Promise<void> } } }).Bun;
+  const bun = (globalThis as { Bun?: { SQL: new (options: { url: string; bigint: true }) => OpenedBunSql } }).Bun;
   // Named in a variable, so bundlers of apps that never use pg don't look for it.
   const pg = "pg";
   if (bun === undefined) return await openWithPg(url, () => import(pg));
   // `bigint: true` returns Postgres int8 columns as JS bigint instead of string, so `normalize` distinguishes them
   // from TEXT columns even on Bun 1.4.2 where `rows.columns` metadata isn't populated.
   const sql = new bun.SQL({ url, bigint: true });
-  return { ...bunPgDriver(sql), close: () => sql.close() };
+  const driver = bunPgDriver(sql);
+  // Only here is `sql` surely Bun's own: a host's wrapper given to `bunPgDriver` may have a `begin` that takes no options.
+  serializable.set(driver.transaction, (work) => sql.begin("ISOLATION LEVEL SERIALIZABLE", (tx) => bunWork(tx, work)));
+  return { ...driver, close: () => sql.close() };
 }
 
 /** Opens a Postgres database by URL with a pool from the `pg` package, which `load` imports. */

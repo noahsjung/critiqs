@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterAll, afterEach, expect, test } from "bun:test";
+import { connect as connectSocket, createServer } from "node:net";
 import { createCritiqsHandler, type CritiqsHandler } from "../src/http/index.ts";
 import type { Plan } from "../src/limits.ts";
 import * as operations from "../src/operations.ts";
@@ -646,8 +647,9 @@ function definePostgresTests(adminUrl: string) {
   const pgModule = async () =>
     ((await import("pg")) as unknown as {
       default: {
-        Pool: new (config: { connectionString: string; max?: number }) => import("pg").Pool;
+        Pool: new (config: { connectionString: string; max?: number; types?: { getTypeParser(type: number, format: "text"): unknown } }) => import("pg").Pool;
         Client: new (config: { connectionString: string }) => import("pg").Client;
+        types: { getTypeParser(type: number, format: "text"): unknown };
       };
     }).default;
   const user = (tokenIdentifier: string) => ({ tokenIdentifier, name: tokenIdentifier, email: null, imageUrl: null });
@@ -685,93 +687,172 @@ function definePostgresTests(adminUrl: string) {
     expect(counts.rows[0]).toEqual({ critiqs: 1, app: 1 });
   });
 
-  test("Postgres: one query makes each transaction serializable and sets its search path, on a reused connection, after a rollback, and on a retry", async () => {
-    // One connection each, so every transaction and query reuses it, and a schema name that needs its quoting.
-    const bun = new Bun.SQL({ url: await ready, max: 1, bigint: true });
-    closers.push(() => bun.close());
-    const pool = new (await pgModule()).Pool({ connectionString: await ready, max: 1 });
-    closers.push(() => pool.end());
-    for (const [name, driver] of [["Bun.SQL", bunPgDriver(bun)], ["pg", pgDriver(pool as never)]] as const) {
+  /** A database URL through a relay that counts round trips: each time the client sends after hearing from the server. */
+  const countTrips = async (url: string) => {
+    const target = new URL(url);
+    let trips = 0;
+    const relay = createServer((client) => {
+      const server = connectSocket(Number(target.port || 5432), target.hostname);
+      let heard = true;
+      client.on("data", (chunk) => {
+        if (heard) trips++;
+        heard = false;
+        server.write(chunk);
+      });
+      server.on("data", (chunk) => {
+        heard = true;
+        client.write(chunk);
+      });
+      for (const [from, to] of [[client, server], [server, client]] as const) from.on("error", () => to.destroy()).on("close", () => to.destroy());
+    });
+    await new Promise<void>((resolve) => relay.listen(0, "127.0.0.1", resolve));
+    closers.push(async () => void relay.close());
+    const relayed = new URL(url);
+    relayed.hostname = "127.0.0.1";
+    relayed.port = String((relay.address() as { port: number }).port);
+    return {
+      url: relayed.toString(),
+      /** The fewest round trips `work` takes over a few runs, so one that opens a connection doesn't count. */
+      fewest: async (work: () => Promise<unknown>) => {
+        const runs: number[] = [];
+        for (let run = 0; run < 5; run++) {
+          trips = 0;
+          await work();
+          runs.push(trips);
+        }
+        return Math.min(...runs);
+      },
+    };
+  };
+
+  test("Postgres: every driver's transactions are serializable in Critiqs's schema alone; the built-in ones start with one round trip less", async () => {
+    const { url, fewest } = await countTrips(await ready);
+    const pg = await pgModule();
+    const bun = new Bun.SQL({ url, max: 1, bigint: true });
+    const pool = new pg.Pool({ connectionString: url, max: 1 });
+    // Bigints as numbers, as a host's own driver has to return them.
+    const types = { getTypeParser: (type: number, format: "text") => (type === 20 || type === 1700 ? Number : pg.types.getTypeParser(type, format)) };
+    const customPool = new pg.Pool({ connectionString: url, max: 1, types });
+    const client = new pg.Client({ connectionString: url });
+    await client.connect();
+    const opened = { bun: await openPostgres(url), pg: await openWithPg(url, () => import("pg")) };
+    closers.push(() => bun.close(), () => pool.end(), () => customPool.end(), () => client.end(), () => opened.bun.close!(), () => opened.pg.close!());
+
+    /** What a host's own driver was sent in its last transaction. */
+    let sent: string[] = [];
+    type Query = (text: string, params: unknown[]) => Promise<unknown[]>;
+    type Queryable = { query(config: { name?: string; text: string; values: unknown[] }): Promise<{ rows: unknown[] }> };
+    const custom = (send: (target: Queryable) => Query): PgDriver => {
+      const queries = (target: Queryable) => ({ query: async <T>(text: string, params: unknown[] = []) => (await send(target)(text, params)) as T[] });
+      return {
+        ...queries(customPool as never),
+        transaction: async (work) => {
+          const connection = await customPool.connect();
+          try {
+            await connection.query("BEGIN");
+            sent = [];
+            const { query } = queries(connection as never);
+            const result = await work({ query: (text, params) => (sent.push(text), query(text, params)) });
+            await connection.query("COMMIT");
+            return result;
+          } catch (error) {
+            await connection.query("ROLLBACK");
+            throw error;
+          } finally {
+            connection.release();
+          }
+        },
+      };
+    };
+    const builtIn = pgDriver(pool as never);
+    const cases: { name: string; driver: PgDriver; trips: number; custom?: true }[] = [
+      { name: "Bun.SQL from a URL", driver: opened.bun, trips: 3 },
+      { name: "pg from a URL", driver: opened.pg, trips: 3 },
+      { name: "a pg Pool", driver: builtIn, trips: 3 },
+      { name: "a pg Client", driver: pgDriver(client), trips: 3 },
+      { name: "a host's Bun.SQL", driver: bunPgDriver(bun), trips: 4 },
+      // A `begin` that takes work alone, as `bunPgDriver`'s types say.
+      { name: "a wrapped Bun.SQL", driver: bunPgDriver({ unsafe: (text, params) => bun.unsafe(text, params), begin: (work) => bun.begin(work) }), trips: 4 },
+      { name: "a wrapped built-in driver", driver: { ...builtIn, transaction: (work) => builtIn.transaction((c) => work({ query: (text, params) => c.query(text, params) })) }, trips: 4 },
+      // Postgres refuses several statements in one prepared statement; pg answers several with a list, which has no rows.
+      { name: "prepared statements", driver: custom((c) => async (text, values) => (await c.query({ name: `q${Bun.hash(text)}`, text, values })).rows), trips: 4, custom: true },
+      { name: "rows read directly", driver: custom((c) => async (text, values) => (await c.query({ text, values })).rows), trips: 4, custom: true },
+    ];
+    const settings = "SELECT current_setting('transaction_isolation') AS isolation, current_setting('search_path') AS path";
+    const [defaults] = await shared.query<{ isolation: string; path: string }>(settings);
+    expect(defaults!.isolation).toBe("read committed");
+
+    for (const { name, driver, trips, custom } of cases) {
+      // Migrated ahead of time, as on every start but the first, in a schema whose name needs its quoting.
       const schema = `${freshSchema()} "odd"; $1 ? 'x' -- \\`;
       const quoted = `"${schema.replaceAll('"', '""')}"`;
-      const settings = `SELECT current_setting('transaction_isolation') AS isolation, current_setting('search_path') AS path, pg_backend_pid() AS pid`;
-      type Settings = { isolation: string; path: string; pid: number };
-      let queries = 0;
-      let read!: () => Promise<Settings>;
-      let refuse!: () => Promise<unknown>;
-      const recording: PgDriver = {
-        ...driver,
-        transaction: (work) =>
-          driver.transaction((client) => {
-            read = async () => (await client.query<Settings>(settings))[0]!;
-            refuse = () => client.query("DO $$ BEGIN RAISE EXCEPTION 'conflict' USING ERRCODE = 'serialization_failure'; END $$");
-            return work({ query: (text, params) => (queries++, client.query(text, params)) });
-          }),
-      };
-      const store = await PostgresStore.open(recording, { schema });
-      const outside = async () => (await driver.query<Settings>(settings))[0]!;
-      const before = await outside();
-      expect(before.isolation).toBe("read committed");
-      expect(before.path).not.toContain("odd");
-      const inside = { isolation: "serializable", path: `${quoted}, pg_temp`, pid: before.pid };
+      await migrate(shared, schema);
+      // Each new person's row records the settings of the transaction that added it.
+      await shared.query(
+        `ALTER TABLE ${quoted}.users ADD COLUMN isolation TEXT DEFAULT current_setting('transaction_isolation'), ADD COLUMN path TEXT DEFAULT current_setting('search_path')`,
+      );
+      const store = await PostgresStore.open(driver, { schema });
+      expect({ name, trips: await fewest(() => store.transaction(async () => undefined)) }).toEqual({ name, trips });
+      if (custom) expect({ name, sent }).toEqual({ name, sent: ["SET TRANSACTION ISOLATION LEVEL SERIALIZABLE", `SET LOCAL search_path TO ${quoted}, pg_temp`] });
 
-      queries = 0;
-      await store.transaction(async () => undefined);
-      expect({ name, queries }).toEqual({ name, queries: 1 });
-
-      const committed = await store.transaction(async (s) => {
-        await s.users.insert(user("committed"));
-        return await read();
-      });
-      expect({ name, ...committed }).toEqual({ name, ...inside });
-      expect(await outside()).toEqual(before);
-
-      // A duplicate key rolls the transaction back and, unlike an error of the operation's own, leaves pg's connection in the pool.
-      let rolledBack: Settings | null = null;
+      await store.transaction((s) => s.users.insert(user("first")));
       const duplicate = await store
         .transaction(async (s) => {
-          rolledBack = await read();
           await s.users.insert(user("rolled-back"));
-          await s.users.insert(user("committed"));
+          await s.users.insert(user("first"));
         })
         .catch((error: unknown) => error);
-      expect(sqlState(duplicate)).toBe("23505");
-      expect(rolledBack as Settings | null).toEqual(inside);
-      expect(await outside()).toEqual(before);
+      expect({ name, code: sqlState(duplicate) }).toEqual({ name, code: "23505" });
+      await store.transaction((s) => s.users.insert(user("after-a-rollback")));
 
-      // The database refuses the first attempt as a serialization failure, so the operation runs again.
-      const attempts: Settings[] = [];
+      // Another server changes the row between this operation's read and its write, so the first attempt can't commit.
+      const other = new PostgresStore(shared, { schema });
+      await other.transaction((s) => s.usage.insert({ key: "n", count: 1 }));
+      const add = async (s: Parameters<Parameters<typeof store.transaction>[0]>[0], between?: () => Promise<unknown>) => {
+        const usage = (await s.usage.find("n"))!;
+        await between?.();
+        await s.usage.patch(usage._id, { count: usage.count + 1 });
+      };
+      let attempts = 0;
       await store.transaction(async (s) => {
-        attempts.push(await read());
         await s.users.insert(user("retried"));
-        if (attempts.length === 1) await refuse();
+        await add(s, ++attempts === 1 ? () => other.transaction((o) => add(o)) : undefined);
       });
-      expect({ name, attempts }).toEqual({ name, attempts: [inside, inside] });
-      expect(await outside()).toEqual(before);
+      expect({ name, attempts, count: await other.transaction(async (s) => (await s.usage.find("n"))?.count) }).toEqual({ name, attempts: 2, count: 3 });
 
-      const saved = await driver.query<{ token: string }>(`SELECT token FROM ${quoted}.users ORDER BY seq`);
-      expect({ name, saved: saved.map((row) => row.token) }).toEqual({ name, saved: ["committed", "retried"] });
+      const rows = await shared.query(`SELECT token, isolation, path FROM ${quoted}.users ORDER BY seq`);
+      expect({ name, rows }).toEqual({
+        name,
+        rows: ["first", "after-a-rollback", "retried"].map((token) => ({ token, isolation: "serializable", path: `${quoted}, pg_temp` })),
+      });
+      // Neither the next query nor the host's own transaction on the driver keeps anything.
+      for (let i = 0; i < 12; i++) expect({ name, next: await driver.query(settings) }).toEqual({ name, next: [defaults] });
+      expect({ name, own: await driver.transaction((c) => c.query(settings)) }).toEqual({ name, own: [defaults] });
     }
   });
 
   test("Postgres: a transaction whose isolation or search path can't be set fails before its work starts", async () => {
-    const pg = await openWithPg(await ready, () => import("pg"));
-    closers.push(() => pg.close!());
-    for (const [name, driver] of [["Bun.SQL", shared], ["pg", pg]] as const) {
-      const schema = freshSchema();
-      await migrate(driver, schema);
-      for (const [setting, wrong, code] of [["SERIALIZABLE", "UNKNOWN", "42601"], ["search_path", "work_mem", "22023"]] as const) {
-        let broken = false;
-        const breaking: PgDriver = {
-          ...driver,
-          transaction: (work) => driver.transaction((client) => work({ query: (text, params) => client.query(broken ? text.replace(setting, wrong) : text, params) })),
-        };
-        const store = await PostgresStore.open(breaking, { schema });
-        broken = true;
+    const pool = new (await pgModule()).Pool({ connectionString: await ready, max: 1 });
+    closers.push(() => pool.end());
+    // Postgres refuses the statement that names the setting, over the built-in path and over a host's wrapper of it.
+    let wrong: [string, string] | null = null;
+    const change = (text: string) => (wrong === null ? text : text.replace(...wrong));
+    const overPool = pgDriver({
+      query: (config) => pool.query(config),
+      connect: async () => {
+        const connection = await pool.connect();
+        return { query: (config) => connection.query({ ...config, text: change(config.text) }), release: (error) => connection.release(error) };
+      },
+    });
+    const wrapped: PgDriver = { ...shared, transaction: (work) => shared.transaction((c) => work({ query: (text, params) => c.query(change(text), params) })) };
+    for (const [name, driver] of [["pg", overPool], ["wrapped Bun.SQL", wrapped]] as const) {
+      const store = await PostgresStore.open(driver, { schema: freshSchema() });
+      for (const [setting, code] of [["SERIALIZABLE", "42601"], ["search_path", "22023"]] as const) {
+        wrong = [setting, setting === "SERIALIZABLE" ? "UNKNOWN" : "work_mem"];
         let started = false;
         const error = await store.transaction(async () => void (started = true)).catch((caught: unknown) => caught);
+        wrong = null;
         expect({ name, setting, started, code: sqlState(error) }).toEqual({ name, setting, started: false, code });
-        broken = false;
         expect(await store.transaction((s) => s.users.byToken("nobody"))).toBeNull();
       }
     }

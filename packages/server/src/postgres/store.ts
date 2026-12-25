@@ -4,7 +4,7 @@ import type { ServerRecords, ServerStore, StoredFile } from "../server-store.ts"
 import { type Dialect, ID_PATTERN, type MessageRow, newId, type Sql, type SqlParam, sqlServerRecords, sqlStore } from "../sql-store.ts";
 import type { Store } from "../store.ts";
 import { finish, guard, join, type OpenTransaction } from "../transactions.ts";
-import { type PgDriver, type PgQueryClient, sqlState } from "./driver.ts";
+import { type PgDriver, type PgQueryClient, serializableTransaction, sqlState } from "./driver.ts";
 
 // Critiqs's server rules on Postgres, for a server that runs as several
 // instances, or beside other services, on one database. Every operation runs
@@ -733,9 +733,8 @@ export class PostgresStore implements ServerStore {
     for (let attempt = 1; ; attempt++) {
       const state = { conflicted: false };
       try {
-        return await this.driver.transaction(async (client) => {
-          // Both settings in one query, so a transaction waits for one round trip, not two; each ends with the transaction.
-          await client.query(`SET TRANSACTION ISOLATION LEVEL SERIALIZABLE; SET LOCAL search_path TO ${searchPath(this.schema)}`);
+        return await serializableTransaction(this.driver, async (client) => {
+          await client.query(`SET LOCAL search_path TO ${searchPath(this.schema)}`);
           const sql = connectionSql(client, state);
           const innerStore = sqlStore(sql, dialect, this.options);
           const transaction: Transaction = { open: true, joined: [], sql, store: undefined!, records: undefined! };
