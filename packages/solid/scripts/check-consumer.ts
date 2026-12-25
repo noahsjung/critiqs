@@ -9,7 +9,7 @@
 // browser only and rendered on the server (Solid 2's own SSR and SolidStart).
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
-import { rm } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { chrome, expectToolbar, fakeBackend, playwright, PROJECT, packedDependencies, run, scratch, waitForServer } from "../../../scripts/consumer-kit.ts";
 import { FRAMEWORKS } from "../../critiqs/bin/frameworks/index.mjs";
@@ -192,7 +192,11 @@ try {
   const settled = await Promise.allSettled(
     selected.map(async (starter) => {
       const app = join(dir, starter.name);
-      await run(["npx", "-y", CREATE_SOLID, "--project-name", starter.name, ...starter.flags], dir);
+      // create-solid's template fetcher (begit) caches tarballs under $TMPDIR/.begit/cache
+      // without file locking; isolate TMPDIR per starter so concurrent scaffolds never race.
+      const starterTmp = join(dir, `${starter.name}-tmp`);
+      await mkdir(starterTmp, { recursive: true });
+      await run(["npx", "-y", CREATE_SOLID, "--project-name", starter.name, ...starter.flags], dir, { ...process.env, TMPDIR: starterTmp });
       // The starters pin pnpm; this check installs with npm, from the packed packages.
       await rm(join(app, "pnpm-lock.yaml"), { force: true });
       await rm(join(app, "pnpm-workspace.yaml"), { force: true });
