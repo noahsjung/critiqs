@@ -6,7 +6,7 @@ import { bunDriver, type SqlDriver } from "../src/sqlite/index.ts";
 import { anchor } from "./contract.ts";
 import { browser, signIn, SITE } from "./http-browser.ts";
 
-// Who made a request is looked up in the transaction that answers it: on SQLite, how many transactions each call
+// Who asked is looked up in the transaction that reads the answer: on SQLite, how many transactions each call
 // takes, and what an ended session can still see. `postgres.test.ts` has the races only several connections can have.
 
 const handlers: CritiqsHandler[] = [];
@@ -61,14 +61,13 @@ const me = async (b: ReturnType<typeof browser>) => {
 const signOut = (b: ReturnType<typeof browser>) =>
   b.request("/critiqs/auth/sign-out", { method: "POST", headers: { "X-Critiqs-Request": "1", Origin: SITE } });
 
-test("a signed-in request looks its session up in the transaction that answers it, once", async () => {
+test("a signed-in read looks its session up in the transaction that answers it, once", async () => {
   const { dana, projectId, threadId, transactions } = await reviewed();
   const calls: Record<string, () => Promise<{ status: number }>> = {
     project: () => dana.api("project", { projectId }),
     threads: () => dana.api("threads", { projectId }),
     thread: () => dana.api("thread", { threadId }),
-    recordProjectOpened: () => dana.api("recordProjectOpened", { projectId }),
-    setStatus: () => dana.api("setStatus", { threadId, status: "resolved" }),
+    myProjects: () => dana.api("myProjects"),
     capture: () => dana.request(`/critiqs/capture?threadId=${threadId}`),
     me: () => dana.request("/critiqs/me"),
   };
@@ -82,12 +81,14 @@ test("a signed-in request looks its session up in the transaction that answers i
   expect(await transactions(calls.me!)).toEqual([[expect.stringMatching(/^SELECT .*FROM sessions/), expect.stringMatching(/^SELECT .*FROM users/)]]);
 });
 
-test("calls that run in several transactions, signed-out calls, and the host app's sign-in take the transactions they took", async () => {
+test("changes, calls that run in several transactions, signed-out calls, and the host app's sign-in take the transactions they took", async () => {
   const { handler, dana, projectId, threadId, transactions } = await reviewed();
-  // Its own lookup, then the action.
-  const action = await transactions(() => dana.api("markRead", { threadId, seenThrough: 0 }));
-  expect(action).toHaveLength(2);
-  expect(action[0]![0]).toContain("FROM sessions");
+  // Its own lookup, then the call, which never reads the sessions: on Postgres, everyone signing in would conflict with it.
+  const others = { setStatus: { threadId, status: "resolved" }, recordProjectOpened: { projectId }, markRead: { threadId, seenThrough: 0 } };
+  for (const [name, args] of Object.entries(others)) {
+    const ran = await transactions(async () => expect([name, (await dana.api(name, args)).status]).toEqual([name, 200]));
+    expect([name, ran.map((sql) => sql.some((one) => one.includes("sessions")))]).toEqual([name, [true, false]]);
+  }
   const stranger = browser(handler);
   expect(await transactions(() => me(stranger))).toEqual([]);
   expect(await transactions(() => stranger.api("project", { projectId }))).toEqual([[]]);

@@ -1244,7 +1244,6 @@ async function definePostgresTests(adminUrl: string) {
       calls: {
         threads: () => post("threads", { projectId }),
         thread: () => post("thread", { threadId }),
-        reply: () => post("reply", { threadId, body: "Mine", revision: null }),
         capture: () => get(`/critiqs/capture?threadId=${threadId}`),
         me: () => get("/critiqs/me"),
       },
@@ -1265,29 +1264,10 @@ async function definePostgresTests(adminUrl: string) {
           step = () => {};
         }
       },
-      messages: async () => (await elsewhere.query<{ body: string }>("SELECT body FROM critiqs.messages ORDER BY seq")).map(({ body }) => body),
     };
   }
 
   for (const library of ["Bun.SQL", "pg"] as const) {
-    test(`Postgres: a change that conflicts runs again as nobody once its session has ended, and saves nothing (${library})`, async () => {
-      const { elsewhere, calls, restore, watch, messages } = await watchedServer(library);
-      for (const [how, end] of Object.entries(sessionEnds)) {
-        await restore();
-        let ended = false;
-        const refused = await watch(calls.reply, async (sql, attempt) => {
-          // Before its first write, another server ends the session and changes the thread the reply is about to change.
-          if (ended || attempt !== 1 || !/^(INSERT|UPDATE)/.test(sql)) return;
-          ended = true;
-          await elsewhere.query(end);
-          await elsewhere.query("UPDATE critiqs.threads SET last_message_at = last_message_at + 1");
-        });
-        expect([how, ended, refused.attempts]).toEqual([how, true, 2]);
-        expect([how, refused.status, JSON.parse(refused.text).error.code]).toEqual([how, 401, "unauthenticated"]);
-        expect([how, await messages()]).toEqual([how, ["Before"]]);
-      }
-    }, 60_000);
-
     test(`Postgres: a read that conflicts runs again as nobody once its session has ended, and shows nothing (${library})`, async () => {
       const { elsewhere, calls, restore, watch } = await watchedServer(library);
       for (const [how, end] of Object.entries(sessionEnds)) {
@@ -1328,20 +1308,6 @@ async function definePostgresTests(adminUrl: string) {
         }
       }
     }, 60_000);
-
-    test(`Postgres: a change that conflicts while its person's details change never puts the old ones back (${library})`, async () => {
-      const { elsewhere, calls, watch } = await watchedServer(library);
-      let renamed = false;
-      const replied = await watch(calls.reply, async (sql, attempt) => {
-        if (renamed || attempt !== 1 || !/^(INSERT|UPDATE)/.test(sql)) return;
-        renamed = true;
-        await elsewhere.query("UPDATE critiqs.users SET name = 'Dana Kim', email = 'kim@example.com', profile_version = 7");
-        await elsewhere.query("UPDATE critiqs.threads SET last_message_at = last_message_at + 1");
-      });
-      expect([replied.status, replied.attempts >= 2]).toEqual([200, true]);
-      expect(await elsewhere.query("SELECT name, email, profile_version FROM critiqs.users")).toEqual([{ name: "Dana Kim", email: "kim@example.com", profile_version: 7 }]);
-      expect(JSON.parse((await calls.thread()).text).value.messages.at(-1)).toMatchObject({ body: "Mine", author: { name: "Dana Kim" } });
-    });
   }
 
   test("Postgres: two servers sending mention emails at once send each email once", async () => {
