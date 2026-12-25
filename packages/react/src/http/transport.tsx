@@ -7,6 +7,8 @@ import { type CookieSession, REQUEST_HEADER } from "./session.ts";
 
 /** How often to ask a server in the host app whether anything changed. */
 export const POLL_MS = 3000;
+/** Longest one poll cycle (`/changes` + `/me`) may stay open before aborting and retrying on the next interval. */
+export const POLL_TIMEOUT_MS = 15_000;
 
 /**
  * Critiqs on a server inside the host app, storing feedback in SQLite. There
@@ -14,8 +16,14 @@ export const POLL_MS = 3000;
  * changed, and right after the reviewer's own changes, then reloads what the
  * interface shows.
  */
-export function httpTransport(deployment: Deployment, session: CookieSession, fetchFn: (input: string, init?: RequestInit) => Promise<Response> = (input, init) => fetch(input, init)): CritiqsTransport {
+export function httpTransport(
+  deployment: Deployment,
+  session: CookieSession,
+  fetchFn: (input: string, init?: RequestInit) => Promise<Response> = (input, init) => fetch(input, init),
+  options?: { pollTimeoutMs?: number },
+): CritiqsTransport {
   const base = deployment.backendUrl;
+  const pollTimeoutMs = options?.pollTimeoutMs ?? POLL_TIMEOUT_MS;
 
   // The server's change counter, and the components waiting on it.
   let version = 0;
@@ -62,6 +70,7 @@ export function httpTransport(deployment: Deployment, session: CookieSession, fe
     }
     const controller = new AbortController();
     pollController = controller;
+    const deadline = setTimeout(() => controller.abort(), pollTimeoutMs);
     try {
       const response = await fetchFn(`${base}/changes`, {
         credentials: "same-origin",
@@ -79,6 +88,7 @@ export function httpTransport(deployment: Deployment, session: CookieSession, fe
       for (const retry of waiting) retry();
       await session.refresh({ signal: controller.signal });
     } catch {} finally {
+      clearTimeout(deadline);
       if (pollRunId === runId) {
         pollController = null;
         if (active) {

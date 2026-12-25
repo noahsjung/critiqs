@@ -268,9 +268,12 @@ export interface CritiqsHandlerOptions {
   webUrl?: string;
   /**
    * The public address of the app this server runs in, such as
-   * `https://app.example.com`: HTTPS, or HTTP on this computer. Report links
-   * in developer setup emails start with it, then `basePath`. Without it,
-   * `webUrl`, or `email`, this server sends no setup emails.
+   * `https://app.example.com` (or `https://example.test/prefix` behind a reverse
+   * proxy): HTTPS, or HTTP on this computer. Outbound email preference links,
+   * webhook capture URLs, and developer setup report links start with it, then
+   * `basePath`. Without it, `webUrl`, or `email`, this server sends no setup
+   * emails, and outbound mention/webhook links fall back to the first request's
+   * Host header.
    */
   publicUrl?: string;
   /**

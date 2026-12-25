@@ -483,3 +483,41 @@ test("httpTransport prevents overlapping polls and aborts outstanding poll and q
   expect(abortedChanges).toBe(1);
   expect(abortedQueries).toBe(1);
 });
+
+test("httpTransport aborts a stalled poll after its timeout and recovers live updates on the next poll", async () => {
+  const server = fakeServer();
+  let changesCalls = 0;
+  let firstAborted = false;
+  const fetchFn = async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/changes")) {
+      changesCalls++;
+      if (changesCalls === 1) {
+        return await new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener(
+            "abort",
+            () => {
+              firstAborted = true;
+              reject(new DOMException("Aborted", "AbortError"));
+            },
+            { once: true },
+          );
+        });
+      }
+    }
+    return await server.fetchFn(url, init);
+  };
+
+  const session = new CookieSession(deployment.backendUrl, "email", fetchFn);
+  const transport = httpTransport(deployment, session, fetchFn, { pollTimeoutMs: 50 });
+  const shown = { count: null as number | null };
+  const root = createRoot(document.createElement("div"));
+  await act(async () => root.render(<Threads transport={transport} onState={(value) => (shown.count = value)} />));
+  server.addElsewhere();
+  // Wait past the 50ms poll timeout + one 3000ms poll interval so the recovery poll runs.
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 3300)));
+  expect(firstAborted).toBe(true);
+  expect(changesCalls).toBeGreaterThanOrEqual(2);
+  expect(shown.count).toBe(1);
+  expect(session.loaded).toBe(true);
+  await act(async () => root.unmount());
+});
