@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1900,6 +1900,88 @@ test("no-op sync, markRead, and markUnread skip bumping version while real chang
   // Marking read again clears manualUnread -> real change -> bumps version.
   await lee.api("markRead", { threadId, seenThrough: thread.lastMessageAt });
   expect(await version()).toBe(vAfterMarkUnread + 1);
+});
+
+test("only the answer to a change names the version it left, and a change whose version can't be read is still answered", async () => {
+  const { handler, sent } = await server({ ai: { encryptionKey: "k".repeat(32) } });
+  const dana = await signIn(handler, sent, "dana@example.com", "Dana");
+  const version = async () => String((await (await handler.fetch(new Request(`${SITE}/critiqs/changes`))).json()).version);
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const response = await dana.request(`/critiqs/api/${name}`, {
+      method: "POST",
+      headers: { "X-Critiqs-Request": "1", "Content-Type": "application/json", Origin: SITE },
+      body: JSON.stringify(args),
+    });
+    return { status: response.status, named: response.headers.get("X-Critiqs-Version"), value: ((await response.json()) as { value?: any }).value };
+  };
+  /** Runs a change and returns its value, having checked that its answer names the version clients poll now. */
+  const change = async (name: string, args: Record<string, unknown>) => {
+    const answer = await call(name, args);
+    expect([name, answer.status, answer.named]).toEqual([name, 200, await version()]);
+    return answer.value;
+  };
+  const projectId = await change("createProject", { name: "Pilot", reviewUrl: "https://proto.example" });
+  const { organization } = (await call("project", { projectId })).value;
+  const threadId = await change("createThread", { projectId, anchor, body: "Look", tags: [], capture: { status: "failed", failureReason: "x" } });
+  const messageId = await change("reply", { threadId, body: "Agreed", revision: null });
+  await change("toggleReaction", { messageId, emoji: "👍" });
+  await change("setStatus", { threadId, status: "resolved" });
+  await change("markUnread", { threadId });
+  await change("markRead", { threadId, seenThrough: Date.now() });
+  await change("setNotificationSettings", { projectId, replyEmails: false });
+  await change("inviteMember", { organizationId: organization.id, email: "lee@example.com", role: "member" });
+  await change("savePersonalAiSettings", { enabled: false, mode: "own", provider: "openai", model: "gpt-test" });
+
+  const before = await version();
+  for (const [name, args] of Object.entries<Record<string, unknown>>({
+    project: { projectId },
+    threads: { projectId },
+    thread: { threadId },
+    tags: { projectId },
+    sync: {},
+    threadPageKey: { threadId },
+    recordProjectOpened: { projectId },
+    search: { projectId, question: "Look", scope: { status: "all", screen: null } },
+    testAiConnection: { projectId },
+    testPersonalAiConnection: {},
+    listAiModels: { projectId },
+    listPersonalAiModels: {},
+    checkPrototypeAddress: { address: "http://127.0.0.1/" },
+    // Refused, so it changed nothing.
+    reply: { threadId: "t_00000000000000000000000000000000", body: "Nowhere", revision: null },
+  })) {
+    const answer = await call(name, args);
+    // Answered, not refused before it ran: only the last one is refused.
+    expect([name, answer.status, answer.named]).toEqual([name, name === "reply" ? 404 : 200, null]);
+  }
+  expect(await version()).toBe(before);
+  expect((await dana.request("/critiqs/me")).headers.get("X-Critiqs-Version")).toBeNull();
+
+  const reading = spyOn(handler.store, "readVersion").mockRejectedValueOnce(new Error("The connection was lost."));
+  const unnamed = await call("reply", { threadId, body: "Saved all the same", revision: null });
+  reading.mockRestore();
+  expect([unnamed.status, unnamed.named]).toEqual([200, null]);
+  expect((await call("thread", { threadId })).value.messages.map((message: { body: string }) => message.body)).toEqual(["Look", "Agreed", "Saved all the same"]);
+});
+
+test("copying a thread page's link moves the version only when it makes the thread's key", async () => {
+  const database = new Database(":memory:");
+  const { handler, sent } = await server({ database });
+  const dana = await signIn(handler, sent, "dana@example.com", "Dana");
+  const version = async () => (await (await handler.fetch(new Request(`${SITE}/critiqs/changes`))).json()).version as number;
+  const projectId = (await dana.api("createProject", { name: "Pilot" })).body.value;
+  const threadId = (await dana.api("createThread", { projectId, anchor, body: "Look", tags: [], capture: { status: "failed", failureReason: "x" } })).body.value;
+  const before = await version();
+  const key = (await dana.api("threadPageKey", { threadId })).body.value;
+  expect((await dana.api("threadPageKey", { threadId })).body.value).toBe(key);
+  expect(await version()).toBe(before);
+  // A thread from before thread pages gets its key the first time.
+  database.query("UPDATE threads SET page_key = NULL WHERE id = ?").run(threadId);
+  const made = (await dana.api("threadPageKey", { threadId })).body.value;
+  expect(made).not.toBe(key);
+  expect(await version()).toBe(before + 1);
+  expect((await dana.api("threadPageKey", { threadId })).body.value).toBe(made);
+  expect(await version()).toBe(before + 1);
 });
 
 test("wholeThread aggregates reactions linearly across messages, preserving first-seen emoji order, counts, and mine flags", async () => {

@@ -937,6 +937,145 @@ test("SQLite: listParticipants and listParticipantsNamed read candidate users in
   expect(queries.filter((entry) => /FROM thread_followers/.test(entry.sql))).toEqual([]);
 });
 
+test("SQLite: opening and exporting a 50-comment thread read each person once in bounded batches", async () => {
+  const base = bunDriver(new Database(":memory:"));
+  const queries: { sql: string; paramCount: number }[] = [];
+  const store = new SqliteStore({
+    ...base,
+    get: (sql, params) => (queries.push({ sql, paramCount: params?.length ?? 0 }), base.get(sql, params)),
+    all: (sql, params) => (queries.push({ sql, paramCount: params?.length ?? 0 }), base.all(sql, params)),
+  });
+  const people = ["Dana", "Lee", "Sam", "Riley", "Alex", "Jordan"].map((name) => reviewer(name));
+  const dana = people[0]!;
+  const projectId = await store.transaction((s) => operations.createProject(s, dana, { name: "Batched Thread", reviewAccess: "anyone" }));
+  const userIds: string[] = [];
+  for (const person of people) {
+    await store.transaction((s) =>
+      operations.createThread(s, person, { projectId, anchor, body: `Seed ${person.name}`, tags: [], capture: { status: "failed", failureReason: "x" } }),
+    );
+    const record = await store.transaction((s) => s.users.byToken(person.tokenIdentifier));
+    userIds.push(record!._id);
+  }
+  const threadId = await store.transaction((s) =>
+    operations.createThread(s, dana, {
+      projectId,
+      anchor,
+      body: "Opening",
+      tags: [],
+      capture: { status: "failed", failureReason: "x" },
+      mentions: people.slice(1).map((p, i) => ({ userId: userIds[i + 1]!, label: p.name! })),
+    }),
+  );
+  for (let i = 1; i < 50; i++) {
+    const mentionIdx = (i + 1) % people.length;
+    await store.transaction((s) =>
+      operations.reply(s, people[i % people.length]!, {
+        threadId,
+        body: `Reply ${i}`,
+        revision: null,
+        mentions: [{ userId: userIds[mentionIdx]!, label: people[mentionIdx]!.name! }],
+      }),
+    );
+  }
+  await store.transaction((s) => operations.setStatus(s, people[1]!, { threadId, status: "resolved" }));
+  const moved = {
+    screen: "user-details",
+    viewState: { tab: "roles" },
+    target: { purposeId: "user-details.role", recordKey: "user:alex", clues: { tagName: "div", role: null, label: "Role", path: "main:1/div:2" } },
+    scope: "record" as const,
+  };
+  await store.transaction((s) => operations.reattach(s, people[2]!, { threadId, location: moved }));
+
+  const userBatches = () => queries.filter((entry) => /FROM users WHERE id IN/.test(entry.sql)).map((entry) => entry.paramCount);
+
+  // Page 1 (40 messages + 44 mentions + status/reattach) and page 2 (10 messages + 10 mentions) each take 6 statements.
+  queries.length = 0;
+  const page1 = await store.transaction((s) => operations.getThread(s, dana, { threadId }, { numItems: 40, cursor: null }));
+  expect(page1.page).toHaveLength(40);
+  expect(page1.statusChangedByName).toBe("Lee");
+  expect(page1.reattachedByName).toBe("Sam");
+  expect(userBatches()).toEqual([5]);
+  expect(queries).toHaveLength(6);
+
+  queries.length = 0;
+  const page2 = await store.transaction((s) => operations.getThread(s, dana, { threadId }, { numItems: 40, cursor: page1.continueCursor }));
+  expect(page2.page).toHaveLength(10);
+  expect(page2.isDone).toBe(true);
+  expect(userBatches()).toEqual([5]);
+  expect(queries).toHaveLength(6);
+
+  // Exporting the same 50-comment thread takes 5 statements per page (one batch of the 5 other authors).
+  queries.length = 0;
+  const exp1 = await store.transaction((s) => operations.exportThreads(s, dana, { projectId, threadIds: [threadId], threadIndex: 0 }, { numItems: 40, cursor: null }));
+  expect(exp1.page).toHaveLength(40);
+  expect(userBatches()).toEqual([5]);
+  expect(queries).toHaveLength(5);
+
+  queries.length = 0;
+  const exp2 = await store.transaction((s) =>
+    operations.exportThreads(s, dana, { projectId, threadIds: [threadId], threadIndex: 0 }, { numItems: 40, cursor: exp1.continueCursor }),
+  );
+  expect(exp2.page).toHaveLength(10);
+  expect(exp2.isDone).toBe(true);
+  expect(userBatches()).toEqual([5]);
+  expect(queries).toHaveLength(5);
+
+  // A 1-comment thread authored by the viewer needs no extra user query at all.
+  const ownThread = await store.transaction((s) =>
+    operations.createThread(s, dana, { projectId, anchor, body: "Just me", tags: [], capture: { status: "failed", failureReason: "x" } }),
+  );
+  queries.length = 0;
+  const own = await store.transaction((s) => operations.getThread(s, dana, { threadId: ownThread }, { numItems: 40, cursor: null }));
+  expect(own.page[0]!.author.name).toBe("Dana");
+  expect(userBatches()).toEqual([]);
+  expect(queries).toHaveLength(5);
+
+  // A 1-comment thread authored by someone else reads only that one author.
+  const otherThread = await store.transaction((s) =>
+    operations.createThread(s, people[1]!, { projectId, anchor, body: "Lee only", tags: [], capture: { status: "failed", failureReason: "x" } }),
+  );
+  queries.length = 0;
+  const other = await store.transaction((s) => operations.getThread(s, dana, { threadId: otherThread }, { numItems: 40, cursor: null }));
+  expect(other.page[0]!.author.name).toBe("Lee");
+  expect(userBatches()).toEqual([1]);
+
+  // More than 200 distinct people on one page are split into batches of at most 200 IDs.
+  const crowdThread = await store.transaction((s) =>
+    operations.createThread(s, dana, { projectId, anchor, body: "Crowd", tags: [], capture: { status: "failed", failureReason: "x" } }),
+  );
+  const crowdIds: string[] = [];
+  await store.transaction(async (s) => {
+    for (let i = 1; i <= 250; i++) {
+      crowdIds.push(
+        await s.users.insert({
+          tokenIdentifier: `https://auth.example|crowd-${i}`,
+          name: `Crowd ${i}`,
+          email: `crowd-${i}@example.com`,
+          imageUrl: null,
+        }),
+      );
+    }
+    const now = Date.now();
+    for (let offset = 0; offset < crowdIds.length; offset += 20) {
+      const slice = crowdIds.slice(offset, offset + 20);
+      await s.messages.insert({
+        threadId: crowdThread,
+        authorId: userIds[0]!,
+        body: `Wave ${offset}`,
+        createdAt: now + offset + 1,
+        editedAt: null,
+        revision: null,
+        mentions: slice.map((id, idx) => ({ userId: id, label: `Label ${offset + idx + 1}` })),
+        projectId,
+      });
+    }
+  });
+  queries.length = 0;
+  const crowd = await store.transaction((s) => operations.getThread(s, dana, { threadId: crowdThread }, { numItems: 40, cursor: null }));
+  expect(crowd.page.flatMap((m) => m.mentions).map((m) => m.name)).toEqual(Array.from({ length: 250 }, (_, i) => `Crowd ${i + 1}`));
+  expect(userBatches()).toEqual([200, 50]);
+});
+
 test("SQLite: a search with 50 results takes at most 35 statements", async () => {
   const base = bunDriver(new Database(":memory:"));
   const statements: string[] = [];

@@ -1133,8 +1133,10 @@ it. Captures must be PNG, JPEG, WebP, or GIF, on every backend, and are served
 with a sandboxing content security policy.
 
 The component asks the server whether anything changed every three seconds,
-while the page is visible, and right after the reviewer's own changes. Then it
-reloads what it shows. Captures and screenshots are stored in the SQLite file.
+while the page is visible, and reloads what it shows when something did. It
+also reloads right after the reviewer's own changes. The answer to a change
+names the version the change left (`X-Critiqs-Version`, as `/changes` reports
+it), so the next check doesn't reload the same change again. Captures and screenshots are stored in the SQLite file.
 Mention emails are sent every minute by the server process. The schema
 migrates forward on start (`PRAGMA user_version`), and the server refuses a
 database from a newer version.
