@@ -776,7 +776,7 @@ function definePostgresTests(adminUrl: string) {
       { name: "a wrapped built-in driver", driver: { ...builtIn, transaction: (work) => builtIn.transaction((c) => work({ query: (text, params) => c.query(text, params) })) }, trips: 4 },
       // Postgres refuses several statements in one prepared statement; pg answers several with a list, which has no rows.
       { name: "prepared statements", driver: custom((c) => async (text, values) => (await c.query({ name: `q${Bun.hash(text)}`, text, values })).rows), trips: 4, custom: true },
-      { name: "rows read directly", driver: custom((c) => async (text, values) => (await c.query({ text, values })).rows), trips: 4, custom: true },
+      { name: "rows read directly", driver: custom((c) => async (text, values) => (await c.query({ text, values })).rows.map((row) => row)), trips: 4, custom: true },
     ];
     const settings = "SELECT current_setting('transaction_isolation') AS isolation, current_setting('search_path') AS path";
     const [defaults] = await shared.query<{ isolation: string; path: string }>(settings);
