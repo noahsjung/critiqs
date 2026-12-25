@@ -1,5 +1,7 @@
 import type { ProjectTags, SearchResponse, SearchScope } from "@critiqs/core";
 import { type FormEvent, useRef, useState } from "react";
+import { useLocalRunner } from "../local-ai.tsx";
+import { runLocalSearch } from "../local-ai-flows.ts";
 import { errorMessage, useTransport } from "../transport.ts";
 import { relativeTime } from "./format.ts";
 import { tagDisplay } from "./MentionInput.tsx";
@@ -18,13 +20,19 @@ export function SearchBox({
   scope,
   state,
   onState,
+  localAi = false,
 }: {
   projectId: string;
   scope: SearchScope;
   state: SearchState;
   onState: (state: SearchState) => void;
+  /** The backend serves Local AI steps: with Local AI on in Your AI, the person's own subscription interprets and sums up the search. */
+  localAi?: boolean;
 }) {
   const transport = useTransport();
+  const { prepareLocalSearch, retrieveLocalSearch, finalizeLocalSearch } = transport;
+  const steps = prepareLocalSearch !== undefined && retrieveLocalSearch !== undefined && finalizeLocalSearch !== undefined ? { prepareLocalSearch, retrieveLocalSearch, finalizeLocalSearch } : null;
+  const local = useLocalRunner(localAi && steps !== null);
   const [question, setQuestion] = useState(state.status === "idle" ? "" : state.question);
   const latest = useRef(0);
   const submit = async (event: FormEvent) => {
@@ -34,7 +42,10 @@ export function SearchBox({
     const request = ++latest.current;
     onState({ status: "searching", question: asked });
     try {
-      const response = await transport.search({ projectId, question: asked, scope });
+      const response =
+        local !== null && steps !== null
+          ? await runLocalSearch({ ...local, transport: steps, projectId, question: asked, scope })
+          : await transport.search({ projectId, question: asked, scope });
       if (request === latest.current) onState({ status: "done", question: asked, response });
     } catch (error) {
       if (request === latest.current) onState({ status: "failed", question: asked, message: errorMessage(error) });

@@ -86,7 +86,7 @@
       "name": "critiqs-angular",
       "version": "0.8.0",
       "dependencies": {
-        "critiqs": "0.7.0",
+        "critiqs": "0.8.0",
       },
       "devDependencies": {
         "@angular/common": "^22.3.0",
@@ -109,7 +109,7 @@
       "name": "critiqs-astro",
       "version": "0.8.0",
       "dependencies": {
-        "critiqs": "0.7.0",
+        "critiqs": "0.8.0",
       },
       "devDependencies": {
         "@happy-dom/global-registrator": "^21.0.4",
@@ -195,13 +195,24 @@
       "name": "critiqs-flask",
       "version": "0.8.0",
     },
+    "packages/local-ai": {
+      "name": "@critiqs/local-ai",
+      "version": "0.0.0",
+      "dependencies": {
+        "@critiqs/core": "workspace:*",
+        "@critiqs/server": "workspace:*",
+      },
+      "devDependencies": {
+        "@types/bun": "^1.4.5",
+      },
+    },
     "packages/nuxt": {
       "name": "critiqs-nuxt",
       "version": "0.8.0",
       "dependencies": {
         "@nuxt/kit": "^4.0.0",
-        "critiqs": "0.7.0",
-        "critiqs-vue": "0.7.0",
+        "critiqs": "0.8.0",
+        "critiqs-vue": "0.8.0",
       },
       "devDependencies": {
         "@types/bun": "^1.4.5",
@@ -223,7 +234,7 @@
       },
       "dependencies": {
         "convex": "^1.51.0",
-        "critiqs": "0.7.0",
+        "critiqs": "0.8.0",
         "modern-screenshot": "^4.6.0",
       },
       "devDependencies": {
@@ -267,7 +278,7 @@
       "name": "critiqs-solid",
       "version": "0.8.0",
       "dependencies": {
-        "critiqs": "0.7.0",
+        "critiqs": "0.8.0",
       },
       "devDependencies": {
         "@happy-dom/global-registrator": "^21.0.4",
@@ -290,7 +301,7 @@
       "name": "critiqs-svelte",
       "version": "0.8.0",
       "dependencies": {
-        "critiqs": "0.7.0",
+        "critiqs": "0.8.0",
       },
       "devDependencies": {
         "@happy-dom/global-registrator": "^21.0.4",
@@ -314,7 +325,7 @@
       "name": "critiqs-vue",
       "version": "0.8.0",
       "dependencies": {
-        "critiqs": "0.7.0",
+        "critiqs": "0.8.0",
       },
       "devDependencies": {
         "@happy-dom/global-registrator": "^21.0.4",
@@ -513,6 +524,8 @@
     "@critiqs/example-self-host-postgres": ["@critiqs/example-self-host-postgres@workspace:examples/self-host-postgres"],
 
     "@critiqs/extension": ["@critiqs/extension@workspace:packages/extension"],
+
+    "@critiqs/local-ai": ["@critiqs/local-ai@workspace:packages/local-ai"],
 
     "@critiqs/review-proxy": ["@critiqs/review-proxy@workspace:apps/review-proxy"],
 

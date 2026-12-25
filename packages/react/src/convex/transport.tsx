@@ -221,6 +221,13 @@ export function convexTransport(client: ConvexReactClient, deployment: Deploymen
     setTagGroups: ({ projectId, ...args }) => change(mutation(api.tags.setTagGroups, { projectId: projectId as Id<"projects">, ...args })),
     setPresetTags: ({ projectId, ...args }) => change(mutation(api.tags.setPresets, { projectId: projectId as Id<"projects">, ...args })),
     search: ({ projectId, ...args }) => client.action(api.ai.search, { projectId: projectId as Id<"projects">, ...args }),
+    ...(deployment.localAi === true
+      ? {
+          prepareLocalSearch: ({ projectId, ...args }) => mutation(api.search.prepareLocal, { projectId: projectId as Id<"projects">, ...args }),
+          retrieveLocalSearch: ({ projectId, ...args }) => mutation(api.search.retrieveLocal, { projectId: projectId as Id<"projects">, ...args }),
+          finalizeLocalSearch: ({ projectId, ...args }) => client.query(api.search.finalizeLocal, { projectId: projectId as Id<"projects">, ...args }),
+        }
+      : {}),
     useAiSettings: (projectId) =>
       useQueryState(api.aiSettings.get, projectId === null ? "skip" : { projectId: projectId as Id<"projects"> }),
     saveAiSettings: ({ projectId, ...input }) => client.action(api.ai.saveSettings, { projectId: projectId as Id<"projects">, ...input }),
@@ -286,6 +293,9 @@ export function convexTransport(client: ConvexReactClient, deployment: Deploymen
       useTicketSettings: (projectId, enabled) => useQueryState(api.ticketStatus.settings, enabled ? { projectId } : "skip"),
       setResolveWhenDone: (projectId, on) => change(mutation(api.ticketStatus.setResolveWhenDone, { projectId, on })),
       setTicketDefaultDestination: (projectId, tracker, destinationId) => change(client.action(api.tickets.setDefaultDestination, { projectId: projectId as Id<"projects">, tracker, destinationId })),
+      ...(deployment.localAi === true
+        ? { prepareLocalDraft: ({ threadId, ...args }) => client.action(api.tickets.prepareLocalDraft, { threadId: threadId as Id<"threads">, ...args }) }
+        : {}),
     },
     ...(deployment.sso === true
       ? {
@@ -475,6 +485,23 @@ function convexMockups(client: ConvexReactClient, deployment: Deployment, sessio
         // Left out unless chosen, so a backend from before model choices accepts it.
         ...(model === undefined ? {} : { model }),
       }),
+    ...(deployment.localAi === true
+      ? {
+          prepareLocalAi: ({ threadId, snapshots, continuation }) =>
+            mutation(api.mockups.prepareLocalAi, {
+              threadId: threadId as Id<"threads">,
+              snapshots: snapshots.map((entry) => ({ ...entry, snapshotId: entry.snapshotId as Id<"mockupSnapshots"> })),
+              continuation,
+            }),
+          finishLocalAi: ({ threadId, head, answer, partial }) =>
+            mutation(api.mockups.finishLocalAi, {
+              threadId: threadId as Id<"threads">,
+              head,
+              answer,
+              ...(partial === undefined ? {} : { partial }),
+            }),
+        }
+      : {}),
   };
 }
 

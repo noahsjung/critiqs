@@ -276,6 +276,13 @@ export function httpTransport(
     setTagGroups: (args) => change("setTagGroups", args),
     setPresetTags: (args) => change("setPresetTags", args),
     search: (args) => call("search", args),
+    ...(deployment.localAi === true
+      ? {
+          prepareLocalSearch: (args) => call("prepareLocalSearch", args),
+          retrieveLocalSearch: (args) => call("retrieveLocalSearch", args),
+          finalizeLocalSearch: (args) => call("finalizeLocalSearch", args),
+        }
+      : {}),
     useAiSettings: (projectId) => useQuery("aiSettings", projectId === null ? "skip" : { projectId }),
     saveAiSettings: (input) => change("saveAiSettings", { ...input }),
     testAiConnection: (projectId, draft) => call("testAiConnection", draft === undefined ? { projectId } : { projectId, draft }),

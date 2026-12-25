@@ -54,6 +54,7 @@ import { SearchBox, SearchResults, type SearchState } from "./ui/Search.tsx";
 import { TagsAiDialog } from "./ui/TagsAiDialog.tsx";
 import { OrganizationDialog } from "./ui/OrganizationDialog.tsx";
 import { YourAiDialog } from "./ui/YourAiDialog.tsx";
+import { useLocalAi } from "./local-ai.tsx";
 import { type Awaiting, BillingDialog, type OpenBilling, OpenBillingContext, parseBillingReturn, removeBillingReturn } from "./ui/BillingDialog.tsx";
 import { YourTrackersDialog } from "./ui/YourTrackersDialog.tsx";
 import { FilterButton, groupMembers, ThreadList } from "./ui/ThreadList.tsx";
@@ -613,8 +614,9 @@ function PanelApp({
   useEffect(() => {
     reviewRef.current?.onMockupOffered?.(mockupsOffered);
   }, [mockupsOffered]);
-  // Your AI is offered where the backend keeps each person's own AI settings.
-  const openYourAi = signedIn && deployment.personalAi === true ? () => setYourAiOpen(true) : null;
+  // Your AI is offered where the backend keeps each person's own AI settings, or where the host can run their local AI.
+  const localAi = useLocalAi();
+  const openYourAi = signedIn && (deployment.personalAi === true || localAi.bridge !== null) ? () => setYourAiOpen(true) : null;
   // Your trackers is offered where the backend stores tickets and offers a tracker.
   const trackersOffered = transport.tickets !== undefined && deployment.tickets != null ? deployment.tickets : null;
   const openYourTrackers = signedIn && trackersOffered !== null ? () => setYourTrackersOpen(true) : null;
@@ -1862,7 +1864,7 @@ function PanelApp({
             </button>
           </p>
         )}
-        {projectId !== null && <SearchBox projectId={projectId} scope={searchScope} state={search} onState={setSearch} />}
+        {projectId !== null && <SearchBox projectId={projectId} scope={searchScope} state={search} onState={setSearch} localAi={deployment.localAi === true} />}
         {search.status !== "idle" ? (
           <SearchResults
             state={search}
@@ -1939,6 +1941,7 @@ function PanelApp({
           onOpenAiSettings={isOwner ? () => setTagsDialog("ai") : null}
           onSetUpAi={openYourAi}
           modelLists={deployment.modelLists === true}
+          localAi={deployment.localAi === true}
           livePage={mockups?.kind !== "window"}
           notify={notify}
         />
@@ -2039,7 +2042,7 @@ function PanelApp({
                 onOpenMockup={mockupsAvailable ? openMockup : undefined}
                 tickets={
                   trackersOffered?.threadTickets === true && openYourTrackers !== null && reviewerId !== null
-                    ? { offered: trackersOffered, onYourTrackers: openYourTrackers, personId: reviewerId, modelLists: deployment.modelLists === true, onSetUpAi: openYourAi }
+                    ? { offered: trackersOffered, onYourTrackers: openYourTrackers, personId: reviewerId, modelLists: deployment.modelLists === true, localAi: deployment.localAi === true, onSetUpAi: openYourAi }
                     : undefined
                 }
                 ticketStatus={trackersOffered?.ticketStatus === true && reviewerId !== null}
@@ -2157,7 +2160,7 @@ function PanelApp({
           notify={notify}
         />
       )}
-      {yourAiOpen && openYourAi !== null && <YourAiDialog onClose={() => setYourAiOpen(false)} notify={notify} modelLists={deployment.modelLists === true} />}
+      {yourAiOpen && openYourAi !== null && <YourAiDialog onClose={() => setYourAiOpen(false)} notify={notify} modelLists={deployment.modelLists === true} personalAi={deployment.personalAi === true} />}
       {yourTrackersOpen && openYourTrackers !== null && trackersOffered !== null && (
         <YourTrackersDialog offered={trackersOffered} onClose={() => setYourTrackersOpen(false)} notify={notify} />
       )}

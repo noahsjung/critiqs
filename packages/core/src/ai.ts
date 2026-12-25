@@ -1,3 +1,6 @@
+import type { InsightCandidate, MockupAnswer, MockupTurnInput } from "./ai-requests.ts";
+import type { TicketOutline } from "./tickets.ts";
+
 // Tag groups, AI connections, natural-language search, and insights, as
 // backends return them. See docs/technical-direction.md#tags-and-tag-groups.
 
@@ -289,4 +292,58 @@ export interface SearchResponse {
   insights: Insight[];
   /** Why there are no insights despite results, such as a provider error. */
   insightNotice: string | null;
+}
+
+// ---------------------------------------------------------------------------
+// Client-assisted Local AI protocol DTOs (zero secrets ever leave the server)
+
+/**
+ * Vocabulary and authorization returned to the client before it runs search
+ * interpretation locally. Contains zero keys, addresses, or encrypted secrets.
+ */
+export interface LocalSearchPlan {
+  projectId: string;
+  question: string;
+  scope: SearchScope;
+  tags: { key: string; label: string }[];
+  groups: { id: string; name: string; tagKeys: string[]; partial?: boolean }[];
+  /** Today as YYYY-MM-DD in UTC, matching server search interpretation. */
+  today: string;
+  /** True when the project's policy allows a person's Local AI to run here. */
+  allowed: boolean;
+  /** Why Local AI is disallowed (e.g. project AI turned off or rule set to `project`). */
+  disabledReason: string | null;
+}
+
+/** Matching threads and capped insight candidates returned by `retrieveLocalSearch`. */
+export interface LocalSearchRetrieved {
+  query: SearchQuery;
+  results: SearchResult[];
+  truncated: boolean;
+  candidates: InsightCandidate[];
+}
+
+/** Authorized mockup turn inputs and current head version for optimistic locking. */
+export interface LocalMockupTurnPlan {
+  head: number;
+  input: MockupTurnInput;
+}
+
+/** Answer returned by the client's local model, re-validated and sanitized server-side before saving. */
+export type LocalMockupTurnAnswer = MockupAnswer;
+
+/** Authorized, sanitized thread context and template for running `ticketDraftRequest` locally. */
+export interface LocalTicketDraftPlan {
+  /** Thread summary produced by `draftSource` (page URL, viewState, and links stripped). */
+  source: string;
+  template: { id: string; name: string; body: string } | null;
+  outline: TicketOutline;
+  /** Server-vetted thread link (website or review address) appended after drafting, or null. */
+  link: string | null;
+  /** Fallback draft built without AI in case the local CLI fails or is disallowed. */
+  plain: { title: string; body: string };
+  /** True when the project's policy allows a person's Local AI to run here. */
+  allowed: boolean;
+  /** Why Local AI is disallowed, or null when permitted. */
+  disabledReason: string | null;
 }

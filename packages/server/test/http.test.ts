@@ -79,6 +79,7 @@ test("reports itself as a server in the host app, current with the component", a
     ai: { managed: false, defaultProvider: null, keysStorable: false },
     personalAi: true,
     modelLists: true,
+    localAi: true,
     organizations: true,
     organizationMembers: true,
     overageCap: true,
@@ -1025,6 +1026,90 @@ test("a server lists providers' models for a project's owner and for each person
   const choice = (await b.api("aiChoice", { projectId })).body.value;
   expect(choice).toEqual({ source: "project", models: [{ id: "gpt-test", label: "gpt-test" }, { id: "gpt-big", label: "gpt-big" }], defaultModel: "gpt-test" });
   expect(JSON.stringify(choice)).not.toContain("sk-");
+});
+
+test("serves Local AI search endpoints with strict validation, auth, policy, and visibility rechecks", async () => {
+  const who = { current: { id: "1", name: "Dana", email: "dana@acme.test" } as HostUser | null };
+  const { handler } = await server({ identify: () => who.current, ai: { encryptionKey: "k".repeat(40) } });
+  const b = browser(handler);
+  const projectId = (await b.api("createProject", { name: "Pilot", reviewAccess: "anyone" })).body.value;
+  await b.api("saveAiSettings", { projectId, enabled: true, mode: "own", provider: "openai", model: "gpt-test", apiKey: "sk-proj-secret-1111" });
+  const threadId = (
+    await b.api("createThread", { projectId, anchor, body: "Header spacing feels tight #spacing", tags: [], capture: { status: "failed", failureReason: "x" } })
+  ).body.value;
+  const deletedId = (
+    await b.api("createThread", { projectId, anchor, body: "Header deleted", tags: [], capture: { status: "failed", failureReason: "x" } })
+  ).body.value;
+  await b.api("remove", { threadId: deletedId });
+  const otherProjectId = (await b.api("createProject", { name: "Other" })).body.value;
+  const otherThreadId = (
+    await b.api("createThread", { projectId: otherProjectId, anchor, body: "Header elsewhere", tags: [], capture: { status: "failed", failureReason: "x" } })
+  ).body.value;
+
+  const planRes = await b.api("prepareLocalSearch", { projectId, question: "header", scope: { status: "all", screen: null } });
+  expect(planRes.status).toBe(200);
+  const plan = planRes.body.value;
+  expect(plan).toMatchObject({ projectId, question: "header", allowed: true, disabledReason: null, today: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) });
+  expect(JSON.stringify(plan)).not.toMatch(/sk-proj|connection|apiKey|secret/);
+
+  const query = { terms: ["header"], tags: [], groupIds: [], status: "all", screen: null, since: null, until: null };
+  const retrieveRes = await b.api("retrieveLocalSearch", { projectId, query, groups: plan.groups });
+  expect(retrieveRes.status).toBe(200);
+  expect(retrieveRes.body.value.results.map((entry: { threadId: string }) => entry.threadId)).toEqual([threadId]);
+
+  const surviving = retrieveRes.body.value.results[0];
+  const finalizeRes = await b.api("finalizeLocalSearch", {
+    projectId,
+    response: {
+      mode: "ai",
+      notice: null,
+      query,
+      results: [surviving, { ...surviving, threadId: deletedId }, { ...surviving, threadId: otherThreadId }],
+      truncated: false,
+      insights: [
+        { title: "Spacing", detail: "Tight header.", threadIds: [threadId, deletedId, otherThreadId] },
+        { title: "Ghost", detail: "Drop me.", threadIds: [deletedId] },
+      ],
+      insightNotice: null,
+    },
+  });
+  expect(finalizeRes.status).toBe(200);
+  expect(finalizeRes.body.value.results.map((entry: { threadId: string }) => entry.threadId)).toEqual([threadId]);
+  expect(finalizeRes.body.value.insights).toEqual([{ title: "Spacing", detail: "Tight header.", threadIds: [threadId] }]);
+
+  // Project policy blocks Local AI cleanly without leaking keys, and strips retrieval candidates.
+  await b.api("saveAiSettings", { projectId, enabled: false, mode: "own" });
+  expect((await b.api("prepareLocalSearch", { projectId, question: "header", scope: { status: "all", screen: null } })).body.value).toMatchObject({
+    allowed: false,
+    disabledReason: "AI is turned off for this project.",
+  });
+  expect((await b.api("retrieveLocalSearch", { projectId, query, groups: [] })).body.value.candidates).toEqual([]);
+  await b.api("saveAiSettings", { projectId, enabled: true, mode: "own", rule: "project" });
+  expect((await b.api("prepareLocalSearch", { projectId, question: "header", scope: { status: "all", screen: null } })).body.value).toMatchObject({
+    allowed: false,
+    disabledReason: "This project uses only its own AI connection.",
+  });
+  expect((await b.api("retrieveLocalSearch", { projectId, query, groups: [] })).body.value.candidates).toEqual([]);
+
+  // Malformed shapes return 400.
+  expect((await b.api("prepareLocalSearch", { projectId, question: "header", scope: { status: "all", screen: null }, extra: true })).status).toBe(400);
+  expect((await b.api("retrieveLocalSearch", { projectId, query: { ...query, status: "bad" }, groups: [] })).status).toBe(400);
+  expect((await b.api("retrieveLocalSearch", { projectId, query, groups: [{ id: "", tagKeys: [] }] })).status).toBe(400);
+  expect((await b.api("finalizeLocalSearch", { projectId, response: { mode: "ai" } })).status).toBe(400);
+  expect((await b.api("finalizeLocalSearch", { projectId, response: { mode: "ai", notice: null, query, results: [{ ...surviving, extra: 1 }], truncated: false, insights: [], insightNotice: null } })).status).toBe(400);
+
+  // Unauthenticated callers get 401; non-members of org-only projects get 403.
+  who.current = null;
+  expect((await b.api("prepareLocalSearch", { projectId, question: "header", scope: { status: "all", screen: null } })).status).toBe(401);
+  expect((await b.api("retrieveLocalSearch", { projectId, query, groups: [] })).status).toBe(401);
+  expect((await b.api("finalizeLocalSearch", { projectId, response: finalizeRes.body.value })).status).toBe(401);
+
+  who.current = { id: "1", name: "Dana", email: "dana@acme.test" };
+  await b.api("setReviewAccess", { projectId, reviewAccess: "organization" });
+  who.current = { id: "2", name: "Lee", email: "lee@acme.test" };
+  expect((await b.api("prepareLocalSearch", { projectId, question: "header", scope: { status: "all", screen: null } })).status).toBe(403);
+  expect((await b.api("retrieveLocalSearch", { projectId, query, groups: [] })).status).toBe(403);
+  expect((await b.api("finalizeLocalSearch", { projectId, response: finalizeRes.body.value })).status).toBe(403);
 });
 
 test("checks a prototype's address for signed-in people, never connecting to private addresses, within hourly limits", async () => {

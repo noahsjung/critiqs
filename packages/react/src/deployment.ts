@@ -84,6 +84,12 @@ export interface Deployment {
   webhooks?: WebhooksConfig | null;
   /** Projects store a default Critiqs startup visibility (`startupVisibility`, `setStartupVisibility`); absent from older backends. */
   startupVisibility?: boolean;
+  /**
+   * The backend serves client-assisted Local AI steps (search, mockup turns,
+   * ticket drafts), so a person's own local CLI subscription can answer
+   * instead of the server's AI; absent from older backends.
+   */
+  localAi?: boolean;
 }
 
 /** What `/critiqs/config` reports; only `signInUrl` is always there. */
@@ -117,6 +123,7 @@ interface ServiceConfig {
   sso?: boolean;
   webhooks?: unknown;
   startupVisibility?: boolean;
+  localAi?: boolean;
 }
 
 /** The website a backend reports for its thread pages, when it reports them and the address is a web address. */
@@ -182,6 +189,7 @@ async function readConfig(siteUrl: string, fetchFn: typeof fetch, unreachable: s
     sso: config.sso === true,
     webhooks: webhooksOf(config.webhooks),
     startupVisibility: config.startupVisibility === true,
+    localAi: config.localAi === true,
   };
 }
 
@@ -243,7 +251,7 @@ export async function resolveDeployment(given: string, fetchFn: typeof fetch = f
     );
     if (!signIn.current) throw new Error(`Critiqs's sign-in service at ${backend.signInUrl} isn't ready for this version of Critiqs yet.`);
   }
-  return { backendUrl, siteUrl, signInUrl: backend.signInUrl, transport: backend.transport, signIn: backend.signIn, mockups: backend.mockups, personalAi: backend.personalAi, modelLists: backend.modelLists, organizations: backend.organizations, organizationMembers: backend.organizationMembers, overageCap: backend.overageCap, billing: backend.billing, addressLists: backend.addressLists, addressEdits: backend.addressEdits, addressNotes: backend.addressNotes, createKeys: backend.createKeys, presetTags: backend.presetTags, connections: backend.connections, threadMadeWith: backend.threadMadeWith, threadMentions: backend.threadMentions, anchorTrigger: backend.anchorTrigger, reviewLinks: backend.reviewLinks, sites: backend.sites, thumbnails: backend.thumbnails, tickets: backend.tickets, ...(backend.startupVisibility ? { startupVisibility: true } : {}), ...(backend.webhooks === null ? {} : { webhooks: backend.webhooks }), ...(backend.sso ? { sso: true } : {}), ...(backend.website === undefined ? {} : { website: backend.website }) };
+  return { backendUrl, siteUrl, signInUrl: backend.signInUrl, transport: backend.transport, signIn: backend.signIn, mockups: backend.mockups, personalAi: backend.personalAi, modelLists: backend.modelLists, organizations: backend.organizations, organizationMembers: backend.organizationMembers, overageCap: backend.overageCap, billing: backend.billing, addressLists: backend.addressLists, addressEdits: backend.addressEdits, addressNotes: backend.addressNotes, createKeys: backend.createKeys, presetTags: backend.presetTags, connections: backend.connections, threadMadeWith: backend.threadMadeWith, threadMentions: backend.threadMentions, anchorTrigger: backend.anchorTrigger, reviewLinks: backend.reviewLinks, sites: backend.sites, thumbnails: backend.thumbnails, tickets: backend.tickets, ...(backend.startupVisibility ? { startupVisibility: true } : {}), ...(backend.localAi ? { localAi: true } : {}), ...(backend.webhooks === null ? {} : { webhooks: backend.webhooks }), ...(backend.sso ? { sso: true } : {}), ...(backend.website === undefined ? {} : { website: backend.website }) };
 }
 
 /** The thread mention suggestions are for, only for backends that take it (`threadMentions`); older ones offer the project's. */

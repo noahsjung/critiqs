@@ -1,30 +1,12 @@
-import type { AiTestResult } from "@critiqs/core";
+import type { AiTestResult, JsonSchema, StructuredRequest } from "@critiqs/core";
+
+export type { JsonSchema, StructuredRequest };
 
 // What Critiqs's AI features need from a model: one structured answer to one
 // prompt, checked against a schema. The AI SDK implementation lives in
 // providers.ts, loaded only where model calls run (Convex Node actions, the
 // self-hosted server's worker), so it never reaches browsers or ordinary
 // Convex functions.
-
-/** A JSON Schema object, as the AI SDK's `jsonSchema` takes it. */
-export type JsonSchema = Record<string, unknown>;
-
-export interface StructuredRequest<T> {
-  /** Names the task in errors and logs. */
-  task: "grouping" | "search" | "insights" | "mockup" | "ticket" | "test";
-  system: string;
-  prompt: string;
-  schema: JsonSchema;
-  /** Checks and narrows the model's answer; returns null when it doesn't fit. */
-  parse: (value: unknown) => T | null;
-  maxOutputTokens: number;
-  /**
-   * Runs right before each attempt is sent to the provider, retries
-   * included, and stops the request by throwing: access to what the request
-   * carries can end at any point before it is sent. See `accessCheck`.
-   */
-  beforeSend?: () => Promise<void>;
-}
 
 /**
  * A check of access for `beforeSend`, which remembers a refusal: model code
