@@ -523,6 +523,11 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
         const row = await sql.get<UserRow>("SELECT * FROM users WHERE id = ?", [id]);
         return row === undefined ? null : user(row);
       },
+      getMany: async (ids) => {
+        if (ids.length === 0) return new Map();
+        const rows = await sql.all<UserRow>(`SELECT * FROM users WHERE id IN (${ids.map(() => "?").join(", ")})`, ids);
+        return new Map(rows.map((row) => [row.id, user(row)]));
+      },
       insert: async (record) => {
         const id = newId("users");
         (await sql.run("INSERT INTO users (id, token, name, email, image_url, profile_version, plan, home_organization_id, role, team_size) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
@@ -928,6 +933,16 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
         const row = await sql.get<MessageRow>("SELECT * FROM messages WHERE thread_id = ? ORDER BY created_at, seq LIMIT 1", [threadId]);
         return row === undefined ? null : message(row);
       },
+      firstForThreads: async (threadIds) => {
+        if (threadIds.length === 0) return new Map();
+        const rows = await sql.all<MessageRow>(
+          `SELECT messages.* FROM threads JOIN messages ON messages.seq = (
+             SELECT earliest.seq FROM messages AS earliest WHERE earliest.thread_id = threads.id ORDER BY earliest.created_at, earliest.seq LIMIT 1
+           ) WHERE threads.id IN (${threadIds.map(() => "?").join(", ")})`,
+          threadIds,
+        );
+        return new Map(rows.map((row) => [row.thread_id, message(row)]));
+      },
       latest: async (threadId, limit) =>
         (await sql.all<MessageRow>("SELECT * FROM messages WHERE thread_id = ? ORDER BY created_at DESC, seq DESC LIMIT ?", [threadId, limit])).map(message),
 
@@ -967,6 +982,14 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
       find: async (userId, threadId) => {
         const row = await sql.get<ReadStateRow>("SELECT * FROM read_states WHERE user_id = ? AND thread_id = ?", [userId, threadId]);
         return row === undefined ? null : readState(row);
+      },
+      findForThreads: async (userId, threadIds) => {
+        if (threadIds.length === 0) return new Map();
+        const rows = await sql.all<ReadStateRow>(`SELECT * FROM read_states WHERE user_id = ? AND thread_id IN (${threadIds.map(() => "?").join(", ")})`, [
+          userId,
+          ...threadIds,
+        ]);
+        return new Map(rows.map((row) => [row.thread_id, readState(row)]));
       },
       insert: async (record) => {
         const id = newId("readStates");

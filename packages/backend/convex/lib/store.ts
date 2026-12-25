@@ -31,6 +31,21 @@ export function convexStore(ctx: QueryCtx | MutationCtx): Store {
       .query("projectCreations")
       .withIndex("by_user_key", (q) => q.eq("userId", userId as Id<"users">).eq("key", key))
       .unique();
+  const firstMessage = async (threadId: string) =>
+    await db
+      .query("messages")
+      .withIndex("by_thread", (q) => q.eq("threadId", threadId as Id<"threads">))
+      .first();
+  const findReadState = async (userId: string, threadId: string) =>
+    await db
+      .query("readStates")
+      .withIndex("by_user_thread", (q) => q.eq("userId", userId as Id<"users">).eq("threadId", threadId as Id<"threads">))
+      .unique();
+  /** A batch read: Convex has no query for a list of keys, so this reads each one, together. */
+  const readEach = async <T>(ids: string[], read: (id: string) => Promise<T | null>): Promise<Map<string, T>> => {
+    const rows = await Promise.all(ids.map(read));
+    return new Map(rows.flatMap((row, index) => (row === null ? [] : [[ids[index]!, row] as const])));
+  };
   const page = <T, R>(result: PaginationResult<T>, map: (row: T) => R): PageResult<R> => ({
     page: result.page.map(map),
     isDone: result.isDone,
@@ -81,6 +96,7 @@ export function convexStore(ctx: QueryCtx | MutationCtx): Store {
           .withIndex("by_token", (q) => q.eq("tokenIdentifier", tokenIdentifier))
           .unique(),
       get: async (id) => await db.get(id as Id<"users">),
+      getMany: (ids) => readEach(ids, (id) => db.get(id as Id<"users">)),
       insert: async ({ homeOrganizationId, ...user }) =>
         await writer().insert("users", { ...user, ...organizationRef("homeOrganizationId", homeOrganizationId) }),
       patch: async (id, { homeOrganizationId, ...changes }) =>
@@ -392,11 +408,8 @@ export function convexStore(ctx: QueryCtx | MutationCtx): Store {
             .paginate(bounded(request)),
           (message) => message,
         ),
-      first: async (threadId) =>
-        await db
-          .query("messages")
-          .withIndex("by_thread", (q) => q.eq("threadId", threadId as Id<"threads">))
-          .first(),
+      first: firstMessage,
+      firstForThreads: (threadIds) => readEach(threadIds, firstMessage),
       latest: async (threadId, limit) =>
         await db
           .query("messages")
@@ -569,11 +582,8 @@ export function convexStore(ctx: QueryCtx | MutationCtx): Store {
         ),
     },
     readStates: {
-      find: async (userId, threadId) =>
-        await db
-          .query("readStates")
-          .withIndex("by_user_thread", (q) => q.eq("userId", userId as Id<"users">).eq("threadId", threadId as Id<"threads">))
-          .unique(),
+      find: findReadState,
+      findForThreads: (userId, threadIds) => readEach(threadIds, (threadId) => findReadState(userId, threadId)),
       insert: async (state) =>
         await writer().insert("readStates", {
           ...state,

@@ -69,6 +69,11 @@ function convexBackend(plans?: Record<string, Plan>): ContractBackend {
         for (const plan of Object.values(next)) await ctx.db.insert("plans", plan);
       });
     },
+    deleteUser: async (userId) => {
+      await t.run(async (ctx) => {
+        await ctx.db.delete(userId as Id<"users">);
+      });
+    },
   };
 }
 
