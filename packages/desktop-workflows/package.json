@@ -1,0 +1,29 @@
+{
+  "name": "@critiqs/desktop-workflows",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Local desktop workflows for Critiqs Desktop: Install Critiqs wizard, Create New Project scaffolding, and managed dev-server runner.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./contracts": "./src/client.ts",
+    "./node": "./src/node.ts",
+    "./ui": "./src/browser.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "bun test --isolate"
+  },
+  "peerDependencies": {
+    "react": ">=19",
+    "react-dom": ">=19"
+  },
+  "devDependencies": {
+    "@happy-dom/global-registrator": "^21.0.4",
+    "@types/bun": "^1.4.5",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  }
+}
