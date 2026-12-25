@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { detectApp, FRAMEWORKS } from "../bin/frameworks/index.mjs";
+import { tempFolder } from "./temp-folder.ts";
 
 function app(files: Record<string, string>) {
-  const root = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "critiqs-framework-"));
+  const root = tempFolder("critiqs-framework-");
   for (const [name, text] of Object.entries(files)) writeFileSync(join(root, name), text);
   return root;
 }

@@ -1,10 +1,10 @@
 // Svelte (Vite) setup against apps shaped like `npm create vite@latest -- --template svelte-ts`.
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { detectApp, FRAMEWORKS } from "../bin/frameworks/index.mjs";
 import type { FileWrite, Plan, Settings } from "../bin/frameworks/types.d.mts";
+import { tempFolder } from "./temp-folder.ts";
 
 const svelte = FRAMEWORKS.find((adapter) => adapter.id === "svelte")!;
 
@@ -14,7 +14,7 @@ const PROJECT = "j12345678901234567890123456789012";
 const OTHER = "k98765432109876543210987654321098";
 
 export function app(files: Record<string, string>, { svelteDir = SVELTE }: { svelteDir?: string | null } = {}) {
-  const root = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "critiqs-svelte-"));
+  const root = tempFolder("critiqs-svelte-");
   for (const [name, text] of Object.entries(files)) {
     mkdirSync(dirname(join(root, name)), { recursive: true });
     writeFileSync(join(root, name), text);

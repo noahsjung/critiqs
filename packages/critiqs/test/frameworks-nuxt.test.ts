@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { detectApp, FRAMEWORKS } from "../bin/frameworks/index.mjs";
 import type { Plan, Settings } from "../bin/frameworks/types.d.mts";
+import { tempFolder } from "./temp-folder.ts";
 
 const nuxt = FRAMEWORKS.find((adapter) => adapter.id === "nuxt")!;
 const PROJECT = "j12345678901234567890123456789012";
@@ -37,7 +37,7 @@ const APP_VUE = `<template>
 `;
 
 function app(files: Record<string, string> = {}) {
-  const root = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "critiqs-nuxt-"));
+  const root = tempFolder("critiqs-nuxt-");
   for (const [name, text] of Object.entries({ "package.json": PACKAGE_JSON, "nuxt.config.ts": CONFIG, "app/app.vue": APP_VUE, ...files })) {
     mkdirSync(dirname(join(root, name)), { recursive: true });
     writeFileSync(join(root, name), text);

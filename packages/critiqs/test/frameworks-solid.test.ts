@@ -2,17 +2,17 @@
 // 0.13: Solid 2 "basic" and "bare", SolidStart 2 "basic" and "bare", and the
 // Solid 1.9 Vite template in TypeScript and JavaScript).
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { detectApp, FRAMEWORKS } from "../bin/frameworks/index.mjs";
 import { runInit } from "../bin/init.mjs";
 import type { EnvConvention, FileWrite, Plan, Settings } from "../bin/frameworks/types.d.mts";
+import { tempFolder } from "./temp-folder.ts";
 
 const solid = FRAMEWORKS.find((adapter) => adapter.id === "solid")!;
 
 function app(files: Record<string, string>) {
-  const root = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "critiqs-solid-"));
+  const root = tempFolder("critiqs-solid-");
   for (const [name, text] of Object.entries(files)) {
     mkdirSync(dirname(join(root, name)), { recursive: true });
     writeFileSync(join(root, name), text);

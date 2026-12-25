@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { detectApp, FRAMEWORKS } from "../bin/frameworks/index.mjs";
 import { runInit } from "../bin/init.mjs";
 import type { Plan, Settings } from "../bin/frameworks/types.d.mts";
+import { tempFolder } from "./temp-folder.ts";
 
 const flask = FRAMEWORKS.find((adapter) => adapter.id === "flask")!;
 const PROJECT = "j12345678901234567890123456789012";
@@ -87,7 +87,7 @@ const TUTORIAL_BASE = `<!doctype html>
 `;
 
 function app(files: Record<string, string | null>) {
-  const root = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "critiqs-flask-"));
+  const root = tempFolder("critiqs-flask-");
   for (const [name, text] of Object.entries(files)) {
     if (text === null) continue;
     mkdirSync(dirname(join(root, name)), { recursive: true });
