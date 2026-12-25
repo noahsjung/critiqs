@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { eventPath } from "./root.ts";
 
 /** Calls `read` every frame while active and re-renders when its result changes. */
@@ -11,7 +11,7 @@ export function useFrameValue<T>(
   const [value, setValue] = useState<T>(() => (!active && inactiveInitial !== undefined ? inactiveInitial : read()));
   const readRef = useRef(read);
   readRef.current = read;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!active) return;
     let frame = 0;
     const tick = () => {

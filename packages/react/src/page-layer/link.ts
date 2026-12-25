@@ -13,7 +13,7 @@ import {
   type RequestOptions,
 } from "@critiqs/core";
 
-import { sameLocatedRecord, samePageContext } from "./state.ts";
+import { sameLocatedRecord, samePageContext, sameTriggersRecord } from "./state.ts";
 
 /** A display with nothing drawn or watched. */
 const NO_DISPLAY: PageDisplay = { hidden: false, exposedRight: null, watch: [], pins: [], selected: null, highlight: null, picking: null, picked: null };
@@ -25,6 +25,7 @@ const NO_DISPLAY: PageDisplay = { hidden: false, exposedRight: null, watch: [], 
  */
 export class PageLink {
   #state: PageState | null;
+  #latestVersion: number;
   #listeners = new Set<() => void>();
   #display: PageDisplay | null = null;
   #sentDisplay = "";
@@ -55,6 +56,7 @@ export class PageLink {
     } = {},
   ) {
     this.#state = initial;
+    this.#latestVersion = initial?.version ?? -1;
     this.element = element;
     this.occurrence = occurrence;
     this.#stops.push(endpoint.on("state", (state) => this.#receive(state)));
@@ -142,25 +144,36 @@ export class PageLink {
 
   #receive(state: PageState) {
     // Answers and events can cross; only a newer state of the same document replaces the one shown.
-    if (this.#state !== null && state.document === this.#state.document && state.version <= this.#state.version) return;
+    if (this.#state !== null && state.document === this.#state.document && state.version <= this.#latestVersion) return;
     if (this.#left.has(state.document)) return;
     const previous = this.#state;
+    this.#latestVersion = state.version;
     if (previous !== null && state.document !== previous.document) {
       this.#left.add(previous.document);
       for (const controller of [...this.#waiting]) controller.abort();
       this.#waiting.clear();
     }
     if (previous !== null && state.document === previous.document) {
+      const sameUrl = previous.url === state.url;
+      const sameRestores = previous.restores === state.restores;
+      const sameViewport =
+        previous.viewport.width === state.viewport.width && previous.viewport.height === state.viewport.height;
       const sameContext = samePageContext(previous.context, state.context);
       const sameLocated = sameLocatedRecord(previous.located, state.located);
-      this.#state =
-        sameContext || sameLocated
-          ? {
-              ...state,
-              context: sameContext ? previous.context : state.context,
-              located: sameLocated ? previous.located : state.located,
-            }
-          : state;
+      const sameTriggers = sameTriggersRecord(previous.triggers, state.triggers);
+      if (!(sameUrl && sameRestores && sameViewport && sameContext && sameLocated && sameTriggers)) {
+        const nextTriggers = sameTriggers ? previous.triggers : state.triggers;
+        this.#state = {
+          document: state.document,
+          version: state.version,
+          url: state.url,
+          context: sameContext ? previous.context : state.context,
+          viewport: sameViewport ? previous.viewport : state.viewport,
+          restores: state.restores,
+          located: sameLocated ? previous.located : state.located,
+          ...(nextTriggers === undefined ? {} : { triggers: nextTriggers }),
+        };
+      }
     } else {
       this.#state = state;
     }

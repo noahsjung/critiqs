@@ -337,16 +337,20 @@ test("page changes are noticed after a client router replaces <body>", async () 
   expect(afterAdd.located.shown?.status).toBe("found");
 });
 
-test("unrelated DOM mutations do not bump version or emit redundant state events", async () => {
-  const { panel, events } = await start();
-  const initial = await act(async () =>
-    panel.request("display", {
-      ...NOTHING,
-      watch: [{ threadId: "shown", location: at("save") }],
-      pins: [{ threadId: "shown", authorName: "Dana", unread: false, resolved: false, tickets: [] }],
-    }),
-  );
-  const countBefore = events.state?.length ?? 0;
+test("unrelated DOM mutations keep PageLink state identity stable while still notifying activity listeners", async () => {
+  const transports = directTransports();
+  await start({ transports });
+  const link = new PageLink(panelEndpoint(transports[0], { channel: CHANNEL }), { initial: layer!.state() });
+  link.display({
+    ...NOTHING,
+    watch: [{ threadId: "shown", location: at("save") }],
+    pins: [{ threadId: "shown", authorName: "Dana", unread: false, resolved: false, tickets: [] }],
+  });
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 40)));
+
+  const beforeState = link.getState();
+  let notifications = 0;
+  const stop = link.subscribe(() => void notifications++);
 
   const noise = document.createElement("span");
   noise.textContent = "typing...";
@@ -354,12 +358,18 @@ test("unrelated DOM mutations do not bump version or emit redundant state events
   noise.textContent = "still typing...";
   await act(async () => new Promise((resolve) => setTimeout(resolve, 40)));
 
-  expect(events.state?.length ?? 0).toBe(countBefore);
-  expect(layer!.state().version).toBe(initial.version);
+  // Subscribers (such as thumbnail settling) still hear page activity, while getState()
+  // keeps its exact object identity so useSyncExternalStore consumers skip re-rendering.
+  expect(notifications).toBeGreaterThan(0);
+  expect(link.getState()).toBe(beforeState);
+  stop();
+  link.close();
 });
 
 test("replacing an anchor or trigger DOM node re-draws pins onto the new live node even when triggers boolean state is equal", async () => {
-  const { panel, events, shadow } = await start();
+  const transports = directTransports();
+  const { events, shadow } = await start({ transports });
+  const link = new PageLink(panelEndpoint(transports[0], { channel: CHANNEL }), { initial: layer!.state() });
   const triggerBtn = button("trigger-btn");
   triggerBtn.setAttribute("aria-expanded", "false");
   triggerBtn.getBoundingClientRect = () => new DOMRect(40, 80, 120, 30);
@@ -371,35 +381,33 @@ test("replacing an anchor or trigger DOM node re-draws pins onto the new live no
     safeAutoOpen: true,
   };
 
-  const initial = await act(async () =>
-    panel.request("display", {
-      ...NOTHING,
-      watch: [
-        { threadId: "live", location: at("save") },
-        { threadId: "hidden", location: at("inside-popover"), trigger },
-      ],
-      pins: [
-        { threadId: "live", authorName: "Dana", unread: false, resolved: false, tickets: [] },
-        { threadId: "hidden", authorName: "Sam", unread: false, resolved: false, tickets: [] },
-      ],
-    }),
-  );
+  link.display({
+    ...NOTHING,
+    watch: [
+      { threadId: "live", location: at("save") },
+      { threadId: "hidden", location: at("inside-popover"), trigger },
+    ],
+    pins: [
+      { threadId: "live", authorName: "Dana", unread: false, resolved: false, tickets: [] },
+      { threadId: "hidden", authorName: "Sam", unread: false, resolved: false, tickets: [] },
+    ],
+  });
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+  const initial = link.getState();
   expect(initial.located.live?.status).toBe("found");
   expect(initial.located.hidden).toEqual({ status: "not-found" });
   expect(initial.triggers).toEqual({ hidden: true });
-  await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
 
   // 1. Replace the trigger button with a new DOM node at a different position.
-  //    state.triggers stays `{ hidden: true }` (equal emitted state!), so version does NOT bump,
-  //    yet the hint pin MUST move to the new live trigger node and never stick to the detached one.
-  const stateCountBeforeTriggerSwap = events.state?.length ?? 0;
+  //    state.triggers stays `{ hidden: true }` (equal measured state!), so PageLink keeps its
+  //    state object identity, yet the hint pin MUST move to the new live trigger node.
   const freshTrigger = button("trigger-btn");
   freshTrigger.setAttribute("aria-expanded", "false");
   freshTrigger.getBoundingClientRect = () => new DOMRect(300, 220, 120, 30);
   triggerBtn.replaceWith(freshTrigger);
   await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
 
-  expect(events.state?.length ?? 0).toBe(stateCountBeforeTriggerSwap);
+  expect(link.getState()).toBe(initial);
   const hintPin = shadow.querySelector<HTMLButtonElement>(".pin.hint")!;
   expect(hintPin).not.toBeNull();
   expect(hintPin.style.left).toBe("420px");
@@ -425,6 +433,7 @@ test("replacing an anchor or trigger DOM node re-draws pins onto the new live no
   const clickedLive = events.pin!.at(-1)!;
   expect(clickedLive.threadId).toBe("live");
   expect(layer!.element(clickedLive.occurrence.ref) === freshAnchor).toBe(true);
+  link.close();
 });
 
 test("PageLink preserves located and context identity across URL changes while still notifying listeners", async () => {

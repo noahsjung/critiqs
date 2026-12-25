@@ -298,19 +298,17 @@ export function createPageLayer({
       locatedChanged ||
       triggersChanged;
 
-    if (stateChanged) {
-      const nextTriggersRecord = triggersChanged ? triggers : state.triggers;
-      state = {
-        document: documentId,
-        version: ++version,
-        url,
-        context: contextChanged ? now : state.context,
-        viewport: viewportChanged ? viewport : state.viewport,
-        restores,
-        located: locatedChanged ? shown : state.located,
-        ...(nextTriggersRecord === undefined ? {} : { triggers: nextTriggersRecord }),
-      };
-    }
+    const nextTriggersRecord = triggersChanged ? triggers : state.triggers;
+    state = {
+      document: documentId,
+      version: ++version,
+      url,
+      context: contextChanged ? now : state.context,
+      viewport: viewportChanged ? viewport : state.viewport,
+      restores,
+      located: locatedChanged ? shown : state.located,
+      ...(nextTriggersRecord === undefined ? {} : { triggers: nextTriggersRecord }),
+    };
     return { stateChanged, targetsChanged };
   };
   const toLocated = (result: LocateResult): Located =>
@@ -373,7 +371,7 @@ export function createPageLayer({
   const changed = (forceDraw = false) => {
     if (destroyed) return;
     const { stateChanged, targetsChanged } = measure();
-    if (stateChanged) endpoint.emit("state", state);
+    endpoint.emit("state", state);
     if (forceDraw || stateChanged || targetsChanged) draw();
   };
 

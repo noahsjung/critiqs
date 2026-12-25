@@ -3,7 +3,9 @@ import { type PageState, type ProjectSite, type ProjectThumbnail, THUMBNAIL_RULE
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { App, type MockupPlace, type ReviewSurface, type SupplyCapture } from "../src/App.tsx";
+import { inDocumentPage } from "../src/page-layer/in-document.ts";
 import { PageLink } from "../src/page-layer/link.ts";
+import { useLiveThumbnail } from "../src/thumbnail.ts";
 import { Session } from "../src/session.ts";
 import { TransportContext } from "../src/transport.ts";
 import { fakeTransport } from "./fake-transport.tsx";
@@ -231,4 +233,66 @@ test("when the pins can't be hidden in time, no screenshot is taken and the pins
   // The page's own capture instead, which never shows the pins.
   expect(panel.log).toEqual(["conceal", "reveal", "capture", "upload:project", "save:project:thumbnail-file"]);
   expect(asked).toEqual([]);
+}, 10_000);
+
+test("with a real page layer, unwatched DOM mutations still delay thumbnail settling until the page stops changing", async () => {
+  const originalUrl = window.location.href;
+  const originalWidth = window.innerWidth;
+  (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL(`${SITE}/home`);
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
+  const status = document.createElement("div");
+  status.textContent = "Loading 0";
+  document.body.append(status);
+  const host = document.createElement("critiqs-root");
+  document.body.append(host);
+  const shadow = host.attachShadow({ mode: "open" });
+  const inDoc = inDocumentPage(host, shadow, {});
+  const container = document.createElement("div");
+  shadow.append(container);
+  const root = createRoot(container);
+  mounted.push({ root, host });
+  const transport = {
+    ...fakeTransport({
+      project: { _id: "project", name: "Shop", tags: [], createdAt: 1, reviewUrl: `${SITE}/home`, isOwner: true },
+      threads: [],
+      sites: SITES,
+    }),
+    projectThumbnail: async () => null,
+  };
+
+  const ready: { text: string | null } = { text: null };
+  const stateRefs: unknown[] = [];
+  function Probe() {
+    const req = useLiveThumbnail({
+      page: inDoc.link,
+      transport,
+      projectId: "project",
+      sites: SITES,
+      reviewUrl: `${SITE}/home`,
+    });
+    stateRefs.push(inDoc.link.getState());
+    if (req !== null && ready.text === null) ready.text = status.textContent;
+    return null;
+  }
+
+  try {
+    await act(async () => root.render(<Probe />));
+    // Mutate unwatched text every 400 ms for 2.0 s (past the 1.5 s settle window).
+    for (let step = 1; step <= 5; step++) {
+      await wait(400);
+      status.textContent = step < 5 ? `Loading ${step}` : "Loaded";
+    }
+    // Still within 1.5 s of the last mutation: thumbnail must NOT have settled on "Loading ...".
+    expect(ready.text).toBeNull();
+    // Wait past 1.5 s after the final mutation: settles on "Loaded".
+    await wait(1_700);
+    expect(ready.text).toBe("Loaded");
+    // Unwatched mutations kept the exact same PageState object identity.
+    expect(new Set(stateRefs).size).toBe(1);
+  } finally {
+    await act(async () => inDoc.destroy());
+    status.remove();
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: originalWidth });
+    (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL(originalUrl);
+  }
 }, 10_000);
