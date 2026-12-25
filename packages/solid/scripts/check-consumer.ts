@@ -9,9 +9,9 @@
 // browser only and rendered on the server (Solid 2's own SSR and SolidStart).
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
-import { rm } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { chrome, expectToolbar, fakeBackend, PROJECT, packedDependencies, run, scratch, waitForServer } from "../../../scripts/consumer-kit.ts";
+import { chrome, expectToolbar, fakeBackend, playwright, PROJECT, packedDependencies, run, scratch, waitForServer } from "../../../scripts/consumer-kit.ts";
 import { FRAMEWORKS } from "../../critiqs/bin/frameworks/index.mjs";
 import type { FileWrite, Plan, Settings } from "../../critiqs/bin/frameworks/types.d.mts";
 
@@ -82,11 +82,17 @@ function apply(plan: Plan, action: string): FileWrite[] {
   return plan.writes;
 }
 
+const usedPorts = new Set<number>();
 async function freePort(): Promise<number> {
-  const probe = Bun.serve({ port: 0, fetch: () => new Response() });
-  const { port } = probe;
-  probe.stop(true);
-  return port as number;
+  for (;;) {
+    const probe = Bun.serve({ port: 0, fetch: () => new Response() });
+    const port = probe.port as number;
+    probe.stop(true);
+    if (!usedPorts.has(port)) {
+      usedPorts.add(port);
+      return port;
+    }
+  }
 }
 
 /** Builds the app for production with `env`, serves it, and runs `check` against its address. */
@@ -109,7 +115,6 @@ async function buildAndServe<T>(app: string, starter: Starter, env: Record<strin
   }
 }
 
-let playwright: Promise<{ chromium: { launch(options: object): Promise<Browser> } }> | undefined;
 interface Page {
   goto(url: string, options?: object): Promise<unknown>;
   waitForFunction(fn: () => boolean, arg: null, options: { timeout: number }): Promise<unknown>;
@@ -126,14 +131,7 @@ interface Browser {
 
 /** Opens a page in Chrome, collecting page errors, console errors, and failed requests (a starter without a favicon is fine). */
 async function withPage<T>(use: (page: Page, errors: string[]) => Promise<T>): Promise<T> {
-  playwright ??= (async () => {
-    const tools = await scratch("browser");
-    // Its own package.json, or npm installs into the nearest parent folder with one.
-    await Bun.write(join(tools, "package.json"), JSON.stringify({ private: true }));
-    await run(["npm", "install", "--no-audit", "--no-fund", "--no-save", "playwright-core@1.57.0"], tools);
-    return import(join(tools, "node_modules/playwright-core/index.mjs"));
-  })();
-  const { chromium } = await playwright;
+  const { chromium } = (await playwright()) as { chromium: { launch(options: object): Promise<Browser> } };
   const browser = await chromium.launch({ executablePath: chrome(), args: ["--no-sandbox"] });
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
@@ -188,55 +186,66 @@ const navigate = (url: string, name: string) =>
     return { ...after, errors };
   });
 
-const results: string[] = [];
+let results: string[] = [];
 try {
-  for (const starter of STARTERS.filter(({ name }) => only === undefined || only.includes(name))) {
-    const app = join(dir, starter.name);
-    await run(["npx", "-y", CREATE_SOLID, "--project-name", starter.name, ...starter.flags], dir);
-    // The starters pin pnpm; this check installs with npm, from the packed packages.
-    await rm(join(app, "pnpm-lock.yaml"), { force: true });
-    await rm(join(app, "pnpm-workspace.yaml"), { force: true });
-    const manifest = await Bun.file(join(app, "package.json")).json();
-    manifest.dependencies = { ...manifest.dependencies, ...dependencies };
-    manifest.overrides = { ...manifest.overrides, ...overrides };
-    await Bun.write(join(app, "package.json"), JSON.stringify(manifest, null, 2));
-    await run([...npm, "install", "--no-audit", "--no-fund"], app);
-    assert.equal(solid.detect(app), true);
-    await starter.repair?.(app);
-    if (starter.routes !== undefined) await Bun.write(join(app, starter.routes, "items/[id].tsx"), ITEM_ROUTE);
+  const selected = STARTERS.filter(({ name }) => only === undefined || only.includes(name));
+  const settled = await Promise.allSettled(
+    selected.map(async (starter) => {
+      const app = join(dir, starter.name);
+      // create-solid's template fetcher (begit) caches tarballs under $TMPDIR/.begit/cache
+      // without file locking; isolate TMPDIR per starter so concurrent scaffolds never race.
+      const starterTmp = join(dir, `${starter.name}-tmp`);
+      await mkdir(starterTmp, { recursive: true });
+      await run(["npx", "-y", CREATE_SOLID, "--project-name", starter.name, ...starter.flags], dir, { ...process.env, TMPDIR: starterTmp });
+      // The starters pin pnpm; this check installs with npm, from the packed packages.
+      await rm(join(app, "pnpm-lock.yaml"), { force: true });
+      await rm(join(app, "pnpm-workspace.yaml"), { force: true });
+      const manifest = await Bun.file(join(app, "package.json")).json();
+      manifest.dependencies = { ...manifest.dependencies, ...dependencies };
+      manifest.overrides = { ...manifest.overrides, ...overrides };
+      await Bun.write(join(app, "package.json"), JSON.stringify(manifest, null, 2));
+      await run([...npm, "install", "--no-audit", "--no-fund"], app);
+      assert.equal(solid.detect(app), true);
+      await starter.repair?.(app);
+      if (starter.routes !== undefined) await Bun.write(join(app, starter.routes, "items/[id].tsx"), ITEM_ROUTE);
 
-    // The brief's settings, written into the code.
-    const configured: Settings = { projectId: { literal: PROJECT }, requireProjectId: true, backend: backend.url };
-    const writes = apply(solid.plan(app, configured, { entry: null }), "install");
-    assert.deepEqual(
-      writes.map(({ file }) => file),
-      [join(app, starter.entry)],
-    );
-    apply(solid.plan(app, configured, { entry: null }), "unchanged");
-    const { toolbar, errors, navigated } = await buildAndServe(app, starter, process.env, async (url) => ({
-      ...(await expectToolbar(url, `${starter.name}-configured`, { timeout: 30_000 })),
-      navigated: starter.routes === undefined ? null : await navigate(url, `${starter.name}-navigated`),
-    }));
-    assert.deepEqual(errors, [], `${starter.name}: page errors`);
-    assert.doesNotMatch(toolbar, /Set up Critiqs/);
-    if (navigated !== null) {
-      assert.deepEqual(navigated, { sameDocument: true, roots: 1, toolbar: true, errors: [] }, `${starter.name}: after navigating to /items/42`);
-    }
+      // The brief's settings, written into the code.
+      const configured: Settings = { projectId: { literal: PROJECT }, requireProjectId: true, backend: backend.url };
+      const writes = apply(solid.plan(app, configured, { entry: null }), "install");
+      assert.deepEqual(
+        writes.map(({ file }) => file),
+        [join(app, starter.entry)],
+      );
+      apply(solid.plan(app, configured, { entry: null }), "unchanged");
+      const { toolbar, errors, navigated } = await buildAndServe(app, starter, process.env, async (url) => ({
+        ...(await expectToolbar(url, `${starter.name}-configured`, { timeout: 30_000 })),
+        navigated: starter.routes === undefined ? null : await navigate(url, `${starter.name}-navigated`),
+      }));
+      assert.deepEqual(errors, [], `${starter.name}: page errors`);
+      assert.doesNotMatch(toolbar, /Set up Critiqs/);
+      if (navigated !== null) {
+        assert.deepEqual(navigated, { sameDocument: true, roots: 1, toolbar: true, errors: [] }, `${starter.name}: after navigating to /items/42`);
+      }
 
-    // The app's variable, unset in this build: Critiqs adds nothing.
-    const env = solid.env(app, "");
-    assert.ok(env !== null, `${starter.name} has no VITE_ convention`);
-    apply(solid.plan(app, { projectId: { env }, requireProjectId: true, backend: backend.url }, { entry: null }), "update");
-    apply(solid.plan(app, { projectId: { env }, requireProjectId: true, backend: backend.url }, { entry: null }), "unchanged");
-    const unset = { ...process.env, [env.variable]: undefined };
-    const hidden = await buildAndServe(app, starter, unset, critiqsAbsent);
-    assert.equal(hidden.absent, true, `${starter.name}: Critiqs appeared without ${env.variable}`);
-    assert.deepEqual(hidden.errors, [], `${starter.name}: page errors without ${env.variable}`);
+      // The app's variable, unset in this build: Critiqs adds nothing.
+      const env = solid.env(app, "");
+      assert.ok(env !== null, `${starter.name} has no VITE_ convention`);
+      apply(solid.plan(app, { projectId: { env }, requireProjectId: true, backend: backend.url }, { entry: null }), "update");
+      apply(solid.plan(app, { projectId: { env }, requireProjectId: true, backend: backend.url }, { entry: null }), "unchanged");
+      const unset = { ...process.env, [env.variable]: undefined };
+      const hidden = await buildAndServe(app, starter, unset, critiqsAbsent);
+      assert.equal(hidden.absent, true, `${starter.name}: Critiqs appeared without ${env.variable}`);
+      assert.deepEqual(hidden.errors, [], `${starter.name}: page errors without ${env.variable}`);
 
-    const code = (await Bun.file(join(app, starter.entry)).text()).split("\n").find((line) => line.includes("<Critiqs"))!.trim();
-    const routed = navigated === null ? "" : "; one Critiqs after navigating to /items/42 in the page";
-    results.push(`${starter.name}: toolbar ${JSON.stringify(toolbar)} with the configured build${routed}; nothing with ${env.variable} unset (${starter.entry}: ${code})`);
-  }
+      const code = (await Bun.file(join(app, starter.entry)).text()).split("\n").find((line) => line.includes("<Critiqs"))!.trim();
+      const routed = navigated === null ? "" : "; one Critiqs after navigating to /items/42 in the page";
+      return `${starter.name}: toolbar ${JSON.stringify(toolbar)} with the configured build${routed}; nothing with ${env.variable} unset (${starter.entry}: ${code})`;
+    }),
+  );
+  const failures = settled.filter((result): result is PromiseRejectedResult => result.status === "rejected").map((result) => result.reason);
+  if (failures.length === 1) throw failures[0];
+  if (failures.length > 1) throw new AggregateError(failures, `${failures.length} Solid consumer checks failed.`);
+  results = settled.map((result) => (result as PromiseFulfilledResult<string>).value);
 } finally {
   backend.stop();
 }

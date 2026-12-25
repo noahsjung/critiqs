@@ -26,7 +26,8 @@ test("every check installs Playwright at one exact version", async () => {
   for (const path of checks) {
     for (const match of (await Bun.file(join(root, path)).text()).matchAll(/["'`]playwright-core@([^"'`\s]+)["'`]/g)) found.push(`${path}: ${match[1]}`);
   }
-  expect(found.length).toBeGreaterThan(5);
+  expect(found.length).toBeGreaterThanOrEqual(5);
+  expect(found.some((entry) => entry.startsWith("scripts/consumer-kit.ts:"))).toBe(true);
   const versions = new Set(found.map((entry) => entry.slice(entry.indexOf(": ") + 2)));
   expect(found.filter((entry) => !/: \d+\.\d+\.\d+$/.test(entry))).toEqual([]);
   expect(versions.size).toBe(1);
