@@ -13,7 +13,8 @@ permissions:
 
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # The Release workflow replaces the release branch's only commit, so a run for the old one checks nothing that can merge.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/changeset-release/main' }}
 
 jobs:
   check:
