@@ -341,6 +341,19 @@ describe("note file names the Changesets CLI skips", () => {
     });
   }
 
+  test("rejects a note whose name isn't valid UTF-8, even beside a valid one it can't be told from", async () => {
+    const repo = await fixture();
+    await repo.branch("feature");
+    // Made in Git's index: macOS refuses to create such a file.
+    for (const [byte, text] of [["\\376", note({ "@critiqs/core": "major" }, "Not a released package.")], ["\\377", note({ "critiqs-react": "patch" }, "Fix.")]]) {
+      await Bun.write(join(repo.dir, "note.txt"), text!);
+      const blob = await sh(repo.dir, "git", "hash-object", "-w", "note.txt");
+      await sh(repo.dir, "sh", "-c", `printf '100644 ${blob}\\t.changeset/${byte}.md\\0' | git update-index -z --index-info`);
+    }
+    await sh(repo.dir, "git", "commit", "-qm", "Change");
+    expect((await repo.check()).ok).toBe(false);
+  });
+
   test("rejects a skipped name beside a read note", async () => {
     const repo = await fixture();
     await repo.branch("feature");
