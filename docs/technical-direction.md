@@ -2645,7 +2645,8 @@ SQLite; Convex sends the emails.
   hold a run past its two-minute leases, and a second run would take over emails
   the first is still sending and use up their attempts. A run that crashes or
   reaches Convex's ten-minute limit counts as over, so the next check starts
-  another once its leases end.
+  another once its leases end. Checks look ten seconds ahead, since a worker takes
+  a moment to start, so a dead run's leases don't wait for one more check.
 - **Images in email:** captures need a signed-in reviewer to view, and Convex
   storage links open for anyone who has them, so emails never link to a
   capture. The worker reads the image from its own storage and attaches it

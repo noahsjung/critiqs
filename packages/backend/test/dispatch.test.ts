@@ -769,3 +769,27 @@ test("no worker starts twice while its last run waits to start or is still going
   // Every row is still due, and no run is going any more.
   expect(await dispatchAndInspect(t)).toEqual([...all, ...all].sort());
 });
+
+test("a dead worker's lease that ends while its replacement starts up doesn't wait for another check", async () => {
+  const now = realNow();
+  const t = setup();
+  const { userId, projectId, threadId } = await seedParents(t, now);
+  const lease = (leaseUntil: number) => ({
+    recipientId: userId,
+    projectId,
+    threadId,
+    status: "sending" as const,
+    attempts: 1,
+    dueAt: now - LEASE_MS,
+    claimToken: "crashed-worker",
+    leaseUntil,
+    createdAt: now - LEASE_MS,
+  });
+  const id = await t.run((ctx) => ctx.db.insert("deliveries", lease(now + 30_000)));
+  expect(await dispatchAndInspect(t)).toEqual([]);
+  // Claimed a moment after the check two minutes ago.
+  await t.run((ctx) => ctx.db.patch(id, { leaseUntil: now + 2_000 }));
+  expect(await dispatchAndInspect(t)).toEqual(["notificationEmails:deliver"]);
+  // The worker itself still leaves the claim alone until the lease ends.
+  expect(await t.mutation(internal.notifications.claim, { claimToken: "early", limit: 5 })).toEqual([]);
+});

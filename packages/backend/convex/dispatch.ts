@@ -10,6 +10,14 @@ import { convexStore } from "./lib/store";
 // lease, and retry.
 
 /**
+ * How far ahead a check looks: longer than a worker takes to start. A run
+ * claims its work just after a check, so if it dies, its leases end just after
+ * a later check, which would otherwise leave them for another minute. A worker
+ * still claims only what is due once it runs.
+ */
+const STARTUP_MS = 10_000;
+
+/**
  * Starts a worker unless the last run started here is still going, as a cron
  * skips a tick while its last run is. A slow mail service can hold a run past
  * its claims' leases; a second run would then take over emails the first is
@@ -34,13 +42,13 @@ export const run = internalMutation({
   args: {},
   handler: async (ctx) => {
     const store = convexStore(ctx);
-    const now = Date.now();
+    const soon = Date.now() + STARTUP_MS;
     const [replyJob, deliveries, planAlerts, tags, webhooks] = await Promise.all([
       store.replyEmailJobs.next(),
-      store.deliveries.due(now, 1),
-      store.planAlerts.due(now, 1),
-      store.tags.due(now, 1),
-      store.webhookDeliveries.due(now, 1),
+      store.deliveries.due(soon, 1),
+      store.planAlerts.due(soon, 1),
+      store.tags.due(soon, 1),
+      store.webhookDeliveries.due(soon, 1),
     ]);
     if (replyJob !== null || deliveries.length > 0) await start(ctx, "mention-emails", internal.notificationEmails.deliver);
     if (planAlerts.length > 0) await start(ctx, "plan-alerts", internal.notificationEmails.deliverPlanAlerts);
