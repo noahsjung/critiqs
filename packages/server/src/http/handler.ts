@@ -585,7 +585,7 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
   type Caller = { session: string } | { identity: Identity | null };
 
   /**
-   * Leaves a session for the transaction that answers the request to look up, which saves a transaction. The host
+   * Leaves a session for the transaction that answers a read to look up, which saves a transaction. The host
    * app's sign-in is asked first, outside any transaction, and while the server's project waits to be claimed, a
    * session is looked up first too, since claiming is a change of its own.
    */
@@ -595,18 +595,19 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
   }
 
   /**
-   * Runs one operation as the caller, in one transaction. A session is looked up inside it, so the operation never
-   * sees data from after the session ended, and a transaction that runs again after a conflict looks it up again.
+   * Reads as the caller, in one transaction. A session is looked up inside it, so the answer never shows data from
+   * after the session ended, and a transaction that runs again after a conflict looks it up again. Only for reads: on
+   * Postgres, a change that had read the sessions would conflict with everyone signing in or out meanwhile.
    */
-  async function runAs<T>(caller: Caller, operation: (s: Store, identity: Identity | null) => Promise<T>): Promise<T> {
+  async function readAs<T>(caller: Caller, read: (s: Store, identity: Identity | null) => Promise<T>): Promise<T> {
     if ("session" in caller) {
       return await store.withServer(async (records, s) => {
         const user = await sessionUser(records, s, caller.session);
-        return await operation(s, user === null ? null : userIdentity(user));
+        return await read(s, user === null ? null : userIdentity(user));
       });
     }
     await claimIfNeeded(caller.identity);
-    return await store.transaction((s) => operation(s, caller.identity));
+    return await store.transaction((s) => read(s, caller.identity));
   }
 
   // -------------------------------------------------------------------------
@@ -964,14 +965,17 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
       // Recording an opened project changes nothing anyone is shown.
       const changing = name in changes && name !== "recordProjectOpened";
       let value: unknown;
-      if (action !== undefined) {
+      if (name in queries) {
+        value = await readAs(await callerOf(request), make!(args));
+      } else {
         const identity = await identityOf(request);
         await claimIfNeeded(identity);
-        value = await action(args, identity);
-      } else {
-        const run = make!(args);
-        // `change` joins the transaction the caller is looked up in.
-        value = await runAs(await callerOf(request), (s, identity) => (changing ? change((inner) => run(inner, identity)) : run(s, identity)));
+        value =
+          action !== undefined
+            ? await action(args, identity)
+            : changing
+              ? await change((s) => make!(args)(s, identity))
+              : await store.transaction((s) => make!(args)(s, identity));
       }
       // Read after the change commits, so whatever the page loads once it has this answer includes every change the
       // version counts. The change is saved either way: without the version, the page's next check reloads as before.
@@ -1019,7 +1023,7 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     const caller = await callerOf(request);
     try {
       // Read in the transaction that checks access, so no change to access can come between them.
-      const file = await runAs(caller, async (s, identity) => {
+      const file = await readAs(caller, async (s, identity) => {
         const fileId = key === null ? await ops.authorizedCapture(s, identity, { threadId }) : await ops.authorizedPageCapture(s, identity, { key });
         return fileId === null ? null : await store.readFile(fileId);
       });
