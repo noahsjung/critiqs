@@ -10,7 +10,6 @@ crons.interval("remove old mention emails", { hours: 24 }, internal.notification
 crons.interval("remove unused R2 screenshots", { minutes: 10 }, internal.captures.cleanUp, {});
 crons.interval("remove expired uploads and unused files in Convex storage", { minutes: 10 }, internal.uploads.cleanUp, {});
 crons.interval("remove expired AI request counters", { hours: 1 }, internal.grouping.cleanUpRateLimits, {});
-crons.interval("report Critiqs AI usage to billing", { minutes: 1 }, internal.billing.reportUsage, {});
 crons.interval("check organizations' subscriptions with billing", { hours: 24 }, internal.billing.reconcile, {});
 crons.interval("remove old billing records", { hours: 24 }, internal.billing.cleanUp, {});
 crons.interval("remove ended review link leases and old usage", { minutes: 10 }, internal.reviewLinks.cleanUp, {});
