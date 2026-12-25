@@ -84,9 +84,9 @@
     },
     "packages/angular": {
       "name": "critiqs-angular",
-      "version": "0.8.0",
+      "version": "0.8.1",
       "dependencies": {
-        "critiqs": "0.7.0",
+        "critiqs": "0.8.1",
       },
       "devDependencies": {
         "@angular/common": "^22.3.0",
@@ -107,9 +107,9 @@
     },
     "packages/astro": {
       "name": "critiqs-astro",
-      "version": "0.8.0",
+      "version": "0.8.1",
       "dependencies": {
-        "critiqs": "0.7.0",
+        "critiqs": "0.8.1",
       },
       "devDependencies": {
         "@happy-dom/global-registrator": "^21.0.4",
@@ -151,7 +151,7 @@
     },
     "packages/critiqs": {
       "name": "critiqs",
-      "version": "0.8.0",
+      "version": "0.8.1",
       "bin": {
         "critiqs": "./bin/critiqs.mjs",
       },
@@ -173,7 +173,7 @@
     },
     "packages/django": {
       "name": "critiqs-django",
-      "version": "0.8.0",
+      "version": "0.8.1",
     },
     "packages/extension": {
       "name": "@critiqs/extension",
@@ -193,15 +193,15 @@
     },
     "packages/flask": {
       "name": "critiqs-flask",
-      "version": "0.8.0",
+      "version": "0.8.1",
     },
     "packages/nuxt": {
       "name": "critiqs-nuxt",
-      "version": "0.8.0",
+      "version": "0.8.1",
       "dependencies": {
         "@nuxt/kit": "^4.0.0",
-        "critiqs": "0.7.0",
-        "critiqs-vue": "0.7.0",
+        "critiqs": "0.8.1",
+        "critiqs-vue": "0.8.1",
       },
       "devDependencies": {
         "@types/bun": "^1.4.5",
@@ -213,17 +213,17 @@
     },
     "packages/rails": {
       "name": "critiqs-rails",
-      "version": "0.8.0",
+      "version": "0.8.1",
     },
     "packages/react": {
       "name": "critiqs-react",
-      "version": "0.8.0",
+      "version": "0.8.1",
       "bin": {
         "critiqs": "./bin/critiqs.mjs",
       },
       "dependencies": {
         "convex": "^1.51.0",
-        "critiqs": "0.7.0",
+        "critiqs": "0.8.1",
         "modern-screenshot": "^4.6.0",
       },
       "devDependencies": {
@@ -265,9 +265,9 @@
     },
     "packages/solid": {
       "name": "critiqs-solid",
-      "version": "0.8.0",
+      "version": "0.8.1",
       "dependencies": {
-        "critiqs": "0.7.0",
+        "critiqs": "0.8.1",
       },
       "devDependencies": {
         "@happy-dom/global-registrator": "^21.0.4",
@@ -288,9 +288,9 @@
     },
     "packages/svelte": {
       "name": "critiqs-svelte",
-      "version": "0.8.0",
+      "version": "0.8.1",
       "dependencies": {
-        "critiqs": "0.7.0",
+        "critiqs": "0.8.1",
       },
       "devDependencies": {
         "@happy-dom/global-registrator": "^21.0.4",
@@ -312,9 +312,9 @@
     },
     "packages/vue": {
       "name": "critiqs-vue",
-      "version": "0.8.0",
+      "version": "0.8.1",
       "dependencies": {
-        "critiqs": "0.7.0",
+        "critiqs": "0.8.1",
       },
       "devDependencies": {
         "@happy-dom/global-registrator": "^21.0.4",

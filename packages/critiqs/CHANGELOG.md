@@ -1,5 +1,31 @@
 # critiqs
 
+## 0.8.1
+
+### Patch Changes
+
+- d12310e: Fail fast on oversized files and folders before reading them into memory in `critiqs share`, and consolidate shared CLI framework helpers.
+- 540d8cb: Harden self-hosted server security, reliability, and lifecycle: always use configured `publicUrl` (preserving proxy prefixes) for outbound email links and webhook capture URLs, reject malformed `Origin` headers with HTTP 403, avoid SQLite write locks on `/changes` polls and no-op version bumps, sweep expired unattached uploads and sign-in counters safely in bounded batches, memoize author lookups and reaction grouping, deterministically drain and close path-opened SQLite databases, bound Resend request timeouts with prompt delivery persistence, and sequence HTTP session refreshes with proper `loaded` notifications, poll timeouts, and unmount cleanup.
+- 083e737: Reduce widget rendering overhead and gate framework bundle loading:
+  
+  - Build a single `data-critiqs-id` index per page-layer measurement pass, keep `PageLink` state identity stable across unrelated DOM mutations while preserving activity notifications for thumbnail settling and re-drawing whenever anchor or trigger DOM nodes are replaced, and narrow `App` thread memo dependencies.
+  - Keep stable page-array and flattened summary references across unrelated UI re-renders in Convex pagination queries.
+  - Pause pin `requestAnimationFrame` polling while Critiqs is hidden (re-measuring immediately on show) and cache element and clipping-ancestor measurements within each frame.
+  - Switch sidebar thread grouping and message reaction aggregation to linear-time passes.
+  - Skip dynamically importing `critiqs` in `critiqs-solid`, `critiqs-angular`, and `critiqs-astro` when `requireProjectId` is enabled without a project ID.
+- 8bb2b19: With a self-hosted server, a tab shown again after 3 seconds or more checks for new comments at once instead of up to 3 seconds later, and a hidden tab keeps no timer running.
+- 966a513: Load @ mention suggestions and exact-name lookups faster on self-hosted servers by reading candidate user records in bounded batches instead of one by one.
+- c122787: Look up a project's read states together instead of one after another in the bundled Convex backend, so the open and unread counts on the Projects page arrive sooner when a project has many open comments.
+- a590b43: Self-hosted servers that use Postgres through a database URL or `pgDriver` now make one round trip less in every store transaction, so each request waits less when the database is on another machine. Your own `PgDriver`, and `bunPgDriver`, get the same queries as before.
+- fbaab09: Replace the four every-minute Node-runtime background crons in the bundled Convex backend (mention/reply emails, plan alerts, tag grouping, and outgoing agent webhooks) with one every-minute default-runtime dispatcher that performs indexed limit-1 lookups and schedules each worker only when work or an expired lease is due, and never while that worker's last run is still going.
+- 34df762: Answer faster in the MCP server's `critiqs_thread`, `critiqs_reply`, `critiqs_mockups`, and `critiqs_mockup` tools: reads that don't depend on each other now run together, and a reply that mentions no one no longer reads the whole discussion first.
+- 6efef4e: Show Critiqs one round trip sooner on pages that set `requireProjectId`: it now asks the backend for its settings and the project's status at the same time, instead of one after the other. Both requests stop when Critiqs is removed, or when its project or backend changes.
+- 8d06e66: Open and export threads faster on self-hosted servers by reading each mentioned person, author, status changer, and reattacher once in bounded batches instead of per comment and mention.
+- 1171f12: With a self-hosted server, a page reloads its feedback once after a person's own change instead of twice: the server's answer to a change now names the new version in an `X-Critiqs-Version` header. Update both the server and the component to get it; either one with an older other works as before. Copying a thread page's link again also no longer reloads everyone's open pages.
+- 51afc3c: Search feedback faster, most of all on self-hosted servers that use Postgres: a search now looks up the comments it found, and who wrote them, together instead of one at a time, about 20 queries for 50 results instead of more than 300. Results and their order are unchanged.
+- b1af100: Load up to four selected threads at a time when exporting feedback from the panel, keeping the exported thread order, output, and 200-thread limit unchanged.
+- 6361de3: Load the thread list faster on self-hosted servers that use Postgres: a page of up to 40 threads now takes a fixed number of queries instead of about two for each thread.
+
 ## 0.8.0
 
 ### Minor Changes

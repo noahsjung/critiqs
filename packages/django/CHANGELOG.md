@@ -1,5 +1,22 @@
 # critiqs-django
 
+## 0.8.1
+
+### Patch Changes
+
+- 540d8cb: Harden self-hosted server security, reliability, and lifecycle: always use configured `publicUrl` (preserving proxy prefixes) for outbound email links and webhook capture URLs, reject malformed `Origin` headers with HTTP 403, avoid SQLite write locks on `/changes` polls and no-op version bumps, sweep expired unattached uploads and sign-in counters safely in bounded batches, memoize author lookups and reaction grouping, deterministically drain and close path-opened SQLite databases, bound Resend request timeouts with prompt delivery persistence, and sequence HTTP session refreshes with proper `loaded` notifications, poll timeouts, and unmount cleanup.
+- 083e737: Reduce widget rendering overhead and gate framework bundle loading:
+  
+  - Build a single `data-critiqs-id` index per page-layer measurement pass, keep `PageLink` state identity stable across unrelated DOM mutations while preserving activity notifications for thumbnail settling and re-drawing whenever anchor or trigger DOM nodes are replaced, and narrow `App` thread memo dependencies.
+  - Keep stable page-array and flattened summary references across unrelated UI re-renders in Convex pagination queries.
+  - Pause pin `requestAnimationFrame` polling while Critiqs is hidden (re-measuring immediately on show) and cache element and clipping-ancestor measurements within each frame.
+  - Switch sidebar thread grouping and message reaction aggregation to linear-time passes.
+  - Skip dynamically importing `critiqs` in `critiqs-solid`, `critiqs-angular`, and `critiqs-astro` when `requireProjectId` is enabled without a project ID.
+- 8bb2b19: With a self-hosted server, a tab shown again after 3 seconds or more checks for new comments at once instead of up to 3 seconds later, and a hidden tab keeps no timer running.
+- 6efef4e: Show Critiqs one round trip sooner on pages that set `requireProjectId`: it now asks the backend for its settings and the project's status at the same time, instead of one after the other. Both requests stop when Critiqs is removed, or when its project or backend changes.
+- 1171f12: With a self-hosted server, a page reloads its feedback once after a person's own change instead of twice: the server's answer to a change now names the new version in an `X-Critiqs-Version` header. Update both the server and the component to get it; either one with an older other works as before. Copying a thread page's link again also no longer reloads everyone's open pages.
+- b1af100: Load up to four selected threads at a time when exporting feedback from the panel, keeping the exported thread order, output, and 200-thread limit unchanged.
+
 ## 0.8.0
 
 ### Minor Changes
