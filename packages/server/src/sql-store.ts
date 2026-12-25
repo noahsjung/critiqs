@@ -111,6 +111,9 @@ export const PREFIX = {
 } as const;
 export const ID_PATTERN = /^[uptmrsfacdnqghkxwjyobilvezEAWD]_[0-9a-f]{32}$/;
 
+/** IDs one statement lists at most: SQLite builds from before 3.32 take 999 parameters. A search's longest list fits in one. */
+const IDS_PER_STATEMENT = 200;
+
 export function newId(table: keyof typeof PREFIX): string {
   return `${PREFIX[table]}_${crypto.randomUUID().replace(/-/g, "")}`;
 }
@@ -511,6 +514,17 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
     ]);
   }
 
+  /** The rows for a list of IDs, each ID once, in no useful order. `select` writes the statement around its `?, ?, …`. */
+  async function rowsFor<Row>(ids: string[], select: (list: string) => string): Promise<Row[]> {
+    const unique = [...new Set(ids)];
+    const rows: Row[] = [];
+    for (let start = 0; start < unique.length; start += IDS_PER_STATEMENT) {
+      const some = unique.slice(start, start + IDS_PER_STATEMENT);
+      rows.push(...(await sql.all<Row>(select(some.map(() => "?").join(", ")), some)));
+    }
+    return rows;
+  }
+
   return {
     normalizeId: (table, raw) => (ID_PATTERN.test(raw) && raw.startsWith(`${PREFIX[table]}_`) ? raw : null),
 
@@ -524,8 +538,7 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
         return row === undefined ? null : user(row);
       },
       getMany: async (ids) => {
-        if (ids.length === 0) return new Map();
-        const rows = await sql.all<UserRow>(`SELECT * FROM users WHERE id IN (${ids.map(() => "?").join(", ")})`, ids);
+        const rows = await rowsFor<UserRow>(ids, (list) => `SELECT * FROM users WHERE id IN (${list})`);
         return new Map(rows.map((row) => [row.id, user(row)]));
       },
       insert: async (record) => {
@@ -828,6 +841,10 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
         const row = await sql.get<ThreadRow>("SELECT * FROM threads WHERE id = ?", [id]);
         return row === undefined ? null : thread(row);
       },
+      getMany: async (ids) => {
+        const rows = await rowsFor<ThreadRow>(ids, (list) => `SELECT * FROM threads WHERE id IN (${list})`);
+        return new Map(rows.map((row) => [row.id, thread(row)]));
+      },
       insert: async (record) => {
         const id = newId("threads");
         (await sql.run(
@@ -934,12 +951,11 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
         return row === undefined ? null : message(row);
       },
       firstForThreads: async (threadIds) => {
-        if (threadIds.length === 0) return new Map();
-        const rows = await sql.all<MessageRow>(
-          `SELECT messages.* FROM threads JOIN messages ON messages.seq = (
-             SELECT earliest.seq FROM messages AS earliest WHERE earliest.thread_id = threads.id ORDER BY earliest.created_at, earliest.seq LIMIT 1
-           ) WHERE threads.id IN (${threadIds.map(() => "?").join(", ")})`,
+        const rows = await rowsFor<MessageRow>(
           threadIds,
+          (list) => `SELECT messages.* FROM threads JOIN messages ON messages.seq = (
+             SELECT earliest.seq FROM messages AS earliest WHERE earliest.thread_id = threads.id ORDER BY earliest.created_at, earliest.seq LIMIT 1
+           ) WHERE threads.id IN (${list})`,
         );
         return new Map(rows.map((row) => [row.thread_id, message(row)]));
       },

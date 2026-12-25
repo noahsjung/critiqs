@@ -30,6 +30,7 @@ import { defineWebhooksContract } from "./contract-webhooks.ts";
 import { defineWorkspaceContract } from "./contract-workspace.ts";
 import { defineSqlProjectPurgeTests } from "./sql-project-purge.ts";
 import { defineSqlMaintenanceTests } from "./sql-maintenance.ts";
+import { expectBatchedSearch } from "./sql-search.ts";
 import { browser, signIn, SITE } from "./http-browser.ts";
 
 // Critiqs on a real Postgres: every contract the SQLite store passes, and what
@@ -1157,6 +1158,27 @@ function definePostgresTests(adminUrl: string) {
       const named = await store.transaction((s) => operations.listParticipantsNamed(s, dana, { projectId, name: "Person001" }));
       expect(named.people.map((person) => person.name)).toEqual(["Person001"]);
       expect({ statements, mostAtOnce }).toEqual({ statements: 5, mostAtOnce: 1 });
+    }
+  });
+
+  test("Postgres: a search with 50 results takes at most 35 statements, on Bun.SQL and pg", async () => {
+    const pg = await openWithPg(await ready, () => import("pg"));
+    closers.push(() => pg.close!());
+    for (const driver of [shared, pg]) {
+      const statements: string[] = [];
+      const counted: PgDriver = {
+        ...driver,
+        transaction: (work) =>
+          driver.transaction((client) =>
+            work({
+              query: (text, params) => {
+                if (!text.startsWith("SET ")) statements.push(text);
+                return client.query<never>(text, params);
+              },
+            }),
+          ),
+      };
+      await expectBatchedSearch(new PostgresStore(counted, { schema: freshSchema() }), statements);
     }
   });
 }

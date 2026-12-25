@@ -695,6 +695,96 @@ export function defineAiContract(name: string, fresh: () => ContractBackend) {
     expect(final.insights).toEqual([]);
   });
 
+  test(`${name}: search results keep their order, and each its own first comment, matches, and authors`, async () => {
+    const backend = fresh();
+    const sam = reviewer("Sam");
+    const gone = reviewer("Gone");
+    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Ordered", reviewAccess: "anyone" }));
+    const create = (who: Identity, body: string) => backend.run((store) => ops.createThread(store, who, { projectId, anchor, body, tags: [], capture: failed }));
+    const reply = (who: Identity, threadId: string, body: string) => backend.run((store) => ops.reply(store, who, { threadId, body, revision: null }));
+    // Activity one after another, so equal scores have one order.
+    let clock = Date.now();
+    const next = () => setSystemTime(new Date((clock += 1_000)));
+    next();
+    const discussed = await create(dana, "Rename the panel");
+    for (const [who, body] of [[lee, "The tooltip hides it"], [gone, "Same tooltip here"], [sam, "Tooltip again"], [lee, "One more tooltip"]] as const) {
+      next();
+      await reply(who, discussed, body);
+    }
+    next();
+    const tagged = await create(sam, "Spacing is off #layout");
+    next();
+    const both = await create(gone, "Tooltip overlaps #layout");
+    next();
+    const later = await create(lee, "Tooltip is late");
+    next();
+    const newest = await create(dana, "Tooltip is newest");
+    const goneId = (await backend.run((store) => store.users.byToken(gone.tokenIdentifier)))!._id;
+    await backend.deleteUser(goneId);
+
+    const query = { terms: ["tooltip"], tags: ["layout"], groupIds: [], status: "all" as const, screen: null, since: null, until: null };
+    const retrieved = await backend.run((store) => retrieveSearch(store, dana, { projectId, query, groups: [] }));
+    // Four matching replies, then words and tag, then one matching comment each, newest first, then the tag alone.
+    expect(retrieved.results.map((result) => result.threadId)).toEqual([discussed, both, newest, later, tagged]);
+    expect(retrieved.results.map((result) => result.preview)).toEqual([
+      { body: "Rename the panel", authorName: "Dana" },
+      { body: "Tooltip overlaps #layout", authorName: "Unknown" },
+      { body: "Tooltip is newest", authorName: "Dana" },
+      { body: "Tooltip is late", authorName: "Lee" },
+      { body: "Spacing is off #layout", authorName: "Sam" },
+    ]);
+    expect(retrieved.results.map((result) => result.matches.length)).toEqual([3, 1, 1, 1, 0]);
+    expect(retrieved.candidates.map((candidate) => candidate.threadId)).toEqual(retrieved.results.map((result) => result.threadId));
+    // The first comment, then the best three matches in the order search ranked them.
+    const authors: Record<string, string> = { "The tooltip hides it": "Lee", "Same tooltip here": "Unknown", "Tooltip again": "Sam", "One more tooltip": "Lee" };
+    const quotes = retrieved.results[0]!.matches.map((match) => match.excerpt);
+    expect(retrieved.candidates[0]!.messages).toEqual([{ author: "Dana", body: "Rename the panel" }, ...quotes.map((body) => ({ author: authors[body]!, body }))]);
+    expect(retrieved.candidates.slice(1).map((candidate) => candidate.messages)).toEqual([
+      [{ author: "Unknown", body: "Tooltip overlaps #layout" }],
+      [{ author: "Dana", body: "Tooltip is newest" }],
+      [{ author: "Lee", body: "Tooltip is late" }],
+      [{ author: "Sam", body: "Spacing is off #layout" }],
+    ]);
+  });
+
+  test(`${name}: the last check keeps the answer's order and drops threads deleted or elsewhere, and refuses someone whose access ended`, async () => {
+    const backend = fresh();
+    const { projectId, threadId: first } = await setup(backend, "Unclear label");
+    const create = (project: string, body: string) => backend.run((store) => ops.createThread(store, dana, { projectId: project, anchor, body, tags: [], capture: failed }));
+    const deleted = await create(projectId, "Unclear title");
+    const last = await create(projectId, "Unclear icon");
+    const other = await backend.run((store) => ops.createProject(store, dana, { name: "Other", reviewAccess: "anyone" }));
+    const elsewhere = await create(other, "Unclear elsewhere");
+    const query = { terms: ["unclear"], tags: [], groupIds: [], status: "all" as const, screen: null, since: null, until: null };
+    const retrieved = await backend.run((store) => retrieveSearch(store, lee, { projectId, query, groups: [] }));
+    const result = (threadId: string) => ({ ...retrieved.results[0]!, threadId });
+    // Between finding threads and answering, one is deleted and one is resolved.
+    await backend.run((store) => ops.removeThread(store, dana, { threadId: deleted }));
+    await backend.run((store) => ops.setStatus(store, dana, { threadId: last, status: "resolved" }));
+    const response = {
+      mode: "ai" as const,
+      notice: null,
+      query,
+      results: [last, deleted, "not-an-id", first, elsewhere, last].map(result),
+      truncated: false,
+      insights: [
+        { title: "Mixed", detail: "y", threadIds: [deleted, first, elsewhere] },
+        { title: "Only deleted", detail: "y", threadIds: [deleted] },
+      ],
+      insightNotice: null,
+    };
+    const finalize = () => backend.run((store) => finalizeSearch(store, lee, { projectId, response }));
+    const final = await finalize();
+    expect(final.results.map(({ threadId, status }) => ({ threadId, status }))).toEqual([
+      { threadId: last, status: "resolved" },
+      { threadId: first, status: "open" },
+      { threadId: last, status: "resolved" },
+    ]);
+    expect(final.insights).toEqual([{ title: "Mixed", detail: "y", threadIds: [first] }]);
+    await backend.run((store) => ops.setReviewAccess(store, dana, { projectId, reviewAccess: "organization" }));
+    await expect(finalize()).rejects.toThrow(ORGANIZATION_ONLY);
+  });
+
   test(`${name}: searches are limited per reviewer per minute, and need sign-in`, async () => {
     const backend = fresh();
     const { projectId } = await setup(backend);
