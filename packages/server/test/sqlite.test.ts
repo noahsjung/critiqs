@@ -906,6 +906,23 @@ test("SQLite: listParticipants and listParticipantsNamed read candidate users in
   expect(named.people.map((person) => person.name)).toEqual(["Person001"]);
   expect(userBatches()).toEqual([200, 50]);
   expect(queries).toHaveLength(5);
+
+  // A thread's creator who completes the list ends the search before the thread's followers are read.
+  const kim = reviewer("Kim Creator");
+  const threadId = await store.transaction((s) =>
+    operations.createThread(s, kim, { projectId, anchor, body: "Hi", tags: [], capture: { status: "failed", failureReason: "x" } }),
+  );
+  await store.transaction(async (s) => {
+    for (let i = 1; i <= 200; i++) {
+      const name = i <= 7 ? `Kim ${i}` : `Later ${i}`;
+      const userId = await s.users.insert({ tokenIdentifier: `https://auth.example|later-${i}`, name, email: `later-${i}@example.com`, imageUrl: null });
+      await s.participants.insert({ projectId, userId, lastActiveAt: Date.now() + 1_000 + i });
+    }
+  });
+  queries.length = 0;
+  const suggested = await store.transaction((s) => operations.listParticipants(s, dana, { projectId, threadId, query: "kim" }));
+  expect(suggested.map((person) => person.name)).toEqual([...[7, 6, 5, 4, 3, 2, 1].map((i) => `Kim ${i}`), "Kim Creator"]);
+  expect(queries.filter((entry) => /FROM thread_followers/.test(entry.sql))).toEqual([]);
 });
 
 test("SQLite: openStore from file path drains queued work, closes deterministically and idempotently, and never closes external drivers", async () => {

@@ -401,10 +401,11 @@ export async function listParticipants(
     await flush();
   };
 
-  await collect((await store.participants.recent(project._id, SUGGESTION_POOL)).map((participant) => participant.userId));
+  const participants = (await store.participants.recent(project._id, SUGGESTION_POOL)).map((participant) => participant.userId);
+  // The thread's creator comes before its followers, so when they complete the list the followers aren't read.
+  await collect(thread === null ? participants : [...participants, thread.createdBy]);
   if (found.length === MAX_SUGGESTIONS || thread === null) return found;
-  const followers = (await store.followers.list(thread._id, { numItems: SUGGESTION_POOL, cursor: null })).page;
-  await collect([thread.createdBy, ...followers.map((follower) => follower.userId)]);
+  await collect((await store.followers.list(thread._id, { numItems: SUGGESTION_POOL, cursor: null })).page.map((follower) => follower.userId));
   return found;
 }
 
