@@ -380,11 +380,21 @@ export function CommentRow({ thread, names, opener }: { thread: ThreadSummary; n
 /** Comment images read on this page, by backend and thread: a row that leaves the list and comes back, as a filter changes, reads none again. */
 const captures = new WeakMap<Backend, Map<string, Promise<Blob | null>>>();
 
-/** A comment's screenshot, small, read with the person's sign-in; a plain box while it loads and when it has none or can't be read. Decorative: the text beside it says what the comment is. */
+/** A comment's screenshot, small, read with the person's sign-in once its row is near the screen; a plain box until it loads and when it has none or can't be read. Decorative: the text beside it says what the comment is. */
 function CommentThumb({ threadId }: { threadId: string }) {
   const backend = useBackend();
+  const box = useRef<HTMLSpanElement>(null);
+  // Without IntersectionObserver, or with the image already read, there is nothing to wait for.
+  const [near, setNear] = useState(() => typeof IntersectionObserver === "undefined" || captures.get(backend)?.has(threadId) === true);
+  useEffect(() => {
+    if (near || box.current === null) return;
+    const observer = new IntersectionObserver((entries) => entries.some((entry) => entry.isIntersecting) && setNear(true), { rootMargin: "200px" });
+    observer.observe(box.current);
+    return () => observer.disconnect();
+  }, [near]);
   const [image, setImage] = useState<string | null>(null);
   useEffect(() => {
+    if (!near) return;
     setImage(null);
     const read = captures.get(backend) ?? new Map<string, Promise<Blob | null>>();
     captures.set(backend, read);
@@ -406,10 +416,10 @@ function CommentThumb({ threadId }: { threadId: string }) {
       cancelled = true;
       if (shown !== null) URL.revokeObjectURL(shown);
     };
-  }, [backend, threadId]);
+  }, [backend, threadId, near]);
   const [broken, setBroken] = useState<string | null>(null);
   if (image !== null && image !== broken) return <img className="workspace-thumb insight-thumb" src={image} alt="" loading="lazy" onError={() => setBroken(image)} />;
-  return <span className="workspace-thumb insight-thumb" aria-hidden="true" />;
+  return <span ref={box} className="workspace-thumb insight-thumb" aria-hidden="true" />;
 }
 
 /** A project's mockup page. */

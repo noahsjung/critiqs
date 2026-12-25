@@ -29,7 +29,15 @@ async function git(args: string[], { env = {}, input }: { env?: Record<string, s
 const id = async (args: string[], options?: Parameters<typeof git>[1]) => (await git(args, options)).trim();
 
 const head = await id(["rev-parse", "HEAD"]);
-const show = (path: string) => git(["show", `${head}:${path}`]);
+const shown = new Map<string, Promise<string>>();
+const show = (path: string) => {
+  let cached = shown.get(path);
+  if (cached === undefined) {
+    cached = git(["show", `${head}:${path}`]);
+    shown.set(path, cached);
+  }
+  return cached;
+};
 let commits = 0;
 
 type Edit = string | null | ((text: string) => string);
@@ -159,34 +167,37 @@ async function expectAnswer(name: string, edits: Record<string, Edit>, expected:
   }
   expect(bare.ok).toBe(false);
   expect(text).toMatch(/^Add a release note/);
-  const withNoRelease = await check(root, head, await commit({ ...edits, ...noRelease }));
   if (expected === "note") {
+    const withNoRelease = await check(root, head, await commit({ ...edits, ...noRelease }));
     expect(text).not.toMatch(/ship in/);
     expect(withNoRelease.messages.join("\n")).toMatch(/case-no-release\.md: no release/);
     expect(withNoRelease.ok).toBe(true);
     return;
   }
+  const [withNoRelease, withPatch] = await Promise.all([
+    commit({ ...edits, ...noRelease }).then((sha) => check(root, head, sha)),
+    commit({ ...edits, ...patch("critiqs") }).then((sha) => check(root, head, sha)),
+  ]);
   expect(withNoRelease.messages.join("\n")).toMatch(/no-release note does not cover/);
   expect(withNoRelease.ok).toBe(false);
   // A pull request of dependency updates only is told which packages they ship in; one with other changes too gets the shipped updates listed beside its no-release note.
   const named = /These dependency updates ship in (.*?), so they need/.exec(text)?.[1]?.split(", ");
   if (named !== undefined) expect(packages.filter((pkg) => !named.includes(pkg))).toEqual([]);
   else if (packages.length > 0) expect(withNoRelease.messages.join("\n")).toMatch(/does not cover them[^\n]*\n  (bun\.lock|packages\/)/);
-  const withPatch = await check(root, head, await commit({ ...edits, ...patch("critiqs") }));
   expect(withPatch.messages.join("\n")).toMatch(/case-patch\.md: critiqs patch/);
   expect(withPatch.ok).toBe(true);
 }
 
 describe("the release notes gate on this repository", () => {
-  for (const [name, edits, expected, packages] of cases) test(`${expected}: ${name}`, () => expectAnswer(name, edits, expected, packages));
+  for (const [name, edits, expected, packages] of cases) test.concurrent(`${expected}: ${name}`, () => expectAnswer(name, edits, expected, packages));
   for (const [name, file, change, expected] of workflowCases) {
-    test(`${expected}: ${name}`, async () => {
+    test.concurrent(`${expected}: ${name}`, async () => {
       const line = await usesLine(file, file.endsWith("publish.yml") ? "oven-sh/setup-bun" : "actions/checkout");
       // Dependabot changes every line that pins the action.
       await expectAnswer(name, { [file]: (text) => text.replaceAll(line, change(line)) }, expected);
     });
   }
-  test("note: CI: two steps' actions swapped", async () => {
+  test.concurrent("note: CI: two steps' actions swapped", async () => {
     const [checkout, bun] = [await usesLine(".github/workflows/ci.yml", "actions/checkout"), await usesLine(".github/workflows/ci.yml", "oven-sh/setup-bun")];
     const swapped = (text: string) => text.replaceAll(checkout, "\0").replaceAll(bun, checkout).replaceAll("\0", bun);
     await expectAnswer("swapped", { ".github/workflows/ci.yml": swapped }, "note");
@@ -203,5 +214,5 @@ describe("the release notes gate on this repository", () => {
     ["shipped source beside a dependency bump", { "packages/react/src/index.ts": (text) => `${text}\n// changed\n`, "bun.lock": bumpLock("esbuild") }, "patch"],
     ["a root release script", { "scripts/check-package.ts": (text) => `${text}\n// changed\n` }, "note"],
   ];
-  for (const [name, edits, expected] of people) test(`${expected}: a person's change to ${name}`, () => expectAnswer(name, edits, expected));
+  for (const [name, edits, expected] of people) test.concurrent(`${expected}: a person's change to ${name}`, () => expectAnswer(name, edits, expected));
 });

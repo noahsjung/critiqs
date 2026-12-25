@@ -277,10 +277,12 @@ let sharedTarball = "";
 try {
   // critiqs isn't on the registry yet, so each app installs the packed one beside critiqs-react.
   // With CRITIQS_PACKED set, both are the release's packed files; otherwise they are packed here.
-  sharedTarball = await packageTarball("packages/critiqs", scratch, run);
-  tarball = await packageTarball("packages/react", scratch, run);
+  [sharedTarball, tarball] = await Promise.all([
+    packageTarball("packages/critiqs", scratch, run),
+    packageTarball("packages/react", scratch, run),
+  ]);
 
-  for (const react of ["18", "19"]) {
+  const checkVite = async (react: "18" | "19") => {
     const name = `vite-react${react}`;
     const dir = await app(name, VITE_FILES, [`react@${react}`, `react-dom@${react}`, "vite@8", "@vitejs/plugin-react@6"], "src/main.jsx", "VITE_CRITIQS_PROJECT_ID", "import.meta.env");
     await timed(`${name}: production build`, () => run(["npx", "vite", "build"], dir));
@@ -295,42 +297,55 @@ try {
       await timed(`${name}: build with Critiqs off`, () => run(["npx", "vite", "build"], dir, { ...process.env, VITE_CRITIQS_PROJECT_ID: "" }));
       assert(!(await scripts(dir, "dist/assets/*.js")).includes(PROJECT), `${name}: a deployment without a value still has this computer's`);
     }
-  }
+  };
 
-  const nextApp = await app("next-app-router", NEXT_APP_FILES, ["next@16", "react@19", "react-dom@19"], "app/layout.jsx", "NEXT_PUBLIC_CRITIQS_PROJECT_ID", "process.env");
-  await timed("next-app-router: production build", () => run(["npx", "next", "build"], nextApp, { ...process.env, NEXT_TELEMETRY_DISABLED: "1" }));
-  // Serve it and fetch the page: rendered on the server, with Critiqs as a client component.
-  const port = 4300 + Math.floor(Math.random() * 500);
-  // Next's own script, not npx, so stopping it stops the server.
-  const server = Bun.spawn(["node", "node_modules/next/dist/bin/next", "start", "-p", String(port)], {
-    cwd: nextApp,
-    env: { ...process.env, NEXT_TELEMETRY_DISABLED: "1" },
-    stdout: "ignore",
-    stderr: "ignore",
-  });
-  try {
-    let html = "";
-    for (let attempt = 0; attempt < 100 && html === ""; attempt++) {
-      await Bun.sleep(200);
-      html = await fetch(`http://127.0.0.1:${port}/`).then((response) => (response.ok ? response.text() : ""), () => "");
+  const checkNextApp = async () => {
+    const nextApp = await app("next-app-router", NEXT_APP_FILES, ["next@16", "react@19", "react-dom@19"], "app/layout.jsx", "NEXT_PUBLIC_CRITIQS_PROJECT_ID", "process.env");
+    await timed("next-app-router: production build", () => run(["npx", "next", "build"], nextApp, { ...process.env, NEXT_TELEMETRY_DISABLED: "1" }));
+    // Serve it and fetch the page: rendered on the server, with Critiqs as a client component.
+    const probe = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response() });
+    const port = probe.port!;
+    probe.stop(true);
+    // Next's own script, not npx, so stopping it stops the server.
+    const server = Bun.spawn(["node", "node_modules/next/dist/bin/next", "start", "-p", String(port)], {
+      cwd: nextApp,
+      env: { ...process.env, NEXT_TELEMETRY_DISABLED: "1" },
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+    try {
+      let html = "";
+      for (let attempt = 0; attempt < 100 && html === ""; attempt++) {
+        await Bun.sleep(200);
+        html = await fetch(`http://127.0.0.1:${port}/`).then((response) => (response.ok ? response.text() : ""), () => "");
+      }
+      // React separates adjacent text with a comment.
+      assert(html.replaceAll("<!-- -->", "").includes("Prototype rendered on the server"), "next-app-router: the page wasn't served");
+      assert(html.includes(PROJECT), "next-app-router: Critiqs wasn't passed to the client");
+    } finally {
+      server.kill();
+      await server.exited;
     }
-    // React separates adjacent text with a comment.
-    assert(html.replaceAll("<!-- -->", "").includes("Prototype rendered on the server"), "next-app-router: the page wasn't served");
-    assert(html.includes(PROJECT), "next-app-router: Critiqs wasn't passed to the client");
-  } finally {
-    server.kill();
-    await server.exited;
-  }
+  };
 
-  const nextPages = await app("next-pages-router", NEXT_PAGES_FILES, ["next@16", "react@19", "react-dom@19"], "pages/_app.jsx", "NEXT_PUBLIC_CRITIQS_PROJECT_ID", "process.env");
-  // A deployment's build settings win over this computer's .env.local.
-  await timed("next-pages-router: production build for another deployment", () =>
-    run(["npx", "next", "build"], nextPages, { ...process.env, NEXT_TELEMETRY_DISABLED: "1", NEXT_PUBLIC_CRITIQS_PROJECT_ID: OTHER }),
-  );
-  const pagesCode = await scripts(nextPages, ".next/static/chunks/**/*.js");
-  assert(pagesCode.includes(OTHER) && !pagesCode.includes(PROJECT), "next-pages-router: the deployment's own project ID wasn't built in");
+  const checkNextPages = async () => {
+    const nextPages = await app("next-pages-router", NEXT_PAGES_FILES, ["next@16", "react@19", "react-dom@19"], "pages/_app.jsx", "NEXT_PUBLIC_CRITIQS_PROJECT_ID", "process.env");
+    // A deployment's build settings win over this computer's .env.local.
+    await timed("next-pages-router: production build for another deployment", () =>
+      run(["npx", "next", "build"], nextPages, { ...process.env, NEXT_TELEMETRY_DISABLED: "1", NEXT_PUBLIC_CRITIQS_PROJECT_ID: OTHER }),
+    );
+    const pagesCode = await scripts(nextPages, ".next/static/chunks/**/*.js");
+    assert(pagesCode.includes(OTHER) && !pagesCode.includes(PROJECT), "next-pages-router: the deployment's own project ID wasn't built in");
+  };
 
-  await timed("workspace: two apps in one browser", () => workspace());
+  // All 5 consumer scenarios install and build in isolated scratch directories.
+  await Promise.all([
+    checkVite("18"),
+    checkVite("19"),
+    checkNextApp(),
+    checkNextPages(),
+    timed("workspace: two apps in one browser", () => workspace()),
+  ]);
 
   console.log(
     "Consumer builds passed: Vite with React 18 and 19, Next.js App Router (built and served) and Pages Router, each set up by critiqs-react's critiqs init with its project ID variable and unchanged by a second run; " +
