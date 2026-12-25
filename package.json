@@ -8,7 +8,7 @@
     "examples/*"
   ],
   "scripts": {
-    "typecheck": "bun run build && bun run --filter '*' typecheck",
+    "typecheck": "bun run build && bun run --filter '*' --filter '!critiqs-svelte' typecheck --checkers 1 && bun run --filter critiqs-svelte typecheck",
     "test": "bun run test:unit && bun run check:package && bun run check:bundled",
     "test:unit": "bun run --filter '*' test && bun run test:release",
     "check": "bun run typecheck && bun run test",
