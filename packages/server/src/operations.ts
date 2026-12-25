@@ -690,12 +690,17 @@ async function linkedTickets(tickets: NonNullable<Store["tickets"]>, threadId: s
   return await tickets.links.listForThread(threadId, "linked", MAX_THREAD_TICKET_ROWS);
 }
 
-async function ticketViews(store: Store, tickets: NonNullable<Store["tickets"]>, project: ProjectRecord, threadId: string, user: UserRecord | null): Promise<TicketLinkView[]> {
-  const links = await linkedTickets(tickets, threadId);
+async function ticketViews(
+  store: Store,
+  project: ProjectRecord,
+  links: TicketLinkRecord[],
+  user: UserRecord | null,
+  users: ReadonlyMap<string, UserRecord>,
+): Promise<TicketLinkView[]> {
   // Project owners may unlink anyone's; read only when someone else linked one.
   const owner = user !== null && links.some((link) => link.linkedBy !== user._id) && (await projectAccess(store, project, user._id)) === "manage";
   const lastKnown = lastKnownStatus(store);
-  return await Promise.all(links.map((link) => ticketView(store, link, { userId: user?._id ?? null, owner }, lastKnown)));
+  return await Promise.all(links.map((link) => ticketView(store, link, { userId: user?._id ?? null, owner }, lastKnown, users)));
 }
 
 /** A linked ticket as the thread window shows it, to `viewer`: the person asking, and whether they own the project. */
@@ -704,8 +709,10 @@ export async function ticketView(
   link: TicketLinkRecord,
   viewer: { userId: string | null; owner: boolean },
   lastKnown: (link: TicketLinkRecord) => Promise<boolean> = lastKnownStatus(store),
+  users?: ReadonlyMap<string, UserRecord>,
 ): Promise<TicketLinkView> {
   const mine = viewer.userId !== null && link.linkedBy === viewer.userId;
+  const linkedBy = users === undefined ? await store.users.get(link.linkedBy) : users.get(link.linkedBy);
   return {
     _id: link._id,
     threadId: link.threadId,
@@ -718,7 +725,7 @@ export async function ticketView(
     statusCheckedAt: link.statusCheckedAt ?? null,
     statusStale: await lastKnown(link),
     createdFromCritiqs: link.createdFromCritiqs,
-    linkedByName: (await store.users.get(link.linkedBy))?.name ?? "Unknown",
+    linkedByName: linkedBy?.name ?? "Unknown",
     linkedAt: link.linkedAt,
     canUnlink: mine || (viewer.userId !== null && viewer.owner),
     canAddLinkBack: mine && link.linkBack?.added === false,
@@ -746,9 +753,21 @@ async function threadDetail(
   request: PageRequest,
 ): Promise<ThreadDetailPage> {
   const result = await store.messages.list(thread._id, boundedPage(request));
-  const nameOf = async (id: string | undefined) => (id === undefined ? null : ((await store.users.get(id))?.name ?? "Unknown"));
   const readState = user === null ? null : await store.readStates.find(user._id, thread._id);
   const { reattachment } = thread;
+  const links = store.tickets === undefined ? null : await linkedTickets(store.tickets, thread._id);
+  const peopleIds: string[] = [];
+  if (!thread.statusChangedByTickets && thread.statusChangedBy !== undefined) peopleIds.push(thread.statusChangedBy);
+  if (reattachment?.reattachedBy !== undefined) peopleIds.push(reattachment.reattachedBy);
+  if (links !== null) {
+    for (const link of links) peopleIds.push(link.linkedBy);
+  }
+  for (const message of result.page) {
+    peopleIds.push(message.authorId);
+    for (const mention of message.mentions ?? []) peopleIds.push(mention.userId);
+  }
+  const users = await readUsers(store, user, peopleIds);
+  const nameOf = (id: string | undefined) => (id === undefined ? null : (users.get(id)?.name ?? "Unknown"));
   return {
     _id: thread._id,
     projectId: thread.projectId,
@@ -760,40 +779,38 @@ async function threadDetail(
     createdAt: thread.createdAt,
     lastMessageAt: thread.lastMessageAt,
     messageCount: thread.messageCount,
-    statusChangedByName: thread.statusChangedByTickets ? null : await nameOf(thread.statusChangedBy),
+    statusChangedByName: thread.statusChangedByTickets ? null : nameOf(thread.statusChangedBy),
     ...(thread.statusChangedAt === undefined ? {} : { statusChangedAt: thread.statusChangedAt }),
     ...(thread.statusChangedByTickets && thread.status === "resolved" ? { resolvedByTickets: true as const } : {}),
     ...(reattachment === undefined
       ? {}
       : { reattachment: { location: reattachment.location, reattachedAt: reattachment.reattachedAt } }),
-    reattachedByName: await nameOf(reattachment?.reattachedBy),
+    reattachedByName: nameOf(reattachment?.reattachedBy),
     readState: readState === null ? null : { lastReadAt: readState.lastReadAt, manualUnread: readState.manualUnread },
     ...(thread.mockup === undefined ? {} : { mockup: thread.mockup }),
     canDelete: await canDeleteThread(store, project, thread, user?._id ?? null),
-    ...(store.tickets === undefined ? {} : { tickets: await ticketViews(store, store.tickets, project, thread._id, user) }),
+    ...(links === null ? {} : { tickets: await ticketViews(store, project, links, user, users) }),
     isDone: result.isDone,
     continueCursor: result.continueCursor,
-    page: await Promise.all(
-      result.page.map(async (message) => {
-        const author = await store.users.get(message.authorId);
-        return {
-          _id: message._id,
-          body: message.body,
-          mentions: await mentionViews(store, message.mentions ?? []),
-          ...(message.agentMentions === undefined || message.agentMentions.length === 0
-            ? {}
-            : { agentMentions: message.agentMentions.map((agent) => ({ _id: agent.agentId, handle: agent.handle, name: agent.name })) }),
-          createdAt: message.createdAt,
-          editedAt: message.editedAt,
-          revision: message.revision,
-          author: { name: author?.name ?? "Unknown", imageUrl: author?.imageUrl ?? null },
-          authorId: message.authorId,
-          ...(message.via === undefined ? {} : { via: message.via }),
-          ...(message.mockupVersion === undefined ? {} : { mockupVersion: message.mockupVersion }),
-          isMine: user !== null && message.authorId === user._id,
-        };
-      }),
-    ),
+    page: result.page.map((message) => {
+      const author = users.get(message.authorId);
+      return {
+        _id: message._id,
+        body: message.body,
+        mentions: mentionViews(users, message.mentions ?? []),
+        ...(message.agentMentions === undefined || message.agentMentions.length === 0
+          ? {}
+          : { agentMentions: message.agentMentions.map((agent) => ({ _id: agent.agentId, handle: agent.handle, name: agent.name })) }),
+        createdAt: message.createdAt,
+        editedAt: message.editedAt,
+        revision: message.revision,
+        author: { name: author?.name ?? "Unknown", imageUrl: author?.imageUrl ?? null },
+        authorId: message.authorId,
+        ...(message.via === undefined ? {} : { via: message.via }),
+        ...(message.mockupVersion === undefined ? {} : { mockupVersion: message.mockupVersion }),
+        isMine: user !== null && message.authorId === user._id,
+      };
+    }),
   };
 }
 
@@ -903,6 +920,7 @@ export async function exportThreads(
   const thread = id === null ? null : await store.threads.get(id);
   if (thread === null || thread.projectId !== project._id || thread.status === "deleted" || thread.mockup !== undefined) return empty;
   const result = await store.messages.list(thread._id, boundedPage(request));
+  const authors = await readUsers(store, user, result.page.map((message) => message.authorId));
   return {
     projectName: project.name,
     thread: {
@@ -916,18 +934,16 @@ export async function exportThreads(
     },
     isDone: result.isDone,
     continueCursor: result.continueCursor,
-    page: await Promise.all(
-      result.page.map(async (message) => ({
-        _id: message._id,
-        author: (await store.users.get(message.authorId))?.name ?? "Unknown",
-        authorId: message.authorId,
-        ...(message.via === undefined ? {} : { via: message.via }),
-        body: message.body,
-        createdAt: message.createdAt,
-        editedAt: message.editedAt,
-        revision: message.revision,
-      })),
-    ),
+    page: result.page.map((message) => ({
+      _id: message._id,
+      author: authors.get(message.authorId)?.name ?? "Unknown",
+      authorId: message.authorId,
+      ...(message.via === undefined ? {} : { via: message.via }),
+      body: message.body,
+      createdAt: message.createdAt,
+      editedAt: message.editedAt,
+      revision: message.revision,
+    })),
   };
 }
 
@@ -1301,14 +1317,20 @@ export function validateBody(body: string): string {
   return trimmed;
 }
 
+/** Reads the records of the people in `ids` together, except `known`'s, which the caller already has. */
+async function readUsers(store: Store, known: UserRecord | null, ids: string[]): Promise<Map<string, UserRecord>> {
+  const users = await store.users.getMany(ids.filter((id) => id !== known?._id));
+  if (known !== null) users.set(known._id, known);
+  return users;
+}
+
 /** Mentioned reviewers with their current names and the names as written. */
-async function mentionViews(store: Store, mentions: StoredMention[]) {
-  const views = [];
-  for (const mention of mentions) {
-    const person = await store.users.get(mention.userId);
-    views.push({ _id: mention.userId, name: person?.name ?? mention.label, label: mention.label });
-  }
-  return views;
+function mentionViews(users: ReadonlyMap<string, UserRecord>, mentions: StoredMention[]) {
+  return mentions.map((mention) => ({
+    _id: mention.userId,
+    name: users.get(mention.userId)?.name ?? mention.label,
+    label: mention.label,
+  }));
 }
 
 async function markReadThrough(store: Store, userId: string, threadId: string, time: number): Promise<boolean> {

@@ -12,10 +12,10 @@ import { defineTicketLinkContract } from "@critiqs/server/contract-ticket-links"
 import { defineTicketDraftContract } from "@critiqs/server/contract-ticket-drafts";
 import { defineTicketStatusContract } from "@critiqs/server/contract-ticket-status";
 import { operations, readImageHeader, type Plan } from "@critiqs/server";
-import { afterEach } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import type { Id } from "../convex/_generated/dataModel";
 import { convexStore } from "../convex/lib/store";
-import { setup } from "./harness";
+import { anchor, setup } from "./harness";
 
 afterEach(() => {
   delete process.env.CRITIQS_PLANS;
@@ -91,3 +91,85 @@ defineTicketContract("Convex", () => convexBackend());
 defineTicketLinkContract("Convex", () => convexBackend());
 defineTicketDraftContract("Convex", () => convexBackend());
 defineTicketStatusContract("Convex", () => convexBackend());
+
+test("Convex: opening and exporting a thread read each person at most once without adding reads for a one-comment thread", async () => {
+  const t = setup({ limits: true });
+  const people = ["Dana", "Lee", "Sam", "Riley"].map((name) => reviewer(name));
+  const dana = people[0]!;
+  const failed = { status: "failed" as const, failureReason: "x" };
+  const projectId = await t.run((ctx) => operations.createProject(convexStore(ctx), dana, { name: "Convex Batched", reviewAccess: "anyone" }));
+  const userIds: string[] = [];
+  for (const person of people) {
+    await t.run((ctx) => operations.createThread(convexStore(ctx), person, { projectId, anchor, body: `Seed ${person.name}`, tags: [], capture: failed }));
+    userIds.push((await t.run((ctx) => convexStore(ctx).users.byToken(person.tokenIdentifier)))!._id);
+  }
+  const ownOne = await t.run((ctx) => operations.createThread(convexStore(ctx), dana, { projectId, anchor, body: "Solo", tags: [], capture: failed }));
+  const otherOne = await t.run((ctx) => operations.createThread(convexStore(ctx), people[1]!, { projectId, anchor, body: "Lee solo", tags: [], capture: failed }));
+  const longThread = await t.run((ctx) =>
+    operations.createThread(convexStore(ctx), dana, {
+      projectId,
+      anchor,
+      body: "Start",
+      tags: [],
+      capture: failed,
+      mentions: people.slice(1).map((p, i) => ({ userId: userIds[i + 1]!, label: p.name! })),
+    }),
+  );
+  for (let i = 1; i < 50; i++) {
+    const mentionIdx = (i + 1) % people.length;
+    await t.run((ctx) =>
+      operations.reply(convexStore(ctx), people[i % people.length]!, {
+        threadId: longThread,
+        body: `Reply ${i}`,
+        revision: null,
+        mentions: [{ userId: userIds[mentionIdx]!, label: people[mentionIdx]!.name! }],
+      }),
+    );
+  }
+  await t.run((ctx) => operations.setStatus(convexStore(ctx), people[1]!, { threadId: longThread, status: "resolved" }));
+
+  const countUserGets = async <T,>(run: (store: ReturnType<typeof convexStore>) => Promise<T>) => {
+    let userGets = 0;
+    const result = await t.run(async (ctx) => {
+      const origGet = ctx.db.get.bind(ctx.db);
+      const db = new Proxy(ctx.db, {
+        get(target, prop, receiver) {
+          if (prop === "get") {
+            return async (id: unknown) => {
+              const doc = await origGet(id as never);
+              if (doc !== null && typeof doc === "object" && "tokenIdentifier" in doc) userGets++;
+              return doc;
+            };
+          }
+          const value = Reflect.get(target, prop, receiver);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      return await run(convexStore({ ...ctx, db }));
+    });
+    return { result, userGets };
+  };
+
+  // One-comment threads: 0 user db.get when viewer is the author, 1 when another person is.
+  expect((await countUserGets((s) => operations.getThread(s, dana, { threadId: ownOne }, { numItems: 40, cursor: null }))).userGets).toBe(0);
+  expect((await countUserGets((s) => operations.getThread(s, dana, { threadId: otherOne }, { numItems: 40, cursor: null }))).userGets).toBe(1);
+
+  // statusChangedByTickets hides statusChangedBy without reading that user's record.
+  await t.run((ctx) => convexStore(ctx).threads.patch(ownOne, { status: "resolved", statusChangedBy: userIds[1]!, statusChangedByTickets: true }));
+  const byTicket = await countUserGets((s) => operations.getThread(s, dana, { threadId: ownOne }, { numItems: 40, cursor: null }));
+  expect(byTicket.result.statusChangedByName).toBeNull();
+  expect(byTicket.result.resolvedByTickets).toBe(true);
+  expect(byTicket.userGets).toBe(0);
+
+  // 50-comment thread across 4 people (Dana is viewer): only the 3 other users read once per page.
+  const page1 = await countUserGets((s) => operations.getThread(s, dana, { threadId: longThread }, { numItems: 40, cursor: null }));
+  expect(page1.result.page).toHaveLength(40);
+  expect(page1.userGets).toBe(3);
+  const page2 = await countUserGets((s) => operations.getThread(s, dana, { threadId: longThread }, { numItems: 40, cursor: page1.result.continueCursor }));
+  expect(page2.result.page).toHaveLength(10);
+  expect(page2.userGets).toBe(3);
+
+  const exp1 = await countUserGets((s) => operations.exportThreads(s, dana, { projectId, threadIds: [longThread], threadIndex: 0 }, { numItems: 40, cursor: null }));
+  expect(exp1.result.page).toHaveLength(40);
+  expect(exp1.userGets).toBe(3);
+});

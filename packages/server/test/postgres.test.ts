@@ -1336,6 +1336,91 @@ async function definePostgresTests(adminUrl: string) {
     }
   });
 
+  test("Postgres: opening and exporting a 50-comment thread batch user reads one statement at a time on Bun.SQL and pg", async () => {
+    const pg = await openWithPg(await ready, () => import("pg"));
+    closers.push(() => pg.close!());
+    const people = ["Dana", "Lee", "Sam", "Riley"].map((name) => reviewer(name));
+    const dana = people[0]!;
+    for (const driver of [shared, pg]) {
+      let statements = 0;
+      let running = 0;
+      let mostAtOnce = 0;
+      const store = new PostgresStore(
+        {
+          ...driver,
+          transaction: (work) =>
+            driver.transaction((client) =>
+              work({
+                query: async (text, params) => {
+                  if (!text.startsWith("SET ")) statements++;
+                  mostAtOnce = Math.max(mostAtOnce, ++running);
+                  return await client.query<never>(text, params).finally(() => running--);
+                },
+              }),
+            ),
+        },
+        { schema: freshSchema() },
+      );
+      const projectId = await store.transaction((s) => operations.createProject(s, dana, { name: "Batched Thread", reviewAccess: "anyone" }));
+      const userIds: string[] = [];
+      for (const person of people) {
+        await store.transaction((s) => operations.createThread(s, person, { projectId, anchor, body: `Seed ${person.name}`, tags: [], capture: failed }));
+        userIds.push((await store.transaction((s) => s.users.byToken(person.tokenIdentifier)))!._id);
+      }
+      const threadId = await store.transaction((s) =>
+        operations.createThread(s, dana, {
+          projectId,
+          anchor,
+          body: "Opening",
+          tags: [],
+          capture: failed,
+          mentions: people.slice(1).map((p, i) => ({ userId: userIds[i + 1]!, label: p.name! })),
+        }),
+      );
+      for (let i = 1; i < 50; i++) {
+        const mentionIdx = (i + 1) % people.length;
+        await store.transaction((s) =>
+          operations.reply(s, people[i % people.length]!, {
+            threadId,
+            body: `Reply ${i}`,
+            revision: null,
+            mentions: [{ userId: userIds[mentionIdx]!, label: people[mentionIdx]!.name! }],
+          }),
+        );
+      }
+      await store.transaction((s) => operations.setStatus(s, people[1]!, { threadId, status: "resolved" }));
+
+      statements = 0;
+      mostAtOnce = 0;
+      const page1 = await store.transaction((s) => operations.getThread(s, dana, { threadId }, page));
+      expect(page1.page).toHaveLength(40);
+      expect(page1.statusChangedByName).toBe("Lee");
+      expect({ statements, mostAtOnce }).toEqual({ statements: 6, mostAtOnce: 1 });
+
+      statements = 0;
+      mostAtOnce = 0;
+      const page2 = await store.transaction((s) => operations.getThread(s, dana, { threadId }, { numItems: 40, cursor: page1.continueCursor }));
+      expect(page2.page).toHaveLength(10);
+      expect(page2.isDone).toBe(true);
+      expect({ statements, mostAtOnce }).toEqual({ statements: 6, mostAtOnce: 1 });
+
+      statements = 0;
+      mostAtOnce = 0;
+      const exp1 = await store.transaction((s) => operations.exportThreads(s, dana, { projectId, threadIds: [threadId], threadIndex: 0 }, page));
+      expect(exp1.page).toHaveLength(40);
+      expect({ statements, mostAtOnce }).toEqual({ statements: 5, mostAtOnce: 1 });
+
+      statements = 0;
+      mostAtOnce = 0;
+      const exp2 = await store.transaction((s) =>
+        operations.exportThreads(s, dana, { projectId, threadIds: [threadId], threadIndex: 0 }, { numItems: 40, cursor: exp1.continueCursor }),
+      );
+      expect(exp2.page).toHaveLength(10);
+      expect(exp2.isDone).toBe(true);
+      expect({ statements, mostAtOnce }).toEqual({ statements: 5, mostAtOnce: 1 });
+    }
+  });
+
   test("Postgres: a search with 50 results takes at most 35 statements, on Bun.SQL and pg", async () => {
     const pg = await openWithPg(await ready, () => import("pg"));
     closers.push(() => pg.close!());

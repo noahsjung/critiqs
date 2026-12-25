@@ -161,6 +161,128 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
     expect(await backend.run((store) => store.users.byToken(newcomer.tokenIdentifier))).toBeNull();
   });
 
+  test(`${name}: opening and exporting a thread resolve shared, renamed, and missing people`, async () => {
+    const backend = fresh();
+    const danaWithPic: Identity = { ...dana, pictureUrl: "https://example.com/dana.png", profileVersion: 1 };
+    const sam = reviewer("Sam");
+    const projectId = await backend.run((store) => ops.createProject(store, danaWithPic, { name: "People", reviewAccess: "anyone" }));
+    const userId = async (who: Identity) => (await backend.run((store) => store.users.byToken(who.tokenIdentifier)))!._id;
+    // Register Lee and Sam as project participants so Dana can mention both in the opening message.
+    await backend.run((store) => ops.createThread(store, lee, { projectId, anchor, body: "Lee seed", tags: [], capture: failed }));
+    await backend.run((store) => ops.createThread(store, sam, { projectId, anchor, body: "Sam seed", tags: [], capture: failed }));
+    const leeId = await userId(lee);
+    const samId = await userId(sam);
+    const danaId = await userId(danaWithPic);
+
+    const threadId = await backend.run((store) =>
+      ops.createThread(store, danaWithPic, {
+        projectId,
+        anchor,
+        body: "Looping @Lee and @Sam",
+        tags: [],
+        capture: failed,
+        mentions: [
+          { userId: leeId, label: "Lee" },
+          { userId: samId, label: "Sam" },
+        ],
+      }),
+    );
+    await backend.run((store) =>
+      ops.reply(store, sam, {
+        threadId,
+        body: "Checking with @Lee",
+        revision: null,
+        mentions: [{ userId: leeId, label: "Lee" }],
+      }),
+    );
+    const leeRenamed: Identity = { ...lee, name: "Lee Renamed", pictureUrl: "https://example.com/lee.png", profileVersion: 2 };
+    await backend.run((store) =>
+      ops.reply(store, leeRenamed, {
+        threadId,
+        body: "Updated @Dana and @Sam",
+        revision: "v2",
+        via: "agent",
+        mentions: [
+          { userId: danaId, label: "Dana" },
+          { userId: samId, label: "Sam" },
+        ],
+      }),
+    );
+    // Lee is author, mentioned, status changer, and reattacher on the same thread.
+    await backend.run((store) => ops.setStatus(store, leeRenamed, { threadId, status: "resolved" }));
+    const moved = {
+      screen: "user-details",
+      viewState: { tab: "roles" },
+      target: { purposeId: "user-details.role", recordKey: "user:alex", clues: { tagName: "div", role: null, label: "Role", path: "main:1/div:2" } },
+      scope: "record" as const,
+    };
+    await backend.run((store) => ops.reattach(store, leeRenamed, { threadId, location: moved }));
+    const pageKey = await backend.run((store) => ops.threadPageKey(store, danaWithPic, { threadId }));
+    // Remove Sam's user record directly: mentions keep the written label, while authored comments show "Unknown".
+    await backend.deleteUser(samId);
+
+    const checkDetail = (detail: Awaited<ReturnType<typeof ops.getThread>>, viewerId: string | null) => {
+      expect(detail.statusChangedByName).toBe("Lee Renamed");
+      expect(detail.reattachedByName).toBe("Lee Renamed");
+      expect(
+        detail.page.map((m) => ({
+          body: m.body,
+          author: m.author,
+          mentions: m.mentions,
+          via: m.via,
+          isMine: m.isMine,
+        })),
+      ).toEqual([
+        {
+          body: "Looping @Lee and @Sam",
+          author: { name: "Dana", imageUrl: "https://example.com/dana.png" },
+          mentions: [
+            { _id: leeId, name: "Lee Renamed", label: "Lee" },
+            { _id: samId, name: "Sam", label: "Sam" },
+          ],
+          via: undefined,
+          isMine: viewerId === danaId,
+        },
+        {
+          body: "Checking with @Lee",
+          author: { name: "Unknown", imageUrl: null },
+          mentions: [{ _id: leeId, name: "Lee Renamed", label: "Lee" }],
+          via: undefined,
+          isMine: false,
+        },
+        {
+          body: "Updated @Dana and @Sam",
+          author: { name: "Lee Renamed", imageUrl: "https://example.com/lee.png" },
+          mentions: [
+            { _id: danaId, name: "Dana", label: "Dana" },
+            { _id: samId, name: "Sam", label: "Sam" },
+          ],
+          via: "agent",
+          isMine: viewerId === leeId,
+        },
+      ]);
+    };
+
+    checkDetail(await backend.run((store) => ops.getThread(store, danaWithPic, { threadId }, page)), danaId);
+    checkDetail(await backend.run((store) => ops.getThread(store, leeRenamed, { threadId }, page)), leeId);
+    const newcomer = reviewer("Newcomer");
+    checkDetail(await backend.run((store) => ops.getThread(store, newcomer, { threadId }, page)), null);
+    checkDetail(await backend.run((store) => ops.getThreadPage(store, danaWithPic, { key: pageKey }, page)), danaId);
+
+    const exported = await backend.run((store) => ops.exportThreads(store, danaWithPic, { projectId, threadIds: [threadId], threadIndex: 0 }, page));
+    expect(exported.projectName).toBe("People");
+    expect(exported.isDone).toBe(true);
+    expect(exported.thread).toMatchObject({ _id: threadId, status: "resolved", location: moved, hasCapture: false });
+    expect(exported.page.map(({ author, authorId, via, body, revision }) => ({ author, authorId, via, body, revision }))).toEqual([
+      { author: "Dana", authorId: danaId, via: undefined, body: "Looping @Lee and @Sam", revision: "v1" },
+      { author: "Unknown", authorId: samId, via: undefined, body: "Checking with @Lee", revision: null },
+      { author: "Lee Renamed", authorId: leeId, via: "agent", body: "Updated @Dana and @Sam", revision: "v2" },
+    ]);
+    // Reading or exporting as a newcomer never creates a user record.
+    expect(await backend.run((store) => ops.exportThreads(store, newcomer, { projectId, threadIds: [threadId], threadIndex: 0 }, page))).toEqual(exported);
+    expect(await backend.run((store) => store.users.byToken(newcomer.tokenIdentifier))).toBeNull();
+  });
+
   test(`${name}: reading by a list of IDs drops repeats and missing ones, however long the list`, async () => {
     const backend = fresh();
     const { projectId, threadId } = await projectWithThread(backend);
