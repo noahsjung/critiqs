@@ -66,7 +66,7 @@ jobs:
           await s.unsafe("ALTER SYSTEM SET full_page_writes = off");
           await s.unsafe("SELECT pg_reload_conf()");
           await s.close();'
-      - run: bun --cwd packages/server test test/postgres.test.ts
+      - run: bun test --cwd packages/server test/postgres.test.ts
 
   test-react:
     name: test-react (${{ matrix.shard }}/2)
@@ -86,7 +86,7 @@ jobs:
         with:
           node-version: 24
       - run: bun install --frozen-lockfile
-      - run: bun --cwd packages/react test --parallel --shard=${{ matrix.shard }}/2
+      - run: bun test --cwd packages/react --parallel --shard=${{ matrix.shard }}/2
 
   test-packages:
     name: test-packages (${{ matrix.group }})
@@ -98,16 +98,16 @@ jobs:
           - group: core-server
             polyglot: false
             command: >-
-              bun --cwd packages/core test --parallel &&
-              bun --cwd packages/server test --parallel &&
+              bun test --cwd packages/core --parallel &&
+              bun test --cwd packages/server --parallel &&
               node --experimental-transform-types --no-warnings --test packages/server/test/address-pinning.test.ts
           - group: apps
             polyglot: false
             command: >-
-              bun --cwd packages/backend test --parallel &&
-              bun --cwd apps/web test --parallel &&
-              bun --cwd apps/review-proxy test --parallel &&
-              bun --cwd packages/extension test --parallel
+              bun test --cwd packages/backend --parallel &&
+              bun test --cwd apps/web --parallel &&
+              bun test --cwd apps/review-proxy --parallel &&
+              bun test --cwd packages/extension --parallel
           # Catch-all for critiqs, framework adapters (including Ruby/Python),
           # examples, and any newly added workspace package. `bun run build` is
           # required first because `critiqs-nuxt` tests import `critiqs-vue/router`
