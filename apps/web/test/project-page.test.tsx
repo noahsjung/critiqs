@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { MockupDetail, MockupSummary, ProjectInfo, ProjectSite, ThreadSummary } from "@critiqs/core";
+import { act } from "react";
 import { headerRules, readHostConfig, rewriteFor } from "../../../site-src/host-rules.ts";
 import { ALL_SITES, commentSummary, mockupComments, shownComments, siteChoices, siteNames } from "../src/insights.ts";
 import { routeOf } from "../src/route.ts";
@@ -102,6 +103,39 @@ function stubNavigation() {
   Object.defineProperty(window, "location", { configurable: true, value: { ...nativeLocation, origin: nativeLocation.origin, assign: (address: string) => void assigned.push(address) } });
 }
 afterEach(() => Object.defineProperty(window, "location", { configurable: true, value: nativeLocation }));
+
+const PNG = new Blob([new Uint8Array([137])], { type: "image/png" });
+
+const captureReads = (backend: ReturnType<typeof fakeBackend>) => backend.calls.filter((call) => call.name === "loadThreadCapture").map((call) => call.args[0]);
+
+const nativeObserver = globalThis.IntersectionObserver;
+afterEach(() => Object.defineProperty(globalThis, "IntersectionObserver", { configurable: true, writable: true, value: nativeObserver }));
+
+/** A screen with nothing near it until `reach` scrolls to some rows; happy-dom lays nothing out, so its own observer never reports. */
+function fakeScreen() {
+  const watching = new Map<Element, () => void>();
+  class FakeObserver {
+    private readonly targets = new Set<Element>();
+    constructor(private readonly report: IntersectionObserverCallback) {}
+    observe(target: Element) {
+      this.targets.add(target);
+      watching.set(target, () => this.report([{ target, isIntersecting: true } as unknown as IntersectionObserverEntry], this as unknown as IntersectionObserver));
+    }
+    disconnect() {
+      for (const target of this.targets) watching.delete(target);
+      this.targets.clear();
+    }
+  }
+  Object.defineProperty(globalThis, "IntersectionObserver", { configurable: true, writable: true, value: FakeObserver });
+  return {
+    reach: async (...reached: Element[]) => {
+      await act(async () => {
+        for (const [target, report] of [...watching]) if (reached.some((row) => row.contains(target))) report();
+      });
+      await settle();
+    },
+  };
+}
 
 /** A row's parts: its title, its details, and its status when it has one. */
 const parts = (row: Element) => [...row.querySelectorAll(".row-link, .note, .insight-status")].map((part) => text(part));
@@ -358,13 +392,64 @@ describe("the insights page", () => {
   });
 
   test("each comment's screenshot is read with the person's sign-in; one without a screenshot shows a plain box", async () => {
+    const screen = fakeScreen();
     const backend = teamBackend({ loadThreadCapture: async (threadId) => (threadId === "t2" ? new Blob([new Uint8Array([137])], { type: "image/png" }) : null) });
     const page = await render(<ProjectPage projectId="p1" />, { backend });
-    await settle();
+    await screen.reach(...rows(page, "Comments"));
     const [withImage, without] = rows(page, "Comments");
     expect(withImage!.querySelector("img.insight-thumb")?.getAttribute("alt")).toBe("");
     expect(without!.querySelector("img")).toBeNull();
     expect(without!.querySelector("span.insight-thumb")?.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  test("only rows near the screen read their screenshots; scrolling to a row reads its own, once", async () => {
+    const screen = fakeScreen();
+    const many = Array.from({ length: 20 }, (_, index) => thread(`n${index}`, { ago: (index + 1) * HOUR }));
+    const backend = teamBackend({ threads: { p1: { status: "ready", data: many } }, loadThreadCapture: async () => PNG });
+    const page = await render(<ProjectPage projectId="p1" />, { backend });
+    const listed = rows(page, "Comments");
+    expect(listed).toHaveLength(20);
+    expect(captureReads(backend)).toEqual([]);
+    await screen.reach(...listed.slice(0, 6));
+    expect(captureReads(backend)).toEqual(["n0", "n1", "n2", "n3", "n4", "n5"]);
+    expect(page.querySelectorAll("img.insight-thumb")).toHaveLength(6);
+    await screen.reach(listed[12]!);
+    await screen.reach(listed[12]!);
+    expect(captureReads(backend).slice(6)).toEqual(["n12"]);
+    expect(listed[12]!.querySelector("img.insight-thumb")).not.toBeNull();
+  });
+
+  test("a row filtered away and back shows the screenshot already read; one that failed is read again once near", async () => {
+    const screen = fakeScreen();
+    let failing = true;
+    const backend = teamBackend({
+      loadThreadCapture: async (threadId) => {
+        if (threadId === "t1" && failing) throw new Error("offline");
+        return PNG;
+      },
+    });
+    const page = await render(<ProjectPage projectId="p1" />, { backend });
+    await screen.reach(...rows(page, "Comments"));
+    expect(captureReads(backend)).toEqual(["t2", "t1"]);
+    failing = false;
+    await click(button(page, "Resolved"));
+    await click(button(page, "Open"));
+    await settle();
+    const [read, failed] = rows(page, "Comments");
+    expect(read!.querySelector("img.insight-thumb")).not.toBeNull();
+    expect(captureReads(backend)).toEqual(["t2", "t1"]);
+    await screen.reach(failed!);
+    expect(captureReads(backend)).toEqual(["t2", "t1", "t1"]);
+    expect(failed!.querySelector("img.insight-thumb")).not.toBeNull();
+  });
+
+  test("in a browser without IntersectionObserver every row reads its screenshot at once", async () => {
+    Object.defineProperty(globalThis, "IntersectionObserver", { configurable: true, writable: true, value: undefined });
+    const backend = teamBackend({ loadThreadCapture: async () => PNG });
+    const page = await render(<ProjectPage projectId="p1" />, { backend });
+    await settle();
+    expect(captureReads(backend)).toEqual(["t2", "t1"]);
+    expect(page.querySelectorAll("img.insight-thumb")).toHaveLength(2);
   });
 
   test("a mockup row on an older backend, which doesn't say what was added to it, counts only its own comments, and says so", async () => {
