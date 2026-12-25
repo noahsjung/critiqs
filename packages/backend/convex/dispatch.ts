@@ -1,6 +1,5 @@
 import type { SchedulableFunctionReference } from "convex/server";
 import { internal } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
 import { internalMutation, type MutationCtx } from "./_generated/server";
 import { convexStore } from "./lib/store";
 
@@ -28,9 +27,11 @@ async function start(ctx: MutationCtx, name: string, worker: SchedulableFunction
   const last = await ctx.db
     .query("settings")
     .withIndex("by_key", (q) => q.eq("key", key))
-    .unique();
-  // A run that crashed or reached Convex's time limit has failed, and Convex forgets finished runs after a while: neither holds up the next.
-  const state = last === null ? undefined : (await ctx.db.system.get(last.value as Id<"_scheduled_functions">))?.state.kind;
+    .first();
+  // A run that crashed or reached Convex's time limit has failed, and Convex forgets finished runs after a while: neither
+  // holds up the next. Nor does a row an import doubled or damaged, which would otherwise stop every queue for good.
+  const runId = last === null ? null : ctx.db.system.normalizeId("_scheduled_functions", last.value);
+  const state = runId === null ? undefined : (await ctx.db.system.get(runId))?.state.kind;
   if (state === "pending" || state === "inProgress") return;
   const value = await ctx.scheduler.runAfter(0, worker, {});
   if (last === null) await ctx.db.insert("settings", { key, value });

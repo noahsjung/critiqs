@@ -770,6 +770,31 @@ test("no worker starts twice while its last run waits to start or is still going
   expect(await dispatchAndInspect(t)).toEqual([...all, ...all].sort());
 });
 
+test("a damaged or doubled record of the last run holds nothing up, and the guard works again after it", async () => {
+  const now = realNow();
+  const damaged: ((userId: string, fileId: string) => string[])[] = [
+    () => [""],
+    () => ["not-an-id"],
+    (userId) => [userId],
+    (_userId, fileId) => [fileId],
+    () => ["not-an-id", "not-an-id"],
+  ];
+  for (const values of damaged) {
+    const t = setup();
+    const { userId, projectId, threadId } = await seedParents(t, now);
+    await t.run(async (ctx) => {
+      await ctx.db.insert("deliveries", { recipientId: userId, projectId, threadId, status: "pending", attempts: 0, dueAt: now, createdAt: now });
+      const fileId = await ctx.storage.store(new Blob(["x"]));
+      for (const value of values(userId, fileId)) await ctx.db.insert("settings", { key: "last-run:mention-emails", value });
+    });
+    await t.run(async (ctx) => {
+      await ctx.runMutation(internal.dispatch.run, {});
+    });
+    // The first check started a worker; this one finds it still waiting to start.
+    expect(await dispatchAndInspect(t)).toEqual(["notificationEmails:deliver"]);
+  }
+});
+
 test("a dead worker's lease that ends while its replacement starts up doesn't wait for another check", async () => {
   const now = realNow();
   const t = setup();
