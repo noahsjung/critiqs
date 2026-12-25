@@ -261,11 +261,15 @@ export function detectAffectedJobs(paths: readonly string[], workspaces: readonl
     // - packages/core/test/panel-sign-in.test.ts reads packages/backend/convex/http.ts.
     // - packages/backend contract tests import packages/critiqs/bin/*.mjs and
     //   packages/extension/test/build.test.ts reads packages/critiqs/package.json.
+    // - packages/react/test/secret-fields.test.ts scans packages/extension/src.
     if (pkg === "@critiqs/backend") {
       flags.test_packages_core_server = true;
     }
     if (pkg === "critiqs") {
       flags.test_packages_apps = true;
+    }
+    if (pkg === "@critiqs/extension") {
+      flags.test_react = true;
     }
     if (pkg === "critiqs-react") {
       flags.test_react = true;
