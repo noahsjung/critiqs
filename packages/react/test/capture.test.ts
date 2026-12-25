@@ -520,26 +520,87 @@ for (const [name, capture] of Object.entries(captures)) {
   });
 }
 
+const NONE = "rgba(0, 0, 0, 0)";
+
+/** Runs `run` while the page's elements have these computed background colors; `probe` is the browser's own color, which the test DOM doesn't know. */
+async function withPageColors<T>({ probe = "rgb(255, 255, 255)", html = NONE, body = NONE }: { probe?: string; html?: string; body?: string }, run: () => Promise<T>): Promise<T> {
+  const globals = globalThis as { getComputedStyle: typeof getComputedStyle };
+  const original = globals.getComputedStyle;
+  const colors: Record<string, string> = { "critiqs-probe": probe, html, body };
+  globals.getComputedStyle = ((element: Element, pseudo?: string | null) => {
+    const style = original.call(window, element, pseudo);
+    const color = colors[element.localName];
+    if (color === undefined) return style;
+    return new Proxy(style, {
+      get(target, name) {
+        if (name === "backgroundColor") return color;
+        if (name === "backgroundImage") return "none";
+        const value = Reflect.get(target, name, target) as unknown;
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+  }) as typeof getComputedStyle;
+  try {
+    return await run();
+  } finally {
+    globals.getComputedStyle = original;
+  }
+}
+
+test("a page shorter than the window is captured on the background the browser shows below it: <html>'s, or <body>'s where <html> has none", async () => {
+  const own = "rgba(200, 0, 0, 0.5)";
+  /** The last color painted over the whole view before the page, and the color left on the copied <body>. */
+  const capture = async (colors: { html?: string; body?: string }) => {
+    painted = [];
+    const copy = document.createElement("html");
+    const body = copy.appendChild(document.createElement("body"));
+    body.style.backgroundColor = colors.body ?? NONE;
+    copyElements = async (options) => void (await options.onCloneNode?.(copy));
+    expect(await withPageColors(colors, captures["the page's own capture"])).toMatchObject({ status: "captured" });
+    return { behind: painted.at(-2)?.replace(/ [\d,]+$/, ""), body: body.style.backgroundColor };
+  };
+
+  // Painted once: a see-through color on the copied <body> too would come out darker than on screen.
+  expect(await capture({ body: own })).toEqual({ behind: own, body: "transparent" });
+  // A solid one is copied as it is: painting it twice changes nothing.
+  expect(await capture({ body: "rgb(15, 17, 21)" })).toEqual({ behind: "rgb(15, 17, 21)", body: "rgb(15, 17, 21)" });
+  // <html>'s own color goes behind everything, and <body> keeps its own.
+  expect(await capture({ html: "rgb(15, 17, 21)", body: own })).toEqual({ behind: "rgb(15, 17, 21)", body: own });
+  expect(await capture({ html: "rgb(0, 0, 0)" })).toEqual({ behind: "rgb(0, 0, 0)", body: NONE });
+
+  // A masked <body> keeps its cover.
+  document.body.setAttribute("data-critiqs-mask", "");
+  try {
+    expect(await capture({ body: own })).toEqual({ behind: own, body: own });
+  } finally {
+    document.body.removeAttribute("data-critiqs-mask");
+  }
+});
+
+test("a capture that fails while reading the browser's background leaves nothing in the page", async () => {
+  const before = document.documentElement.innerHTML;
+  const globals = globalThis as { getComputedStyle: typeof getComputedStyle };
+  const original = globals.getComputedStyle;
+  globals.getComputedStyle = ((element: Element, pseudo?: string | null) => {
+    if (element.localName === "critiqs-probe") throw new Error("No styles.");
+    return original.call(window, element, pseudo);
+  }) as typeof getComputedStyle;
+  try {
+    expect(await captures["the page's own capture"]()).toEqual({ status: "failed", reason: "No styles." });
+  } finally {
+    globals.getComputedStyle = original;
+  }
+  expect(document.documentElement.innerHTML).toBe(before);
+});
+
 test("paints the browser's own background before the page, so a page with none doesn't turn black in a JPEG", async () => {
   Object.defineProperty(window, "innerWidth", { value: 1280, configurable: true, writable: true });
   Object.defineProperty(window, "innerHeight", { value: 800, configurable: true, writable: true });
   Object.defineProperty(window, "devicePixelRatio", { value: 1, configurable: true, writable: true });
   const before = document.documentElement.innerHTML;
-  // The test DOM knows no system colors; browsers answer with their own, here one for a dark `color-scheme`.
-  const originalGetComputedStyle = window.getComputedStyle;
-  const systemColor = { backgroundColor: "rgb(18, 18, 18)" } as CSSStyleDeclaration;
-  const answer = ((element: Element, pseudo?: string | null) =>
-    element.localName === "critiqs-probe" ? systemColor : originalGetComputedStyle.call(window, element, pseudo)) as typeof getComputedStyle;
-  const globals = globalThis as { getComputedStyle: typeof getComputedStyle };
-  const originalGlobal = globals.getComputedStyle;
-  globals.getComputedStyle = answer;
 
-  try {
-    await captures["the page's own capture"]();
-  } finally {
-    globals.getComputedStyle = originalGlobal;
-  }
-  expect(painted).toEqual(["#ffffff 0,0,1280,800", "rgb(18, 18, 18) 0,0,1280,800", "page"]);
+  await withPageColors({ probe: "rgb(18, 18, 18)" }, captures["the page's own capture"]);
+  expect(painted).toEqual(["#ffffff 0,0,1280,800", "rgb(18, 18, 18) 0,0,1280,800", `${NONE} 0,0,1280,800`, "page"]);
   expect(document.documentElement.innerHTML).toBe(before);
 
   painted = [];

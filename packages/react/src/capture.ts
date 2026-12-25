@@ -80,10 +80,18 @@ async function renderViewport(exclude: Element, marker: Rect | null, deadline: n
     checkTime();
   };
 
+  // Behind the whole view the browser shows <html>'s background color, or
+  // <body>'s where <html> has no background. It is painted there below, so a
+  // see-through one is left out of the copy, which would paint it twice.
+  const root = getComputedStyle(document.documentElement);
+  const fromBody = root.backgroundImage === "none" && /^rgba\(.*, 0\)$|\/ 0\)$/.test(root.backgroundColor);
+  const background = (fromBody ? getComputedStyle(document.body) : root).backgroundColor;
+  const seeThrough = /^rgba|\//.test(background);
+
   const styleFrame = document.createElement("iframe");
   const context = await createContext(document.documentElement, {
     scale,
-    backgroundColor: getComputedStyle(document.body).backgroundColor || "#ffffff",
+    backgroundColor: seeThrough ? "transparent" : background,
     filter: (node) => {
       if (node === exclude || node === styleFrame || isCritiqsHost(node) || isInsideMask(node)) return false;
       // The renderer replaces these source nodes without their attributes.
@@ -108,7 +116,10 @@ async function renderViewport(exclude: Element, marker: Rect | null, deadline: n
     timeout: PAGE_MEDIA_WAIT_MS,
     includeStyleProperties: standardProperties(),
     onCloneEachNode: pace,
-    onCloneNode: checkTime,
+    onCloneNode: (copy) => {
+      checkTime();
+      if (fromBody && seeThrough && !document.body.hasAttribute(MASK_ATTRIBUTE)) (copy as Element).querySelector<HTMLElement>(":scope > body")?.style.setProperty("background-color", "transparent", "important");
+    },
     onEmbedNode: checkTime,
     onCreateForeignObjectSvg: checkTime,
   });
@@ -144,10 +155,9 @@ async function renderViewport(exclude: Element, marker: Rect | null, deadline: n
   canvas.height = Math.round(innerHeight * scale);
   const drawing = canvas.getContext("2d");
   if (drawing === null) throw new Error("The browser could not create a drawing surface.");
-  // A page with no background of its own is copied see-through, which a JPEG
-  // would turn black. Paint what the browser shows behind it first, over white
-  // in case the browser doesn't name its color.
-  const behind = ["#ffffff", browserBackground()];
+  // Without it a see-through page would turn black in a JPEG. White comes first
+  // in case the browser doesn't name its own color.
+  const behind = ["#ffffff", browserBackground(), background];
   const drawPage = () => {
     for (const color of behind) {
       drawing.fillStyle = color;
@@ -181,10 +191,12 @@ function browserBackground(): string {
   const probe = document.createElement("critiqs-probe");
   probe.style.setProperty("display", "none", "important");
   probe.style.setProperty("background-color", "Canvas", "important");
-  document.documentElement.appendChild(probe);
-  const color = getComputedStyle(probe).backgroundColor;
-  probe.remove();
-  return color;
+  try {
+    document.documentElement.appendChild(probe);
+    return getComputedStyle(probe).backgroundColor;
+  } finally {
+    probe.remove();
+  }
 }
 
 /** `HTMLMediaElement.HAVE_CURRENT_DATA`: the video has a frame to show. */
