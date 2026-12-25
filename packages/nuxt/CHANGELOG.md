@@ -1,5 +1,27 @@
 # critiqs-nuxt
 
+## 0.8.1
+
+### Patch Changes
+
+- Updated dependencies [d12310e]
+- Updated dependencies [540d8cb]
+- Updated dependencies [083e737]
+- Updated dependencies [8bb2b19]
+- Updated dependencies [966a513]
+- Updated dependencies [c122787]
+- Updated dependencies [a590b43]
+- Updated dependencies [fbaab09]
+- Updated dependencies [34df762]
+- Updated dependencies [6efef4e]
+- Updated dependencies [8d06e66]
+- Updated dependencies [1171f12]
+- Updated dependencies [51afc3c]
+- Updated dependencies [b1af100]
+- Updated dependencies [6361de3]
+  - critiqs@0.8.1
+  - critiqs-vue@0.8.1
+
 ## 0.8.0
 
 ### Patch Changes
