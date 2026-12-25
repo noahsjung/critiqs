@@ -2639,7 +2639,13 @@ SQLite; Convex sends the emails.
   (`dispatch.ts`) checks the four minute-cadence queues (mention/reply emails,
   plan alerts, tag grouping, and outgoing agent webhooks) with indexed limit-1
   lookups and schedules each Node action only when its queue has due work or an
-  expired lease.
+  expired lease. It never starts a worker while the last run it started is
+  still going, as a cron wouldn't: it keeps each worker's last run in `settings`
+  and asks Convex for its state, only when work is due. A slow mail service can
+  hold a run past its two-minute leases, and a second run would take over emails
+  the first is still sending and use up their attempts. A run that crashes or
+  reaches Convex's ten-minute limit counts as over, so the next check starts
+  another once its leases end.
 - **Images in email:** captures need a signed-in reviewer to view, and Convex
   storage links open for anyone who has them, so emails never link to a
   capture. The worker reads the image from its own storage and attaches it
