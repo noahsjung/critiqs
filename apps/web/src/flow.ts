@@ -4,7 +4,6 @@ import {
   type CodeAccess,
   inboxOf,
   isLocalAddress,
-  isPrivateHost,
   MAX_DEVELOPER_INVITES_PER_PROJECT,
   type RecommendationReason,
   recommend,
@@ -14,8 +13,11 @@ import {
   validReviewUrl,
   type Way,
 } from "@critiqs/core";
+import { addressToCheck, shownHost } from "@critiqs/workspace-ui";
 import type { NewProject } from "./backend.ts";
 import { copy } from "./copy.ts";
+
+export { addressToCheck, shownHost };
 
 // Onboarding as data: three screens and one reducer over them.
 //
@@ -302,42 +304,6 @@ export function defaultProjectName(address: AddressState): string {
   const host = new URL(address.url).hostname;
   if (host.startsWith("[") || /^\d+(\.\d+){3}$/.test(host)) return copy.defaultProjectName;
   return host.split(".").find((label) => label !== "" && label !== "www") ?? copy.defaultProjectName;
-}
-
-/** The host to show for the prototype: what's typed, without https:// or a trailing slash. */
-export function shownHost(text: string): string {
-  return text.trim().replace(/^https?:\/\//i, "").replace(/\/$/, "");
-}
-
-// Addresses.
-
-/**
- * The address to check from what the person typed, with `https://` added to
- * a bare host (`http://` for one on this computer or a private network,
- * except Tailscale's `*.ts.net`), or null when it isn't an http or https
- * address without a username or password.
- */
-export function addressToCheck(text: string): URL | null {
-  const trimmed = text.trim();
-  if (trimmed === "") return null;
-  let candidate = trimmed;
-  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) {
-    const host = trimmed.split(/[/?#]/, 1)[0]!.replace(/:\d+$/, "");
-    // Tailscale serves *.ts.net names over HTTPS, so they get https:// as public hosts do.
-    candidate = `${isPrivateHost(host) && !/\.ts\.net\.?$/i.test(host) ? "http" : "https"}://${trimmed}`;
-  }
-  try {
-    const url = new URL(candidate);
-    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
-    if (url.username !== "" || url.password !== "" || url.hostname === "") return null;
-    // Browsers differ on what a host may hold: Chrome keeps a space as %20. A host is letters, digits, dots, and hyphens (IDNs arrive as xn--), or an IP literal.
-    if (!/^([a-z0-9-]+\.)*[a-z0-9-]+\.?$|^\[[0-9a-f:.]+\]$/i.test(url.hostname)) return null;
-    // A host needs a dot, or must be one on this computer or a private network: "hello" is a typo, not a prototype.
-    if (!url.hostname.includes(".") && !url.hostname.includes(":") && !isPrivateHost(url.hostname)) return null;
-    return url;
-  } catch {
-    return null;
-  }
 }
 
 // Developer emails.

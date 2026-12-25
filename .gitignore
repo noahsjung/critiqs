@@ -15,6 +15,7 @@
 node_modules/
 dist/
 build/
+!apps/desktop/build/
 .next/
 coverage/
 .venv/
@@ -33,3 +34,4 @@ site/app/
 
 # Release artifacts built by gem and Python packages
 packages/*/release/
+apps/desktop/release/
