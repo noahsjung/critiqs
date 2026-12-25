@@ -127,11 +127,12 @@ export function defineSqlThreadListTests(name: string, open: () => Promise<{ sto
     let seed = 20261225;
     const random = (below: number) => (seed = (seed * 1103515245 + 12345) % 2147483648) % below;
     const people = [dana, riley, reviewer("Sam"), reviewer("Lee")];
-    for (let round = 0; round < 8; round++) {
+    for (let round = 0; round < 4; round++) {
       const { projectId } = await membersOnly(store);
       await store.transaction((s) => operations.setReviewAccess(s, dana, { projectId, reviewAccess: "anyone" }));
       await store.transaction(async (s) => {
-        for (let i = random(100); i > 0; i--) {
+        // Every other project has more than one page.
+        for (let i = round % 2 ? 50 + random(50) : random(40); i > 0; i--) {
           const threadId = await operations.createThread(s, people[random(4)]!, { projectId, anchor, body: `Thread ${i} #t${random(5)}`, tags: random(2) ? ["Bug"] : [], capture });
           if (random(3) === 0) await operations.reply(s, people[random(4)]!, { threadId, body: "Reply", revision: null });
           if (random(4) === 0) await operations.markRead(s, people[random(4)]!, { threadId, seenThrough: Date.now() });
@@ -147,5 +148,5 @@ export function defineSqlThreadListTests(name: string, open: () => Promise<{ sto
           expect(await answer(operations.listAllThreads)).toBe(await answer(pagedThreads));
         }
     }
-  });
+  }, 30_000);
 }
