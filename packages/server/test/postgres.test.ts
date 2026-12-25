@@ -1156,8 +1156,21 @@ async function definePostgresTests(adminUrl: string) {
     const changed = await version(b);
     expect(changed).toBeGreaterThan(before);
     expect((await onB.api("myProjects")).body.value.map((project: { _id: string }) => project._id)).toEqual([projectId]);
-    await onB.api("createThread", { projectId, anchor, body: "From B", tags: [], capture: failed });
+    const added = await onB.request("/critiqs/api/createThread", {
+      method: "POST",
+      headers: { "X-Critiqs-Request": "1", "Content-Type": "application/json", Origin: SITE },
+      body: JSON.stringify({ projectId, anchor, body: "From B", tags: [], capture: failed }),
+    });
+    expect(added.status).toBe(200);
     expect(await version(a)).toBeGreaterThan(changed);
+    // Its answer names the version it left, the one either server's clients poll; a read names none.
+    expect(added.headers.get("X-Critiqs-Version")).toBe(String(await version(a)));
+    const read = await onB.request("/critiqs/api/threads", {
+      method: "POST",
+      headers: { "X-Critiqs-Request": "1", "Content-Type": "application/json", Origin: SITE },
+      body: JSON.stringify({ projectId }),
+    });
+    expect([read.status, read.headers.get("X-Critiqs-Version")]).toEqual([200, null]);
     // Signing out on either server ends the session on both.
     expect((await onB.request("/critiqs/auth/sign-out", { method: "POST", headers: { "X-Critiqs-Request": "1", Origin: SITE } })).status).toBe(200);
     expect((await (await dana.request("/critiqs/me")).json()).reviewer).toBeNull();

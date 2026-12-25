@@ -10,6 +10,14 @@ export const POLL_MS = 3000;
 /** Longest one poll cycle (`/changes` + `/me`) may stay open before aborting and retrying on the next interval. */
 export const POLL_TIMEOUT_MS = 15_000;
 
+/** The version a server names in its answer to a change; null from an older server, or when anything but a whole number arrives. */
+function versionIn(headers: Headers): number | null {
+  const named = headers.get("X-Critiqs-Version");
+  if (named === null || !/^\d+$/.test(named)) return null;
+  const version = Number(named);
+  return Number.isSafeInteger(version) ? version : null;
+}
+
 /**
  * Critiqs on a server inside the host app, storing feedback in SQLite. There
  * are no live updates: the transport asks every few seconds whether anything
@@ -32,6 +40,7 @@ export function httpTransport(
     version++;
     for (const listener of listeners) listener();
   };
+  /** The server's version everything shown is at least as new as. Moves only together with `changed()`, or a change could stay hidden for good. */
   let seen: number | null = null;
   /** Queries that failed, retried once the server answers again, even if nothing changed. */
   const retries = new Set<() => void>();
@@ -94,6 +103,7 @@ export function httpTransport(
     const controller = new AbortController();
     pollController = controller;
     const deadline = setTimeout(() => controller.abort(), pollTimeoutMs);
+    const before = seen;
     try {
       const response = await fetchFn(`${base}/changes`, {
         credentials: "same-origin",
@@ -103,9 +113,12 @@ export function httpTransport(
       if (!active || pollRunId !== runId || controller.signal.aborted || !response.ok) return;
       const { version: current } = (await response.json()) as { version: number };
       if (!active || pollRunId !== runId || controller.signal.aborted) return;
-      // The first answer reloads too: what loaded before it may predate this version.
-      if (seen === null || current !== seen) changed();
-      seen = current;
+      // An own change was answered, and reloaded, while this check was open: its version may be the older one, so the next check compares.
+      if (seen === before) {
+        // The first answer reloads too: what loaded before it may predate this version.
+        if (seen === null || current !== seen) changed();
+        seen = current;
+      }
       const waiting = [...retries];
       retries.clear();
       for (const retry of waiting) retry();
@@ -135,7 +148,7 @@ export function httpTransport(
     };
   };
 
-  async function call<T>(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
+  async function send<T>(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<{ value: T; headers: Headers }> {
     const response = await fetchFn(`${base}/api/${name}`, {
       method: "POST",
       credentials: "same-origin",
@@ -147,12 +160,20 @@ export function httpTransport(
     if (!response.ok || body === null || body.error !== undefined) {
       throw new CritiqsRequestError((body?.error?.code ?? "error") as never, body?.error?.message ?? "Something went wrong. Try again.");
     }
-    return body.value as T;
+    return { value: body.value as T, headers: response.headers };
   }
-  /** A change: afterwards, everything shown reloads. */
+  /** Anything that isn't a change. It reloads nothing, so it must never move `seen`. */
+  async function call<T>(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
+    return (await send<T>(name, args, signal)).value;
+  }
+  /** A change: afterwards, everything shown reloads, once when the server names the version it made. */
   async function change<T>(name: string, args: Record<string, unknown>): Promise<T> {
     try {
-      return await call<T>(name, args);
+      const { value, headers } = await send<T>(name, args);
+      const made = versionIn(headers);
+      // Changes can be answered out of order, so never back; only a check, which hears the real version, does that.
+      if (made !== null && (seen === null || made > seen)) seen = made;
+      return value;
     } finally {
       changed();
     }
