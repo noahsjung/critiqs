@@ -109,12 +109,12 @@ describe("ci-changes path detection", () => {
     expect(flags.frameworks_solid).toBe(false);
   });
 
-  test("packages/extension-only PR skips postgres, react, packaging, consumers, and frameworks", () => {
+  test("packages/extension-only PR runs apps and react (secret-fields scan), skipping postgres, packaging, consumers, and frameworks", () => {
     const flags = detectAffectedJobs(["packages/extension/src/background.ts"], workspaces);
     expect(flags.typecheck).toBe(true);
     expect(flags.test_packages_apps).toBe(true);
+    expect(flags.test_react).toBe(true);
     expect(flags.test_postgres).toBe(false);
-    expect(flags.test_react).toBe(false);
     expect(flags.check_package).toBe(false);
     expect(flags.check_bundled).toBe(false);
     expect(flags.consumers).toBe(false);
@@ -178,7 +178,7 @@ describe("ci-changes path detection", () => {
       return "test_packages_adapters";
     };
 
-    const importRe = /(?:from|import)\s*\(?["'](\.\.[^"']+)["']\)?/g;
+    const importRe = /(?:(?:from|import)\s*\(?|new\s+URL\s*\(|join\s*\(\s*import\.meta\.dir\s*,\s*)["'](\.\.[^"']+)["']/g;
     const uncovered: string[] = [];
 
     for (const ws of workspaces) {
