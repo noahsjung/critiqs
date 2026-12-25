@@ -1,3 +1,4 @@
+import { loadExport } from "@critiqs/core";
 import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -1968,4 +1969,27 @@ test("HTTP server periodic tick prunes expired sign_in_counters and sweeps >24h 
   expect(await handler.store.readFile(orphanId)).toBeNull();
   expect(await handler.store.withServer((records) => records.counters.get("email:expired@example.com"))).toBeNull();
   expect(await handler.store.withServer((records) => records.counters.get("email:live@example.com"))).not.toBeNull();
+});
+
+test("loadExport against the HTTP exportPage route still enforces the 200-thread limit", async () => {
+  const { handler, sent } = await server();
+  const dana = await signIn(handler, sent, "dana@example.com", "Dana");
+  const projectId = (await dana.api("createProject", { name: "Pilot", reviewUrl: SITE })).body.value;
+  const threadIds = Array.from({ length: 201 }, (_, i) => `thread-${i}`);
+  let calls = 0;
+
+  await expect(
+    loadExport(
+      async (args) => {
+        calls++;
+        const response = await dana.api("exportPage", args);
+        if (response.body.error) throw new Error(response.body.error.message);
+        return response.body.value;
+      },
+      projectId,
+      threadIds,
+      () => false,
+    ),
+  ).rejects.toThrow("Export up to 200 threads at a time.");
+  expect(calls).toBeLessThanOrEqual(4);
 });
