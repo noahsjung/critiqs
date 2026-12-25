@@ -51,7 +51,7 @@ export interface ReleasePackage {
 }
 
 /** Files of the repository, read from the working tree or from one commit. */
-interface Tree {
+export interface Tree {
   read(path: string): Promise<string | null>;
   /** Paths of files matching any of the glob patterns. */
   match(patterns: string[]): Promise<string[]>;
@@ -68,14 +68,41 @@ export const workingTree = (cwd: string): Tree => ({
   },
 });
 
-const commitTree = (cwd: string, commit: string): Tree => ({
-  read: (path) => git(cwd, "show", `${commit}:${path}`).catch(() => null),
-  async match(patterns) {
-    const globs = patterns.map((pattern) => new Bun.Glob(pattern));
-    const paths = (await run(["git", "ls-tree", "-r", "-z", "--name-only", commit], cwd)).split("\0").filter(Boolean);
-    return paths.filter((path) => globs.some((glob) => glob.match(path)));
-  },
-});
+/** File contents by Git blob id, which names the content itself, so they hold for every commit and repository. */
+const blobs = new Map<string, Promise<string>>();
+
+function readBlob(cwd: string, id: string): Promise<string> {
+  let text = blobs.get(id);
+  if (text === undefined) {
+    text = git(cwd, "cat-file", "blob", id);
+    text.catch(() => blobs.delete(id));
+    blobs.set(id, text);
+  }
+  return text;
+}
+
+/** One commit's files. The commit is listed once, and a file it shares with another commit is read once. */
+function commitTree(cwd: string, commit: string): Tree {
+  let listing: Promise<Map<string, string>> | undefined;
+  const files = () => listing ??= run(["git", "ls-tree", "-r", "-z", commit], cwd).then((out) => {
+    const found = new Map<string, string>();
+    for (const entry of out.split("\0")) {
+      const [, type, id, path] = /^\d+ (\w+) (\w+)\t(.*)$/s.exec(entry) ?? [];
+      if (type === "blob") found.set(path!, id!);
+    }
+    return found;
+  });
+  return {
+    async read(path) {
+      const id = (await files()).get(path);
+      return id === undefined ? null : readBlob(cwd, id);
+    },
+    async match(patterns) {
+      const globs = patterns.map((pattern) => new Bun.Glob(pattern));
+      return [...(await files()).keys()].filter((path) => globs.some((glob) => glob.match(path)));
+    },
+  };
+}
 
 function registryOf(manifest: Manifest): Registry | null {
   if (manifest.private !== true) return "npm";
@@ -239,19 +266,19 @@ const isChangeset = (path: string) => {
   return name !== null && isNoteName(name);
 };
 
-async function manifestVersion(cwd: string, commit: string, path: string): Promise<string | undefined> {
-  const text = await git(cwd, "show", `${commit}:${path}`).catch(() => null);
+async function manifestVersion(tree: Tree, path: string): Promise<string | undefined> {
+  const text = await tree.read(path);
   return text === null ? undefined : JSON.parse(text).version;
 }
 
 /** Changes only the version step may make: consumed notes, versions, changelogs. */
-async function releaseEdits(cwd: string, from: string, to: string, diff: Change[]): Promise<string[]> {
+async function releaseEdits(from: Tree, to: Tree, diff: Change[]): Promise<string[]> {
   const found: string[] = [];
   for (const { status, path } of diff) {
     if (isChangeset(path) && status !== "A") found.push(`${path} (${status === "D" ? "removed" : "edited"} existing release note)`);
     else if (/(^|\/)CHANGELOG\.md$/.test(path)) found.push(`${path} (changelog)`);
     else if (/(^|\/)package\.json$/.test(path) && status === "M"
-      && await manifestVersion(cwd, from, path) !== await manifestVersion(cwd, to, path)) {
+      && await manifestVersion(from, path) !== await manifestVersion(to, path)) {
       found.push(`${path} (version field)`);
     }
   }
@@ -351,12 +378,13 @@ export function formatChangesetParseError(message: string): string {
 export async function check(cwd: string, base: string, head = "HEAD"): Promise<CheckResult> {
   const mergeBase = await git(cwd, "merge-base", base, head);
   const diff = await changes(cwd, mergeBase, head);
-  const edits = await releaseEdits(cwd, mergeBase, head, diff);
+  const [before, after] = [commitTree(cwd, mergeBase), commitTree(cwd, head)];
+  const edits = await releaseEdits(before, after, diff);
 
   if (edits.length > 0) {
     const problem = await isGeneratedRelease(cwd, mergeBase, head);
     if (problem === null) {
-      const released = await releasePackages(commitTree(cwd, head));
+      const released = await releasePackages(after);
       return { ok: true, kind: "release", messages: [`Verified generated release of Critiqs ${sharedVersion(released)}: ${released.map((pkg) => pkg.name).join(", ")}.`] };
     }
     return {
@@ -372,9 +400,9 @@ export async function check(cwd: string, base: string, head = "HEAD"): Promise<C
   const notes: string[] = [];
   let releases = 0;
   // A pull request may add a package to the group and name it in its note.
-  const group = await releasePackages(commitTree(cwd, head));
+  const group = await releasePackages(after);
   const names = group.map((pkg) => pkg.name);
-  const current = highestVersion(await releasePackages(commitTree(cwd, mergeBase)));
+  const current = highestVersion(await releasePackages(before));
   for (const { status, path } of diff) {
     if (!path.startsWith(".changeset/")) continue;
     if (path === ".changeset/config.json" || path === ".changeset/README.md") continue;
@@ -389,7 +417,7 @@ export async function check(cwd: string, base: string, head = "HEAD"): Promise<C
     }
     let parsed;
     try {
-      parsed = parseChangesetFile(await git(cwd, "show", `${head}:${path}`));
+      parsed = parseChangesetFile(await after.read(path) ?? "");
     } catch (error) {
       errors.push(`${path}: ${formatChangesetParseError((error as Error).message)}`);
       continue;
@@ -409,8 +437,7 @@ export async function check(cwd: string, base: string, head = "HEAD"): Promise<C
     }
     if (parsed.releases.length === 0) notes.push(`${path}: no release`);
   }
-  const read = (commit: string, path: string) => git(cwd, "show", `${commit}:${path}`).catch(() => null);
-  const { dependenciesOnly, shipped, packages, reasons } = await shippedChanges(cwd, mergeBase, head, diff, new Map(group.map((pkg) => [pkg.dir, pkg.name])), read);
+  const { dependenciesOnly, shipped, packages, reasons } = await shippedChanges(before, after, diff, new Map(group.map((pkg) => [pkg.dir, pkg.name])));
   if (notes.length === 0 && errors.length === 0) {
     // A dependency update that changes nothing a package ships, such as an
     // action's version or a test tool's, releases nothing and needs no note.

@@ -22,8 +22,9 @@
 // needs no note only when the action stays the same and the workflow can't
 // publish, push, or read secrets.
 
+import type { Tree } from "./release.ts";
+
 type Change = { status: string; path: string };
-type Read = (commit: string, path: string) => Promise<string | null>;
 type Field = (typeof FIELDS)[number];
 type Manifest = { name?: string; scripts?: Record<string, string> } & Partial<Record<Field, Record<string, string>>>;
 /** bun.lock's `packages`: key → [name@version, registry, { dependencies, … }, integrity]. */
@@ -70,13 +71,13 @@ const nameOf = (spec: string) => spec.slice(0, spec.indexOf("@", 1));
  * Classifies a diff from `from` to `to`. `released` maps each released
  * package's workspace folder to its name.
  */
-export async function shippedChanges(cwd: string, from: string, to: string, diff: Change[], released: Map<string, string>, read: Read): Promise<ShippedChanges> {
+export async function shippedChanges(from: Tree, to: Tree, diff: Change[], released: Map<string, string>): Promise<ShippedChanges> {
   const shipped: string[] = [];
   const reasons: string[] = [];
   const reached = new Set<string>();
   let dependenciesOnly = diff.length > 0;
   let graph: Promise<Graph> | undefined;
-  const load = () => graph ??= workspaces(cwd, from, to, released, read);
+  const load = () => graph ??= workspaces(from, to, released);
   /** Records a dependency update that ships in the released packages in `dirs`. */
   const ships = (line: string, dirs: string[]) => {
     if (dirs.length === 0) return;
@@ -86,7 +87,7 @@ export async function shippedChanges(cwd: string, from: string, to: string, diff
 
   for (const { status, path } of diff) {
     if (status === "M" && WORKFLOW.test(path)) {
-      const [before, after] = [await read(from, path), await read(to, path)];
+      const [before, after] = [await from.read(path), await to.read(path)];
       if (sameApartFromActionPins(before, after)) {
         if (!canWriteOrPublish(before!) && !canWriteOrPublish(after!)) continue;
         reasons.push(`${path} moves actions to new commits in a workflow that can publish, push, or read secrets; a person checks the update and adds a note.`);
@@ -140,7 +141,7 @@ export async function shippedChanges(cwd: string, from: string, to: string, diff
     // A workspace's manifest under packages/, or any manifest outside it.
     if (status === "M" && /(^|\/)package\.json$/.test(path) && (!shipsFile(path) || /^packages\/[^/]+\/package\.json$/.test(path))) {
       const g = await load();
-      const entries = dependencyEntries(parse(await read(from, path)), parse(await read(to, path)), g.isWorkspace);
+      const entries = dependencyEntries(parse(await from.read(path)), parse(await to.read(path)), g.isWorkspace);
       if (entries !== null) {
         if (!shipsFile(path)) continue;
         const dir = path.slice(0, -"/package.json".length);
@@ -236,17 +237,16 @@ interface Graph {
 }
 
 /** The workspaces under packages/, read at both commits, with what each released one's build takes in. */
-async function workspaces(cwd: string, from: string, to: string, released: Map<string, string>, read: Read): Promise<Graph> {
-  const lock = await readLock(read, from, to);
+async function workspaces(from: Tree, to: Tree, released: Map<string, string>): Promise<Graph> {
+  const lock = await readLock(from, to);
   const byName = new Map<string, LockEntry[]>();
   for (const entry of [...Object.values(lock?.from.packages ?? {}), ...Object.values(lock?.to.packages ?? {})]) byName.set(nameOf(entry[0]), [...byName.get(nameOf(entry[0])) ?? [], entry]);
 
   // Both commits' manifests, merged, so a range on either side counts.
   const manifests = new Map<string, Manifest>();
-  for (const commit of [from, to]) {
-    const paths = (await run(["git", "ls-tree", "-r", "-z", "--name-only", commit, "--", "packages/"], cwd)).split("\0").filter((path) => /^packages\/[^/]+\/package\.json$/.test(path));
-    for (const path of paths) {
-      const manifest = parse(await read(commit, path)) ?? {};
+  for (const tree of [from, to]) {
+    for (const path of await tree.match(["packages/*/package.json"])) {
+      const manifest = parse(await tree.read(path)) ?? {};
       const dir = path.slice(0, -"/package.json".length);
       const known = manifests.get(dir) ?? {};
       for (const field of [...FIELDS, "scripts"] as const) known[field] = { ...known[field], ...manifest[field] };
@@ -266,7 +266,7 @@ async function workspaces(cwd: string, from: string, to: string, released: Map<s
   }
 
   // What each released package's build bundles and runs, by the record at both commits.
-  const records = [await readRecord(read, from), await readRecord(read, to)];
+  const records = [await readRecord(from), await readRecord(to)];
   const unknown: string[] = [];
   const recorded = (name: string, kind: "bundles" | "runs"): Knowledge => {
     const found = records.map((record) => record?.[name]?.[kind]);
@@ -327,7 +327,7 @@ function closure(roots: string[], byName: Map<string, LockEntry[]>): Set<string>
  * bun.lock at both commits, read strictly: bun.lock is JSON with trailing
  * commas, so anything else, such as text after the object, makes it unreadable.
  */
-async function readLock(read: Read, from: string, to: string): Promise<{ from: Lock; to: Lock } | null> {
+async function readLock(from: Tree, to: Tree): Promise<{ from: Lock; to: Lock } | null> {
   const strict = (text: string | null): Lock | null => {
     if (text === null) return {};
     try {
@@ -337,23 +337,16 @@ async function readLock(read: Read, from: string, to: string): Promise<{ from: L
       return null;
     }
   };
-  const [before, after] = [strict(await read(from, "bun.lock")), strict(await read(to, "bun.lock"))];
+  const [before, after] = [strict(await from.read("bun.lock")), strict(await to.read("bun.lock"))];
   return before === null || after === null ? null : { from: before, to: after };
 }
 
 type RecordFile = { [name: string]: { bundles?: unknown; runs?: unknown } | undefined };
-async function readRecord(read: Read, commit: string): Promise<RecordFile | null> {
+async function readRecord(tree: Tree): Promise<RecordFile | null> {
   try {
-    const record = JSON.parse(await read(commit, RECORD) ?? "null")?.packages;
+    const record = JSON.parse(await tree.read(RECORD) ?? "null")?.packages;
     return typeof record === "object" && record !== null ? record as RecordFile : null;
   } catch {
     return null;
   }
-}
-
-async function run(command: string[], cwd: string): Promise<string> {
-  const child = Bun.spawn(command, { cwd, stdout: "pipe", stderr: "pipe" });
-  const [stdout, stderr, status] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
-  if (status !== 0) throw new Error(`${command.join(" ")} failed (${status}):\n${stdout}\n${stderr}`);
-  return stdout;
 }
