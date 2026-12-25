@@ -105,10 +105,15 @@ export const MAX_THREAD_TICKET_ROWS = 40;
 // ---------------------------------------------------------------------------
 // Reviewers
 
-/** The signed-in reviewer, without writing; `user` is null before their first change. */
-export async function currentReviewer(store: Store, identity: Identity | null) {
+/** Refuses anyone who isn't signed in with a verified email address. */
+export function requireVerified(identity: Identity | null): asserts identity is Identity {
   if (identity === null) fail("unauthenticated", "Sign in to view feedback.");
   if (!identity.emailVerified || !identity.email) fail("email-unverified", "Verify your email address first.");
+}
+
+/** The signed-in reviewer, without writing; `user` is null before their first change. */
+export async function currentReviewer(store: Store, identity: Identity | null) {
+  requireVerified(identity);
   const user = await store.users.byToken(identity.tokenIdentifier);
   return { identity, user };
 }

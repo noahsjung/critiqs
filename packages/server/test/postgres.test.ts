@@ -1176,6 +1176,174 @@ async function definePostgresTests(adminUrl: string) {
     expect((await (await dana.request("/critiqs/me")).json()).reviewer).toBeNull();
   });
 
+  /** Ways a session ends while a request that began with it is still running, as SQL another connection commits. */
+  const sessionEnds: Record<string, string> = {
+    "signed out": "DELETE FROM critiqs.sessions",
+    expired: "UPDATE critiqs.sessions SET ends_at = 1",
+    // Their session still stored, as if the row outlived them.
+    deleted: "DELETE FROM critiqs.users",
+  };
+
+  /**
+   * Dana's project with one thread, on a server whose transactions `step` watches: it is awaited before each
+   * statement and before "COMMIT", with a way to run one on the same connection, and the attempt's number since
+   * `watch` was called.
+   */
+  async function watchedServer(library: "Bun.SQL" | "pg") {
+    const url = await createDatabase(`session_${databases.length}`);
+    const driver = library === "pg" ? await openWithPg(url, () => import("pg")) : await openPostgres(url);
+    /** Another server's connection. */
+    const elsewhere = await openPostgres(url);
+    type Step = (sql: string, attempt: number, run: (sql: string) => Promise<unknown>) => Promise<void> | void;
+    let step: Step = () => {};
+    let attempts = 0;
+    const mail: MailMessage[] = [];
+    const handler = await createCritiqsHandler({
+      database: {
+        ...driver,
+        transaction: (work) => {
+          const attempt = ++attempts;
+          return driver.transaction(async (client) => {
+            const result = await work({
+              query: async (text, params) => {
+                await step(text, attempt, (sql) => client.query(sql));
+                return await client.query<never>(text, params);
+              },
+            });
+            await step("COMMIT", attempt, (sql) => client.query(sql));
+            return result;
+          });
+        },
+      },
+      mailer: { send: async (message) => void mail.push(message) },
+    });
+    closers.push(async () => {
+      handler.close();
+      await driver.close!();
+      await elsewhere.close!();
+    });
+    const dana = await signIn(handler, mail, "dana@example.com", "Dana");
+    const projectId = (await dana.api("createProject", { name: "Pilot", reviewAccess: "anyone" })).body.value as string;
+    const threadId = (await dana.api("createThread", { projectId, anchor, body: "Before", tags: [], capture: failed })).body.value as string;
+    await handler.deliverWebhooks();
+    const fileId = await handler.store.saveFile(new Uint8Array([137, 80, 78, 71]), "image/png");
+    await elsewhere.query("UPDATE critiqs.threads SET capture = $1", [JSON.stringify({ status: "captured", fileId })]);
+    // So a person can be deleted while their session is still stored.
+    await elsewhere.query("ALTER TABLE critiqs.sessions DROP CONSTRAINT sessions_user_id_fkey");
+    for (const table of ["sessions", "users", "messages"]) await elsewhere.query(`CREATE TABLE saved_${table} AS SELECT * FROM critiqs.${table}`);
+    const post = async (name: string, args: Record<string, unknown>) => {
+      const { status, body } = await dana.api(name, args);
+      return { status, text: JSON.stringify(body) };
+    };
+    const get = async (path: string) => {
+      const response = await dana.request(path);
+      return { status: response.status, text: await response.text() };
+    };
+    return {
+      elsewhere,
+      calls: {
+        threads: () => post("threads", { projectId }),
+        thread: () => post("thread", { threadId }),
+        reply: () => post("reply", { threadId, body: "Mine", revision: null }),
+        capture: () => get(`/critiqs/capture?threadId=${threadId}`),
+        me: () => get("/critiqs/me"),
+      },
+      /** Puts back the session, its person, and the thread's one message. */
+      restore: async () => {
+        for (const table of ["sessions", "users", "messages"]) {
+          await elsewhere.query(`DELETE FROM critiqs.${table}`);
+          await elsewhere.query(`INSERT INTO critiqs.${table} OVERRIDING SYSTEM VALUE SELECT * FROM saved_${table}`);
+        }
+      },
+      /** Runs `call` while `next` watches its transactions; returns its answer and how many it took. */
+      watch: async (call: () => Promise<{ status: number; text: string }>, next: Step) => {
+        attempts = 0;
+        step = next;
+        try {
+          return { ...(await call()), attempts };
+        } finally {
+          step = () => {};
+        }
+      },
+      messages: async () => (await elsewhere.query<{ body: string }>("SELECT body FROM critiqs.messages ORDER BY seq")).map(({ body }) => body),
+    };
+  }
+
+  for (const library of ["Bun.SQL", "pg"] as const) {
+    test(`Postgres: a change that conflicts runs again as nobody once its session has ended, and saves nothing (${library})`, async () => {
+      const { elsewhere, calls, restore, watch, messages } = await watchedServer(library);
+      for (const [how, end] of Object.entries(sessionEnds)) {
+        await restore();
+        let ended = false;
+        const refused = await watch(calls.reply, async (sql, attempt) => {
+          // Before its first write, another server ends the session and changes the thread the reply is about to change.
+          if (ended || attempt !== 1 || !/^(INSERT|UPDATE)/.test(sql)) return;
+          ended = true;
+          await elsewhere.query(end);
+          await elsewhere.query("UPDATE critiqs.threads SET last_message_at = last_message_at + 1");
+        });
+        expect([how, ended, refused.attempts]).toEqual([how, true, 2]);
+        expect([how, refused.status, JSON.parse(refused.text).error.code]).toEqual([how, 401, "unauthenticated"]);
+        expect([how, await messages()]).toEqual([how, ["Before"]]);
+      }
+    }, 60_000);
+
+    test(`Postgres: a read that conflicts runs again as nobody once its session has ended, and shows nothing (${library})`, async () => {
+      const { elsewhere, calls, restore, watch } = await watchedServer(library);
+      for (const [how, end] of Object.entries(sessionEnds)) {
+        for (const name of ["threads", "thread", "capture", "me"] as const) {
+          await restore();
+          const answer = await watch(calls[name], async (sql, attempt, run) => {
+            if (attempt !== 1 || sql !== "COMMIT") return;
+            // Everything was read for Dana; the session ends elsewhere, then Postgres refuses this attempt.
+            await elsewhere.query(end);
+            await run("DO $$ BEGIN RAISE EXCEPTION 'conflict' USING ERRCODE = '40001'; END $$");
+          });
+          expect([how, name, answer.attempts]).toEqual([how, name, 2]);
+          if (name === "me") expect([how, answer.status, JSON.parse(answer.text)]).toEqual([how, 200, { reviewer: null }]);
+          else expect([how, name, answer.status]).toEqual([how, name, 401]);
+        }
+      }
+    }, 60_000);
+
+    test(`Postgres: a request never shows what changed after its session ended elsewhere (${library})`, async () => {
+      const { elsewhere, calls, restore, watch } = await watchedServer(library);
+      for (const [how, end] of Object.entries(sessionEnds)) {
+        await restore();
+        // It ends right after the request looked, and the thread changes: the answer is whole, from before.
+        let looked = false;
+        let ended = false;
+        const during = await watch(calls.thread, async (sql) => {
+          if (sql.includes("FROM sessions")) return void (looked = true);
+          if (!looked || ended) return;
+          ended = true;
+          await elsewhere.query(end);
+          await elsewhere.query("UPDATE critiqs.messages SET body = 'After'");
+        });
+        expect([how, ended, during.attempts, during.status, during.text.includes("Before"), during.text.includes("After")]).toEqual([how, true, 1, 200, true, false]);
+        // From then on, every call is refused.
+        for (const [name, call] of Object.entries(calls)) {
+          const after = await watch(call, () => {});
+          expect([how, name, after.attempts, after.status, after.text.includes("After")]).toEqual([how, name, 1, name === "me" ? 200 : 401, false]);
+        }
+      }
+    }, 60_000);
+
+    test(`Postgres: a change that conflicts while its person's details change never puts the old ones back (${library})`, async () => {
+      const { elsewhere, calls, watch } = await watchedServer(library);
+      let renamed = false;
+      const replied = await watch(calls.reply, async (sql, attempt) => {
+        if (renamed || attempt !== 1 || !/^(INSERT|UPDATE)/.test(sql)) return;
+        renamed = true;
+        await elsewhere.query("UPDATE critiqs.users SET name = 'Dana Kim', email = 'kim@example.com', profile_version = 7");
+        await elsewhere.query("UPDATE critiqs.threads SET last_message_at = last_message_at + 1");
+      });
+      expect([replied.status, replied.attempts >= 2]).toEqual([200, true]);
+      expect(await elsewhere.query("SELECT name, email, profile_version FROM critiqs.users")).toEqual([{ name: "Dana Kim", email: "kim@example.com", profile_version: 7 }]);
+      expect(JSON.parse((await calls.thread()).text).value.messages.at(-1)).toMatchObject({ body: "Mine", author: { name: "Dana Kim" } });
+    });
+  }
+
   test("Postgres: two servers sending mention emails at once send each email once", async () => {
     const { a, b, mail } = await twoServers();
     const dana = await signIn(a, mail[0]!, "dana@example.com", "Dana");
