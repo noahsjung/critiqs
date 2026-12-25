@@ -57,7 +57,7 @@ import {
   checkMentionReach,
 } from "./notify.ts";
 import { lastKnownStatus } from "./tickets/current.ts";
-import type { Identity, ProjectOnboarding, ProjectRecord, StoredCapture, StoredMention, Store, ThreadOrder, ThreadRecord, TicketLinkRecord, UserRecord } from "./store.ts";
+import type { Identity, ProjectOnboarding, ProjectRecord, ReadStateRecord, StoredCapture, StoredMention, Store, ThreadOrder, ThreadRecord, TicketLinkRecord, UserRecord } from "./store.ts";
 import {
   explicitTags,
   messageHashtags,
@@ -629,53 +629,52 @@ export async function listThreads(
   const { user } = await currentReviewer(store, identity);
   const project = await requireProject(store, user, args.projectId);
   const result = await store.threads.listVisible(project._id, boundedPage(request), args.order);
-  const lastKnown = lastKnownStatus(store);
-  const authors = new Map<string, Promise<UserRecord | null>>();
-  if (user !== null) authors.set(user._id, Promise.resolve(user));
-  const getUser = (userId: string) => {
-    let pending = authors.get(userId);
-    if (pending === undefined) {
-      pending = store.users.get(userId);
-      authors.set(userId, pending);
-    }
-    return pending;
-  };
-  const page = await Promise.all(result.page.map((thread) => threadSummary(store, user, thread, lastKnown, getUser)));
-  return { page, isDone: result.isDone, continueCursor: result.continueCursor };
+  return { page: await threadSummaries(store, user, result.page), isDone: result.isDone, continueCursor: result.continueCursor };
 }
 
 /** A thread as lists show it, with the reviewer's own unread state; `user` is null before their first change. */
-export async function threadSummary(
-  store: Store,
-  user: UserRecord | null,
-  thread: ThreadRecord,
-  lastKnown: (link: TicketLinkRecord) => Promise<boolean> = lastKnownStatus(store),
-  getUser: (userId: string) => Promise<UserRecord | null> = (userId) => store.users.get(userId),
-): Promise<ThreadSummary> {
-  const first = await store.messages.first(thread._id);
-  const readState = user === null ? null : await store.readStates.find(user._id, thread._id);
-  const author = first === null ? null : await getUser(first.authorId);
-  return {
-    _id: thread._id,
-    status: visibleStatus(thread),
-    anchor: thread.anchor,
-    location: thread.reattachment?.location ?? null,
-    tags: threadTags(thread),
-    textTags: textTagLabels(thread),
-    createdAt: thread.createdAt,
-    lastMessageAt: thread.lastMessageAt,
-    messageCount: thread.messageCount,
-    unread: isUnread(thread.lastMessageAt, readState),
-    preview: first === null ? null : { body: first.body, authorName: author?.name ?? "Unknown", authorImageUrl: author?.imageUrl ?? null },
-    ...(thread.mockup === undefined ? {} : { mockup: thread.mockup }),
-    ...(store.tickets === undefined
-      ? {}
-      : {
-          tickets: await Promise.all(
-            (await linkedTickets(store.tickets, thread._id)).map(async (link) => ({ tracker: link.tracker, key: link.key, status: link.status ?? null, lastKnown: await lastKnown(link) })),
-          ),
-        }),
-  };
+export async function threadSummary(store: Store, user: UserRecord | null, thread: ThreadRecord): Promise<ThreadSummary> {
+  const [summary] = await threadSummaries(store, user, [thread]);
+  return summary!;
+}
+
+/** `threadSummary` for a page of threads, in the same order, reading each kind of record for all of them at once. */
+async function threadSummaries(store: Store, user: UserRecord | null, threads: ThreadRecord[]): Promise<ThreadSummary[]> {
+  const threadIds = threads.map((thread) => thread._id);
+  const firsts = await store.messages.firstForThreads(threadIds);
+  const readStates = user === null ? new Map<string, ReadStateRecord>() : await store.readStates.findForThreads(user._id, threadIds);
+  const authorIds = new Set([...firsts.values()].map((first) => first.authorId));
+  if (user !== null) authorIds.delete(user._id);
+  const authors = await store.users.getMany([...authorIds]);
+  if (user !== null) authors.set(user._id, user);
+  const lastKnown = lastKnownStatus(store);
+  return await Promise.all(
+    threads.map(async (thread) => {
+      const first = firsts.get(thread._id);
+      const author = first === undefined ? undefined : authors.get(first.authorId);
+      return {
+        _id: thread._id,
+        status: visibleStatus(thread),
+        anchor: thread.anchor,
+        location: thread.reattachment?.location ?? null,
+        tags: threadTags(thread),
+        textTags: textTagLabels(thread),
+        createdAt: thread.createdAt,
+        lastMessageAt: thread.lastMessageAt,
+        messageCount: thread.messageCount,
+        unread: isUnread(thread.lastMessageAt, readStates.get(thread._id) ?? null),
+        preview: first === undefined ? null : { body: first.body, authorName: author?.name ?? "Unknown", authorImageUrl: author?.imageUrl ?? null },
+        ...(thread.mockup === undefined ? {} : { mockup: thread.mockup }),
+        ...(store.tickets === undefined
+          ? {}
+          : {
+              tickets: await Promise.all(
+                (await linkedTickets(store.tickets, thread._id)).map(async (link) => ({ tracker: link.tracker, key: link.key, status: link.status ?? null, lastKnown: await lastKnown(link) })),
+              ),
+            }),
+      };
+    }),
+  );
 }
 
 /** A thread's linked tickets as handoffs carry them: key, title, status (marked last known as every view marks it), and address. */

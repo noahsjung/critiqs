@@ -31,6 +31,8 @@ export interface ContractBackend {
   withPlans(plans: Record<string, Plan>): ContractBackend;
   /** Replaces this backend's plans, as an operator edits them, keeping its data. */
   changePlans(plans: Record<string, Plan>): Promise<void>;
+  /** Removes a user's record directly, which no operation does. */
+  deleteUser(userId: string): Promise<void>;
 }
 
 export function reviewer(name: string, profileVersion: number | null = null): Identity {
@@ -115,6 +117,48 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
     expect(forDana.page.map((thread) => thread.unread)).toEqual([false]);
     expect(forLee.page.map((thread) => thread.unread)).toEqual([true]);
     expect(forLee.page[0]!.preview).toEqual({ body: "Department is wrong", authorName: "Dana", authorImageUrl: null });
+  });
+
+  test(`${name}: a page of threads shows each one's own first message, author, and unread state, whatever is missing`, async () => {
+    const backend = fresh();
+    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Listed", reviewAccess: "anyone" }));
+    const list = async (who: Identity) => {
+      const { page: threads, isDone } = await backend.run((store) => ops.listThreads(store, who, { projectId }, page));
+      expect(isDone).toBe(true);
+      return threads.map(({ _id, unread, preview }) => ({ _id, unread, preview }));
+    };
+    const userId = async (who: Identity) => (await backend.run((store) => store.users.byToken(who.tokenIdentifier)))!._id;
+    expect(await list(dana)).toEqual([]);
+
+    const read = await backend.run((store) => ops.createThread(store, dana, { projectId, anchor, body: "Read", tags: [], capture: failed }));
+    await backend.run((store) => ops.reply(store, dana, { threadId: read, body: "A later reply", revision: null }));
+    const departed = await backend.run((store) => ops.createThread(store, lee, { projectId, anchor, body: "From Lee", tags: [], capture: failed }));
+    const danaId = await userId(dana);
+    // Rows as no operation writes them: no messages, and two at the same time.
+    const time = Date.now();
+    const insert = (messageCount: number) =>
+      backend.run((store) =>
+        store.threads.insert({ projectId, status: "open", anchor, tags: [], capture: failed, createdBy: danaId, createdAt: time, lastMessageAt: time, messageCount }),
+      );
+    const silent = await insert(0);
+    const tied = await insert(2);
+    for (const body of ["Written first", "Written second"]) {
+      await backend.run((store) => store.messages.insert({ threadId: tied, authorId: danaId, body, createdAt: time, editedAt: null, revision: null, projectId }));
+    }
+    await backend.deleteUser(await userId(lee));
+
+    const by = (authorName: string, body: string) => ({ body, authorName, authorImageUrl: null });
+    const expected = (readUnread: boolean) => [
+      { _id: read, unread: readUnread, preview: by("Dana", "Read") },
+      { _id: departed, unread: true, preview: by("Unknown", "From Lee") },
+      { _id: silent, unread: true, preview: null },
+      { _id: tied, unread: true, preview: by("Dana", "Written first") },
+    ];
+    expect(await list(dana)).toEqual(expected(false));
+    // Someone who has never changed anything has no record, and reading gives them none.
+    const newcomer = reviewer("Newcomer");
+    expect(await list(newcomer)).toEqual(expected(true));
+    expect(await backend.run((store) => store.users.byToken(newcomer.tokenIdentifier))).toBeNull();
   });
 
   test(`${name}: a reply advances the thread, keeps a caught-up author read, and is strictly later`, async () => {

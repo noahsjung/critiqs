@@ -325,7 +325,8 @@ function definePostgresTests(adminUrl: string) {
 
   function postgresBackend(plans?: Record<string, Plan>): ContractBackend {
     const live = { ...plans };
-    const store = new PostgresStore(shared, { schema: freshSchema(), ...(plans === undefined ? {} : { plans: live }) });
+    const schema = freshSchema();
+    const store = new PostgresStore(shared, { schema, ...(plans === undefined ? {} : { plans: live }) });
     return {
       run: (operation) => store.transaction(operation),
       saveFile: (contentType, content = 64) => store.saveFile(typeof content === "number" ? new Uint8Array(content) : content, contentType),
@@ -338,6 +339,10 @@ function definePostgresTests(adminUrl: string) {
       changePlans: async (next) => {
         for (const name of Object.keys(live)) delete live[name];
         Object.assign(live, next);
+      },
+      deleteUser: async (userId) => {
+        await store.migrate();
+        await shared.query(`DELETE FROM "${schema}".users WHERE id = $1`, [userId]);
       },
     };
   }
@@ -1058,6 +1063,45 @@ function definePostgresTests(adminUrl: string) {
       reviewAccess: "anyone",
       isOwner: true,
     });
+  });
+
+  test("Postgres: listing 40 threads takes 6 statements, sent one at a time, on Bun.SQL and pg", async () => {
+    const pg = await openWithPg(await ready, () => import("pg"));
+    closers.push(() => pg.close!());
+    const people = ["Dana", "Lee", "Sam", "Riley"].map((name) => reviewer(name));
+    for (const driver of [shared, pg]) {
+      let statements = 0;
+      let running = 0;
+      let mostAtOnce = 0;
+      const store = new PostgresStore(
+        {
+          ...driver,
+          transaction: (work) =>
+            driver.transaction((client) =>
+              work({
+                query: async (text, params) => {
+                  if (!text.startsWith("SET ")) statements++;
+                  mostAtOnce = Math.max(mostAtOnce, ++running);
+                  return await client.query<never>(text, params).finally(() => running--);
+                },
+              }),
+            ),
+        },
+        { schema: freshSchema() },
+      );
+      const projectId = await store.transaction((s) => operations.createProject(s, people[0]!, { name: "Batched", reviewAccess: "anyone" }));
+      for (let i = 0; i < 40; i++) {
+        await store.transaction((s) => operations.createThread(s, people[i % 4]!, { projectId, anchor, body: `Thread ${i}`, tags: [], capture: failed }));
+      }
+      statements = 0;
+      mostAtOnce = 0;
+      const listed = await store.transaction((s) => operations.listThreads(s, people[0]!, { projectId }, page));
+      expect(listed.page.map(({ preview, unread }) => ({ preview, unread }))).toEqual(
+        Array.from({ length: 40 }, (_, i) => ({ preview: { body: `Thread ${i}`, authorName: people[i % 4]!.name!, authorImageUrl: null }, unread: i % 4 !== 0 })),
+      );
+      // The reviewer, the project, and the page, then its first messages, read states, and other authors.
+      expect({ statements, mostAtOnce }).toEqual({ statements: 6, mostAtOnce: 1 });
+    }
   });
 }
 
