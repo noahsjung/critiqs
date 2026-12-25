@@ -33,7 +33,7 @@ The sample app has a dark theme so the light Critiqs panel stands out, and the
 feature clips use a closer 1080 x 675 view (`CLOSE` in `lib.mjs`) because they
 show at about half width on the page. Each clip creates a fresh project, so runs don't affect each other. Frames are
 recorded with Chrome's screencast and encoded to H.264 with ffmpeg (set
-`FFMPEG` to its path). `server.ts` is the self-hosted SQLite backend, which
+`FFMPEG` to its path; it needs libx264 and libwebp, which writes the posters). `server.ts` is the self-hosted SQLite backend, which
 works for comments but not Mockup mode.
 
 # Docs and blog

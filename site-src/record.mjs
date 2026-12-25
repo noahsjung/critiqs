@@ -260,7 +260,7 @@ const clips = {
   /** The share image: the landing page's own hero, rendered at 1200 x 630. Needs no backend. */
   async og(browser) {
     const site = new URL("../site/", import.meta.url).pathname;
-    const types = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml", ".jpg": "image/jpeg", ".png": "image/png", ".mp4": "video/mp4" };
+    const types = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml", ".jpg": "image/jpeg", ".webp": "image/webp", ".png": "image/png", ".mp4": "video/mp4" };
     const server = createServer((req, res) => {
       const path = decodeURIComponent(new URL(req.url, "http://x").pathname);
       const file = join(site, path.endsWith("/") ? `${path}index.html` : path);
