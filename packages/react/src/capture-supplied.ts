@@ -1,6 +1,7 @@
 import type { Rect } from "@critiqs/core";
 import { isCritiqsHostElement, MASK_ATTRIBUTE } from "./constants.ts";
 import type { CaptureResult } from "./capture.ts";
+import { encodeCapture } from "./capture-encode.ts";
 import { activeViewportPushWidth } from "./ui/viewport-push.ts";
 
 const MARKER_COLOR = "#0d63f3";
@@ -44,6 +45,8 @@ export async function markSuppliedCapture(
     canvas.height = bitmap.height;
     const drawing = canvas.getContext("2d");
     if (drawing === null) return { status: "failed", reason: "The browser could not create a drawing surface." };
+    drawing.fillStyle = "#ffffff";
+    drawing.fillRect(0, 0, canvas.width, canvas.height);
     drawing.drawImage(bitmap, 0, 0);
     bitmap.close();
     drawing.scale(scale, scale);
@@ -52,7 +55,7 @@ export async function markSuppliedCapture(
       drawing.lineWidth = 3;
       drawing.strokeRect(marker.x - scroll.x - 2, marker.y - scroll.y - 2, marker.width + 4, marker.height + 4);
     }
-    const marked = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+    const marked = await encodeCapture(canvas);
     if (marked === null) return { status: "failed", reason: "The capture could not be encoded." };
     if (marked.size > MAX_CAPTURE_BYTES) return { status: "failed", reason: "The capture was too large to save." };
     return { status: "captured", image: marked };

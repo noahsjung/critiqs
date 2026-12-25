@@ -1,5 +1,6 @@
 import type { Rect } from "@critiqs/core";
 import { createContext, destroyContext, domToForeignObjectSvg, type Context } from "modern-screenshot";
+import { encodeCapture } from "./capture-encode.ts";
 import { isCritiqsHostElement, MASK_ATTRIBUTE } from "./constants.ts";
 import { activeViewportPushWidth } from "./ui/viewport-push.ts";
 
@@ -143,8 +144,15 @@ async function renderViewport(exclude: Element, marker: Rect | null, deadline: n
   canvas.height = Math.round(innerHeight * scale);
   const drawing = canvas.getContext("2d");
   if (drawing === null) throw new Error("The browser could not create a drawing surface.");
+  // A page with no background of its own is copied see-through, which a JPEG
+  // would turn black. Paint what the browser shows behind it first, over white
+  // in case the browser doesn't name its color.
+  const behind = ["#ffffff", browserBackground()];
   const drawPage = () => {
-    drawing.clearRect(0, 0, canvas.width, canvas.height);
+    for (const color of behind) {
+      drawing.fillStyle = color;
+      drawing.fillRect(0, 0, canvas.width, canvas.height);
+    }
     drawing.drawImage(page, 0, 0, context.width * scale, context.height * scale);
   };
   drawPage();
@@ -163,9 +171,20 @@ async function renderViewport(exclude: Element, marker: Rect | null, deadline: n
     drawing.strokeRect(marker.x - scrollX - 2, marker.y - scrollY - 2, marker.width + 4, marker.height + 4);
   }
 
-  return await new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob((blob) => (blob === null ? reject(new Error("The capture could not be encoded.")) : resolve(blob)), "image/png");
-  });
+  const image = await encodeCapture(canvas);
+  if (image === null) throw new Error("The capture could not be encoded.");
+  return image;
+}
+
+/** The color the browser shows behind the page: white, or dark where the page's `color-scheme` is dark. */
+function browserBackground(): string {
+  const probe = document.createElement("critiqs-probe");
+  probe.style.setProperty("display", "none", "important");
+  probe.style.setProperty("background-color", "Canvas", "important");
+  document.documentElement.appendChild(probe);
+  const color = getComputedStyle(probe).backgroundColor;
+  probe.remove();
+  return color;
 }
 
 /** `HTMLMediaElement.HAVE_CURRENT_DATA`: the video has a frame to show. */

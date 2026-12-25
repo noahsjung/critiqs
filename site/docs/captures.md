@@ -8,7 +8,7 @@ Every new thread in Critiqs attempts an automatic capture and saves context meta
 
 Open any thread and expand **Saved context** (expanded automatically when the target element is not on screen) and **Details** to see what was recorded:
 
-1. **Capture:** Starting a new thread attempts an automatic PNG screenshot of your visible browser viewport with the commented element outlined in blue. Click the capture image to view it full size.
+1. **Capture:** Starting a new thread attempts an automatic screenshot of your visible browser viewport with the commented element outlined in blue. Click the capture image to view it full size.
 2. **Page and browser details:** The page URL (with Critiqs's `?critiqs=` link parameter stripped), browser viewport width and height, browser name, capture timestamp, and the prototype build version (shown as `Unknown` if your app does not pass the `version` prop).
 3. **Screen, tab, and view state:** The logical screen name (the URL path by default, or the screen your app returns from `getContext`), active view state such as the selected tab, open dialog, filters, or step, and any demo persona your app reports.
 4. **Element anchor:** Critiqs saves the element's `data-critiqs-id` purpose ID (if set), its `data-critiqs-record` key (if inside a record), fallback clues (HTML tag, accessible label, role, and DOM path), and whether the thread applies to **This record only** or **Every record showing this element**. Under **Details**, **Element** shows one description, chosen in order from the purpose ID, the label, or the HTML tag.
@@ -21,11 +21,12 @@ Critiqs renders captures directly from the browser's DOM using `modern-screensho
 
 - **Critiqs stays out of the picture:** Critiqs skips every mounted `<Critiqs />` element while copying the page, so its toolbar, sidebar, pins, and windows never appear in captures and never flicker on screen.
 - **The page stays responsive:** Copying yields to the browser in short slices so the page does not freeze while a capture runs.
+- **Uploads stay small:** Critiqs saves a capture as a high-quality JPEG when that is at least 100 KB smaller than an exact PNG, so posting a comment waits for less. Small colored text and thin colored lines can look slightly duller than on the page; check exact colors on the page itself. Other captures stay PNG.
 - **No mismatched views:** If the screen or view state changes while a capture is running, Critiqs discards the capture instead of saving an image from the wrong view.
 
 ### When automatic capture fails
 
-DOM capture can fail if a page contains cross-origin images or frames the browser blocks from reading, if the rendered PNG exceeds 8 MB, or if rendering takes longer than 10 seconds. Dimmed backdrops behind dialogs can also be omitted by DOM rendering.
+DOM capture can fail if a page contains cross-origin images or frames the browser blocks from reading, if the image to save exceeds 8 MB, or if rendering takes longer than 10 seconds. Dimmed backdrops behind dialogs can also be omitted by DOM rendering.
 
 When automatic capture fails, Critiqs still saves your comment along with the failure reason. Inside the thread, click **Attach a screenshot** to upload a PNG, JPEG, WebP, or GIF image (up to 10 MB). A manually supplied screenshot is stored as uploaded and may have no target outline.
 

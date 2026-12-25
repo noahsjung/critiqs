@@ -97,6 +97,13 @@ let lastCanvas: { width: number; height: number } | null = null;
 let drawImageCalls: number[][] = [];
 let strokeRectCalls: number[][] = [];
 let scaleCalls: number[][] = [];
+/** What was drawn on the capture's canvas, in order: the fill color, then the page. */
+let painted: string[] = [];
+/** The type and quality each encoding asked for. */
+let encodings: [string, number | undefined][] = [];
+/** What the browser's encoder answers for each type; by default a JPEG far smaller than the PNG, as for a page with a photo. */
+let encoded: Record<string, Blob | null> = {};
+const imageOf = (type: string, size: number) => new Blob([new Uint8Array(size)], { type });
 
 beforeEach(() => {
   copyElements = async () => {};
@@ -109,16 +116,22 @@ beforeEach(() => {
   drawImageCalls = [];
   strokeRectCalls = [];
   scaleCalls = [];
+  painted = [];
+  encodings = [];
+  encoded = { "image/png": imageOf("image/png", 400_000), "image/jpeg": imageOf("image/jpeg", 150_000) };
   HTMLImageElement.prototype.decode = () => (decodes ? Promise.resolve() : Promise.reject(new Error("EncodingError")));
   const drawing = {
-    clearRect() {},
+    fillStyle: "",
     drawImage(_image: unknown, ...args: number[]) {
+      painted.push("page");
       drawImageCalls.push(args);
     },
     scale(x: number, y: number) {
       scaleCalls.push([x, y]);
     },
-    fillRect() {},
+    fillRect(...area: number[]) {
+      painted.push(`${this.fillStyle} ${area.join(",")}`);
+    },
     strokeRect(x: number, y: number, w: number, h: number) {
       strokeRectCalls.push([x, y, w, h]);
     },
@@ -127,8 +140,9 @@ beforeEach(() => {
     lastCanvas = { width: this.width, height: this.height };
     return drawing;
   } as never;
-  HTMLCanvasElement.prototype.toBlob = function (callback: BlobCallback) {
-    callback(new Blob(["png"], { type: "image/png" }));
+  HTMLCanvasElement.prototype.toBlob = function (callback: BlobCallback, type = "image/png", quality?: number) {
+    encodings.push([type, quality]);
+    callback(encoded[type] ?? null);
   };
 });
 
@@ -456,4 +470,79 @@ test("markSuppliedCapture also crops the pushed right-hand strip while keeping m
   expect(lastCanvas).toEqual({ width: 1840, height: 1600 });
   expect(scaleCalls).toEqual([[2, 2]]);
   expect(strokeRectCalls).toEqual([[300 - 20 - 2, 180 - 50 - 2, 84, 28]]);
+});
+
+/** The view as the page's own capture and as a screenshot from outside the page, such as the extension's. */
+const captures = {
+  "the page's own capture": () => captureView(document.createElement("critiqs-root"), null),
+  "a supplied screenshot": () => {
+    globalThis.createImageBitmap = (async () => ({ width: 1280, height: 800, close() {} })) as unknown as typeof createImageBitmap;
+    return markSuppliedCapture(imageOf("image/png", 10), { marker: null, scroll: { x: 0, y: 0 }, viewport: { width: 1280, height: 800 } });
+  },
+};
+const PNG = "image/png";
+const JPEG = "image/jpeg";
+const captured = (type: string, size: number) => ({ status: "captured", type, size });
+
+for (const [name, capture] of Object.entries(captures)) {
+  const saved = async () => {
+    const result = await capture();
+    return result.status === "captured" ? { status: "captured", type: result.image.type, size: result.image.size } : result;
+  };
+
+  test(`${name} is saved as a JPEG only when that is at least 100 KB smaller than the exact PNG`, async () => {
+    expect(await saved()).toEqual(captured(JPEG, 150_000));
+    expect(encodings).toEqual([[PNG, undefined], [JPEG, 0.92]]);
+
+    encoded = { [PNG]: imageOf(PNG, 250_000), [JPEG]: imageOf(JPEG, 150_000) };
+    expect(await saved()).toEqual(captured(JPEG, 150_000));
+    encoded = { [PNG]: imageOf(PNG, 249_999), [JPEG]: imageOf(JPEG, 150_000) };
+    expect(await saved()).toEqual(captured(PNG, 249_999));
+    encoded = { [PNG]: imageOf(PNG, 20_000), [JPEG]: imageOf(JPEG, 60_000) };
+    expect(await saved()).toEqual(captured(PNG, 20_000));
+  });
+
+  test(`${name} stays a PNG when the browser can't encode a JPEG`, async () => {
+    // The standard answer to a type the browser can't encode is a PNG.
+    encoded = { [PNG]: imageOf(PNG, 400_000), [JPEG]: imageOf(PNG, 150_000) };
+    expect(await saved()).toEqual(captured(PNG, 400_000));
+    encoded = { [PNG]: imageOf(PNG, 400_000), [JPEG]: null };
+    expect(await saved()).toEqual(captured(PNG, 400_000));
+  });
+
+  test(`${name} fails when it can't be encoded, and only when what would be saved is over 8 MB`, async () => {
+    encoded = { [PNG]: imageOf(PNG, 9 * 1024 * 1024), [JPEG]: imageOf(JPEG, 900_000) };
+    expect(await saved()).toEqual(captured(JPEG, 900_000));
+    encoded = { [PNG]: imageOf(PNG, 9 * 1024 * 1024), [JPEG]: null };
+    expect(await saved()).toEqual({ status: "failed", reason: "The capture was too large to save." });
+    encoded = {};
+    expect(await saved()).toEqual({ status: "failed", reason: "The capture could not be encoded." });
+  });
+}
+
+test("paints the browser's own background before the page, so a page with none doesn't turn black in a JPEG", async () => {
+  Object.defineProperty(window, "innerWidth", { value: 1280, configurable: true, writable: true });
+  Object.defineProperty(window, "innerHeight", { value: 800, configurable: true, writable: true });
+  Object.defineProperty(window, "devicePixelRatio", { value: 1, configurable: true, writable: true });
+  const before = document.documentElement.innerHTML;
+  // The test DOM knows no system colors; browsers answer with their own, here one for a dark `color-scheme`.
+  const originalGetComputedStyle = window.getComputedStyle;
+  const systemColor = { backgroundColor: "rgb(18, 18, 18)" } as CSSStyleDeclaration;
+  const answer = ((element: Element, pseudo?: string | null) =>
+    element.localName === "critiqs-probe" ? systemColor : originalGetComputedStyle.call(window, element, pseudo)) as typeof getComputedStyle;
+  const globals = globalThis as { getComputedStyle: typeof getComputedStyle };
+  const originalGlobal = globals.getComputedStyle;
+  globals.getComputedStyle = answer;
+
+  try {
+    await captures["the page's own capture"]();
+  } finally {
+    globals.getComputedStyle = originalGlobal;
+  }
+  expect(painted).toEqual(["#ffffff 0,0,1280,800", "rgb(18, 18, 18) 0,0,1280,800", "page"]);
+  expect(document.documentElement.innerHTML).toBe(before);
+
+  painted = [];
+  await captures["a supplied screenshot"]();
+  expect(painted).toEqual(["#ffffff 0,0,1280,800", "page"]);
 });
