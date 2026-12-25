@@ -39,15 +39,45 @@ export function httpTransport(
   let timer: ReturnType<typeof setTimeout> | null = null;
   let pollController: AbortController | null = null;
   let pollRunId = 0;
+  /** When the last check ended, answered or not. The system clock, so time asleep counts. */
+  let endedAt = -Infinity;
   let unsubSession: (() => void) | null = null;
 
-  const stopPolling = () => {
-    active = false;
-    pollRunId++;
+  // Through globalThis: this may run, or be torn down, where there is no document.
+  const tabHidden = () => globalThis.document?.visibilityState === "hidden";
+
+  const clearTimer = () => {
     if (timer !== null) {
       clearTimeout(timer);
       timer = null;
     }
+  };
+
+  /**
+   * Checks POLL_MS after the last check ended, or at once if that has passed,
+   * so hiding and showing the tab never brings checks closer together. A
+   * hidden tab keeps no timer; showing it schedules again.
+   */
+  const schedule = () => {
+    clearTimer();
+    if (!active || pollController !== null || tabHidden()) return;
+    const since = Date.now() - endedAt;
+    // Below zero, the system clock was moved back: check now rather than wait for it to catch up.
+    if (since < 0 || since >= POLL_MS) {
+      void poll();
+      return;
+    }
+    timer = setTimeout(() => {
+      timer = null;
+      void poll();
+    }, POLL_MS - since);
+  };
+
+  const stopPolling = () => {
+    active = false;
+    pollRunId++;
+    globalThis.document?.removeEventListener("visibilitychange", schedule);
+    clearTimer();
     if (pollController !== null) {
       pollController.abort();
       pollController = null;
@@ -59,15 +89,8 @@ export function httpTransport(
   };
 
   const poll = async () => {
-    if (!active) return;
+    if (!active || tabHidden()) return;
     const runId = ++pollRunId;
-    if (typeof document !== "undefined" && document.visibilityState === "hidden") {
-      timer = setTimeout(() => {
-        timer = null;
-        if (active && pollRunId === runId) void poll();
-      }, POLL_MS);
-      return;
-    }
     const controller = new AbortController();
     pollController = controller;
     const deadline = setTimeout(() => controller.abort(), pollTimeoutMs);
@@ -91,12 +114,8 @@ export function httpTransport(
       clearTimeout(deadline);
       if (pollRunId === runId) {
         pollController = null;
-        if (active) {
-          timer = setTimeout(() => {
-            timer = null;
-            if (active && pollRunId === runId) void poll();
-          }, POLL_MS);
-        }
+        endedAt = Date.now();
+        schedule();
       }
     }
   };
@@ -107,6 +126,7 @@ export function httpTransport(
       active = true;
       // Reviewers change who is signed in through the sign-in window; reload then too.
       unsubSession = session.subscribe(changed);
+      globalThis.document?.addEventListener("visibilitychange", schedule);
       void poll();
     }
     return () => {
