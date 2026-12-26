@@ -1,4 +1,5 @@
 ---
+critiqs: patch
 critiqs-react: patch
 
 ---
