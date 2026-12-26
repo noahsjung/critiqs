@@ -15,3 +15,19 @@ test("animation frames come at a browser's pace, so a per-frame loop leaves the 
   await Bun.sleep(50);
   expect(frames).toBe(drawn);
 });
+
+test("cancelling a frame still stops it when a test replaces clearTimeout", async () => {
+  const realClearTimeout = globalThis.clearTimeout;
+  let fired = 0;
+  try {
+    globalThis.clearTimeout = (() => {}) as typeof clearTimeout;
+    const id = requestAnimationFrame(() => {
+      fired++;
+    });
+    cancelAnimationFrame(id);
+  } finally {
+    globalThis.clearTimeout = realClearTimeout;
+  }
+  await Bun.sleep(60);
+  expect(fired).toBe(0);
+});

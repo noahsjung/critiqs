@@ -9,5 +9,6 @@ GlobalRegistrator.register();
 // loop, so the widget's per-frame loops would spin a core for as long as a test
 // waits. Frames come at a browser's pace instead.
 const later = globalThis.setTimeout;
+const cancel = globalThis.clearTimeout;
 globalThis.requestAnimationFrame = (callback) => later(() => callback(performance.now()), 1000 / 60) as unknown as number;
-globalThis.cancelAnimationFrame = (id) => clearTimeout(id);
+globalThis.cancelAnimationFrame = (id) => cancel(id);
