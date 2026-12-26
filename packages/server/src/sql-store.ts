@@ -111,7 +111,10 @@ export const PREFIX = {
 } as const;
 export const ID_PATTERN = /^[uptmrsfacdnqghkxwjyobilvezEAWD]_[0-9a-f]{32}$/;
 
-/** IDs one statement lists at most: SQLite builds from before 3.32 take 999 parameters. A search's longest list fits in one. */
+/**
+ * IDs one statement lists at most: SQLite builds from before 3.32 take 999 parameters. A search's longest list fits in
+ * one, and so does a page of a whole thread list (`WHOLE_LIST_PAGE_SIZE` in `operations.ts`, which says why not to raise it).
+ */
 const IDS_PER_STATEMENT = 200;
 
 export function newId(table: keyof typeof PREFIX): string {
@@ -514,13 +517,13 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
     ]);
   }
 
-  /** The rows for a list of IDs, each ID once, in no useful order. `select` writes the statement around its `?, ?, …`. */
-  async function rowsFor<Row>(ids: string[], select: (list: string) => string): Promise<Row[]> {
+  /** The rows for a list of IDs, each ID once, in no useful order. `select` writes the statement around its `?, ?, …`; `before` fills any `?` ahead of them. */
+  async function rowsFor<Row>(ids: string[], select: (list: string) => string, before: SqlParam[] = []): Promise<Row[]> {
     const unique = [...new Set(ids)];
     const rows: Row[] = [];
     for (let start = 0; start < unique.length; start += IDS_PER_STATEMENT) {
       const some = unique.slice(start, start + IDS_PER_STATEMENT);
-      rows.push(...(await sql.all<Row>(select(some.map(() => "?").join(", ")), some)));
+      rows.push(...(await sql.all<Row>(select(some.map(() => "?").join(", ")), [...before, ...some])));
     }
     return rows;
   }
@@ -1000,11 +1003,7 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
         return row === undefined ? null : readState(row);
       },
       findForThreads: async (userId, threadIds) => {
-        if (threadIds.length === 0) return new Map();
-        const rows = await sql.all<ReadStateRow>(`SELECT * FROM read_states WHERE user_id = ? AND thread_id IN (${threadIds.map(() => "?").join(", ")})`, [
-          userId,
-          ...threadIds,
-        ]);
+        const rows = await rowsFor<ReadStateRow>(threadIds, (list) => `SELECT * FROM read_states WHERE user_id = ? AND thread_id IN (${list})`, [userId]);
         return new Map(rows.map((row) => [row.thread_id, readState(row)]));
       },
       insert: async (record) => {

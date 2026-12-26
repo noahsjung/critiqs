@@ -1104,6 +1104,12 @@ test("SQLite: reading by a list of IDs sends one statement for 200, and never mo
     listed.length = 0;
     await s.users.getMany([...ids("u", 150), ...ids("u", 150)]);
     expect(listed).toEqual([150]);
+    // Read states also send whose they are, once a statement.
+    for (const [count, expected] of [[0, []], [200, [201]], [250, [201, 51]]] as const) {
+      listed.length = 0;
+      await s.readStates.findForThreads(ids("u", 1)[0]!, [...ids("t", count), ...ids("t", count)]);
+      expect(listed).toEqual([...expected]);
+    }
   });
 });
 
