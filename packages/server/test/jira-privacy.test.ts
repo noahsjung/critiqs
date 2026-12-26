@@ -288,7 +288,115 @@ test("reportJiraPersonalData erases on explicit TrackerRefusal invalid_grant, ne
     deployment,
   );
   expect(revoked).toEqual({ status: "no-reporter", reported: 0, updated: 0, erased: 1, advanced: 1, hasMore: false });
-  expect(outcomes.get("r-revoked")).toEqual({ status: "erase" });
+  expect(outcomes.get("r-revoked")).toEqual({ status: "erase", siblings: false });
+
+  // Even when the revoked batch item also appears first in fallbackReporters (the normal case from recentByTracker),
+  // its recordId is preserved so invalid_grant still triggers erasure instead of retrying on future runs.
+  outcomes.clear();
+  const shadowed = await reportJiraPersonalData(
+    {
+      claim: async () => ({
+        pendingRefreshes: [],
+        items: [{ recordId: "r-shadowed", userId: "u1", accountId: "cloud-1/557058:dana", connectedAt: 10_000, profileUpdatedAt: 10_000 }],
+        fallbackReporters: [{ userId: "u1", accountId: "cloud-1/557058:dana" }],
+        hasMore: false,
+      }),
+      privacy: async () => {
+        throw new TrackerRefusal("invalid", "Your Jira sign-in has ended.");
+      },
+      finish: async (recordId, _leaseId, _connectedAt, outcome) => {
+        outcomes.set(recordId, outcome);
+        return true;
+      },
+      leaseId: () => "lease-2b",
+      now: () => now,
+    },
+    deployment,
+  );
+  expect(shadowed).toEqual({ status: "no-reporter", reported: 0, updated: 0, erased: 1, advanced: 1, hasMore: false });
+  expect(outcomes.get("r-shadowed")).toEqual({ status: "erase", siblings: false });
+
+  // A 401 from /app/report-accounts/ forces one token refresh: if the refresh token is revoked (invalid_grant),
+  // only that row is erased (`siblings: false`).
+  outcomes.clear();
+  const forceCalls: boolean[] = [];
+  const staleThenRevoked = await reportJiraPersonalData(
+    {
+      claim: async () => ({
+        pendingRefreshes: [],
+        items: [{ recordId: "r-stale-revoked", userId: "u1", accountId: "cloud-1/557058:dana", connectedAt: 10_000, profileUpdatedAt: 10_000 }],
+        fallbackReporters: [{ userId: "u1", accountId: "cloud-1/557058:dana" }],
+        hasMore: false,
+      }),
+      privacy: async (_person, forceRefresh = false) => {
+        forceCalls.push(forceRefresh);
+        if (forceRefresh) throw new TrackerRefusal("invalid", "Your Jira sign-in has ended.");
+        return {
+          reportAccounts: async () => {
+            throw new TrackerRefusal("invalid", "Stale access token.");
+          },
+          refreshProfile: async () => {
+            throw new Error("unexpected refreshProfile");
+          },
+        };
+      },
+      finish: async (recordId, _leaseId, _connectedAt, outcome) => {
+        outcomes.set(recordId, outcome);
+        return true;
+      },
+      leaseId: () => "lease-2c",
+      now: () => now,
+    },
+    deployment,
+  );
+  expect(forceCalls).toEqual([false, true]);
+  expect(staleThenRevoked).toEqual({ status: "no-reporter", reported: 0, updated: 0, erased: 1, advanced: 1, hasMore: false });
+  expect(outcomes.get("r-stale-revoked")).toEqual({ status: "erase", siblings: false });
+
+  // If candidate 1's forced refresh hits a transient failure (503 / unreadable), candidate 2 is still tried and succeeds.
+  outcomes.clear();
+  const standbyResult = await reportJiraPersonalData(
+    {
+      claim: async () => ({
+        pendingRefreshes: [],
+        items: [
+          { recordId: "r-c1", userId: "u1", accountId: "cloud-1/557058:dana", connectedAt: 10_000, profileUpdatedAt: 10_000 },
+          { recordId: "r-c2", userId: "u2", accountId: "cloud-1/557058:lee", connectedAt: 11_000, profileUpdatedAt: 11_000 },
+        ],
+        fallbackReporters: [{ userId: "u1", accountId: "cloud-1/557058:dana" }],
+        hasMore: false,
+      }),
+      privacy: async (person, forceRefresh = false) => {
+        if (person.userId === "u1") {
+          if (forceRefresh) throw new CritiqsError("unavailable", "Temporary token outage.");
+          return {
+            reportAccounts: async () => {
+              throw new TrackerRefusal("invalid", "Stale access token.");
+            },
+            refreshProfile: async () => {
+              throw new Error("unexpected");
+            },
+          };
+        }
+        return {
+          reportAccounts: async () => ({ status: "ok", accounts: [], cyclePeriodDays: 7 }),
+          refreshProfile: async () => {
+            throw new Error("unexpected");
+          },
+        };
+      },
+      finish: async (recordId, _leaseId, _connectedAt, outcome) => {
+        outcomes.set(recordId, outcome);
+        return true;
+      },
+      leaseId: () => "lease-2d",
+      now: () => now,
+    },
+    deployment,
+  );
+  expect(standbyResult).toEqual({ status: "ok", reported: 2, updated: 0, erased: 0, advanced: 2, hasMore: false });
+  expect(outcomes.get("r-c1")?.status).toBe("unchanged");
+  expect(outcomes.get("r-c2")?.status).toBe("unchanged");
 });
 
 test("reportJiraPersonalData backs off on 400 Bad Request so a poison pill rotates behind healthy batches", async () => {

@@ -246,7 +246,7 @@ const jiraPrivacyOutcomeValidator = v.union(
   v.object({ status: v.literal("updated"), accountName: v.string(), nextReportAt: v.number() }),
   v.object({ status: v.literal("refresh-pending"), nextReportAt: v.number() }),
   v.object({ status: v.literal("refreshed"), accountName: v.string() }),
-  v.object({ status: v.literal("erase") }),
+  v.object({ status: v.literal("erase"), siblings: v.optional(v.boolean()) }),
   v.object({ status: v.literal("retry"), nextReportAt: v.optional(v.number()) }),
 );
 

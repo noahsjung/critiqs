@@ -354,7 +354,11 @@ export function jiraStandIn(options: { users?: JiraStandInUser[]; now?: () => nu
       back.searchParams.set("state", form.get("state") ?? "");
       return new Response(null, { status: 302, headers: { Location: back.toString() } });
     }
-    if (path === "/oauth/token" && request.method === "POST") return await token(request);
+    if (path === "/oauth/token" && request.method === "POST") {
+      const intercepted = (await standIn.intercept?.(request.method, path, null)) ?? undefined;
+      if (intercepted instanceof Response) return intercepted;
+      return await token(request);
+    }
     if (path === "/oauth/token/accessible-resources") {
       if (caller(request, "me") === null) return ERROR(401, ["Unauthorized"]);
       return Response.json([{ id: site.cloudId, url: `https://${site.host}`, name: site.name, scopes: ["read:jira-work", "write:jira-work", "manage:jira-webhook"], avatarUrl: "https://example.test/a.png" }]);
