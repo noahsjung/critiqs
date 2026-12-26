@@ -1,9 +1,10 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { WEBHOOK_UPDATES_PER_MINUTE } from "@critiqs/server";
-import { addJiraIssue, moveJiraIssue, JIRA_STANDIN_CLIENT_ID, JIRA_STANDIN_SECRET, type JiraStandIn, jiraIssueWebhook, jiraStandIn, jiraTimestamp } from "@critiqs/server/jira-standin";
+import { addJiraIssue, moveJiraIssue, JIRA_STANDIN_CLIENT_ID, type JiraStandIn, jiraIssueWebhook, jiraTimestamp } from "@critiqs/server/jira-standin";
 import { api, internal } from "../convex/_generated/api";
 import { anchor, reviewer, setup } from "./harness";
 import { thread as getThread } from "./pages";
+import { createJiraStandInHarness, FAILED_CAPTURE } from "./tracker-harness";
 
 // Jira's status webhooks on Convex, against a stand-in for Atlassian and one
 // Jira site: what a delivery is trusted with (only that an issue on a site
@@ -11,57 +12,24 @@ import { thread as getThread } from "./pages";
 // is, how long its token is good for, and that a person's webhook follows
 // only the projects they may still review, and ends with their connection.
 
-const KEY = "operator-encryption-key-".padEnd(48, "x");
-const SITE = "https://backend.example";
-const ENV = ["CRITIQS_AI_ENCRYPTION_KEY", "CRITIQS_JIRA_CLIENT_ID", "CRITIQS_JIRA_CLIENT_SECRET", "CRITIQS_JIRA_API_URL", "CRITIQS_JIRA_AUTH_URL", "CRITIQS_JIRA_SITES_URL", "CONVEX_SITE_URL", "CRITIQS_AUTH_ISSUER"];
-const saved = Object.fromEntries(ENV.map((name) => [name, process.env[name]]));
-const failedCapture = { status: "failed" as const, failureReason: "Blocked" };
-
-let server: ReturnType<typeof Bun.serve>;
+const failedCapture = FAILED_CAPTURE;
+const harness = createJiraStandInHarness({
+  users: [
+    { accountId: "557058:lee", email: "lee@example.com", name: "Lee Park", apiToken: "ATATT-lee" },
+    { accountId: "557058:dana", email: "dana@example.com", name: "Dana Smith", apiToken: "ATATT-dana" },
+  ],
+});
 let jira: JiraStandIn;
-beforeAll(() => {
-  server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (request) => jira.handle(request) });
-});
-afterAll(() => server.stop(true));
+
+beforeAll(() => harness.start());
+afterAll(() => harness.stop());
 beforeEach(() => {
-  const origin = `http://127.0.0.1:${server.port}`;
-  jira = jiraStandIn({
-    users: [
-      { accountId: "557058:lee", email: "lee@example.com", name: "Lee Park", apiToken: "ATATT-lee" },
-      { accountId: "557058:dana", email: "dana@example.com", name: "Dana Smith", apiToken: "ATATT-dana" },
-    ],
-  });
-  process.env.CRITIQS_AI_ENCRYPTION_KEY = KEY;
-  process.env.CRITIQS_JIRA_API_URL = origin;
-  process.env.CRITIQS_JIRA_AUTH_URL = origin;
-  process.env.CRITIQS_JIRA_SITES_URL = origin;
-  process.env.CONVEX_SITE_URL = SITE;
-  process.env.CRITIQS_AUTH_ISSUER = "https://auth.example";
-  process.env.CRITIQS_JIRA_CLIENT_ID = JIRA_STANDIN_CLIENT_ID;
-  process.env.CRITIQS_JIRA_CLIENT_SECRET = JIRA_STANDIN_SECRET;
+  jira = harness.reset();
 });
-afterEach(() => {
-  for (const name of ENV) {
-    if (saved[name] === undefined) delete process.env[name];
-    else process.env[name] = saved[name];
-  }
-});
+afterEach(() => harness.restore());
 
-type Person = ReturnType<ReturnType<typeof setup>["withIdentity"]>;
-
-/** Signs `as` in to Jira through the backend's window and the stand-in's consent page. */
-async function signIn(t: ReturnType<typeof setup>, as: Person, account = "557058:lee") {
-  const started = await as.action(api.trackers.startSignIn, { tracker: "jira", site: "acme" });
-  const start = await t.fetch("/trackers/jira/start", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ state: started.state, binding: started.binding }) });
-  const cookie = (start.headers.get("Set-Cookie") ?? "").split(";")[0]!;
-  const authorize = new URL(start.headers.get("Location")!);
-  const accepted = await jira.fetchFn(`http://127.0.0.1:${server.port}/authorize/allow`, {
-    method: "POST",
-    body: new URLSearchParams({ redirect_uri: authorize.searchParams.get("redirect_uri")!, state: authorize.searchParams.get("state")!, account }),
-  });
-  const back = new URL(accepted.headers.get("Location")!);
-  expect(await (await t.fetch(`${back.pathname}${back.search}`, { headers: { Cookie: cookie } })).text()).toContain("Jira is connected");
-}
+const signIn = (t: ReturnType<typeof setup>, as: ReturnType<ReturnType<typeof setup>["withIdentity"]>, account = "557058:lee") =>
+  harness.connect(t, as, account);
 
 /** Lee's thread in Dana's project, linked by Lee (with a pasted token) to a To Do issue; Critiqs's webhook 1000 on the site, as a sign-in registers one. */
 async function linked(options: { otherSites?: number } = {}) {

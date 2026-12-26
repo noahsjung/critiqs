@@ -1,47 +1,32 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { STATUS_CHECK_MS, WEBHOOK_UPDATES_PER_MINUTE } from "@critiqs/server";
-import { addGithubIssue, type GithubStandIn, githubIssueWebhook, githubStandIn } from "@critiqs/server/github-standin";
+import { addGithubIssue, type GithubStandIn, githubIssueWebhook } from "@critiqs/server/github-standin";
 import { api } from "../convex/_generated/api";
 import { anchor, reviewer, setup } from "./harness";
 import { thread as getThread } from "./pages";
+import { createGithubStandInHarness, FAILED_CAPTURE, TEST_GITHUB_WEBHOOK_SECRET } from "./tracker-harness";
 
 // The attacks the security reviews of the Linear tickets port made, against
 // GitHub Issues on Convex: hostile people (display names and thread text with
 // Markdown and HTML, a page address the thread's author sends), a removed
 // member's token, a webhook about another repository, and an unbounded body.
 
-const KEY = "operator-encryption-key-".padEnd(48, "x");
-const SECRET = "github-webhook-secret";
-const ENV = ["CRITIQS_AI_ENCRYPTION_KEY", "CRITIQS_GITHUB_WEBHOOK_SECRET", "CRITIQS_GITHUB_API_URL", "CRITIQS_GITHUB_APP_URL", "CONVEX_SITE_URL", "CRITIQS_AUTH_ISSUER"];
-const saved = Object.fromEntries(ENV.map((name) => [name, process.env[name]]));
-const failedCapture = { status: "failed" as const, failureReason: "Blocked" };
-
-let server: ReturnType<typeof Bun.serve>;
+const SECRET = TEST_GITHUB_WEBHOOK_SECRET;
+const failedCapture = FAILED_CAPTURE;
+const harness = createGithubStandInHarness((standIn) => {
+  standIn.users.push({ id: 1003, login: "lee-park", emails: [{ email: "lee@example.com", primary: true, verified: true }] });
+  standIn.personalTokens.set("github_pat_lee", "lee-park");
+  standIn.personalTokens.set("github_pat_riley", "riley");
+  standIn.repositories.find((repository) => repository.name === "web")!.pushers.push("lee-park");
+}, SECRET);
 let github: GithubStandIn;
-beforeAll(() => {
-  server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (request) => github.handle(request) });
-});
-afterAll(() => server.stop(true));
+
+beforeAll(() => harness.start());
+afterAll(() => harness.stop());
 beforeEach(() => {
-  const origin = `http://127.0.0.1:${server.port}`;
-  github = githubStandIn(origin);
-  github.users.push({ id: 1003, login: "lee-park", emails: [{ email: "lee@example.com", primary: true, verified: true }] });
-  github.personalTokens.set("github_pat_lee", "lee-park");
-  github.personalTokens.set("github_pat_riley", "riley");
-  github.repositories.find((repository) => repository.name === "web")!.pushers.push("lee-park");
-  process.env.CRITIQS_AI_ENCRYPTION_KEY = KEY;
-  process.env.CRITIQS_GITHUB_API_URL = origin;
-  process.env.CRITIQS_GITHUB_APP_URL = origin;
-  process.env.CRITIQS_GITHUB_WEBHOOK_SECRET = SECRET;
-  process.env.CONVEX_SITE_URL = "https://backend.example";
-  process.env.CRITIQS_AUTH_ISSUER = "https://auth.example";
+  github = harness.reset();
 });
-afterEach(() => {
-  for (const name of ENV) {
-    if (saved[name] === undefined) delete process.env[name];
-    else process.env[name] = saved[name];
-  }
-});
+afterEach(() => harness.restore());
 
 /** Every link and image address a tracker would render from Markdown, web and email addresses included. */
 const rendered = (markdown: string) => [...Bun.markdown.html(markdown, { autolinks: true }).matchAll(/(?:href|src)="([^"]*)"/g)].map((match) => match[1]!.replaceAll("&amp;", "&"));

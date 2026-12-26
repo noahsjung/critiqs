@@ -2,85 +2,58 @@ import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { frameHostHash, REVIEW_LEASE_MAX_MS, REVIEW_LEASE_MS, REVIEW_LINK_LIMITS } from "@critiqs/server/review-links";
 import { api, internal } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
-import { reviewer, setup } from "./harness";
+import { reviewer } from "./harness";
+import {
+  applyTestEnv,
+  frameLabelOf,
+  outcomeMessage,
+  resolveFrameHost,
+  REVIEW_PROXY_ENV,
+  REVIEW_PROXY_SECRET,
+  setupReviewTeam,
+} from "./review-harness";
 
 // Review links on Convex: who may create one, who may open one, and that a
 // lease never outlives or widens what the project allows. The review proxy's
 // side is `/internal/review/v1/*`, called here as the proxy calls it.
 
-const SECRET = "proxy-secret-for-tests-0123456789abcdefghij";
-const ENV: Record<string, string> = {
-  CRITIQS_REVIEW_PROXY_URL: "http://review.localhost:5260",
-  CRITIQS_PROXY_SECRET: SECRET,
-  CRITIQS_WEB_URL: "https://critiqs.example",
-  CONVEX_SITE_URL: "https://test.convex.site",
-  CRITIQS_AUTH_ISSUER: "https://test.convex.site",
-};
+const SECRET = REVIEW_PROXY_SECRET;
+const ENV = REVIEW_PROXY_ENV;
 const CLEARED = ["CRITIQS_WEB_RISK_API_KEY", "CRITIQS_REVIEW_TEST_UNSAFE_HOSTS"];
-const saved = new Map<string, string | undefined>();
+let restoreEnv: (() => void) | null = null;
 
 beforeEach(() => {
-  for (const name of [...Object.keys(ENV), ...CLEARED]) saved.set(name, process.env[name]);
-  Object.assign(process.env, ENV);
-  for (const name of CLEARED) delete process.env[name];
+  restoreEnv = applyTestEnv(ENV, CLEARED);
 });
 afterEach(() => {
   setSystemTime();
-  for (const [name, value] of saved) {
-    if (value === undefined) delete process.env[name];
-    else process.env[name] = value;
-  }
+  restoreEnv?.();
+  restoreEnv = null;
 });
 
 const OWNERS_ONLY = "Only the project's owners can create or change its review links.";
-
-/** What an attempt came to: its value, or its refusal's message. */
-async function outcome<T>(work: Promise<T>): Promise<T | string> {
-  try {
-    return await work;
-  } catch (error) {
-    const data = (error as { data?: { message?: string } }).data;
-    return data?.message ?? (error as Error).message;
-  }
-}
+const outcome = outcomeMessage;
 
 /**
  * Dana's project "Pilot"; Riley joined her organization as a member (not an
  * owner); Lee is outside it; `anonymous` is someone signed out.
  */
 async function fixture(reviewAccess: "anyone" | "organization" = "anyone") {
-  const t = setup();
-  const dana = t.withIdentity(reviewer("Dana"));
-  const riley = t.withIdentity(reviewer("Riley"));
-  const lee = t.withIdentity(reviewer("Lee"));
-  const projectId = await dana.mutation(api.projects.create, { name: "Pilot", reviewAccess });
-  const [organization] = await dana.query(api.organizations.mine, {});
-  await dana.mutation(api.organizations.invite, { organizationId: organization!.id, email: "riley@example.com", role: "member" });
-  await riley.mutation(api.users.sync, {});
-  await lee.mutation(api.users.sync, {});
+  const team = await setupReviewTeam({ reviewAccess });
   /** Creates a link as Dana and lets its reputation check finish. */
   const link = async (address = "https://app.acme.com/users/42?tab=1", more: { assetOrigins?: string[]; requestKey?: string } = {}) => {
-    const created = await dana.mutation(api.reviewLinks.createLive, { projectId, address, ...more });
-    await t.finishAllScheduledFunctions(() => undefined);
+    const created = await team.dana.mutation(api.reviewLinks.createLive, { projectId: team.projectId, address, ...more });
+    await team.t.finishAllScheduledFunctions(() => undefined);
     return created;
   };
-  return { t, dana, riley, lee, anonymous: t, projectId, organizationId: organization!.id, link };
+  return { ...team, link };
 }
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 type Client = Fixture["dana"] | Fixture["t"];
 
-const labelOf = (origin: string) => new URL(origin).hostname.split(".")[0]!;
-
-/** Asks the backend what a frame host stands for, as the proxy does. */
-async function resolve(t: Fixture["t"], label: string, secret: string | null = SECRET) {
-  const response = await t.fetch("/internal/review/v1/resolve", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...(secret === null ? {} : { Authorization: `Bearer ${secret}` }) },
-    body: JSON.stringify({ hostHash: await frameHostHash(label) }),
-  });
-  return { status: response.status, body: await response.text(), cache: response.headers.get("Cache-Control") };
-}
+const labelOf = frameLabelOf;
+const resolve = resolveFrameHost;
 
 /** Opens a link and returns its lease, failing the test if it isn't ready. */
 async function lease(who: Client, key: string) {

@@ -334,7 +334,8 @@ try {
       fontRequested: resources.some((name) => name.includes("/font/http/fontfiles.fixture.test/fixture.ttf")),
       sandboxed: (() => {
         try {
-          return window.top!.location.href === undefined ? "readable" : "readable";
+          void window.top!.location.href;
+          return "readable";
         } catch {
           return "cross-origin";
         }
@@ -346,6 +347,8 @@ try {
   assert.match(loaded.logoSrc ?? "", /^\/__critiqs\/a\/[^/]+\/image\/http\/cdn\.fixture\.test\/logo\.png$/);
   assert.ok(loaded.hero, "the stylesheet's third-party background loads");
   assert.ok(loaded.fontRequested, "the third-party stylesheet's font is requested through a signed path");
+  assert.equal(loaded.sandboxed, "cross-origin", "the sandboxed review frame cannot read window.top.location");
+  assert.equal(loaded.cookie, "", "upstream Set-Cookie never enters the review frame's document.cookie");
   if (FONT !== undefined) assert.ok(loaded.fontLoaded, "the third-party font loads");
   record("Page through the proxy", `logo ${loaded.logo}px wide via ${loaded.logoSrc!.slice(0, 32)}…; CSS background and ${FONT === undefined ? "font request" : "font"} through signed paths; X-Frame-Options: DENY upstream didn't stop the frame`);
   const userAgents = new Map<string, Set<string>>();
@@ -427,6 +430,7 @@ try {
     }
   });
   await sleep(500);
+  assert.equal(bust, "SecurityError", "frame-busting throws SecurityError in the sandboxed review frame");
   assert.equal(page.url(), `${WEB}/`, "frame-busting didn't move the review page");
 
   const pagesBefore = context.pages().length;
@@ -465,8 +469,13 @@ try {
     return { shim, native };
   });
   assert.deepEqual(worker, { shim: "refused", native: "refused" });
+  // Directly exercise the proxy's Service-Worker header gate as well so the assertion is never vacuous
+  // when Chrome rejects navigator.serviceWorker.register before issuing a network request.
+  const directSwResponse = await fetch(`${frameOrigin(LEASE_1)}/sw.js`, { headers: { "Service-Worker": "script" } });
+  assert.equal(directSwResponse.status, 403, "direct service worker script request is refused by the proxy");
   const workerScripts = proxied.filter((entry) => entry.serviceWorker);
-  assert.ok(workerScripts.every((entry) => entry.status === 403), "a service worker script request is refused");
+  assert.ok(workerScripts.length > 0, "at least one service worker script request reached the proxy");
+  assert.ok(workerScripts.every((entry) => entry.status === 403), "every service worker script request is refused");
 
   // A GET search form is followed as a link.
   await frame.click("#search-btn");
@@ -582,6 +591,7 @@ try {
   assert.ok(throughProxy.every((request) => request.cookie === undefined), "no cookie ever reached any upstream through the proxy");
   record("AT-15 in Chrome", `a frame planted ${tossed.real} bytes of real cookies on review.localhost around the shim (the shim kept its own write: "${tossed.visible}"); with 32 KiB more added, Chrome sent lease 2's requests up to ${largest} bytes of Cookie; lease 2 loaded (${victimRequests.length} requests, none 431), its document.cookie empty, upstream saw no Cookie header on any of the ${throughProxy.length} requests made through the proxy`);
   await shot(victim, "h2-6-cookie-tossing-victim-loads");
+  assert.deepEqual(errors, [], `unexpected page errors: ${errors.join("; ")}`);
   await tossContext.close();
   await context.close();
 } catch (error) {

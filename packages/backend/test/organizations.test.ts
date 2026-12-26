@@ -2,14 +2,16 @@ import { afterEach, expect, test } from "bun:test";
 import { api, internal } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import { anchor, reviewer, setup, upload } from "./harness";
+import { mockResendFetch } from "./resend-harness";
 
-const realFetch = globalThis.fetch;
+let restoreResend: (() => void) | null = null;
 afterEach(() => {
+  restoreResend?.();
+  restoreResend = null;
   delete process.env.CRITIQS_PLANS;
   delete process.env.RESEND_API_KEY;
   delete process.env.CRITIQS_EMAIL_FROM;
   delete process.env.CRITIQS_UPGRADE_URL;
-  globalThis.fetch = realFetch;
 });
 
 const dana = reviewer("Dana");
@@ -113,15 +115,8 @@ test("a new project goes to its creator's home organization, which plans:assign 
 });
 
 test("an invite is emailed once through the deployment's mail service, and the invited person joins when they sign in", async () => {
-  process.env.RESEND_API_KEY = "re_key";
-  process.env.CRITIQS_EMAIL_FROM = "Critiqs <sign-in@example.com>";
-  const sent: { to: string[]; subject: string; text: string; key: string | null }[] = [];
-  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-    if (!String(input).startsWith("https://api.resend.com/")) return realFetch(input as Request, init);
-    const body = JSON.parse(await new Response(init?.body).text());
-    sent.push({ to: body.to, subject: body.subject, text: body.text, key: new Headers(init?.headers).get("Idempotency-Key") });
-    return Response.json({ id: "email" });
-  }) as typeof fetch;
+  const resend = mockResendFetch({ from: "Critiqs <sign-in@example.com>" });
+  restoreResend = resend.restore;
   const t = setup();
   const projectId = await t.withIdentity(dana).mutation(api.projects.create, { name: "Pilot", reviewUrl: "https://proto.example/pilot" });
   const [organization] = await t.withIdentity(dana).query(api.organizations.mine, {});
@@ -129,7 +124,9 @@ test("an invite is emailed once through the deployment's mail service, and the i
   expect(await invite("Lee@Example.com")).toEqual({ status: "invited", email: "pending" });
   expect(await invite("lee@example.com")).toEqual({ status: "pending" });
   await t.finishAllScheduledFunctions(() => undefined);
-  expect(sent).toEqual([
+  expect(
+    resend.sent.map(({ body, idempotencyKey }) => ({ to: body.to, subject: body.subject, text: body.text, key: idempotencyKey })),
+  ).toEqual([
     { to: ["lee@example.com"], subject: "Dana invited you to Dana's organization on Critiqs", text: expect.stringContaining("Open the prototype: https://proto.example/pilot"), key: expect.stringMatching(/^critiqs-invite:/) },
   ]);
   await t.withIdentity(lee).mutation(api.users.sync, {});
@@ -158,16 +155,16 @@ test("without email set up, an invite says none went out, and the invited person
 });
 
 test("an invite doesn't claim its email went out before it is sent: an email limit can skip it, or the send fail, and the person still joins", async () => {
-  process.env.RESEND_API_KEY = "re_key";
-  process.env.CRITIQS_EMAIL_FROM = "Critiqs <sign-in@example.com>";
   const sent: string[] = [];
   let failing = false;
-  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-    if (!String(input).startsWith("https://api.resend.com/")) return realFetch(input as Request, init);
-    if (failing) return Response.json({ message: "Resend is down" }, { status: 500 });
-    sent.push(JSON.parse(await new Response(init?.body).text()).to[0]);
-    return Response.json({ id: "email" });
-  }) as typeof fetch;
+  restoreResend = mockResendFetch({
+    from: "Critiqs <sign-in@example.com>",
+    respond: (request) => {
+      if (failing) return Response.json({ message: "Resend is down" }, { status: 500 });
+      sent.push(request.body.to[0]);
+      return Response.json({ id: "email" });
+    },
+  }).restore;
   const t = setup();
   await t.withIdentity(dana).mutation(api.projects.create, { name: "Pilot" });
   const [organization] = await t.withIdentity(dana).query(api.organizations.mine, {});

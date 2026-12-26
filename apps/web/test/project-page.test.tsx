@@ -339,7 +339,8 @@ describe("the insights page", () => {
     await click(button(page, "All"));
     expect(summary()).toStartWith("20 shown so far ·");
     await type(page.querySelector("input[type=search]"), "n1");
-    expect(summary()).toStartWith(`${rows(page, "Comments").length} shown of 20 loaded ·`);
+    expect(rows(page, "Comments")).toHaveLength(11);
+    expect(summary()).toStartWith("11 shown of 20 loaded ·");
     await type(page.querySelector("input[type=search]"), "");
     await click(button(page, "Show more"));
     await click(button(page, "Show more"));
@@ -477,15 +478,26 @@ describe("a mockup's page", () => {
   const backend = (extra: Parameters<typeof fakeBackend>[0] = {}) => teamBackend({ mockupDetail: { m1: { status: "ready", data: detail() } }, mockupCopies: { s1: "<p>Copy</p>", s2: "<p>Phone</p>" }, ...extra });
 
   test("the copy's frame is sandboxed without scripts from its first render, and the copy closest to the window's width loads", async () => {
-    const tester = backend();
-    const page = await render(<MockupPage projectId="p1" mockupId="m1" />, { backend: tester });
-    const frame = page.querySelector("iframe")!;
-    expect(frame.getAttribute("sandbox")).toBe("allow-same-origin");
-    expect(frame.getAttribute("title")).toBe("Page copy: Bigger buy button");
-    expect(tester.calls.filter((call) => call.name === "loadMockupCopy").map((call) => call.args)).toEqual([[window.innerWidth >= 835 ? "s1" : "s2"]]);
-    expect(page.querySelector("h1")?.textContent).toBe("Bigger buy button");
-    expect(page.querySelector<HTMLAnchorElement>("a.sites-back")?.getAttribute("href")).toBe("/projects/p1");
-    expect(document.title).toBe("Mockup · Critiqs");
+    const originalWidth = window.innerWidth;
+    try {
+      Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1280 });
+      const desktop = backend();
+      const page = await render(<MockupPage projectId="p1" mockupId="m1" />, { backend: desktop });
+      const frame = page.querySelector("iframe")!;
+      expect(frame.getAttribute("sandbox")).toBe("allow-same-origin");
+      expect(frame.getAttribute("title")).toBe("Page copy: Bigger buy button");
+      expect(desktop.calls.filter((call) => call.name === "loadMockupCopy").map((call) => call.args)).toEqual([["s1"]]);
+      expect(page.querySelector("h1")?.textContent).toBe("Bigger buy button");
+      expect(page.querySelector<HTMLAnchorElement>("a.sites-back")?.getAttribute("href")).toBe("/projects/p1");
+      expect(document.title).toBe("Mockup · Critiqs");
+
+      Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 420 });
+      const mobile = backend();
+      await render(<MockupPage projectId="p1" mockupId="m1" />, { backend: mobile });
+      expect(mobile.calls.filter((call) => call.name === "loadMockupCopy").map((call) => call.args)).toEqual([["s2"]]);
+    } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: originalWidth });
+    }
   });
 
   test("Original and Mockup switch the view; a width picker shows when there are several copies", async () => {

@@ -1,31 +1,29 @@
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
-import { ALLOW_CHECKS_PER_PERSON_PER_HOUR, ALLOW_RECHECK_MS, ALLOW_TOKEN, frameHostHash } from "@critiqs/server/review-links";
+import { ALLOW_CHECKS_PER_PERSON_PER_HOUR, ALLOW_RECHECK_MS, ALLOW_TOKEN } from "@critiqs/server/review-links";
 import { api, internal } from "../convex/_generated/api";
-import { anchor, reviewer, setup } from "./harness";
+import { anchor, reviewer } from "./harness";
+import {
+  applyTestEnv,
+  outcomeMessage,
+  resolveFrameHost,
+  REVIEW_PROXY_ENV,
+  REVIEW_PROXY_SECRET,
+  setupReviewTeam,
+} from "./review-harness";
 
 // Allow Critiqs on Convex: a token is one project's for one exact origin,
 // shown only to that project's owners, and leases carry it to that origin
 // only after a check through the proxy found the site open with it and the
 // project's proof published. The proxy's probe is a stand-in here.
 
-const SECRET = "proxy-secret-for-tests-0123456789abcdefghij";
-const ENV: Record<string, string> = {
-  CRITIQS_REVIEW_PROXY_URL: "http://review.localhost:5260",
-  CRITIQS_PROXY_SECRET: SECRET,
-  CRITIQS_WEB_URL: "https://critiqs.example",
-  CONVEX_SITE_URL: "https://test.convex.site",
-  CRITIQS_AUTH_ISSUER: "https://test.convex.site",
-};
-const saved = new Map<string, string | undefined>();
+const SECRET = REVIEW_PROXY_SECRET;
+let restoreEnv: (() => void) | null = null;
 const realFetch = globalThis.fetch;
 /** What the stand-in proxy was asked, and what it answers next. */
 let probes: { url: string; authorization: string | null; body: Record<string, unknown> }[] = [];
 let probeAnswer: () => Response = () => Response.json({ result: "public", proof: true });
 beforeEach(() => {
-  for (const name of [...Object.keys(ENV), "CRITIQS_WEB_RISK_API_KEY", "CRITIQS_PROXY_PROBE_URL"]) saved.set(name, process.env[name]);
-  Object.assign(process.env, ENV);
-  delete process.env.CRITIQS_WEB_RISK_API_KEY;
-  delete process.env.CRITIQS_PROXY_PROBE_URL;
+  restoreEnv = applyTestEnv(REVIEW_PROXY_ENV, ["CRITIQS_WEB_RISK_API_KEY", "CRITIQS_PROXY_PROBE_URL"]);
   probes = [];
   probeAnswer = () => Response.json({ result: "public", proof: true });
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -37,35 +35,18 @@ beforeEach(() => {
 });
 afterEach(() => {
   globalThis.fetch = realFetch;
-  for (const [name, value] of saved) {
-    if (value === undefined) delete process.env[name];
-    else process.env[name] = value;
-  }
+  restoreEnv?.();
+  restoreEnv = null;
 });
 
-async function outcome<T>(work: Promise<T>): Promise<T | string> {
-  try {
-    return await work;
-  } catch (error) {
-    const data = (error as { data?: { message?: string } }).data;
-    return data?.message ?? (error as Error).message;
-  }
-}
+const outcome = outcomeMessage;
 
 /** Dana owns "Pilot" and Erin owns "Elsewhere"; Riley is a member of Dana's organization, not an owner; Lee is outside. */
 async function fixture() {
-  const t = setup();
-  const dana = t.withIdentity(reviewer("Dana"));
-  const erin = t.withIdentity(reviewer("Erin"));
-  const riley = t.withIdentity(reviewer("Riley"));
-  const lee = t.withIdentity(reviewer("Lee"));
-  const projectId = await dana.mutation(api.projects.create, { name: "Pilot", reviewAccess: "anyone" });
+  const team = await setupReviewTeam({ reviewAccess: "anyone" });
+  const erin = team.t.withIdentity(reviewer("Erin"));
   const otherProjectId = await erin.mutation(api.projects.create, { name: "Elsewhere", reviewAccess: "anyone" });
-  const [organization] = await dana.query(api.organizations.mine, {});
-  await dana.mutation(api.organizations.invite, { organizationId: organization!.id, email: "riley@example.com", role: "member" });
-  await riley.mutation(api.users.sync, {});
-  await lee.mutation(api.users.sync, {});
-  return { t, dana, erin, riley, lee, projectId, otherProjectId };
+  return { ...team, erin, otherProjectId };
 }
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 
@@ -75,10 +56,9 @@ async function leaseFor(f: Fixture, owner: Fixture["dana"], projectId: string, a
   await f.t.finishAllScheduledFunctions(() => undefined);
   const opened = await f.t.mutation(api.reviewLinks.open, { key: link.key });
   if (opened.kind !== "ready") throw new Error(`Expected ready, got ${opened.kind}`);
-  const hostHash = await frameHostHash(new URL(opened.entry.origin).hostname.split(".")[0]!);
   return async () => {
-    const response = await f.t.fetch("/internal/review/v1/resolve", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${SECRET}` }, body: JSON.stringify({ hostHash }) });
-    return ((await response.json()) as { allow: { origin: string; token: string }[] }).allow;
+    const resolved = await resolveFrameHost(f.t, opened.entry.origin);
+    return (JSON.parse(resolved.body) as { allow: { origin: string; token: string }[] }).allow;
   };
 }
 
