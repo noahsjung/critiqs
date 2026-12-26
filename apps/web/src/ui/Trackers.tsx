@@ -74,9 +74,8 @@ function TrackerRow({ trackers, tracker, signIn, account }: { trackers: Trackers
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [token, setToken] = useState("");
-  const [email, setEmail] = useState("");
   const [site, setSite] = useState("");
-  const ids = { token: useId(), email: useId(), site: useId() };
+  const ids = { token: useId(), site: useId() };
   const name = label(tracker);
   const jira = tracker === "jira";
 
@@ -110,7 +109,7 @@ function TrackerRow({ trackers, tracker, signIn, account }: { trackers: Trackers
     setBusy(true);
     setError(null);
     trackers
-      .connectWithToken(tracker, token.trim(), jira ? { email: email.trim(), site: site.trim() } : undefined)
+      .connectWithToken(tracker, token.trim(), undefined)
       .then(
         () => {
           setForm("none");
@@ -146,16 +145,10 @@ function TrackerRow({ trackers, tracker, signIn, account }: { trackers: Trackers
       {!connected && waiting && form === "none" && <p className="note" role="status">{copy.trackers.waiting}</p>}
       {!connected && form !== "none" && (
         <form className="tracker-form" onSubmit={connect}>
-          {(form === "site" || jira) && (
+          {form === "site" && (
             <label htmlFor={ids.site}>
               <span className="field-label">{copy.trackers.site}</span>
               <input id={ids.site} className="field" value={site} placeholder={copy.trackers.sitePlaceholder} autoComplete="off" onChange={(event) => setSite(event.target.value)} />
-            </label>
-          )}
-          {form === "token" && jira && (
-            <label htmlFor={ids.email}>
-              <span className="field-label">{copy.trackers.email}</span>
-              <input id={ids.email} className="field" type="email" value={email} autoComplete="email" onChange={(event) => setEmail(event.target.value)} />
             </label>
           )}
           {form === "token" && (
@@ -168,7 +161,7 @@ function TrackerRow({ trackers, tracker, signIn, account }: { trackers: Trackers
             <button
               type="submit"
               className="btn primary"
-              disabled={busy || (form === "site" ? site.trim() === "" : token.trim() === "" || (jira && (email.trim() === "" || site.trim() === "")))}
+              disabled={busy || (form === "site" ? site.trim() === "" : token.trim() === "")}
             >
               {copy.trackers.save}
             </button>

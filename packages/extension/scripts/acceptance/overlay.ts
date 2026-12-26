@@ -312,10 +312,6 @@ export class Overlay {
     await this.page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
     return box;
   }
-
-  async detach() {
-    await this.cdp.detach().catch(() => undefined);
-  }
 }
 
 export const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;

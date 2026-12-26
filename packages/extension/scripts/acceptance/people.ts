@@ -116,11 +116,6 @@ export async function postThread(person: Person, projectId: string, pageUrl: str
   } as never)) as string;
 }
 
-/** Signs `person` in again, for a fresh access token on a long run. */
-export async function refreshed(where: Deployment, person: Person): Promise<Person> {
-  return await signInDirectly(where, person.email, person.name);
-}
-
 /** The saved screenshot of a thread, as PNG bytes, or why there is none. */
 export async function captureImage(where: Deployment, accessToken: string, threadId: string): Promise<{ bytes: ArrayBuffer | null; status: number }> {
   const response = await fetch(`${where.site}/capture?threadId=${encodeURIComponent(threadId)}`, { headers: { Authorization: `Bearer ${accessToken}` } });

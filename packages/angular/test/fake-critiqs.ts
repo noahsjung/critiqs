@@ -16,12 +16,9 @@ export const calls: Call[] = [];
 export const loads = { count: 0 };
 const inZone = () => (globalThis as { Zone?: { current: { name: string } } }).Zone?.current.name === "angular";
 
-// The real route helpers; only mounting is faked.
 mock.module("critiqs", () => {
   loads.count++;
   return {
-    routeContext: SharedRouter.routeContext,
-    routePath: SharedRouter.routePath,
     mountCritiqs(options: CritiqsOptions) {
       calls.push({ method: "mount", options, inZone: inZone() });
       return {

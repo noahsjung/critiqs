@@ -110,10 +110,7 @@ async function reviewPanel(
       render();
     },
   });
-  const review: Omit<ReviewSurface, "panel"> = {
-    get mode() {
-      return mode;
-    },
+  const review: Omit<ReviewSurface, "panel" | "mode"> = {
     onModeChange: (next) => {
       calls.push(`mode:${next}`);
       mode = next;
@@ -418,7 +415,6 @@ test("with the sheet down, a comment's composer has the window's whole width", a
   expect(Math.round(Number.parseFloat(composer.style.left) + 160)).toBe(Math.round(window.innerWidth / 2));
 });
 
-// ---------------------------------------------------------------------------
 // The frame's side (reviewEndpoint)
 
 const frameState = (url: string, located: PageState["located"] = {}): PageState => ({ ...pageState("doc", 1), url, located });
@@ -479,7 +475,6 @@ test("AT-23: threads reach the frame only as aliases with generic labels and no 
   expect(pins).toEqual(["jd7otherthread"]);
 });
 
-// ---------------------------------------------------------------------------
 // mountPanel for a review frame
 
 /** A transport whose page layer answers `connect` with a state whose screen is `screenLength` characters. */

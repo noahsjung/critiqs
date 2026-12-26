@@ -216,8 +216,6 @@ function convex(): Promise<string> {
     const dir = join(work, "convex");
     await mkdir(dir, { recursive: true });
     for (const entry of ["convex", "scripts", "package.json"]) await cp(join(ROOT, "packages/backend", entry), join(dir, entry), { recursive: true });
-    await rm(join(dir, "convex/_generated"), { recursive: true, force: true }).catch(() => {});
-    await cp(join(ROOT, "packages/backend/convex/_generated"), join(dir, "convex/_generated"), { recursive: true });
     await symlink(join(ROOT, "packages/backend/node_modules"), join(dir, "node_modules"));
     const [cloud, site] = freePair();
     const env = { ...process.env, CONVEX_AGENT_MODE: "anonymous", CONVEX_TMPDIR: process.env.TMPDIR };

@@ -9,11 +9,6 @@ export function silence(types: string[]): void {
   (window as any).__silence.set(types);
 }
 
-/** How many events of each type the silencer stopped. */
-export function stoppedEvents(): Record<string, number> {
-  return (window as any).__silence.stopped();
-}
-
 /** The page edits the focused field and stops every event its edit causes, so Critiqs hears none of it. */
 export function quietEdit({ act, text }: { act: Act; text: string }): boolean {
   return (window as any).__silence.quietly(() => {

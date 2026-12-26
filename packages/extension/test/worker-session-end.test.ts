@@ -73,8 +73,7 @@ test("can't tell: the reviewer stays, no sign-in card, and it asks again by itse
 });
 
 test("it backs off to half a minute after a minute of failing, and waits as long as a rate limit asked", async () => {
-  let retryAfterMs: number | null = null;
-  const { made, sent } = worker({ session: () => ({ signIn: good() }), token: () => ({ signIn: { state: "unknown", retryAfterMs }, token: null }) });
+  const { made, sent } = worker({ session: () => ({ signIn: good() }), token: () => ({ signIn: { state: "unknown", retryAfterMs: null }, token: null }) });
   await made.refresh();
   const start = (clock.at = 5_000_000);
   await made.fetchAccessToken({ forceRefreshToken: false });
@@ -111,7 +110,6 @@ test("it backs off to half a minute after a minute of failing, and waits as long
   limited.made.tick(at + 20_500);
   await settle();
   expect(limited.sent).toEqual(["critiqs:token"]);
-  retryAfterMs = null;
 });
 
 test("the worker not answering at all is can't tell; ended from any answer draws the sign-in card when asked", async () => {
