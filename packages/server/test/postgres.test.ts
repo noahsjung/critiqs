@@ -418,7 +418,7 @@ async function definePostgresTests(adminUrl: string) {
       const schema = freshSchema();
       const [store, elsewhere] = [new PostgresStore(shared, { schema }), new PostgresStore(shared, { schema })];
       const { projectId, removeRiley } = await membersOnly(store);
-      await addThreads(store, projectId, 81);
+      await addThreads(store, projectId, 201);
       let removed = 0;
       const listed = await store.transaction((s) =>
         read(
@@ -438,7 +438,7 @@ async function definePostgresTests(adminUrl: string) {
           { projectId },
         ),
       );
-      expect([listed.length, removed]).toEqual([81, 3]);
+      expect([listed.length, removed]).toEqual([201, read === pagedThreads ? 6 : 2]);
       await expect(store.transaction((s) => read(s, riley, { projectId }))).rejects.toThrow(ORGANIZATION_ONLY);
     }
   }, 30_000);
