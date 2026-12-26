@@ -1,55 +1,47 @@
 import { afterEach, expect, test } from "bun:test";
-import type { Anchor, MockupDetail, MockupSummary, ThreadDetail, ThreadSummary } from "@critiqs/core";
+import type { MockupDetail, MockupSummary, ThreadDetail, ThreadSummary } from "@critiqs/core";
 import { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { App, type MockupOpen, type MockupPlace } from "../src/App.tsx";
+import type { MockupOpen, MockupPlace } from "../src/App.tsx";
 import type { RestoreRequest } from "../src/host.ts";
-import { Session } from "../src/session.ts";
-import { TransportContext } from "../src/transport.ts";
-import { type FakeBackend, fakeTransport } from "./fake-transport.tsx";
+import {
+  createAnchorFixture,
+  createAppHarness,
+  createTestSession,
+  createThreadDetailFixture,
+  createThreadSummaryFixture,
+  DEFAULT_PROJECT,
+  findButton,
+  flushFrames,
+  type MountedApp,
+  seedSignedInSession,
+  setFieldValue,
+} from "./app-harness.tsx";
+import type { FakeBackend } from "./fake-transport.tsx";
 
 // The Mockup panel: offered where the backend stores mockups, asking to sign
 // in when signed out; its first level lists every page's mockup threads, this
 // page's first, and opening one from another page first asks to go there; its
 // second level is one thread, whose Critiqs AI replies carry their versions.
 
-const originalUrl = window.location.href;
-const SIGN_IN = "https://auth.example";
-const anchor: Anchor = {
-  screen: "pilot",
-  viewState: {},
-  scope: "shared",
-  target: { purposeId: "review", recordKey: null, clues: { tagName: "button", role: null, label: "Review", path: "main:1/button:1" } },
-  evidence: { url: "https://prototype.example/pilot", capturedAt: 1, revision: "v1", persona: null, viewport: { width: 800, height: 600 }, marker: null, userAgent: null },
-};
-const feedback: ThreadSummary = {
+const harness = createAppHarness();
+const anchor = createAnchorFixture();
+const feedback = createThreadSummaryFixture({
   _id: "feedback",
-  status: "open",
   anchor,
-  location: null,
-  tags: [],
-  createdAt: 1,
-  lastMessageAt: 1,
-  messageCount: 1,
-  unread: false,
   preview: { body: "Save is hard to find", authorName: "Dana", authorImageUrl: null },
-};
-const detailOf = (summary: ThreadSummary, messages: ThreadDetail["messages"]): ThreadDetail => ({
-  _id: summary._id,
-  projectId: "project",
-  status: summary.status,
-  anchor,
-  tags: [],
-  capture: { status: "failed", failureReason: "Mockup threads have no capture." },
-  createdAt: 1,
-  lastMessageAt: messages.at(-1)!.createdAt,
-  messageCount: messages.length,
-  statusChangedByName: null,
-  reattachedByName: null,
-  readState: { lastReadAt: messages.at(-1)!.createdAt, manualUnread: false },
-  ...(summary.mockup === undefined ? {} : { mockup: summary.mockup }),
-  messages,
 });
+const detailOf = (summary: ThreadSummary, messages: ThreadDetail["messages"]): ThreadDetail =>
+  createThreadDetailFixture({
+    _id: summary._id,
+    status: summary.status,
+    anchor,
+    capture: { status: "failed", failureReason: "Mockup threads have no capture." },
+    lastMessageAt: messages.at(-1)!.createdAt,
+    messageCount: messages.length,
+    readState: { lastReadAt: messages.at(-1)!.createdAt, manualUnread: false },
+    ...(summary.mockup === undefined ? {} : { mockup: summary.mockup }),
+    messages,
+  });
 const message = (id: string, body: string, extra: Partial<ThreadDetail["messages"][number]> = {}) => ({
   _id: id,
   body,
@@ -114,7 +106,7 @@ const summaryOf = ({ linkedThreadIds: _linked, versions: _versions, snapshots, .
 
 function backend(overrides: Partial<FakeBackend> = {}): FakeBackend {
   return {
-    project: { _id: "project", name: "Pilot", tags: [], createdAt: 1, reviewUrl: null, isOwner: true },
+    project: DEFAULT_PROJECT,
     threads: [feedback],
     thread: detailOf(feedback, [message("first", "Save is hard to find")]),
     threadDetails: {
@@ -140,27 +132,18 @@ function only(detail: MockupDetail): FakeBackend["mockups"] {
   return { list: [summaryOf(detail)], detail, forThread: [] };
 }
 
-let root: Root | null = null;
-let host: HTMLElement | null = null;
-Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+let currentMounted: MountedApp | null = null;
 /** Adds an element of the prototype's page, removed after the test. */
 function pageElement(tag: string, attributes: Record<string, string> = {}, text = "") {
-  const element = document.body.appendChild(document.createElement(tag));
+  const element = harness.trackElement(document.body.appendChild(document.createElement(tag)));
   for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
   element.textContent = text;
-  pageElements.push(element);
   return element;
 }
-const pageElements: HTMLElement[] = [];
 
 afterEach(async () => {
-  for (const element of pageElements.splice(0)) element.remove();
-  await act(async () => root?.unmount());
-  root = null;
-  host?.remove();
-  host = null;
-  localStorage.clear();
-  (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL(originalUrl);
+  await harness.cleanup();
+  currentMounted = null;
 });
 
 interface MountOptions {
@@ -179,48 +162,36 @@ interface MountOptions {
 }
 
 async function mount(data: FakeBackend, { mockups = true, personalAi = false, modelLists = false, signedIn = true, app = { screen: "pilot" }, restoreContext, onSignIn, place }: MountOptions = {}) {
-  (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL("https://prototype.example/pilot");
-  if (signedIn) {
-    const payload = btoa(JSON.stringify({ sub: "dana", name: "Dana", email: "dana@example.com" }));
-    localStorage.setItem(`critiqs:session:${SIGN_IN}`, JSON.stringify({ accessToken: `header.${payload}.signature`, refreshToken: "fixture", expiresAt: Date.now() + 900_000 }));
-  }
-  host = document.createElement("critiqs-root");
-  document.body.append(host);
-  const shadow = host.attachShadow({ mode: "open" });
-  const container = document.createElement("div");
-  shadow.append(container);
-  root = createRoot(container);
-  const session = new Session(SIGN_IN, localStorage, async () => new Response(null, { status: 204 }));
+  if (signedIn) seedSignedInSession();
+  const session = createTestSession();
   if (onSignIn !== undefined) {
     session.signIn = () => {
       onSignIn();
       return new Promise(() => {});
     };
   }
-  const transport = fakeTransport(data);
-  const deployment = { backendUrl: "https://backend.convex.cloud", siteUrl: "https://backend.convex.site", signInUrl: SIGN_IN, transport: "convex", signIn: null, mockups, personalAi, modelLists } as const;
-  const props = { projectId: "project", getContext: () => ({ screen: app.screen, viewState: app.viewState ?? {} }), ...(restoreContext === undefined ? {} : { restoreContext }) };
-  await act(async () =>
-    root!.render(
-      <TransportContext.Provider value={transport}>
-        <App props={props} deployment={deployment} session={session} host={host!} shadow={host!.shadowRoot!} mockups={place} />
-      </TransportContext.Provider>,
-    ),
-  );
-  await frames();
-  return shadow;
+  currentMounted = await harness.mount({
+    backend: data,
+    signedIn,
+    session,
+    deployment: { mockups, personalAi, modelLists },
+    props: {
+      getContext: () => ({ screen: app.screen, viewState: app.viewState ?? {} }),
+      ...(restoreContext === undefined ? {} : { restoreContext }),
+    },
+    appProps: { mockups: place },
+  });
+  return currentMounted.shadow;
 }
 
 /** Mounts again with other data, after unmounting the current interface. */
 async function remount(data: FakeBackend, options?: MountOptions) {
-  await act(async () => root?.unmount());
-  host?.remove();
+  await currentMounted?.unmount();
+  currentMounted = null;
   return await mount(data, options);
 }
 
-async function frames() {
-  for (let i = 0; i < 3; i++) await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
-}
+const frames = () => flushFrames();
 
 async function press(key: string, type: "keydown" | "keyup" = "keydown") {
   const event = new KeyboardEvent(type, { key, bubbles: true, composed: true, cancelable: true });
@@ -237,15 +208,10 @@ async function click(element: Element | null | undefined) {
 
 async function type(field: HTMLTextAreaElement | HTMLInputElement | null, text: string) {
   if (field === null) throw new Error("No field");
-  const prototype = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(prototype, "value")!.set!.call(field, text);
-    field.dispatchEvent(new Event("input", { bubbles: true }));
-  });
+  await setFieldValue(field, text);
 }
 
-const button = (scope: ParentNode, text: string) =>
-  [...scope.querySelectorAll("button")].find((candidate) => candidate.textContent?.trim() === text || candidate.getAttribute("aria-label") === text) ?? null;
+const button = findButton;
 const panel = (shadow: ShadowRoot) => shadow.querySelector('aside[aria-label="Mockup"]:not([hidden])');
 const section = (shadow: ShadowRoot, label: string) => panel(shadow)!.querySelector(`section[aria-label="${label}"]`);
 const row = (shadow: ShadowRoot, text: string) => [...panel(shadow)!.querySelectorAll("section .entry")].find((entry) => entry.textContent?.includes(text)) ?? null;
@@ -266,16 +232,12 @@ test("the toolbar offers Mockup only where the backend stores mockups", async ()
   expect(shadow.querySelector('button[aria-label="Mockup mode"]')).toBeNull();
   // M is the prototype's own key there.
   expect(await press("m")).toBe(false);
-  await act(async () => root!.unmount());
-  host!.remove();
 
   // A backend whose transport has no mockups, such as the embedded server, doesn't either.
-  shadow = await mount(backend({ mockups: undefined }), { mockups: true });
+  shadow = await remount(backend({ mockups: undefined }), { mockups: true });
   expect(shadow.querySelector('button[aria-label="Mockup mode"]')).toBeNull();
-  await act(async () => root!.unmount());
-  host!.remove();
 
-  shadow = await mount(backend());
+  shadow = await remount(backend());
   const toolbarButton = shadow.querySelector('button[aria-label="Mockup mode"]')!;
   expect(toolbarButton.getAttribute("title")).toBe("Mockup mode: freeze the page and ask Critiqs AI for changes (M)");
 });
@@ -856,9 +818,8 @@ test("a new copy is offered only when the thread's page is the one shown, since 
     await press("m");
     await click(panel(shadow)!.querySelector("section .entry"));
     const found = [...shadow.querySelectorAll("button")].some((candidate) => candidate.textContent?.startsWith("Take a copy at"));
-    await act(async () => root?.unmount());
-    root = null;
-    host?.remove();
+    await currentMounted?.unmount();
+    currentMounted = null;
     return found;
   };
   expect(await offered("pilot")).toBe(true);

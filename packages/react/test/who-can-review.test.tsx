@@ -1,63 +1,29 @@
 import type { ProjectInfo } from "@critiqs/core";
 import { expect, test } from "bun:test";
 import { act } from "react";
-import { createRoot } from "react-dom/client";
-import { CritiqsRequestError, TransportContext } from "../src/transport.ts";
-import { Setup } from "../src/ui/Setup.tsx";
-import { type FakeBackend, fakeTransport } from "./fake-transport.tsx";
+import { CritiqsRequestError } from "../src/transport.ts";
+import type { FakeBackend } from "./fake-transport.tsx";
+import { DEFAULT_SETUP_PROJECT, renderSetupHarness } from "./setup-harness.tsx";
 
 // Who can review: a section in project setup. The project's owners choose only
 // their organization or anyone signed in with the link, and it saves at once;
 // everyone else sees the choice; backends before the setting show no row.
 
-Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-
 const organization = { id: "org", name: "Acme", role: "admin" as const };
-const project: ProjectInfo = { _id: "project", name: "Pilot", tags: [], createdAt: 1, reviewUrl: null, isOwner: true, organization, reviewAccess: "anyone" };
+const project: ProjectInfo = { ...DEFAULT_SETUP_PROJECT, organization, reviewAccess: "anyone" };
 
 async function renderSetup(backend: Partial<FakeBackend>) {
-  const host = document.createElement("div");
-  document.body.append(host);
-  const root = createRoot(host);
-  const calls: { name: string; args: unknown }[] = [];
-  const toasts: string[] = [];
-  const data: FakeBackend = { project, threads: [], calls, ...backend };
-  const render = async () =>
-    await act(async () =>
-      root.render(
-        <TransportContext.Provider value={fakeTransport(data)}>
-          <Setup
-            backLabel="Back to comments"
-            reviewer={{ id: "u_dana", name: "Dana", email: "dana@example.com", pictureUrl: null }}
-            signedIn
-            onSignIn={() => {}}
-            configuredProjectId="project"
-            browserProjectId={null}
-            onUseProject={() => {}}
-            onDone={() => {}}
-            notify={(message) => void toasts.push(message)}
-          />
-        </TransportContext.Provider>,
-      ),
-    );
-  await render();
-  const row = () => host.querySelector<HTMLElement>('section[aria-label="Who can review"]');
+  const view = await renderSetupHarness(backend, { project });
+  const row = () => view.host.querySelector<HTMLElement>('section[aria-label="Who can review"]');
   return {
-    host,
-    data,
-    calls,
-    toasts,
+    ...view,
+    toasts: view.notes,
     row,
-    render,
     select: () => row()?.querySelector<HTMLButtonElement>(".ds-select") ?? null,
     choose: async (label: string) => {
       await act(async () => row()!.querySelector<HTMLButtonElement>(".ds-select")!.click());
-      const item = [...host.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((entry) => entry.textContent?.replace("✓", "").startsWith(label));
+      const item = [...view.host.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((entry) => entry.textContent?.replace("✓", "").startsWith(label));
       await act(async () => item!.click());
-    },
-    done: async () => {
-      await act(async () => root.unmount());
-      host.remove();
     },
   };
 }

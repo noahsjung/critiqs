@@ -1,69 +1,44 @@
 import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { App } from "../src/App.tsx";
-import { attachHost } from "../src/connect.tsx";
-import { Session } from "../src/session.ts";
-import { TransportContext } from "../src/transport.ts";
+import { createAppHarness, DEFAULT_PROJECT, flushFrames } from "./app-harness.tsx";
 import { madeUp, real } from "./closed-shadow.ts";
-import { type FakeBackend, fakeTransport } from "./fake-transport.tsx";
+import type { FakeBackend } from "./fake-transport.tsx";
 
 // Two options the browser extension sets when it draws Critiqs in the page:
 // shortcuts that ignore key events the page's own scripts make up
 // (`trustedEventsOnly`), and its own items in the account menu
 // (`accountItems`). Without them, Critiqs behaves as installed.
 
-const originalUrl = window.location.href;
-const SIGN_IN = "https://auth.example";
+const harness = createAppHarness();
 const backend = (): FakeBackend => ({
-  project: { _id: "project", name: "Pilot", tags: [], createdAt: 1, reviewUrl: null, isOwner: true },
+  project: DEFAULT_PROJECT,
   threads: [],
   mockups: { list: [] },
 });
 
-let root: Root | null = null;
 let host: HTMLElement | null = null;
-Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+let rerender: (options: Options) => Promise<void> = async () => undefined;
+
 afterEach(async () => {
-  await act(async () => root?.unmount());
-  root = null;
-  host?.remove();
+  await harness.cleanup();
   host = null;
-  localStorage.clear();
-  (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL(originalUrl);
 });
 
-async function frames() {
-  for (let i = 0; i < 3; i++) await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
-}
+const frames = () => flushFrames();
 
 type Options = { trustedEventsOnly?: boolean; accountItems?: { label: string; onSelect(): void }[]; hidden?: boolean; onHiddenChange?: (hidden: boolean) => void };
 
 async function mount(options: Options = {}) {
-  (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL("https://prototype.example/pilot");
-  const payload = btoa(JSON.stringify({ sub: "dana", name: "Dana", email: "dana@example.com" }));
-  localStorage.setItem(`critiqs:session:${SIGN_IN}`, JSON.stringify({ accessToken: `header.${payload}.signature`, refreshToken: "fixture", expiresAt: Date.now() + 900_000 }));
-  const attached = attachHost(document.body);
-  host = attached.host;
-  root = createRoot(attached.container);
-  const session = new Session(SIGN_IN, localStorage, async () => new Response(null, { status: 204 }));
-  const deployment = { backendUrl: "https://backend.convex.cloud", siteUrl: "https://backend.convex.site", signInUrl: SIGN_IN, transport: "convex", signIn: null, mockups: true } as const;
-  const transport = fakeTransport(backend());
-  const render = async (current: Options) => {
-    await act(async () =>
-      root!.render(
-        <TransportContext.Provider value={transport}>
-          <App props={{ projectId: "project", getContext: () => ({ screen: "pilot" }) }} deployment={deployment} session={session} host={attached.host} shadow={attached.shadow} {...current} />
-        </TransportContext.Provider>,
-      ),
-    );
-    await frames();
-  };
-  await render(options);
-  rerender = render;
-  return attached.shadow;
+  const mounted = await harness.mount({
+    backend: backend(),
+    useAttachHost: true,
+    deployment: { mockups: true },
+    appProps: options,
+  });
+  host = mounted.host;
+  rerender = (current: Options) => mounted.rerender({ appProps: current });
+  return mounted.shadow;
 }
-let rerender: (options: Options) => Promise<void> = async () => undefined;
 
 const keydown = (init: KeyboardEventInit) => new KeyboardEvent("keydown", { bubbles: true, composed: true, cancelable: true, ...init });
 async function send(target: EventTarget, event: Event) {
@@ -232,12 +207,7 @@ test("with trustedEventsOnly, a key Critiqs passes on from the person's key in i
 
 /** A button of the prototype's own, which Comment mode picks: whatever is under the pointer. */
 function pageButton() {
-  const button = document.createElement("button");
-  button.textContent = "Save changes";
-  button.setAttribute("data-critiqs-id", "team.save");
-  document.body.append(button);
-  document.elementFromPoint = () => button;
-  return button;
+  return harness.addPageButton({ purposeId: "team.save", label: "Save changes", pickFromPoint: true }).button;
 }
 const clickAt = (init: MouseEventInit = {}) => new MouseEvent("click", { bubbles: true, composed: true, cancelable: true, clientX: 40, clientY: 40, ...init });
 const pointerAt = () => new PointerEvent("pointerdown", { bubbles: true, composed: true, cancelable: true, clientX: 600, clientY: 500 });

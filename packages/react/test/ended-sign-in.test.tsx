@@ -1,11 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { App } from "../src/App.tsx";
+import type { App } from "../src/App.tsx";
 import type { Reviewer, ReviewerSession } from "../src/session.ts";
-import { TransportContext } from "../src/transport.ts";
+import { createAppHarness, DEFAULT_PROJECT, flushFrames } from "./app-harness.tsx";
 import { commentField, fieldText, typeInto } from "./comment-field.ts";
-import { type FakeBackend, fakeTransport } from "./fake-transport.tsx";
+import type { FakeBackend } from "./fake-transport.tsx";
 
 // A sign-in that ends while the page stays open (T9 in the extension's tier-2
 // cases), as the package itself shows it. C asks a signed-out person to sign
@@ -15,27 +14,16 @@ import { type FakeBackend, fakeTransport } from "./fake-transport.tsx";
 // is drawn again after its sign-in ends), the comment comes back for the same
 // reviewer only.
 
-const SIGN_IN = "https://auth.example";
+const harness = createAppHarness();
 const backend: FakeBackend = {
-  project: { _id: "project", name: "Pilot", tags: [], createdAt: 1, reviewUrl: null, isOwner: true },
+  project: DEFAULT_PROJECT,
   threads: [],
 };
 const DANA: Reviewer = { id: "dana", name: "Dana", email: "dana@example.com", pictureUrl: null };
 const ERIN: Reviewer = { id: "erin", name: "Erin", email: "erin@example.com", pictureUrl: null };
 
-Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-
-let root: Root | null = null;
-let host: HTMLElement | null = null;
-let page: HTMLElement | null = null;
 afterEach(async () => {
-  await act(async () => root?.unmount());
-  root = null;
-  host?.remove();
-  host = null;
-  page?.remove();
-  page = null;
-  localStorage.clear();
+  await harness.cleanup();
 });
 
 /** A sign-in the test changes: who is signed in, and each time the interface asked someone to sign in. */
@@ -67,50 +55,33 @@ class FakeSession implements ReviewerSession {
 }
 
 function prototypePage() {
-  page = document.createElement("main");
-  const button = document.createElement("button");
-  button.setAttribute("data-critiqs-id", "review");
-  button.textContent = "Review";
-  button.getBoundingClientRect = () => new DOMRect(40, 80, 120, 30);
-  button.getClientRects = () => [new DOMRect(40, 80, 120, 30)] as unknown as DOMRectList;
-  (button as unknown as { checkVisibility: () => boolean }).checkVisibility = () => true;
-  page.append(button);
-  document.body.append(page);
-  document.elementFromPoint = () => button;
-  return button;
+  return harness.addPageButton({ pickFromPoint: true }).button;
 }
 
 type Keeper = NonNullable<Parameters<typeof App>[0]["keptDrafts"]>;
 
 /** Draws the interface; `draw` again draws it anew, as the extension does after a sign-in ends. */
 async function mount(session: FakeSession, { data = backend, keeper }: { data?: FakeBackend; keeper?: Keeper } = {}) {
-  host = document.createElement("critiqs-root");
-  document.body.append(host);
-  const shadow = host.attachShadow({ mode: "open" });
-  const container = document.createElement("div");
-  shadow.append(container);
-  root = createRoot(container);
-  const transport = fakeTransport(data);
-  const deployment = { backendUrl: "https://backend.convex.cloud", siteUrl: "https://backend.convex.site", signInUrl: SIGN_IN, transport: "convex", signIn: null } as const;
-  let drawn = 0;
-  const draw = async () => {
-    drawn++;
-    await act(async () =>
-      root!.render(
-        <TransportContext.Provider value={transport}>
-          <App key={drawn} props={{ projectId: "project", getContext: () => ({ screen: "pilot" }) }} deployment={deployment} session={session} host={host!} shadow={shadow} keptDrafts={keeper} />
-        </TransportContext.Provider>,
-      ),
-    );
-    await frames();
+  let drawn = 1;
+  const mounted = await harness.mount({
+    backend: data,
+    url: null,
+    session,
+    appKey: drawn,
+    appProps: { keptDrafts: keeper },
+  });
+  return {
+    shadow: mounted.shadow,
+    draw: async () => {
+      drawn++;
+      await mounted.rerender({ appKey: drawn });
+    },
+    unmount: mounted.clear,
+    remove: mounted.unmount,
   };
-  await draw();
-  return { shadow, draw, unmount: async () => act(async () => root!.render(<></>)) };
 }
 
-async function frames() {
-  for (let i = 0; i < 3; i++) await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
-}
+const frames = () => flushFrames();
 async function press(key: string) {
   const event = new KeyboardEvent("keydown", { key, bubbles: true, composed: true, cancelable: true });
   await act(async () => void document.body.dispatchEvent(event));
@@ -156,8 +127,7 @@ test("T9.7 an install whose backend no longer accepts the sign-in: C asks to sig
   await press("c");
   expect(pressed(first.shadow, "Comment mode")).toBe("true");
   expect(ended.asked).toBe(1);
-  await first.unmount();
-  host?.remove();
+  await first.remove();
 
   const loading = new FakeSession(DANA);
   const second = await mount(loading, { data: { ...backend, authenticated: false, authLoading: true } });

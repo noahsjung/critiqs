@@ -1,63 +1,50 @@
 import { afterEach, expect, test } from "bun:test";
 import type { Anchor, ThreadDetail, ThreadSummary } from "@critiqs/core";
 import { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { App } from "../src/App.tsx";
-import { Session } from "../src/session.ts";
-import { TransportContext } from "../src/transport.ts";
-import { type FakeBackend, fakeTransport } from "./fake-transport.tsx";
+import {
+  createAnchorFixture,
+  createAppHarness,
+  createThreadDetailFixture,
+  createThreadSummaryFixture,
+  DEFAULT_PROJECT,
+  flushFrames,
+  type MountedApp,
+} from "./app-harness.tsx";
+import type { FakeBackend } from "./fake-transport.tsx";
 
 // One project, several sites (local, QA, production): the comments panel lists
 // this site's comments as before and keeps other sites' behind one button,
 // without drawing their pins here.
 
-const originalUrl = window.location.href;
-const SIGN_IN = "https://auth.example";
+const harness = createAppHarness();
 const SCREEN = "patient-engagement";
 
 function anchorAt(url: string, options: { screen?: string; purposeId?: string } = {}): Anchor {
-  return {
+  return createAnchorFixture({
+    url,
     screen: options.screen ?? SCREEN,
-    viewState: {},
-    scope: "shared",
-    target: {
-      purposeId: options.purposeId ?? "review",
-      recordKey: null,
-      clues: { tagName: "button", role: null, label: "Review", path: "main:1/button:1" },
-    },
-    evidence: { url, capturedAt: 1, revision: "v1", persona: null, viewport: { width: 800, height: 600 }, marker: null, userAgent: null },
-  };
+    purposeId: options.purposeId ?? "review",
+  });
 }
 
 /** A thread by `author`, left at `url`; `at` orders activity. */
 function summary(id: string, author: string, url: string, at: number, options: { screen?: string; purposeId?: string } = {}): ThreadSummary {
-  return {
+  return createThreadSummaryFixture({
     _id: id,
-    status: "open",
     anchor: anchorAt(url, options),
-    location: null,
-    tags: [],
     createdAt: at,
     lastMessageAt: at,
-    messageCount: 1,
-    unread: false,
     preview: { body: `${author}'s comment`, authorName: author, authorImageUrl: null },
-  };
+  });
 }
 
 function detail(thread: ThreadSummary): ThreadDetail {
-  return {
+  return createThreadDetailFixture({
     _id: thread._id,
-    status: "open",
     anchor: thread.anchor,
-    tags: [],
     capture: { status: "failed", failureReason: "Blocked by the browser." },
     createdAt: thread.createdAt,
     lastMessageAt: thread.lastMessageAt,
-    messageCount: 1,
-    projectId: "project",
-    statusChangedByName: null,
-    reattachedByName: null,
     readState: { lastReadAt: thread.lastMessageAt, manualUnread: false },
     messages: [
       {
@@ -72,7 +59,7 @@ function detail(thread: ThreadSummary): ThreadDetail {
         mentions: [],
       },
     ],
-  };
+  });
 }
 
 const THREADS = [
@@ -83,93 +70,55 @@ const THREADS = [
   summary("unreadable", "Bo", "not an address", 2),
 ];
 
-const backend: FakeBackend = { project: { _id: "project", name: "Pilot", tags: [], createdAt: 1, reviewUrl: null, isOwner: true }, threads: THREADS, thread: undefined };
+const backend: FakeBackend = { project: DEFAULT_PROJECT, threads: THREADS, thread: undefined };
 
-let root: Root | null = null;
-let host: HTMLElement | null = null;
+let currentMounted: MountedApp | null = null;
 let page: HTMLElement | null = null;
-Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+
 afterEach(async () => {
-  await act(async () => root?.unmount());
-  root = null;
-  host?.remove();
-  host = null;
-  page?.remove();
+  await harness.cleanup();
+  currentMounted = null;
   page = null;
   backend.thread = undefined;
   backend.sites = undefined;
   backend.threads = THREADS;
-  localStorage.clear();
-  (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL(originalUrl);
 });
 
 /** The element every thread was left on, shown on this page. */
 function renderTarget() {
-  page = document.createElement("main");
-  const button = document.createElement("button");
-  button.setAttribute("data-critiqs-id", "review");
-  button.textContent = "Review";
-  button.getBoundingClientRect = () => new DOMRect(40, 80, 120, 30);
-  button.getClientRects = () => [new DOMRect(40, 80, 120, 30)] as unknown as DOMRectList;
-  (button as unknown as { checkVisibility: () => boolean }).checkVisibility = () => true;
-  page.append(button);
-  document.body.append(page);
+  page = harness.addPageButton().page;
 }
 
 async function mount(url: string, options: { openThread?: string; projectId?: string; usePathScreen?: boolean } | string = {}) {
   const opts = typeof options === "string" ? { openThread: options } : options;
   const projectId = opts.projectId ?? "project";
   backend.project = { ...backend.project!, _id: projectId };
-  (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL(url);
-  const payload = btoa(JSON.stringify({ sub: "dana", name: "Dana", email: "dana@example.com" }));
-  localStorage.setItem(
-    `critiqs:session:${SIGN_IN}`,
-    JSON.stringify({ accessToken: `header.${payload}.signature`, refreshToken: "fixture-token", expiresAt: Date.now() + 900_000 }),
-  );
-  localStorage.setItem("critiqs:sidebar-open", JSON.stringify(true));
   renderTarget();
-  host = document.createElement("critiqs-root");
-  document.body.append(host);
-  const shadow = host.attachShadow({ mode: "open" });
-  const container = document.createElement("div");
-  shadow.append(container);
-  root = createRoot(container);
-  const session = new Session(SIGN_IN, localStorage, async () => new Response(null, { status: 204 }));
-  await act(async () =>
-    root!.render(
-      <TransportContext.Provider value={fakeTransport(backend)}>
-        <App
-          props={{
-            projectId,
-            ...(opts.usePathScreen === true ? {} : { getContext: () => ({ screen: SCREEN, viewState: {} }) }),
-          }}
-          deployment={{ backendUrl: "https://backend.convex.cloud", siteUrl: "https://backend.convex.site", signInUrl: SIGN_IN, transport: "convex", signIn: null }}
-          session={session}
-          host={host!}
-          shadow={host!.shadowRoot!}
-          {...(opts.openThread === undefined ? {} : { openThread: opts.openThread })}
-        />
-      </TransportContext.Provider>,
-    ),
-  );
+  currentMounted = await harness.mount({
+    backend,
+    url,
+    signedIn: { refreshToken: "fixture-token" },
+    sidebarOpen: true,
+    usePathScreen: opts.usePathScreen === true,
+    props: {
+      projectId,
+      ...(opts.usePathScreen === true ? {} : { getContext: () => ({ screen: SCREEN, viewState: {} }) }),
+    },
+    appProps: opts.openThread === undefined ? undefined : { openThread: opts.openThread },
+  });
+  await act(async () => currentMounted!.shadow.querySelector<HTMLButtonElement>('[aria-label="Comment mode"]')!.click());
   await frames();
-  await act(async () => shadow.querySelector<HTMLButtonElement>('[aria-label="Comment mode"]')!.click());
-  await frames();
-  return shadow;
+  return currentMounted.shadow;
 }
 
 async function unmountApp() {
-  await act(async () => root?.unmount());
-  root = null;
-  host?.remove();
-  host = null;
+  await currentMounted?.unmount();
+  currentMounted = null;
   page?.remove();
   page = null;
 }
 
-async function frames(count = 3) {
-  for (let i = 0; i < count; i++) await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
-}
+const frames = (count = 3) => flushFrames(count);
 
 const authors = (scope: ParentNode) => Array.from(scope.querySelectorAll(".entry .author")).map((name) => name.textContent);
 const section = (scope: ParentNode, label: string) => scope.querySelector<HTMLElement>(`section[aria-label="${label}"]`);
@@ -226,9 +175,7 @@ test("www. and the bare host are one site only where the project's sites say so:
   expect(pinned(shadow)).toEqual(["Open comment by Bo"]);
   await act(async () => otherSitesButton(shadow).click());
   expect(authors(section(shadow, "acme.com")!)).toEqual(["Pat"]);
-  await act(async () => root?.unmount());
-  host?.remove();
-  page?.remove();
+  await unmountApp();
 
   // The project's sites list both forms as one site: the bare host's comments are this site's.
   backend.sites = [{ origin: "https://acme.com", forms: ["https://acme.com", "https://www.acme.com"], name: "Production", primary: true, linked: true }];

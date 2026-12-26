@@ -1,77 +1,31 @@
 import type { ProjectInfo } from "@critiqs/core";
 import { expect, test } from "bun:test";
 import { act } from "react";
-import { createRoot } from "react-dom/client";
-import { CritiqsRequestError, TransportContext } from "../src/transport.ts";
-import { Setup } from "../src/ui/Setup.tsx";
-import { type FakeBackend, fakeTransport } from "./fake-transport.tsx";
+import { CritiqsRequestError } from "../src/transport.ts";
+import type { FakeBackend } from "./fake-transport.tsx";
+import { DEFAULT_SETUP_PROJECT, renderSetupHarness } from "./setup-harness.tsx";
 
 // The project's address list in project setup, as its Sites where no website
 // manages them (such as a self-hosted server): its owners see the addresses the
 // browser extension finds the project at, remove one, and add an origin or a
 // pattern, one change at a time, on backends that take single edits.
 
-Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-
-const owned: ProjectInfo = { _id: "project", name: "Pilot", tags: [], createdAt: 1, reviewUrl: null, isOwner: true };
+const owned: ProjectInfo = DEFAULT_SETUP_PROJECT;
 
 async function renderSetup(
   backend: Partial<FakeBackend>,
   { addressEdits = true, addressNotes = true, sites = false, project = owned }: { addressEdits?: boolean; addressNotes?: boolean; sites?: boolean; project?: ProjectInfo } = {},
 ) {
-  const host = document.createElement("div");
-  document.body.append(host);
-  const root = createRoot(host);
-  const calls: { name: string; args: unknown }[] = [];
-  const notes: string[] = [];
-  const data = { project, threads: [], calls, ...backend } as FakeBackend;
-  const render = async () =>
-    await act(async () =>
-      root.render(
-        <TransportContext.Provider value={fakeTransport(data)}>
-          <Setup
-            backLabel="Back to comments"
-            reviewer={{ id: "u_dana", name: "Dana", email: "dana@example.com", pictureUrl: null }}
-            signedIn
-            addressEdits={addressEdits}
-            addressNotes={addressNotes}
-            sites={sites}
-            onSignIn={() => {}}
-            configuredProjectId="project"
-            browserProjectId={null}
-            onUseProject={() => {}}
-            onDone={() => {}}
-            notify={(message) => void notes.push(message)}
-          />
-        </TransportContext.Provider>,
-      ),
-    );
-  await render();
-  const section = () => host.querySelector<HTMLElement>("[aria-label='Sites']");
-  const button = (label: string) => Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find((entry) => (entry.getAttribute("aria-label") ?? entry.textContent?.trim()) === label);
-  const input = () => host.querySelector<HTMLInputElement>("input[aria-label='Address or pattern to add']");
+  const view = await renderSetupHarness(backend, { addressEdits, addressNotes, sites, project });
+  const section = () => view.host.querySelector<HTMLElement>("[aria-label='Sites']");
+  const input = () => view.host.querySelector<HTMLInputElement>("input[aria-label='Address or pattern to add']");
   return {
-    host,
-    calls,
-    notes,
-    data,
+    ...view,
     section,
-    button,
     input,
     rows: () => Array.from(section()?.querySelectorAll("li code") ?? []).map((code) => code.textContent),
-    // The fake's list changes as a live query would: render again to read it.
-    render,
-    type: async (value: string) =>
-      await act(async () => {
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input()!, value);
-        input()!.dispatchEvent(new Event("input", { bubbles: true }));
-      }),
+    type: async (value: string) => await view.setInputValue(input()!, value),
     submit: async () => await act(async () => input()!.form!.requestSubmit()),
-    click: async (target: HTMLElement | undefined) => await act(async () => target!.click()),
-    done: async () => {
-      await act(async () => root.unmount());
-      host.remove();
-    },
   };
 }
 
@@ -159,11 +113,7 @@ function siteFields(view: Awaited<ReturnType<typeof renderSetup>>, address: stri
   return {
     name,
     hide,
-    type: async (value: string) =>
-      await act(async () => {
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name()!, value);
-        name()!.dispatchEvent(new Event("input", { bubbles: true }));
-      }),
+    type: async (value: string) => await view.setInputValue(name()!, value),
     leave: async () => await act(async () => name()!.dispatchEvent(new FocusEvent("focusout", { bubbles: true }))),
     enter: async () => await act(async () => name()!.form!.requestSubmit()),
   };

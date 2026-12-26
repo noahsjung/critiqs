@@ -1,14 +1,17 @@
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
-import type { Anchor, ThreadDetail, ThreadSummary } from "@critiqs/core";
 import { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { App } from "../src/App.tsx";
-import { attachHost } from "../src/connect.tsx";
-import { Session } from "../src/session.ts";
-import { TransportContext } from "../src/transport.ts";
+import {
+  createAnchorFixture,
+  createAppHarness,
+  createThreadDetailFixture,
+  createThreadSummaryFixture,
+  DEFAULT_PROJECT,
+  flushFrames,
+  setFieldValue,
+} from "./app-harness.tsx";
 import { hideClosedShadowTrees } from "./closed-shadow.ts";
 import { commentField, fieldText, typeInto } from "./comment-field.ts";
-import { type FakeBackend, fakeTransport } from "./fake-transport.tsx";
+import type { FakeBackend } from "./fake-transport.tsx";
 
 // The browser extension draws Critiqs in a closed shadow root, so the page it
 // runs on can't read what Critiqs shows. The root is passed in, never read from
@@ -16,48 +19,13 @@ import { type FakeBackend, fakeTransport } from "./fake-transport.tsx";
 // from or what has focus still sees inside it. An install's open root works as
 // before.
 
-const originalUrl = window.location.href;
-const SIGN_IN = "https://auth.example";
+const harness = createAppHarness();
 const TYPED = "Check move, colour and overlay: c v m o";
-const target = { purposeId: "review", recordKey: null, clues: { tagName: "button", role: null, label: "Review", path: "main:1/button:1" } };
-const anchor: Anchor = {
-  screen: "pilot",
-  viewState: {},
-  scope: "shared",
-  target,
-  evidence: { url: "https://prototype.example/pilot", capturedAt: 1, revision: "v1", persona: null, viewport: { width: 800, height: 600 }, marker: null, userAgent: null },
-};
-const summary: ThreadSummary = {
-  _id: "thread",
-  status: "open",
-  anchor,
-  location: null,
-  tags: [],
-  createdAt: 1,
-  lastMessageAt: 1,
-  messageCount: 1,
-  unread: false,
-  preview: { body: "Align the review button", authorName: "Dana", authorImageUrl: null },
-};
-const detail: ThreadDetail = {
-  _id: "thread",
-  status: "open",
-  anchor,
-  tags: [],
-  capture: { status: "failed", failureReason: "Blocked." },
-  createdAt: 1,
-  lastMessageAt: 1,
-  messageCount: 1,
-  projectId: "project",
-  statusChangedByName: null,
-  reattachedByName: null,
-  readState: { lastReadAt: 1, manualUnread: false },
-  messages: [
-    { _id: "message", body: "Align the review button", createdAt: 1, editedAt: null, revision: "v1", author: { name: "Dana", imageUrl: null }, isMine: false, reactions: [], mentions: [] },
-  ],
-};
+const anchor = createAnchorFixture();
+const summary = createThreadSummaryFixture({ anchor });
+const detail = createThreadDetailFixture({ anchor });
 const backend: FakeBackend = {
-  project: { _id: "project", name: "Pilot", tags: ["Bug"], createdAt: 1, reviewUrl: null, isOwner: true },
+  project: { ...DEFAULT_PROJECT, tags: ["Bug"] },
   threads: [summary],
   thread: detail,
 };
@@ -68,73 +36,38 @@ beforeAll(() => {
 });
 afterAll(() => restore());
 
-let root: Root | null = null;
-let host: HTMLElement | null = null;
-let page: HTMLElement | null = null;
-Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 afterEach(async () => {
-  await act(async () => root?.unmount());
-  root = null;
-  host?.remove();
-  host = null;
-  page?.remove();
-  page = null;
-  localStorage.clear();
-  (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL(originalUrl);
+  await harness.cleanup();
 });
 
 function prototypePage() {
-  page = document.createElement("main");
-  const button = document.createElement("button");
-  button.setAttribute("data-critiqs-id", "review");
-  button.textContent = "Review";
-  button.getBoundingClientRect = () => new DOMRect(40, 80, 120, 30);
-  button.getClientRects = () => [new DOMRect(40, 80, 120, 30)] as unknown as DOMRectList;
-  (button as unknown as { checkVisibility: () => boolean }).checkVisibility = () => true;
-  page.append(button);
-  document.body.append(page);
-  // Comment mode picks whatever is under the pointer.
-  document.elementFromPoint = () => button;
-  return { button };
+  return harness.addPageButton({ pickFromPoint: true });
 }
 
-async function frames() {
-  for (let i = 0; i < 3; i++) await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
-}
+const frames = () => flushFrames();
 
 /** Critiqs mounted in a root of the given mode; counts every read of the host's `shadowRoot`. */
 async function mount(mode: "open" | "closed", { sidebarOpen = false } = {}) {
-  (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL("https://prototype.example/pilot");
-  const payload = btoa(JSON.stringify({ sub: "dana", name: "Dana", email: "dana@example.com" }));
-  localStorage.setItem(`critiqs:session:${SIGN_IN}`, JSON.stringify({ accessToken: `header.${payload}.signature`, refreshToken: "fixture", expiresAt: Date.now() + 900_000 }));
-  localStorage.setItem("critiqs:sidebar-open", JSON.stringify(sidebarOpen));
-  const attached = attachHost(document.body, { mode });
-  host = attached.host;
   const reads = { count: 0 };
-  const own = Object.getOwnPropertyDescriptor(Element.prototype, "shadowRoot")?.get;
-  Object.defineProperty(host, "shadowRoot", {
-    configurable: true,
-    get() {
-      reads.count++;
-      return own?.call(this) ?? null;
+  const mounted = await harness.mount({
+    backend,
+    mode,
+    useAttachHost: true,
+    sidebarOpen,
+    deployment: { presetTags: true },
+    onHostCreated: (host) => {
+      const own = Object.getOwnPropertyDescriptor(Element.prototype, "shadowRoot")?.get;
+      Object.defineProperty(host, "shadowRoot", {
+        configurable: true,
+        get() {
+          reads.count++;
+          return own?.call(this) ?? null;
+        },
+      });
     },
   });
-  root = createRoot(attached.container);
-  const session = new Session(SIGN_IN, localStorage, async () => new Response(null, { status: 204 }));
-  const deployment = { backendUrl: "https://backend.convex.cloud", siteUrl: "https://backend.convex.site", signInUrl: SIGN_IN, transport: "convex", signIn: null, presetTags: true } as const;
-  await act(async () =>
-    root!.render(
-      <TransportContext.Provider value={fakeTransport(backend)}>
-        <App props={{ projectId: "project", getContext: () => ({ screen: "pilot" }) }} deployment={deployment} session={session} host={attached.host} shadow={attached.shadow} />
-      </TransportContext.Provider>,
-    ),
-  );
-  await frames();
-  return { shadow: attached.shadow, reads };
+  return { host: mounted.host, shadow: mounted.shadow, reads };
 }
-
-const valueSetter = (field: HTMLInputElement | HTMLTextAreaElement) =>
-  Object.getOwnPropertyDescriptor(field instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype, "value")!.set!;
 
 /**
  * Types text with key events as a browser delivers them: each key goes to the
@@ -149,10 +82,7 @@ async function typeKeys(field: HTMLElement, text: string) {
     if (!down.defaultPrevented) {
       if (field.isContentEditable) await typeInto(field, fieldText(field) + key);
       else if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) {
-        await act(async () => {
-          valueSetter(field).call(field, field.value + key);
-          field.dispatchEvent(new Event("input", { bubbles: true }));
-        });
+        await setFieldValue(field, field.value + key);
       }
     }
     await act(async () => void field.dispatchEvent(new KeyboardEvent("keyup", { key, bubbles: true, composed: true })));
@@ -167,16 +97,13 @@ const button = (shadow: ShadowRoot, label: string) => shadow.querySelector<HTMLB
 
 /** Clears a text input as selecting all and deleting would. */
 async function clear(field: HTMLInputElement) {
-  await act(async () => {
-    valueSetter(field).call(field, "");
-    field.dispatchEvent(new Event("input", { bubbles: true }));
-  });
+  await setFieldValue(field, "");
 }
 
 test("in a closed root the toolbar renders, the page layer draws pins and outlines, the page reads no shadow root, and Critiqs never reads host.shadowRoot", async () => {
   const { button: target } = prototypePage();
-  const { shadow, reads } = await mount("closed");
-  expect(host!.shadowRoot).toBeNull();
+  const { host, shadow, reads } = await mount("closed");
+  expect(host.shadowRoot).toBeNull();
   reads.count = 0;
   expect(shadow.querySelector(".toolbar")).not.toBeNull();
   expect(shadow.querySelectorAll(".pin").length).toBe(1);
@@ -257,7 +184,7 @@ for (const mode of ["closed", "open"] as const) {
 }
 
 test("in a closed root, choosing a menu item with the mouse runs it: the menu doesn't take the press for a click elsewhere", async () => {
-  prototypePage();
+  const { page } = prototypePage();
   const { shadow } = await mount("closed");
   await act(async () => shadow.querySelector<HTMLButtonElement>("button.who")!.click());
   const item = Array.from(shadow.querySelectorAll<HTMLElement>("[role='menuitem']")).find((element) => element.textContent === "Change display name…")!;
@@ -273,6 +200,6 @@ test("in a closed root, choosing a menu item with the mouse runs it: the menu do
   await frames();
   await act(async () => shadow.querySelector<HTMLButtonElement>("button.who")!.click());
   expect(shadow.querySelector("[role='menu']")).not.toBeNull();
-  await act(async () => void page!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true, clientX: 600, clientY: 500 })));
+  await act(async () => void page.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true, clientX: 600, clientY: 500 })));
   expect(shadow.querySelector("[role='menu']")).toBeNull();
 });
