@@ -160,6 +160,8 @@ export class Browser {
     const extensions = [options.extensionDir, ...(options.others ?? [])].join(",");
     // A fixed port (CRITIQS_DEVTOOLS_PORT) is the first Chrome's; each further Chrome the run opens takes the next one.
     const port = process.env.CRITIQS_DEVTOOLS_PORT ? Number(process.env.CRITIQS_DEVTOOLS_PORT) + launches++ : 0;
+    // Chrome writes DevToolsActivePort for a port it picks (a profile used again may hold the last start's); clear any stale file before starting.
+    if (port === 0) await rm(join(profile, "DevToolsActivePort"), { force: true });
     const chrome = Bun.spawn(
       [
         chromePath(),
@@ -184,14 +186,15 @@ export class Browser {
     process.once("exit", () => chrome.kill());
     let debugging = "";
     for (let attempt = 0; attempt < 150 && debugging === ""; attempt++) {
-      // Chrome writes DevToolsActivePort for a port it picks (a profile used again may hold the last start's); a given port is asked directly.
-    if (port === 0) await rm(join(profile, "DevToolsActivePort"), { force: true });
       const active = port === 0 ? await Bun.file(join(profile, "DevToolsActivePort")).text().catch(() => "") : `${port}\n`;
-      const candidate = active.includes("\n") ? `http://127.0.0.1:${active.split("\n")[0]}` : "";
+      const candidate = active.includes("\n") ? `http://127.0.0.1:${active.split("\n")[0]!.trim()}` : "";
       if (candidate !== "" && (await fetch(`${candidate}/json/version`).then((response) => response.ok, () => false))) debugging = candidate;
       else await Bun.sleep(100);
     }
-    if (debugging === "") throw new Error("Chrome didn't start.");
+    if (debugging === "") {
+      chrome.kill();
+      throw new Error("Chrome didn't start.");
+    }
     const { chromium } = await playwright(options.scratch);
     const browser = await chromium.connectOverCDP(debugging);
     const context = browser.contexts()[0];
