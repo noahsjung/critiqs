@@ -2465,7 +2465,11 @@ configuration, and prices live in Autumn.
   deployment sets `CRITIQS_BILLING=autumn` and `AUTUMN_SECRET_KEY`. It ships
   publicly, so self-hosters receive it, turned off.
 - The Autumn customer id is the Critiqs organization id. Critiqs reports to the
-  `ai_credits` meter the exact credits each request cost.
+  `ai_credits` meter the exact credits each request cost, as soon as it is
+  recorded. A report that fails waits a growing pause; `dispatch.ts` checks
+  every minute, only with billing on, for reports due another try and for those
+  a run took but never finished. Every try carries the report's own
+  `Idempotency-Key`, so Autumn counts it once.
 - Autumn's webhook (checked with `AUTUMN_WEBHOOK_SECRET`) tells Critiqs which
   plan an organization has paid for. Critiqs also reconciles plans with Autumn
   on a schedule.
@@ -2638,17 +2642,20 @@ SQLite; Convex sends the emails.
   (`notificationEmails.ts`), whose 512 MiB of memory holds the largest
   emails; building one measured at most about 170 MiB under Node, beyond the
   default runtime's 64 MiB. An every-minute default-runtime mutation
-  (`dispatch.ts`) checks the four minute-cadence queues (mention/reply emails,
-  plan alerts, tag grouping, and outgoing agent webhooks) with indexed limit-1
-  lookups and schedules each Node action only when its queue has due work or an
-  expired lease. It never starts a worker while the last run it started is
-  still going, as a cron wouldn't: it keeps each worker's last run in `settings`
-  and asks Convex for its state, only when work is due. A slow mail service can
-  hold a run past its two-minute leases, and a second run would take over emails
-  the first is still sending and use up their attempts. A run that crashes or
-  reaches Convex's ten-minute limit counts as over, so the next check starts
-  another once its leases end. Checks look ten seconds ahead, since a worker takes
-  a moment to start, so a dead run's leases don't wait for one more check.
+  (`dispatch.ts`) checks the minute-cadence queues (mention/reply emails, plan
+  alerts, tag grouping, outgoing agent webhooks, and, with billing on, usage
+  reports) with indexed limit-1 lookups and schedules each queue's action only
+  when it has due work or an expired lease. With billing on, it starts a second
+  check for usage, whose own transaction keeps a stream of new usage from
+  holding up mail and webhooks. It never starts a worker while the last run it
+  started is still going, as a cron wouldn't: it keeps each worker's last run in
+  `settings` and asks Convex for its state, only when work is due. A slow mail
+  service can hold a run past its two-minute leases, and a second run would take
+  over emails the first is still sending and use up their attempts. A run that
+  crashes or reaches Convex's ten-minute limit counts as over, so the next check
+  starts another once its leases end. Checks look ten seconds ahead, since a
+  worker takes a moment to start, so a dead run's leases don't wait for one more
+  check.
 - **Images in email:** captures need a signed-in reviewer to view, and Convex
   storage links open for anyone who has them, so emails never link to a
   capture. The worker reads the image from its own storage and attaches it

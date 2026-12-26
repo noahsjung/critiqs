@@ -10,8 +10,8 @@ const modules = Object.fromEntries(
     .map((file) => [`../convex/${file}`, () => import(`${convexDir}${file}`)]),
 );
 
-/** A fresh test deployment; with `limits`, Convex's per-transaction read and write limits are enforced. */
-export function setup(options: { limits?: boolean } = {}) {
+/** A fresh test deployment; with `limits`, Convex's per-transaction read and write limits are enforced, or the given lower ones. */
+export function setup(options: { limits?: boolean | { documentsRead?: number; bytesRead?: number; databaseQueries?: number } } = {}) {
   return convexTest({ schema, modules, transactionLimits: options.limits ?? false });
 }
 

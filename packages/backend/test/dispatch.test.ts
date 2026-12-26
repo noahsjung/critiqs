@@ -101,19 +101,22 @@ async function seedParents(t: ReturnType<typeof setup>, now: number) {
   });
 }
 
-test("crons.ts schedules dispatch:run every minute instead of the four Node actions, leaving billing and clean-up intact", () => {
+test("crons.ts schedules dispatch:run every minute instead of the background workers, leaving clean-up intact", () => {
   const entries = Object.values(crons.crons as Record<string, { name: string; schedule: { type: string; minutes?: number } }>);
   const minuteNames = entries
     .filter((entry) => entry.schedule.type === "interval" && entry.schedule.minutes === 1)
     .map((entry) => entry.name)
     .sort();
-  expect(minuteNames).toEqual(["billing:reportUsage", "dispatch:run"]);
+  expect(minuteNames).toEqual(["dispatch:run"]);
 
   const allNames = entries.map((entry) => entry.name);
   expect(allNames).not.toContain("notificationEmails:deliver");
   expect(allNames).not.toContain("notificationEmails:deliverPlanAlerts");
   expect(allNames).not.toContain("ai:groupTags");
   expect(allNames).not.toContain("webhookDelivery:deliver");
+  expect(allNames).not.toContain("billing:reportUsage");
+  expect(allNames).toContain("billing:reconcile");
+  expect(allNames).toContain("billing:cleanUp");
   expect(allNames).toContain("notifications:cleanUp");
   expect(allNames).toContain("captures:cleanUp");
   expect(allNames).toContain("uploads:cleanUp");

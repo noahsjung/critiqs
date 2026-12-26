@@ -34,7 +34,8 @@ import { billingPricesValidator } from "./lib/validators";
 // payment details; Autumn tells Critiqs what changed through its webhook
 // (`/critiqs/billing/autumn` in `http.ts`), and a daily check catches anything
 // a webhook missed. Critiqs AI credits paying organizations use are reported
-// as soon as they are recorded, and again each minute until Autumn has them.
+// as soon as they are recorded, and again until Autumn has them: `dispatch.ts`
+// checks each minute for reports due another try or left by a run that died.
 // All of it is off unless `CRITIQS_BILLING=autumn` and
 // `AUTUMN_SECRET_KEY` are set.
 
@@ -453,6 +454,19 @@ async function giveUp(ctx: MutationCtx, row: Doc<"billingUsage">, now: number, r
   await ctx.db.patch(row._id, { status: "failed", finishedAt: now, reason, claimToken: undefined, leaseUntil: undefined });
 }
 
+/** Usage reports due by `at`: those waiting, then those a run took but never finished. */
+export async function dueUsage(ctx: QueryCtx, at: number, limit: number): Promise<Doc<"billingUsage">[]> {
+  const waiting = await ctx.db
+    .query("billingUsage")
+    .withIndex("by_status_due", (q) => q.eq("status", "pending").lte("dueAt", at))
+    .take(limit);
+  const abandoned = await ctx.db
+    .query("billingUsage")
+    .withIndex("by_status_lease", (q) => q.eq("status", "sending").lte("leaseUntil", at))
+    .take(limit - waiting.length);
+  return [...waiting, ...abandoned];
+}
+
 /**
  * Takes reports that are due, and those a run took but never finished, to send.
  * A report already tried and now too old is failed instead: Autumn may have
@@ -463,16 +477,8 @@ export const claimUsage = internalMutation({
   args: { claimToken: v.string(), limit: v.number() },
   handler: async (ctx, { claimToken, limit }) => {
     const now = Date.now();
-    const due = await ctx.db
-      .query("billingUsage")
-      .withIndex("by_status_due", (q) => q.eq("status", "pending").lte("dueAt", now))
-      .take(limit);
-    const abandoned = await ctx.db
-      .query("billingUsage")
-      .withIndex("by_status_lease", (q) => q.eq("status", "sending").lte("leaseUntil", now))
-      .take(limit - due.length);
     const claimed = [];
-    for (const row of [...due, ...abandoned]) {
+    for (const row of await dueUsage(ctx, now, limit)) {
       if (row.attempts > 0 && !sendableAt(row.createdAt, now)) {
         await giveUp(ctx, row, now, TOO_LATE_TO_SEND);
         continue;
