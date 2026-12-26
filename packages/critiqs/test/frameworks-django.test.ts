@@ -4,7 +4,9 @@ import { dirname, join } from "node:path";
 import { FRAMEWORKS } from "../bin/frameworks/index.mjs";
 import { runInit } from "../bin/init.mjs";
 import type { EnvConvention, Plan, Settings } from "../bin/frameworks/types.d.mts";
-import { tempFolder } from "./temp-folder.ts";
+import { tempFolders } from "./temp-folder.ts";
+
+const tempFolder = tempFolders();
 
 const django = FRAMEWORKS.find((adapter) => adapter.id === "django")!;
 const PROJECT = "j12345678901234567890123456789012";

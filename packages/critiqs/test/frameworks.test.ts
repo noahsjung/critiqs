@@ -2,7 +2,9 @@ import { expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { detectApp, FRAMEWORKS } from "../bin/frameworks/index.mjs";
-import { tempFolder } from "./temp-folder.ts";
+import { tempFolders } from "./temp-folder.ts";
+
+const tempFolder = tempFolders();
 
 function app(files: Record<string, string>) {
   const root = tempFolder("critiqs-framework-");

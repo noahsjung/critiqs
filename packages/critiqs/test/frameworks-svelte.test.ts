@@ -4,7 +4,9 @@ import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { detectApp, FRAMEWORKS } from "../bin/frameworks/index.mjs";
 import type { FileWrite, Plan, Settings } from "../bin/frameworks/types.d.mts";
-import { tempFolder } from "./temp-folder.ts";
+import { tempFolders } from "./temp-folder.ts";
+
+const tempFolder = tempFolders();
 
 const svelte = FRAMEWORKS.find((adapter) => adapter.id === "svelte")!;
 

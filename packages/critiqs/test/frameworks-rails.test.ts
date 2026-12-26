@@ -5,7 +5,9 @@ import { dirname, join } from "node:path";
 import { FRAMEWORKS } from "../bin/frameworks/index.mjs";
 import { runInit } from "../bin/init.mjs";
 import type { FileWrite, Plan, PlanOptions, Settings } from "../bin/frameworks/types.d.mts";
-import { tempFolder } from "./temp-folder.ts";
+import { tempFolders } from "./temp-folder.ts";
+
+const tempFolder = tempFolders();
 
 const rails = FRAMEWORKS.find((adapter) => adapter.id === "rails")!;
 

@@ -3,12 +3,13 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const folders: string[] = [];
-afterAll(() => folders.splice(0).forEach((folder) => rmSync(folder, { recursive: true, force: true })));
-
-/** A new folder for a scratch app, removed when the test file ends. */
-export function tempFolder(prefix: string): string {
-  const folder = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), prefix));
-  folders.push(folder);
-  return folder;
+/** Makes scratch folders for one test file and removes them when that file ends. */
+export function tempFolders(): (prefix: string) => string {
+  const folders: string[] = [];
+  afterAll(() => folders.splice(0).forEach((folder) => rmSync(folder, { recursive: true, force: true })));
+  return (prefix: string) => {
+    const folder = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), prefix));
+    folders.push(folder);
+    return folder;
+  };
 }

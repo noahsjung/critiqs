@@ -7,7 +7,9 @@ import { dirname, join } from "node:path";
 import { detectApp, FRAMEWORKS } from "../bin/frameworks/index.mjs";
 import { runInit } from "../bin/init.mjs";
 import type { EnvConvention, FileWrite, Plan, Settings } from "../bin/frameworks/types.d.mts";
-import { tempFolder } from "./temp-folder.ts";
+import { tempFolders } from "./temp-folder.ts";
+
+const tempFolder = tempFolders();
 
 const solid = FRAMEWORKS.find((adapter) => adapter.id === "solid")!;
 
