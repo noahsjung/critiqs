@@ -436,9 +436,11 @@ export function defineAddressContract(name: string, fresh: () => ContractBackend
       const projectId = await create(backend, dana, `Filler ${project}`);
       await setList(backend, dana, projectId, Array.from({ length: 20 }, (_, index) => `https://*-y${project}-${index}.acme.com`));
     }
+    // 101st pattern does not match beta-app, so First is strictly the only matching project:
+    // returning "choose" proves the partial-scan cap forced a choice rather than a second match doing so.
     const last = await create(backend, dana, "Last");
-    await setList(backend, dana, last, ["https://*-app.acme.com"]);
-    expect((await lookup(backend, dana, "https://beta-app.acme.com")).status).toBe("choose");
+    await setList(backend, dana, last, ["https://*-other.acme.com"]);
+    expect(await found(backend, dana, "https://beta-app.acme.com")).toEqual({ status: "choose", names: ["First"] });
   });
 
   test(`${name}: a pattern finds an origin longer than an address may be`, async () => {
@@ -459,7 +461,13 @@ export function defineAddressContract(name: string, fresh: () => ContractBackend
     });
     await setList(backend, dana, projectId, ["https://old.acme.com"]);
     expect(await found(backend, dana, "https://old.acme.com")).toEqual({ status: "found", names: ["From before"] });
-    expect((await backend.run((store) => store.projects.get(projectId)))!.organizationId).toEqual(expect.any(String));
+    const adopted = await backend.run(async (store) => {
+      const user = (await store.users.byToken(dana.tokenIdentifier))!;
+      const project = (await store.projects.get(projectId))!;
+      return { projectOrgId: project.organizationId, homeOrgId: user.homeOrganizationId };
+    });
+    expect(adopted.homeOrgId).toBeDefined();
+    expect(adopted.projectOrgId).toBe(adopted.homeOrgId);
   });
 
   const add = (backend: ContractBackend, who: Identity, projectId: string, address: string) =>
@@ -523,7 +531,12 @@ export function defineAddressContract(name: string, fresh: () => ContractBackend
       setList(backend, dana, projectId, [...readByDana, "https://one.acme.com"]),
       setList(backend, kim, projectId, [...readByKim, "https://two.acme.com"]),
     ]);
-    expect(await listOf(backend, dana, projectId)).toHaveLength(2);
+    const afterReplace = await listOf(backend, dana, projectId);
+    expect(
+      afterReplace.length === 2 &&
+        afterReplace[0] === "https://acme.com" &&
+        (afterReplace[1] === "https://one.acme.com" || afterReplace[1] === "https://two.acme.com"),
+    ).toBe(true);
 
     await setList(backend, dana, projectId, ["https://acme.com"]);
     await Promise.all([add(backend, dana, projectId, "https://one.acme.com"), add(backend, kim, projectId, "https://two.acme.com")]);

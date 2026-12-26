@@ -1,7 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import { api } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
-import { anchor, reviewer, setup, upload as uploadFile } from "./harness";
+import { anchor, reviewer, upload as uploadFile } from "./harness";
+import { accessOutcome, applyTestEnv, setupReviewTeam } from "./review-harness";
 
 // Who can review a project, on Convex: the functions and routes only Convex
 // has (mockups, page copies, captures served over HTTP, uploads, AI calls),
@@ -11,13 +12,14 @@ const PAGE = '<html><head></head><body data-critiqs-node="1"><button data-critiq
 const source = { url: "https://proto.example/users/alex", screen: "user-details", viewState: {}, revision: null, persona: null };
 const failed = { status: "failed" as const, failureReason: "x" };
 const page = { numItems: 40, cursor: null };
-const site = process.env.CONVEX_SITE_URL;
+let restoreEnv: (() => void) | null = null;
 afterEach(() => {
-  if (site === undefined) delete process.env.CONVEX_SITE_URL;
-  else process.env.CONVEX_SITE_URL = site;
+  restoreEnv?.();
+  restoreEnv = null;
 });
 
 const REFUSED = "This project is limited to members of its organization. Ask one of its admins to invite you.";
+const outcome = accessOutcome;
 
 /**
  * Dana's project with a captured thread and a mockup with its thread, limited
@@ -26,12 +28,10 @@ const REFUSED = "This project is limited to members of its organization. Ask one
  */
 async function limitedProject() {
   // Uploads are reserved at the deployment's own address.
-  process.env.CONVEX_SITE_URL ??= "https://test.convex.site";
-  const t = setup();
-  const dana = t.withIdentity(reviewer("Dana"));
-  const lee = t.withIdentity(reviewer("Lee"));
-  const riley = t.withIdentity(reviewer("Riley"));
-  const projectId = await dana.mutation(api.projects.create, { name: "Pilot" });
+  if (process.env.CONVEX_SITE_URL === undefined) {
+    restoreEnv = applyTestEnv({ CONVEX_SITE_URL: "https://test.convex.site" });
+  }
+  const { t, dana, lee, riley, projectId } = await setupReviewTeam();
   /**
    * A file `who` uploads, or Dana when `who` may not upload here: then the
    * operation using it is refused for who is asking, not for the file.
@@ -63,25 +63,11 @@ async function limitedProject() {
     capture: failed,
     mockup: { mockupId, snapshotId, node: 2 },
   });
-  const [organization] = await dana.query(api.organizations.mine, {});
-  await dana.mutation(api.organizations.invite, { organizationId: organization!.id, email: "riley@example.com", role: "member" });
-  await riley.mutation(api.users.sync, {});
   return { t, dana, lee, riley, projectId, threadId, failedThreadId, mockupId, snapshotId, mockupThreadId, upload, copy };
 }
 
 type Fixture = Awaited<ReturnType<typeof limitedProject>>;
 type Client = Fixture["lee"];
-
-/** What an attempt came to: "allowed", or its refusal's message. */
-async function outcome(work: Promise<unknown>): Promise<string> {
-  try {
-    await work;
-    return "allowed";
-  } catch (error) {
-    const data = (error as { data?: { message?: string } }).data;
-    return data?.message ?? (error as Error).message;
-  }
-}
 
 /** Every Convex-only function on a project or on something in it. Deleting comes last. */
 function convexOperations(f: Fixture, own: { threadId: Id<"threads">; mockupId: Id<"mockups">; mockupThreadId: Id<"threads"> }) {

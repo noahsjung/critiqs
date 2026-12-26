@@ -1,55 +1,31 @@
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { PROJECT_RESTORE_WINDOW_MS } from "@critiqs/core";
-import { frameHostHash } from "@critiqs/server/review-links";
 import { sha256Hex } from "@critiqs/server";
 import { api, internal } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import { anchor, reviewer, setup, upload } from "./harness";
+import { mockResendFetch } from "./resend-harness";
+import { applyTestEnv, errorCode, resolveFrameHost, REVIEW_PROXY_ENV } from "./review-harness";
 
-const SECRET = "proxy-secret-for-tests-0123456789abcdefghij";
-const ENV: Record<string, string> = {
-  CRITIQS_REVIEW_PROXY_URL: "http://review.localhost:5260",
-  CRITIQS_PROXY_SECRET: SECRET,
-  CRITIQS_WEB_URL: "https://critiqs.example",
-  CONVEX_SITE_URL: "https://test.convex.site",
-  CRITIQS_AUTH_ISSUER: "https://test.convex.site",
-};
 const CLEARED = ["CRITIQS_WEB_RISK_API_KEY", "CRITIQS_REVIEW_TEST_UNSAFE_HOSTS", "RESEND_API_KEY", "CRITIQS_EMAIL_FROM", "CRITIQS_PLANS"];
-const saved = new Map<string, string | undefined>();
-const nativeFetch = globalThis.fetch;
+let restoreEnv: (() => void) | null = null;
+let restoreResend: (() => void) | null = null;
 
 beforeEach(() => {
-  for (const name of [...Object.keys(ENV), ...CLEARED]) saved.set(name, process.env[name]);
-  Object.assign(process.env, ENV);
-  for (const name of CLEARED) delete process.env[name];
+  restoreEnv = applyTestEnv(REVIEW_PROXY_ENV, CLEARED);
 });
 
 afterEach(() => {
-  globalThis.fetch = nativeFetch;
+  restoreResend?.();
+  restoreResend = null;
   setSystemTime();
-  for (const [name, value] of saved) {
-    if (value === undefined) delete process.env[name];
-    else process.env[name] = value;
-  }
+  restoreEnv?.();
+  restoreEnv = null;
 });
 
-async function errorCode(work: Promise<unknown>): Promise<string | null> {
-  try {
-    await work;
-    return null;
-  } catch (error) {
-    return (error as { data?: { code?: string } }).data?.code ?? "error";
-  }
-}
-
 async function resolve(t: ReturnType<typeof setup>, frameOrigin: string) {
-  const label = new URL(frameOrigin).hostname.split(".")[0]!;
-  const response = await t.fetch("/internal/review/v1/resolve", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${SECRET}` },
-    body: JSON.stringify({ hostHash: await frameHostHash(label) }),
-  });
-  return { status: response.status, body: response.ok ? ((await response.json()) as { kind: string }) : null };
+  const response = await resolveFrameHost(t, frameOrigin);
+  return { status: response.status, body: response.status >= 200 && response.status < 300 ? (JSON.parse(response.body) as { kind: string }) : null };
 }
 
 test("Convex: /critiqs/config advertises projectDeletion and /critiqs/health reports soft-deleted projects as missing", async () => {
@@ -153,24 +129,13 @@ test("Convex: soft delete immediately revokes review links, ends shared builds, 
 });
 
 test("Convex: soft delete emails organization admins once (idempotent) and indexes purgeAfter", async () => {
-  process.env.RESEND_API_KEY = "re_test_key";
-  process.env.CRITIQS_EMAIL_FROM = "Critiqs <noreply@critiqs.example>";
-  const sent: { to: string; subject: string; text: string; idempotencyKey: string | null }[] = [];
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input);
-    if (url === "https://api.resend.com/emails") {
-      const body = JSON.parse(String(init?.body)) as { to: string[]; subject: string; text: string };
-      const headers = new Headers(init?.headers);
-      sent.push({
-        to: body.to[0]!,
-        subject: body.subject,
-        text: body.text,
-        idempotencyKey: headers.get("Idempotency-Key"),
-      });
-      return Response.json({ id: "email_1" });
-    }
-    return await nativeFetch(input, init);
-  }) as typeof fetch;
+  const resend = mockResendFetch({
+    apiKey: "re_test_key",
+    from: "Critiqs <noreply@critiqs.example>",
+    emailId: "email_1",
+  });
+  restoreResend = resend.restore;
+  const sent = resend.sent;
 
   const start = Date.UTC(2026, 11, 7, 16, 0, 0);
   setSystemTime(new Date(start));
@@ -191,14 +156,14 @@ test("Convex: soft delete emails organization admins once (idempotent) and index
   await t.finishAllScheduledFunctions(() => undefined);
   expect(first.deletedAt).toBeGreaterThanOrEqual(start);
   expect(first.purgeAfter).toBe(first.deletedAt + PROJECT_RESTORE_WINDOW_MS);
-  expect(sent.map((e) => e.to).sort()).toEqual(["dana@example.com", "kim@example.com"]);
+  expect(sent.map((e) => e.body.to[0]).sort()).toEqual(["dana@example.com", "kim@example.com"]);
   for (const email of sent) {
-    expect(email.subject).toBe("Billing portal was deleted from Dana's organization");
-    expect(email.text).toContain("Kim (kim@example.com) deleted the project Billing portal from Dana's organization on Dec 7, 2026 (UTC).");
-    expect(email.text).toContain("It's kept until Jan 6, 2027 (UTC).");
-    expect(email.text).toContain("https://critiqs.example/projects");
-    expect(email.text).toContain("deleted for good.");
-    expect(email.text).toContain("You get this email as an admin of Dana's organization.");
+    expect(email.body.subject).toBe("Billing portal was deleted from Dana's organization");
+    expect(email.body.text).toContain("Kim (kim@example.com) deleted the project Billing portal from Dana's organization on Dec 7, 2026 (UTC).");
+    expect(email.body.text).toContain("It's kept until Jan 6, 2027 (UTC).");
+    expect(email.body.text).toContain("https://critiqs.example/projects");
+    expect(email.body.text).toContain("deleted for good.");
+    expect(email.body.text).toContain("You get this email as an admin of Dana's organization.");
     expect(email.idempotencyKey).toContain(`critiqs-project-deleted:${projectId}:${first.deletedAt}:`);
   }
 

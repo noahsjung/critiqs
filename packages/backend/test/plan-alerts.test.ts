@@ -2,31 +2,20 @@ import { afterEach, expect, test } from "bun:test";
 import { api, internal } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import { reviewer, setup } from "./harness";
+import { mockResendFetch } from "./resend-harness";
 
-const realFetch = globalThis.fetch;
+let restoreResend: (() => void) | null = null;
 afterEach(() => {
-  globalThis.fetch = realFetch;
+  restoreResend?.();
+  restoreResend = null;
   delete process.env.CRITIQS_PLANS;
-  delete process.env.RESEND_API_KEY;
-  delete process.env.CRITIQS_EMAIL_FROM;
 });
-
-/** Captures Resend requests. */
-function resend() {
-  const sent: { headers: Record<string, string>; body: any }[] = [];
-  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-    if (!String(input).startsWith("https://api.resend.com/")) return realFetch(input as Request, init);
-    sent.push({ headers: Object.fromEntries(new Headers(init?.headers).entries()), body: JSON.parse(await new Response(init?.body).text()) });
-    return Response.json({ id: "email" });
-  }) as typeof fetch;
-  return sent;
-}
 
 test("a Plus organization's admins get one email through Resend when its included credits run out, and one when none are left", async () => {
   process.env.CRITIQS_PLANS = "enabled";
-  process.env.RESEND_API_KEY = "re_key";
-  process.env.CRITIQS_EMAIL_FROM = "Critiqs <hello@critiqs.example>";
-  const sent = resend();
+  const resend = mockResendFetch();
+  restoreResend = resend.restore;
+  const sent = resend.sent;
   const t = setup();
   const dana = t.withIdentity(reviewer("Dana"));
   const projectId = await dana.mutation(api.projects.create, { name: "Pilot", reviewUrl: "https://proto.example/" });

@@ -1,50 +1,31 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { STATUS_CHECK_MS } from "@critiqs/server";
-import { addJiraIssue, adfText, JIRA_STANDIN_CLIENT_ID, JIRA_STANDIN_SECRET, type JiraStandIn, jiraIssueWebhook, jiraStandIn, jiraTimestamp } from "@critiqs/server/jira-standin";
+import { addJiraIssue, adfText, type JiraStandIn, jiraIssueWebhook, jiraTimestamp } from "@critiqs/server/jira-standin";
 import { api } from "../convex/_generated/api";
 import { anchor, reviewer, setup } from "./harness";
 import { thread as getThread } from "./pages";
+import { createJiraStandInHarness, FAILED_CAPTURE } from "./tracker-harness";
 
 // The attacks the security reviews of the Linear tickets port made, against
 // Jira Cloud on Convex: hostile people (display names and thread text with
 // Markdown and HTML, a page address the thread's author sends), a removed
 // member's token, a webhook from another site, and an unbounded body.
 
-const KEY = "operator-encryption-key-".padEnd(48, "x");
-const SITE = "https://backend.example";
-const ENV = ["CRITIQS_AI_ENCRYPTION_KEY", "CRITIQS_JIRA_CLIENT_ID", "CRITIQS_JIRA_CLIENT_SECRET", "CRITIQS_JIRA_API_URL", "CRITIQS_JIRA_AUTH_URL", "CRITIQS_JIRA_SITES_URL", "CONVEX_SITE_URL", "CRITIQS_AUTH_ISSUER"];
-const saved = Object.fromEntries(ENV.map((name) => [name, process.env[name]]));
-const failedCapture = { status: "failed" as const, failureReason: "Blocked" };
-
-let server: ReturnType<typeof Bun.serve>;
+const failedCapture = FAILED_CAPTURE;
+const harness = createJiraStandInHarness({
+  users: [
+    { accountId: "557058:lee", email: "lee@example.com", name: "Lee Park", apiToken: "ATATT-lee" },
+    { accountId: "557058:riley", email: "riley@example.com", name: "Riley", apiToken: "ATATT-riley" },
+  ],
+});
 let jira: JiraStandIn;
-beforeAll(() => {
-  server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (request) => jira.handle(request) });
-});
-afterAll(() => server.stop(true));
+
+beforeAll(() => harness.start());
+afterAll(() => harness.stop());
 beforeEach(() => {
-  const origin = `http://127.0.0.1:${server.port}`;
-  jira = jiraStandIn({
-    users: [
-      { accountId: "557058:lee", email: "lee@example.com", name: "Lee Park", apiToken: "ATATT-lee" },
-      { accountId: "557058:riley", email: "riley@example.com", name: "Riley", apiToken: "ATATT-riley" },
-    ],
-  });
-  process.env.CRITIQS_AI_ENCRYPTION_KEY = KEY;
-  process.env.CRITIQS_JIRA_API_URL = origin;
-  process.env.CRITIQS_JIRA_AUTH_URL = origin;
-  process.env.CRITIQS_JIRA_SITES_URL = origin;
-  process.env.CONVEX_SITE_URL = SITE;
-  process.env.CRITIQS_AUTH_ISSUER = "https://auth.example";
-  process.env.CRITIQS_JIRA_CLIENT_ID = JIRA_STANDIN_CLIENT_ID;
-  process.env.CRITIQS_JIRA_CLIENT_SECRET = JIRA_STANDIN_SECRET;
+  jira = harness.reset();
 });
-afterEach(() => {
-  for (const name of ENV) {
-    if (saved[name] === undefined) delete process.env[name];
-    else process.env[name] = saved[name];
-  }
-});
+afterEach(() => harness.restore());
 
 /** Every link mark a Jira document carries. */
 function links(document: unknown): string[] {
@@ -59,19 +40,8 @@ function links(document: unknown): string[] {
   return found;
 }
 
-/** Signs `who` in to Jira through the backend's window and the stand-in's consent page. */
-async function connect(t: ReturnType<typeof setup>, who: ReturnType<ReturnType<typeof setup>["withIdentity"]>, account: string) {
-  const started = await who.action(api.trackers.startSignIn, { tracker: "jira", site: "acme" });
-  const start = await t.fetch("/trackers/jira/start", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ state: started.state, binding: started.binding }) });
-  const cookie = (start.headers.get("Set-Cookie") ?? "").split(";")[0]!;
-  const authorize = new URL(start.headers.get("Location")!);
-  const accepted = await jira.fetchFn(`http://127.0.0.1:${server.port}/authorize/allow`, {
-    method: "POST",
-    body: new URLSearchParams({ redirect_uri: authorize.searchParams.get("redirect_uri")!, state: authorize.searchParams.get("state")!, account }),
-  });
-  const back = new URL(accepted.headers.get("Location")!);
-  expect(await (await t.fetch(`${back.pathname}${back.search}`, { headers: { Cookie: cookie } })).text()).toContain("Jira is connected");
-}
+const connect = (t: ReturnType<typeof setup>, who: ReturnType<ReturnType<typeof setup>["withIdentity"]>, account: string) =>
+  harness.connect(t, who, account);
 
 test("Jira attack: display names and thread text with Markdown and HTML reach the issue and its comments as text, with only the thread's link", async () => {
   const t = setup();

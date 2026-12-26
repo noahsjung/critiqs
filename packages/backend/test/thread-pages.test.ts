@@ -2,46 +2,36 @@ import { expect, test } from "bun:test";
 import { api, internal } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import { anchor, reviewer, setup, upload } from "./harness";
+import { accessOutcome, setupReviewTeam } from "./review-harness";
 
 // Thread pages on Convex: the functions and the capture route a thread page
 // uses, on top of the shared contract every backend passes.
 
 const page = { numItems: 40, cursor: null };
 const NOTHING = "This thread doesn't exist, or you can't open it.";
+const outcome = accessOutcome;
 
 /**
  * Dana's captured thread in a project anyone may review: Lee replied, Riley
  * joined Dana's organization by invite, and Sam signed in but is neither.
  */
 async function pagedThread() {
-  const t = setup();
-  const [dana, lee, riley, sam] = ["Dana", "Lee", "Riley", "Sam"].map((name) => t.withIdentity(reviewer(name)));
-  const projectId = await dana!.mutation(api.projects.create, { name: "Pilot", reviewUrl: "https://proto.example/app", reviewAccess: "anyone" });
-  const threadId = await dana!.mutation(api.threads.create, {
+  const { t, dana, lee, riley, projectId, organizationId } = await setupReviewTeam({
+    reviewUrl: "https://proto.example/app",
+    reviewAccess: "anyone",
+  });
+  const sam = t.withIdentity(reviewer("Sam"));
+  const threadId = await dana.mutation(api.threads.create, {
     projectId,
     anchor,
     body: "Spacing",
     tags: [],
-    capture: { status: "captured", storageId: await upload(dana!, projectId, "png-bytes") },
+    capture: { status: "captured", storageId: await upload(dana, projectId, "png-bytes") },
   });
-  await lee!.mutation(api.threads.reply, { threadId, body: "Agreed", revision: null });
-  const [organization] = await dana!.query(api.organizations.mine, {});
-  await dana!.mutation(api.organizations.invite, { organizationId: organization!.id, email: "riley@example.com", role: "member" });
-  await riley!.mutation(api.users.sync, {});
-  await sam!.mutation(api.users.sync, {});
-  const key = await dana!.mutation(api.threads.pageKey, { threadId });
-  return { t, dana: dana!, lee: lee!, riley: riley!, sam: sam!, projectId, threadId, organizationId: organization!.id, key };
-}
-
-/** What an attempt came to: "allowed", or its refusal's message. */
-async function outcome(work: Promise<unknown>): Promise<string> {
-  try {
-    await work;
-    return "allowed";
-  } catch (error) {
-    const data = (error as { data?: { message?: string } }).data;
-    return data?.message ?? (error as Error).message;
-  }
+  await lee.mutation(api.threads.reply, { threadId, body: "Agreed", revision: null });
+  await sam.mutation(api.users.sync, {});
+  const key = await dana.mutation(api.threads.pageKey, { threadId });
+  return { t, dana, lee, riley, sam, projectId, threadId, organizationId, key };
 }
 
 test("a thread page opens through threads:page for the organization and the people in the thread, and nobody else", async () => {

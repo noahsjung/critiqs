@@ -1,39 +1,23 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { api } from "../convex/_generated/api";
 import { anchor, reviewer, setup } from "./harness";
+import { applyTestEnv, outcomeMessage, REVIEW_PROXY_ENV } from "./review-harness";
 
 // "Open in prototype" on a thread page offers the project's review link for
 // the address the comment was left on, to the project's owners and its
 // organization's members who may open the page,
 // and only while that link is still served to them.
 
-const ENV: Record<string, string> = {
-  CRITIQS_REVIEW_PROXY_URL: "http://review.localhost:5260",
-  CRITIQS_PROXY_SECRET: "proxy-secret-for-tests-0123456789abcdefghij",
-  CRITIQS_WEB_URL: "https://critiqs.example",
-  CONVEX_SITE_URL: "https://test.convex.site",
-  CRITIQS_AUTH_ISSUER: "https://test.convex.site",
-};
-const saved = new Map<string, string | undefined>();
+let restoreEnv: (() => void) | null = null;
 beforeEach(() => {
-  for (const name of [...Object.keys(ENV), "CRITIQS_WEB_RISK_API_KEY"]) saved.set(name, process.env[name]);
-  Object.assign(process.env, ENV);
-  delete process.env.CRITIQS_WEB_RISK_API_KEY;
+  restoreEnv = applyTestEnv(REVIEW_PROXY_ENV, ["CRITIQS_WEB_RISK_API_KEY"]);
 });
 afterEach(() => {
-  for (const [name, value] of saved) {
-    if (value === undefined) delete process.env[name];
-    else process.env[name] = value;
-  }
+  restoreEnv?.();
+  restoreEnv = null;
 });
 
-async function outcome<T>(work: Promise<T>): Promise<T | string> {
-  try {
-    return await work;
-  } catch (error) {
-    return (error as { data?: { message?: string } }).data?.message ?? (error as Error).message;
-  }
-}
+const outcome = outcomeMessage;
 
 test("a thread page's review link is the project's link for the comment's address, at its path, while it is served", async () => {
   const t = setup();
