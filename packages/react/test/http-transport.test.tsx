@@ -248,6 +248,33 @@ test("project usage asks for aiCredits only from a server that reports the overa
   ]);
 });
 
+test("setOverageCap refuses non-finite and out-of-range numbers before JSON serialization can coerce them to null", async () => {
+  const sent: unknown[] = [];
+  const fetchFn = async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/changes")) return Response.json({ version: 1 });
+    if (url.endsWith("/me")) return Response.json({ reviewer: { id: "u1", name: "Dana", email: "d@example.com", pictureUrl: null } });
+    sent.push(JSON.parse(String(init?.body ?? "null")));
+    return Response.json({ value: null });
+  };
+  const current = { ...deployment, overageCap: true };
+  const transport = httpTransport(current, new CookieSession(current.backendUrl, "email", fetchFn), fetchFn);
+  for (const invalid of [Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NaN, -1, 2.5, 100_000_001]) {
+    await expect(transport.setOverageCap({ organizationId: "org-1", cap: invalid })).rejects.toMatchObject({ code: "invalid" });
+  }
+  expect(sent).toEqual([]);
+
+  await transport.setOverageCap({ organizationId: "org-1", cap: 0 });
+  await transport.setOverageCap({ organizationId: "org-1", cap: 100_000_000 });
+  await transport.setOverageCap({ organizationId: "org-1", cap: null });
+  await transport.setOverageCap({ organizationId: "org-1", cap: "default" });
+  expect(sent).toEqual([
+    { organizationId: "org-1", cap: 0 },
+    { organizationId: "org-1", cap: 100_000_000 },
+    { organizationId: "org-1", cap: null },
+    { organizationId: "org-1", cap: "default" },
+  ]);
+});
+
 test("sites are asked for only from a server that reports them; it serves no review links, so none opens one", async () => {
   const asked: string[] = [];
   const sites = [{ origin: "https://app.acme.com", name: "Production", primary: true, linked: false }];

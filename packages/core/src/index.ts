@@ -31,3 +31,4 @@ export * from "./tickets.ts";
 export * from "./thumbnails.ts";
 export * from "./visibility.ts";
 export * from "./webhooks.ts";
+export * from "./overage-cap.ts";

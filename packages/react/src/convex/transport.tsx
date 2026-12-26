@@ -1,5 +1,5 @@
 import { api } from "@critiqs/backend/api";
-import { aggregateReactionsByMessage, loadExport, type Page, type ReactionRow, type ThreadDetail, type ThreadDetailPage } from "@critiqs/core";
+import { aggregateReactionsByMessage, isValidOverageCapNumber, loadExport, OVERAGE_CAP_INVALID_MESSAGE, type Page, type ReactionRow, type ThreadDetail, type ThreadDetailPage } from "@critiqs/core";
 import { ConvexProviderWithAuth, type ConvexReactClient, useConvexAuth, usePaginatedQuery } from "convex/react";
 import { ConvexError, type GenericId as Id } from "convex/values";
 import { type ReactNode, useCallback, useMemo, useSyncExternalStore } from "react";
@@ -8,7 +8,7 @@ import { uploadCapture, uploadFile } from "../capture-upload.ts";
 import { useUtcDay } from "../hooks.ts";
 import type { TokenSession } from "../session.ts";
 import type { NewCapture } from "@critiqs/core";
-import type { CritiqsTransport, MockupTransport, NewSnapshot, QueryState } from "../transport.ts";
+import { CritiqsRequestError, type CritiqsTransport, type MockupTransport, type NewSnapshot, type QueryState } from "../transport.ts";
 import { useAllPages, useQueryState } from "./queries.ts";
 
 /**
@@ -134,8 +134,12 @@ export function convexTransport(client: ConvexReactClient, deployment: Deploymen
     },
     siteReviewLink: async (projectId, origin, path) =>
       deployment.sites === true ? await client.query(api.reviewLinks.forSite, { projectId, origin, path }) : null,
-    setOverageCap: ({ organizationId, cap }) =>
-      change(mutation(api.organizations.setOverageCap, { organizationId: organizationId as Id<"organizations">, cap })),
+    setOverageCap: ({ organizationId, cap }) => {
+      if (typeof cap === "number" && !isValidOverageCapNumber(cap)) {
+        return Promise.reject(new CritiqsRequestError("invalid", OVERAGE_CAP_INVALID_MESSAGE));
+      }
+      return change(mutation(api.organizations.setOverageCap, { organizationId: organizationId as Id<"organizations">, cap: cap === 0 ? 0 : cap }));
+    },
     uploadImage,
     // Only a backend that reports thumbnails is asked for one or sent one; an older one would refuse `setThumbnail`.
     ...(deployment.thumbnails === true
