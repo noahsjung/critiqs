@@ -485,19 +485,35 @@ export function createReviewProxy(config: ProxyConfig, deps: ProxyDeps) {
    */
   const live = new Map<string, ReviewResolution>();
   const MAX_LIVE = 100_000;
+  const rememberLive = (label: string, lease: ReviewResolution) => {
+    live.delete(label);
+    live.set(label, lease);
+    if (live.size > MAX_LIVE) live.delete(live.keys().next().value!);
+  };
+  type Lookup = { kind: "lease"; lease: ReviewResolution } | { kind: "none" } | { kind: "unavailable" };
   /**
-   * Frame hosts each client key is asking about now, with how many requests
-   * wait on each and whether a miss has already been recorded for this
-   * in-flight group. A host in flight counts as a miss until it answers, so a
-   * burst of random hosts can't pass the limit before any miss is counted;
-   * many requests for one host (a page's files, before its first answer)
-   * count once even if the first request aborts before the directory settles.
+   * In-flight directory lookups for hosts not yet seen live, keyed by client
+   * key and frame label. A host in flight counts toward the client's lookup
+   * limit until the shared directory call settles, so a burst of random hosts
+   * can't pass the limit before any miss is counted, many concurrent requests
+   * for one host share one lookup and count once, and an unknown host still
+   * records its miss once even if every waiting caller aborts first.
    */
-  const pending = new Map<string, Map<string, { count: number; missRecorded: boolean }>>();
+  const pending = new Map<string, Map<string, Promise<Lookup>>>();
   /** Until when the directory is taken to be unreachable: a host not seen live isn't asked about meanwhile. */
   let unreachableUntil = 0;
 
-  type Lookup = { kind: "lease"; lease: ReviewResolution } | { kind: "none" } | { kind: "unavailable" };
+  const waitForLookup = (lookup: Promise<Lookup>, signal: AbortSignal): Promise<Lookup> => {
+    if (signal.aborted) return Promise.resolve({ kind: "unavailable" });
+    return new Promise<Lookup>((resolve) => {
+      const onAbort = () => resolve({ kind: "unavailable" });
+      signal.addEventListener("abort", onAbort, { once: true });
+      void lookup.then((result) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(result);
+      });
+    });
+  };
 
   /**
    * The lease a frame host stands for. The backend is asked about a host not
@@ -508,54 +524,63 @@ export function createReviewProxy(config: ProxyConfig, deps: ProxyDeps) {
    */
   const leaseFor = async (label: string, key: string, signal: AbortSignal): Promise<Lookup> => {
     const seen = live.get(label);
-    const known = seen !== undefined && seen.expiresAt > now();
-    let asking: Map<string, { count: number; missRecorded: boolean }> | undefined;
-    let entry: { count: number; missRecorded: boolean } | undefined;
-    if (!known) {
-      if (now() < unreachableUntil) return { kind: "unavailable" };
-      asking = pending.get(key) ?? new Map();
-      entry = asking.get(label);
-      if (entry !== undefined && entry.missRecorded) return { kind: "none" };
-      if (entry === undefined) {
-        let inFlight = 0;
-        for (const item of asking.values()) if (!item.missRecorded) inFlight++;
-        if (lookupMisses.usage(key).requests + inFlight >= limits.lookupMissesPerClient) return { kind: "none" };
-        entry = { count: 0, missRecorded: false };
-        asking.set(label, entry);
-        pending.set(key, asking);
-      }
-      entry.count++;
-    }
-    try {
+    if (seen !== undefined && seen.expiresAt > now()) {
+      if (signal.aborted) return { kind: "unavailable" };
       let lease: ReviewResolution | null;
       try {
         lease = await deps.directory.resolve(label, signal);
       } catch {
         if (signal.aborted) return { kind: "unavailable" };
         unreachableUntil = now() + 1_000;
-        return known && seen.cacheUntil > now() ? { kind: "lease", lease: seen } : { kind: "unavailable" };
+        return seen.cacheUntil > now() ? { kind: "lease", lease: seen } : { kind: "unavailable" };
       }
       if (lease === null) {
         live.delete(label);
-        if (entry !== undefined && !entry.missRecorded) {
-          entry.missRecorded = true;
-          lookupMisses.admit(key);
-        }
         return { kind: "none" };
       }
-      live.delete(label);
-      live.set(label, lease);
-      if (live.size > MAX_LIVE) live.delete(live.keys().next().value!);
+      rememberLive(label, lease);
       return { kind: "lease", lease };
-    } finally {
-      if (entry !== undefined && asking !== undefined) {
-        entry.count--;
-        if (entry.count === 0) {
-          if (asking.get(label) === entry) asking.delete(label);
-          if (asking.size === 0 && pending.get(key) === asking) pending.delete(key);
-        }
-      }
     }
+
+    if (signal.aborted) return { kind: "unavailable" };
+    if (now() < unreachableUntil) return { kind: "unavailable" };
+    const existing = pending.get(key);
+    let lookup = existing?.get(label);
+    if (lookup === undefined) {
+      const inFlight = existing?.size ?? 0;
+      if (lookupMisses.usage(key).requests + inFlight >= limits.lookupMissesPerClient) return { kind: "none" };
+      const asking = existing ?? new Map<string, Promise<Lookup>>();
+      if (existing === undefined) pending.set(key, asking);
+      let call: Promise<ReviewResolution | null>;
+      try {
+        call = Promise.resolve(deps.directory.resolve(label));
+      } catch (error) {
+        call = Promise.reject(error);
+      }
+      const next: Promise<Lookup> = call
+        .then(
+          (lease): Lookup => {
+            if (lease === null) {
+              live.delete(label);
+              lookupMisses.admit(key);
+              return { kind: "none" };
+            }
+            rememberLive(label, lease);
+            return { kind: "lease", lease };
+          },
+          (): Lookup => {
+            unreachableUntil = now() + 1_000;
+            return { kind: "unavailable" };
+          },
+        )
+        .finally(() => {
+          if (asking.get(label) === next) asking.delete(label);
+          if (asking.size === 0 && pending.get(key) === asking) pending.delete(key);
+        });
+      asking.set(label, next);
+      lookup = next;
+    }
+    return await waitForLookup(lookup, signal);
   };
 
   async function handle(request: Request, info: RequestInfo = { client: "" }): Promise<Response> {

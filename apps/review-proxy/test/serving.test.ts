@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import http from "node:http";
 import { DEFAULT_LIMITS, parseProxyConfig, type ProxyConfig, proxyPolicy } from "../src/config.ts";
-import { memoryDirectory, type MemoryLease } from "../src/directory.ts";
+import { memoryDirectory, type MemoryLease, type ReviewResolution } from "../src/directory.ts";
 import { createEgress } from "../src/egress.ts";
 import { cachedReputation, fixtureReputation } from "../src/reputation.ts";
 import { createReviewProxy } from "../src/server.ts";
@@ -119,17 +119,26 @@ const lease = (overrides: Partial<MemoryLease> = {}): MemoryLease => ({
   ...overrides,
 });
 
-function setup(options: { config?: ProxyConfig; leases?: MemoryLease[]; lookupMs?: number } = {}) {
+function setup(
+  options: {
+    config?: ProxyConfig;
+    leases?: MemoryLease[];
+    lookupMs?: number;
+    now?: () => number;
+    resolve?: (name: string, next: () => Promise<ReviewResolution | null>, signal?: AbortSignal) => Promise<ReviewResolution | null>;
+  } = {},
+) {
   const settings = options.config ?? config;
   const web = testWeb({ "proto.example.com": [v4(PUBLIC_A)], "cdn.example.net": [v4(PUBLIC_B)] }, { [PUBLIC_A]: ports.primary, [PUBLIC_B]: ports.cdn });
   const reputation = cachedReputation(fixtureReputation());
   const policy = proxyPolicy(settings);
-  const directory = memoryDirectory(options.leases ?? [lease()]);
+  const directory = memoryDirectory(options.leases ?? [lease()], options.now);
   let lookups = 0;
   const counted = {
     ...directory,
     resolve: async (name: string, signal?: AbortSignal) => {
       lookups++;
+      if (options.resolve !== undefined) return await options.resolve(name, () => directory.resolve(name), signal);
       if (options.lookupMs !== undefined) {
         await new Promise<void>((resolve, reject) => {
           if (signal?.aborted) return reject(signal.reason ?? new Error("aborted"));
@@ -154,6 +163,7 @@ function setup(options: { config?: ProxyConfig; leases?: MemoryLease[]; lookupMs
       asset: createEgress({ web, policy, reputation, userAgent: settings.assetUserAgent, limits: settings.limits, reputationScope: "origin" }),
     },
     assets: { runtime: { file: RUNTIME, body: "/* runtime */" }, layer: { file: "layer.0123456789abcdef.js", body: "/* layer */" } },
+    ...(options.now === undefined ? {} : { now: options.now }),
   });
   return { proxy, directory, lookups: () => lookups };
 }
@@ -285,8 +295,8 @@ describe("the per-client lookup limit", () => {
       expect(firstRes.status).toBe(index < DEFAULT_LIMITS.lookupMissesPerClient ? 503 : 404);
       expect(secondRes.status).toBe(404);
     }
-    // Exactly 2 directory calls per allowed miss (first aborted + second settled), then blocked at the limit.
-    expect(lookups()).toBe(DEFAULT_LIMITS.lookupMissesPerClient * 2);
+    // Exactly 1 shared directory call per allowed miss (reused by both concurrent callers), then blocked at the limit.
+    expect(lookups()).toBe(DEFAULT_LIMITS.lookupMissesPerClient);
     const beforeExtra = lookups();
     expect((await ask(proxy, "/", { host: `${uniqueLabel(999)}.${DOMAIN}`, client: "198.51.100.77" })).status).toBe(404);
     expect(lookups()).toBe(beforeExtra);
@@ -305,6 +315,208 @@ describe("the per-client lookup limit", () => {
     const atLimit = lookups();
     expect((await ask(proxy, "/", { host: `${randomLabel()}.${DOMAIN}`, client: "198.51.100.88" })).status).toBe(404);
     expect(lookups()).toBe(atLimit);
+  });
+
+  const deferred = () => {
+    let resolve!: () => void;
+    const promise = new Promise<void>((res) => {
+      resolve = res;
+    });
+    return { promise, resolve };
+  };
+  const raceAbort = <T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> => {
+    if (signal === undefined) return promise;
+    if (signal.aborted) return Promise.reject(signal.reason ?? new Error("aborted"));
+    return new Promise<T>((resolve, reject) => {
+      const stop = () => reject(signal.reason ?? new Error("aborted"));
+      signal.addEventListener("abort", stop, { once: true });
+      void promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop));
+    });
+  };
+  const flushMicrotasks = async () => {
+    for (let index = 0; index < 5; index++) await Promise.resolve();
+  };
+  const distinctLabel = (prefix: string, index: number) => {
+    const alphabet = "abcdefghijklmnopqrstuvwxyz234567";
+    return `v-${prefix}${alphabet[index % 32]!.repeat(23)}${alphabet[Math.floor(index / 32) % 32]!}${alphabet[index % 32]!}`;
+  };
+
+  test("single caller aborting before an unknown-host lookup settles still records the miss and hits the cap", async () => {
+    const gates: { started: ReturnType<typeof deferred>; release: ReturnType<typeof deferred> }[] = [];
+    const { proxy, lookups } = setup({
+      resolve: (_name, next, signal) => {
+        const gate = gates.shift();
+        if (gate === undefined) return raceAbort(next(), signal);
+        gate.started.resolve();
+        const settled = gate.release.promise.then(() => next());
+        return raceAbort(settled, signal);
+      },
+    });
+    const client = "198.51.100.91";
+    for (let index = 0; index < DEFAULT_LIMITS.lookupMissesPerClient + 5; index++) {
+      const gate = { started: deferred(), release: deferred() };
+      if (index < DEFAULT_LIMITS.lookupMissesPerClient) gates.push(gate);
+      const host = `${distinctLabel("s", index)}.${DOMAIN}`;
+      const abort = new AbortController();
+      const pendingRequest = ask(proxy, "/", { host, client, signal: abort.signal });
+      if (index < DEFAULT_LIMITS.lookupMissesPerClient) {
+        await gate.started.promise;
+        abort.abort();
+        expect((await pendingRequest).status).toBe(503);
+        gate.release.resolve();
+        await flushMicrotasks();
+      } else {
+        abort.abort();
+        expect((await pendingRequest).status).toBe(404);
+      }
+    }
+    expect(lookups()).toBe(DEFAULT_LIMITS.lookupMissesPerClient);
+    const beforeExtra = lookups();
+    expect((await ask(proxy, "/", { host: `${distinctLabel("s", 999)}.${DOMAIN}`, client })).status).toBe(404);
+    expect(lookups()).toBe(beforeExtra);
+  });
+
+  test("a burst of aborted unknown-host lookups stays bounded while in flight and records misses once settled", async () => {
+    const release = deferred();
+    let started = 0;
+    const { proxy, lookups } = setup({
+      resolve: (_name, next, signal) => {
+        started++;
+        const settled = release.promise.then(() => next());
+        return raceAbort(settled, signal);
+      },
+    });
+    const client = "198.51.100.95";
+    const controllers = Array.from({ length: DEFAULT_LIMITS.lookupMissesPerClient + 15 }, () => new AbortController());
+    const requests = controllers.map((controller, index) => ask(proxy, "/", { host: `${distinctLabel("b", index)}.${DOMAIN}`, client, signal: controller.signal }));
+    for (const controller of controllers) controller.abort();
+    const responses = await Promise.all(requests);
+    expect(responses.filter((response) => response.status === 503).length).toBe(DEFAULT_LIMITS.lookupMissesPerClient);
+    expect(responses.filter((response) => response.status === 404).length).toBe(15);
+    expect(started).toBe(DEFAULT_LIMITS.lookupMissesPerClient);
+    // While those 30 background lookups are still unsettled, another unknown host is still refused immediately.
+    expect((await ask(proxy, "/", { host: `${distinctLabel("b", 998)}.${DOMAIN}`, client })).status).toBe(404);
+    expect(lookups()).toBe(DEFAULT_LIMITS.lookupMissesPerClient);
+    release.resolve();
+    await flushMicrotasks();
+    // After settling, all 30 misses are recorded and pending is cleaned up; new unknown hosts stay blocked.
+    expect((await ask(proxy, "/", { host: `${distinctLabel("b", 999)}.${DOMAIN}`, client })).status).toBe(404);
+    expect(lookups()).toBe(DEFAULT_LIMITS.lookupMissesPerClient);
+  });
+
+  test("multiple concurrent callers all aborting before an unknown-host lookup settles record the miss exactly once", async () => {
+    const started = deferred();
+    const release = deferred();
+    const inFlight = new Map<string, Promise<ReviewResolution | null>>();
+    const { proxy, lookups } = setup({
+      resolve: (name, next, signal) => {
+        let shared = inFlight.get(name);
+        if (shared === undefined && name === distinctLabel("m", 0)) {
+          started.resolve();
+          shared = release.promise.then(() => next()).finally(() => inFlight.delete(name));
+          inFlight.set(name, shared);
+        }
+        return raceAbort(shared ?? next(), signal);
+      },
+    });
+    const client = "198.51.100.92";
+    const host = `${distinctLabel("m", 0)}.${DOMAIN}`;
+    const controllers = Array.from({ length: 5 }, () => new AbortController());
+    const requests = controllers.map((controller) => ask(proxy, "/", { host, client, signal: controller.signal }));
+    await started.promise;
+    for (const controller of controllers) controller.abort();
+    const responses = await Promise.all(requests);
+    expect(responses.every((response) => response.status === 503)).toBe(true);
+    release.resolve();
+    await flushMicrotasks();
+
+    const afterGroup = lookups();
+    for (let index = 1; index <= DEFAULT_LIMITS.lookupMissesPerClient - 1; index++) {
+      expect((await ask(proxy, "/", { host: `${distinctLabel("m", index)}.${DOMAIN}`, client })).status).toBe(404);
+    }
+    // Exactly 29 more distinct hosts reach the directory, proving the 5 aborted callers recorded 1 miss (not 0 or 5).
+    expect(lookups() - afterGroup).toBe(DEFAULT_LIMITS.lookupMissesPerClient - 1);
+    const atLimit = lookups();
+    expect((await ask(proxy, "/", { host: `${distinctLabel("m", 999)}.${DOMAIN}`, client })).status).toBe(404);
+    expect(lookups()).toBe(atLimit);
+  });
+
+  test("aborting before a known-host lookup or transient directory error settles records no miss and leaks no rejection", async () => {
+    let time = Date.now();
+    const knownStarted = deferred();
+    const knownRelease = deferred();
+    const errorStarted = deferred();
+    const errorRelease = deferred();
+    const errorHostLabel = distinctLabel("e", 0);
+    const { proxy, lookups } = setup({
+      now: () => time,
+      leases: [lease({ expiresAt: time + 600_000 })],
+      resolve: (name, next, signal) => {
+        if (name === LABEL) {
+          knownStarted.resolve();
+          const settled = knownRelease.promise.then(() => next());
+          return raceAbort(settled, signal);
+        }
+        if (name === errorHostLabel) {
+          errorStarted.resolve();
+          const settled = errorRelease.promise.then(() => Promise.reject(new Error("directory unavailable")));
+          return raceAbort(settled, signal);
+        }
+        return raceAbort(next(), signal);
+      },
+    });
+
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      // 1. Caller aborts while a valid (not-yet-cached) host is resolving: no miss recorded.
+      const knownClient = "198.51.100.93";
+      const abortKnown = new AbortController();
+      const knownReq = ask(proxy, "/", { host: `${LABEL}.${DOMAIN}`, client: knownClient, signal: abortKnown.signal });
+      await knownStarted.promise;
+      abortKnown.abort();
+      expect((await knownReq).status).toBe(503);
+      knownRelease.resolve();
+      await flushMicrotasks();
+
+      const beforeKnownMisses = lookups();
+      for (let index = 0; index < DEFAULT_LIMITS.lookupMissesPerClient; index++) {
+        expect((await ask(proxy, "/", { host: `${distinctLabel("k", index)}.${DOMAIN}`, client: knownClient })).status).toBe(404);
+      }
+      expect(lookups() - beforeKnownMisses).toBe(DEFAULT_LIMITS.lookupMissesPerClient);
+      const afterKnownMisses = lookups();
+      expect((await ask(proxy, "/", { host: `${distinctLabel("k", 999)}.${DOMAIN}`, client: knownClient })).status).toBe(404);
+      expect(lookups()).toBe(afterKnownMisses);
+      // The host that resolved in the background was remembered live and still serves even after the miss cap is reached.
+      expect((await ask(proxy, "/", { host: `${LABEL}.${DOMAIN}`, client: knownClient })).status).toBe(200);
+
+      // 2. Caller aborts while a lookup fails with a transient directory error: no miss and no unhandled rejection.
+      const errorClient = "198.51.100.94";
+      const abortError = new AbortController();
+      const errorReq = ask(proxy, "/", { host: `${errorHostLabel}.${DOMAIN}`, client: errorClient, signal: abortError.signal });
+      await errorStarted.promise;
+      abortError.abort();
+      expect((await errorReq).status).toBe(503);
+      errorRelease.resolve();
+      await Bun.sleep(10);
+      expect(unhandled).toEqual([]);
+
+      // Advance past the 1s directory-unreachable cooldown; all 30 misses are still available.
+      time += 1_001;
+      const beforeErrorMisses = lookups();
+      for (let index = 1; index <= DEFAULT_LIMITS.lookupMissesPerClient; index++) {
+        expect((await ask(proxy, "/", { host: `${distinctLabel("e", index)}.${DOMAIN}`, client: errorClient })).status).toBe(404);
+      }
+      expect(lookups() - beforeErrorMisses).toBe(DEFAULT_LIMITS.lookupMissesPerClient);
+      const afterErrorMisses = lookups();
+      expect((await ask(proxy, "/", { host: `${distinctLabel("e", 999)}.${DOMAIN}`, client: errorClient })).status).toBe(404);
+      expect(lookups()).toBe(afterErrorMisses);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
   });
 });
 
