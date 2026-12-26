@@ -2,47 +2,43 @@ import { afterEach, expect, test } from "bun:test";
 import type { TicketsConfig, TrackerAccountView } from "@critiqs/core";
 import { ConvexError } from "convex/values";
 import { act, type ReactNode } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { App } from "../src/App.tsx";
 import type { Deployment } from "../src/deployment.ts";
-import { Session } from "../src/session.ts";
-import { TransportContext } from "../src/transport.ts";
 import { YourTrackersDialog } from "../src/ui/YourTrackersDialog.tsx";
-import { type FakeBackend, fakeTransport } from "./fake-transport.tsx";
+import {
+  createAppHarness,
+  DEFAULT_PROJECT,
+  findButton,
+  flushFrames,
+  setFieldValue,
+} from "./app-harness.tsx";
+import type { FakeBackend } from "./fake-transport.tsx";
 
 // Your trackers, a person's own tracker accounts, offered from the avatar menu
 // where the backend stores tickets and offers a tracker: connecting Linear
 // through its sign-in window or with a pasted API key, the Created from
 // Critiqs default, and Disconnect.
 
-Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-const originalUrl = window.location.href;
+const harness = createAppHarness();
 const originalOpen = window.open;
 const originalSubmit = HTMLFormElement.prototype.submit;
-const SIGN_IN = "https://auth.example";
 const BY_TOKEN: TicketsConfig = { trackers: [{ id: "linear", signIn: "token" }] };
 const BY_SIGN_IN: TicketsConfig = { trackers: [{ id: "linear", signIn: "oauth" }] };
 const CONNECTED: TrackerAccountView = { tracker: "linear", method: "oauth", accountName: "Dana Smith", site: "Acme", connectedAt: 1, attribution: true };
 
-let root: Root | null = null;
-let host: HTMLElement | null = null;
-let container: HTMLElement | null = null;
+let currentMounted: { unmount: () => Promise<void> } | null = null;
+let currentDialog: { rerender: (node: ReactNode, data: FakeBackend) => Promise<void>; unmount: () => Promise<void> } | null = null;
+
 afterEach(async () => {
-  await act(async () => root?.unmount());
-  root = null;
-  host?.remove();
-  host = null;
-  container?.remove();
-  container = null;
-  localStorage.clear();
+  await harness.cleanup();
+  currentMounted = null;
+  currentDialog = null;
   window.open = originalOpen;
   HTMLFormElement.prototype.submit = originalSubmit;
-  (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL(originalUrl);
 });
 
 function backend(overrides: Partial<FakeBackend> = {}): FakeBackend {
   return {
-    project: { _id: "project", name: "Pilot", tags: [], createdAt: 1, reviewUrl: null, isOwner: true },
+    project: DEFAULT_PROJECT,
     threads: [],
     trackers: { accounts: [] },
     calls: [],
@@ -52,47 +48,33 @@ function backend(overrides: Partial<FakeBackend> = {}): FakeBackend {
 
 /** The whole interface, signed in, in a shadow root as on a prototype. */
 async function mount(data: FakeBackend, tickets: Deployment["tickets"]) {
-  (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL("https://prototype.example/pilot");
-  const payload = btoa(JSON.stringify({ sub: "dana", name: "Dana", email: "dana@example.com" }));
-  localStorage.setItem(`critiqs:session:${SIGN_IN}`, JSON.stringify({ accessToken: `header.${payload}.signature`, refreshToken: "fixture", expiresAt: Date.now() + 900_000 }));
-  host = document.createElement("critiqs-root");
-  document.body.append(host);
-  const shadow = host.attachShadow({ mode: "open" });
-  const inner = document.createElement("div");
-  shadow.append(inner);
-  root = createRoot(inner);
-  const session = new Session(SIGN_IN, localStorage, async () => new Response(null, { status: 204 }));
-  const deployment: Deployment = { backendUrl: "https://backend.convex.cloud", siteUrl: "https://backend.convex.site", signInUrl: SIGN_IN, transport: "convex", signIn: null, personalAi: true, tickets };
-  await act(async () =>
-    root!.render(
-      <TransportContext.Provider value={fakeTransport(data)}>
-        <App props={{ projectId: "project", getContext: () => ({ screen: "pilot" }) }} deployment={deployment} session={session} host={host!} shadow={host!.shadowRoot!} />
-      </TransportContext.Provider>,
-    ),
-  );
-  await settle();
-  return shadow;
+  await currentMounted?.unmount();
+  const mounted = await harness.mount({
+    backend: data,
+    deployment: { personalAi: true, tickets },
+    frameDelayMs: 10,
+  });
+  currentMounted = mounted;
+  return mounted.shadow;
 }
 
 /** The dialog on its own, rendered again with the backend's current data by `rerender`. */
 async function render(node: ReactNode, data: FakeBackend) {
-  container = document.body.appendChild(document.createElement("div"));
-  root = createRoot(container);
-  await rerender(node, data);
-  return container;
+  await currentDialog?.unmount();
+  const mounted = await harness.mountNode(node, { backend: data, frames: 3, frameDelayMs: 10 });
+  currentDialog = {
+    rerender: (nextNode, nextData) => mounted.rerender(nextNode, nextData),
+    unmount: mounted.unmount,
+  };
+  return mounted.container;
 }
 
 async function rerender(node: ReactNode, data: FakeBackend) {
-  await act(async () => root!.render(<TransportContext.Provider value={fakeTransport(data)}>{node}</TransportContext.Provider>));
-  await settle();
+  await currentDialog!.rerender(node, data);
 }
 
-async function settle() {
-  for (let i = 0; i < 3; i++) await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
-}
-
-const button = (scope: ParentNode, text: string) =>
-  [...scope.querySelectorAll("button")].find((candidate) => candidate.textContent?.trim() === text || candidate.getAttribute("aria-label") === text) ?? null;
+const settle = () => flushFrames(3, 10);
+const button = findButton;
 
 async function click(element: Element | null | undefined) {
   if (element == null) throw new Error("Nothing to click");
@@ -102,10 +84,7 @@ async function click(element: Element | null | undefined) {
 
 async function type(field: HTMLInputElement | null, text: string) {
   if (field === null) throw new Error("No field");
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, text);
-    field.dispatchEvent(new Event("input", { bubbles: true }));
-  });
+  await setFieldValue(field, text);
 }
 
 async function openMenu(shadow: ShadowRoot) {
@@ -146,8 +125,6 @@ test("Your trackers isn't offered where the backend reports no tickets, or its t
   await openMenu(shadow);
   expect(button(shadow, "Your AI…")).not.toBeNull();
   expect(button(shadow, "Your trackers…")).toBeNull();
-  await act(async () => root?.unmount());
-  host?.remove();
   shadow = await mount(backend({ trackers: undefined }), BY_TOKEN);
   await openMenu(shadow);
   expect(button(shadow, "Your trackers…")).toBeNull();
@@ -242,8 +219,6 @@ test("with Linear sign-in, Use an API key instead connects with a pasted key; wi
   expect(data.calls).toEqual([{ name: "connectTrackerWithToken", args: { tracker: "linear", token: "lin_api_123" } }]);
   expect(notes).toEqual(["Linear connected"]);
 
-  await act(async () => root?.unmount());
-  container?.remove();
   const byToken = await render(<YourTrackersDialog offered={BY_TOKEN} onClose={() => undefined} notify={() => undefined} />, backend());
   expect(button(byToken, "Connect Linear")).not.toBeNull();
   expect(button(byToken, "Use an API key instead")).toBeNull();

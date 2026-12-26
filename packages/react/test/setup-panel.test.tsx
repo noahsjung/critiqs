@@ -1,16 +1,10 @@
-import type { ProjectAddressEntry, ProjectInfo, ProjectSite, ProjectUsage, TicketsConfig, TrackerAccountView } from "@critiqs/core";
+import type { ProjectAddressEntry, ProjectInfo, ProjectSite, ProjectUsage, TicketsConfig } from "@critiqs/core";
 import { expect, test } from "bun:test";
-import { act } from "react";
-import { createRoot } from "react-dom/client";
-import { TransportContext } from "../src/transport.ts";
-import { OpenBillingContext } from "../src/ui/BillingDialog.tsx";
-import { Setup } from "../src/ui/Setup.tsx";
-import { type FakeBackend, fakeTransport } from "./fake-transport.tsx";
-
-Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+import type { FakeBackend } from "./fake-transport.tsx";
+import { DEFAULT_SETUP_PROJECT, type RenderSetupOptions, renderSetupHarness } from "./setup-harness.tsx";
 
 const MB = 1024 * 1024;
-const project: ProjectInfo = { _id: "project", name: "Pilot", tags: [], createdAt: 1, reviewUrl: null, isOwner: true };
+const project: ProjectInfo = DEFAULT_SETUP_PROJECT;
 const free: ProjectUsage = {
   plan: "Free",
   rows: [
@@ -38,53 +32,21 @@ async function renderSetup(
     reviewLinksAt = null,
     addressEdits = false,
     sites = false,
-  }: { billing?: ((organizationId?: string) => void) | null; configured?: boolean; reviewLinksAt?: ((projectId: string) => string) | null; addressEdits?: boolean; sites?: boolean } = {},
+    trackers,
+  }: Pick<RenderSetupOptions, "billing" | "configured" | "reviewLinksAt" | "addressEdits" | "sites" | "trackers"> = {},
 ) {
-  const host = document.createElement("div");
-  document.body.append(host);
-  const root = createRoot(host);
-  const copied: string[] = [];
-  const transport = fakeTransport({ project, threads: [], ...backend });
-  await act(async () =>
-    root.render(
-      <TransportContext.Provider value={transport}>
-        <OpenBillingContext.Provider value={billing === null ? null : { open: billing, organizationId: "acme" }}>
-          <Setup
-            backLabel="Back to comments"
-            reviewer={{ id: "u_dana", name: "Dana", email: "dana@example.com", pictureUrl: null }}
-            signedIn
-            onSignIn={() => {}}
-            configuredProjectId={configured ? "project" : null}
-            browserProjectId={configured ? null : "project"}
-            onUseProject={() => {}}
-            onDone={() => {}}
-            notify={(message) => copied.push(message)}
-            reviewLinksAt={reviewLinksAt}
-            addressEdits={addressEdits}
-            sites={sites}
-          />
-        </OpenBillingContext.Provider>
-      </TransportContext.Provider>,
-    ),
-  );
-  const plan = () => host.querySelector<HTMLElement>('section[aria-label="Plan"]');
-  const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>("button")].find((entry) => entry.textContent === label);
+  const view = await renderSetupHarness(backend, { project, billing, configured, reviewLinksAt, addressEdits, sites, trackers });
+  const plan = () => view.host.querySelector<HTMLElement>('section[aria-label="Plan"]');
   return {
-    host,
+    ...view,
     plan,
-    button,
-    copied,
+    copied: view.notes,
     rows: () =>
       [...plan()!.querySelectorAll(".usage-meter, .usage-unlimited")].map((row) => {
         const meter = row.querySelector('[role="meter"]');
         return [row.textContent, meter?.className ?? null];
       }),
     meters: () => [...plan()!.querySelectorAll('[role="meter"]')].map((meter) => [meter.getAttribute("aria-label"), meter.getAttribute("aria-valuetext")]),
-    click: async (target: HTMLElement) => await act(async () => target.click()),
-    done: async () => {
-      await act(async () => root.unmount());
-      host.remove();
-    },
   };
 }
 
@@ -338,10 +300,7 @@ test("with a website, owners change the review address in one line under Sites, 
   expect(line.querySelector(".warning")!.textContent).toContain("Only people on this computer or its private network");
   await setup.click(setup.button("Change")!);
   const field = line.querySelector<HTMLInputElement>("input")!;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "https://staging.acme.com/app/");
-    field.dispatchEvent(new Event("input", { bubbles: true }));
-  });
+  await setup.setInputValue(field, "https://staging.acme.com/app/");
   await setup.click(setup.button("Save")!);
   expect(calls).toContainEqual({ name: "setReviewUrl", args: { projectId: "project", reviewUrl: "https://staging.acme.com/app/" } });
   await setup.done();
@@ -369,43 +328,28 @@ test("without a website, owners still edit the review address and the address li
 });
 
 test("project setup offers Your trackers once the project exists, saying which trackers are connected, where the backend has tickets", async () => {
-  const host = document.createElement("div");
-  document.body.append(host);
-  const root = createRoot(host);
   const opened: string[] = [];
-  const render = async (trackers: { offered: TicketsConfig; onOpen: () => void } | undefined, accounts: TrackerAccountView[]) => {
-    const transport = fakeTransport({ project, threads: [], trackers: { accounts } });
-    await act(async () =>
-      root.render(
-        <TransportContext.Provider value={transport}>
-          <Setup
-            backLabel="Back to comments"
-            reviewer={{ id: "u_dana", name: "Dana", email: "dana@example.com", pictureUrl: null }}
-            signedIn
-            onSignIn={() => {}}
-            configuredProjectId="project"
-            browserProjectId={null}
-            onUseProject={() => {}}
-            onDone={() => {}}
-            notify={() => {}}
-            {...(trackers === undefined ? {} : { trackers })}
-          />
-        </TransportContext.Provider>,
-      ),
-    );
-  };
   const offered: TicketsConfig = { trackers: [{ id: "linear", signIn: "oauth" }, { id: "github", signIn: "oauth" }, { id: "jira", signIn: "token" }], threadTickets: true };
-  await render({ offered, onOpen: () => opened.push("your trackers") }, []);
-  const section = () => host.querySelector('section[aria-label="Your trackers"]');
+  const setup = await renderSetup({ trackers: { accounts: [] } }, { trackers: { offered, onOpen: () => opened.push("your trackers") } });
+  const section = () => setup.host.querySelector('section[aria-label="Your trackers"]');
   expect(section()!.querySelector(".ds-nav-row")!.textContent).toBe("Your trackersNone connected");
   expect(section()!.textContent).toContain("Connect Linear, GitHub Issues, or Jira to turn comments into tickets, as you.");
-  await act(async () => section()!.querySelector<HTMLButtonElement>(".ds-nav-row")!.click());
+  await setup.click(section()!.querySelector<HTMLButtonElement>(".ds-nav-row")!);
   expect(opened).toEqual(["your trackers"]);
-  await render({ offered, onOpen: () => {} }, [{ tracker: "jira", method: "token", accountName: "Dana", site: "acme.atlassian.net", connectedAt: 1, attribution: true }, { tracker: "linear", method: "oauth", accountName: "Dana", site: "Acme", connectedAt: 1, attribution: true }]);
+  await setup.render({
+    backend: {
+      trackers: {
+        accounts: [
+          { tracker: "jira", method: "token", accountName: "Dana", site: "acme.atlassian.net", connectedAt: 1, attribution: true },
+          { tracker: "linear", method: "oauth", accountName: "Dana", site: "Acme", connectedAt: 1, attribution: true },
+        ],
+      },
+    },
+    trackers: { offered, onOpen: () => {} },
+  });
   expect(section()!.querySelector(".ds-nav-row .value")!.textContent).toBe("Linear, Jira");
   // Without tickets on the backend, no row.
-  await render(undefined, []);
+  await setup.render({ backend: { trackers: { accounts: [] } }, trackers: undefined });
   expect(section()).toBeNull();
-  await act(async () => root.unmount());
-  host.remove();
+  await setup.done();
 });

@@ -1,14 +1,10 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import type { Anchor, ThreadDetail, ThreadSummary } from "@critiqs/core";
+import type { ThreadDetail, ThreadSummary } from "@critiqs/core";
 import { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { App, type MockupPlace, type ReviewSurface } from "../src/App.tsx";
-import { attachHost } from "../src/connect.tsx";
+import type { MockupPlace, ReviewSurface } from "../src/App.tsx";
 import type { CritiqsProps } from "../src/host.ts";
 import { mountCritiqs } from "../src/mount.tsx";
 import { PageLink } from "../src/page-layer/link.ts";
-import { Session } from "../src/session.ts";
-import { TransportContext } from "../src/transport.ts";
 import { setSidebarWidth, SIDEBAR_WIDTH } from "../src/ui/sidebar-width.tsx";
 import {
   activeViewportPushWidth,
@@ -20,20 +16,23 @@ import {
   SIDEBAR_OPEN_ATTR,
   SIDEBAR_WIDTH_VAR,
 } from "../src/ui/viewport-push.ts";
-import { type FakeBackend, fakeTransport } from "./fake-transport.tsx";
+import {
+  createAnchorFixture,
+  createAppHarness,
+  createThreadDetailFixture,
+  createThreadSummaryFixture,
+  DEFAULT_PROJECT,
+  flushFrames,
+} from "./app-harness.tsx";
+import type { FakeBackend } from "./fake-transport.tsx";
 import { measured, pageState, scriptedPage } from "./scripted-page.tsx";
 
-Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-
-const SIGN_IN = "https://auth.example";
+const harness = createAppHarness();
 const originalWidth = window.innerWidth;
 const originalHeight = window.innerHeight;
 const originalMatchMedia = window.matchMedia;
 const originalGetAnimations = Element.prototype.getAnimations;
 const originalFetch = globalThis.fetch;
-
-let root: Root | null = null;
-let host: HTMLElement | null = null;
 
 function setViewport(width: number, height = 800) {
   Object.defineProperty(window, "innerWidth", { value: width, configurable: true, writable: true });
@@ -42,78 +41,39 @@ function setViewport(width: number, height = 800) {
 }
 
 function mockReducedMotion(matches: boolean) {
-  const listeners = new Set<() => void>();
-  let current = matches;
   window.matchMedia = ((query: string) => ({
-    matches: query === "(prefers-reduced-motion: reduce)" ? current : false,
+    matches: query === "(prefers-reduced-motion: reduce)" ? matches : false,
     media: query,
     onchange: null,
-    addEventListener: (_type: string, listener: () => void) => void listeners.add(listener),
-    removeEventListener: (_type: string, listener: () => void) => void listeners.delete(listener),
-    addListener: (listener: () => void) => void listeners.add(listener),
-    removeListener: (listener: () => void) => void listeners.delete(listener),
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+    addListener: () => undefined,
+    removeListener: () => undefined,
     dispatchEvent: () => true,
   })) as unknown as typeof window.matchMedia;
-  return {
-    set(next: boolean) {
-      current = next;
-      for (const listener of listeners) listener();
-    },
-  };
 }
 
-async function frames(count = 3) {
-  for (let i = 0; i < count; i++) await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
-}
-
-function signInTokens() {
-  const payload = btoa(JSON.stringify({ sub: "dana", name: "Dana", email: "dana@example.com" }));
-  return { accessToken: `header.${payload}.signature`, refreshToken: "fixture", expiresAt: Date.now() + 900_000 };
-}
+const frames = (count = 3) => flushFrames(count);
 
 function threadFixture(): { summary: ThreadSummary; detail: ThreadDetail } {
-  const target = { purposeId: "hero-cta", recordKey: null, clues: { tagName: "button", role: null, label: "Publish", path: "main:1/button:1" } };
-  const anchor: Anchor = {
-    screen: "pilot",
-    viewState: {},
-    scope: "shared",
-    target,
-    evidence: {
-      url: "https://prototype.example/pilot",
-      capturedAt: 1,
-      revision: null,
-      persona: null,
-      viewport: { width: 1280, height: 800 },
-      marker: { x: 800, y: 120, width: 120, height: 36 },
-      userAgent: "Browser",
-    },
-  };
+  const anchor = createAnchorFixture({
+    purposeId: "hero-cta",
+    label: "Publish",
+    revision: null,
+    viewport: { width: 1280, height: 800 },
+    marker: { x: 800, y: 120, width: 120, height: 36 },
+    userAgent: "Browser",
+  });
   return {
-    summary: {
+    summary: createThreadSummaryFixture({
       _id: "thread-1",
-      status: "open",
       anchor,
-      location: null,
-      tags: [],
-      createdAt: 1,
-      lastMessageAt: 1,
-      messageCount: 1,
-      unread: false,
       preview: { body: "Check button spacing", authorName: "Dana", authorImageUrl: null },
-    },
-    detail: {
+    }),
+    detail: createThreadDetailFixture({
       _id: "thread-1",
-      status: "open",
       anchor,
-      tags: [],
       capture: { status: "failed", failureReason: "None" },
-      createdAt: 1,
-      lastMessageAt: 1,
-      messageCount: 1,
-      projectId: "project",
-      statusChangedByName: null,
-      reattachedByName: null,
-      readState: { lastReadAt: 1, manualUnread: false },
       messages: [
         {
           _id: "msg-1",
@@ -127,7 +87,7 @@ function threadFixture(): { summary: ThreadSummary; detail: ThreadDetail } {
           mentions: [],
         },
       ],
-    },
+    }),
   };
 }
 
@@ -136,7 +96,6 @@ interface MountOptions {
   sidebarOpen?: boolean;
   page?: PageLink;
   review?: ReviewSurface;
-  hidden?: boolean;
   threads?: ThreadSummary[];
   thread?: ThreadDetail;
   mockups?: boolean;
@@ -144,59 +103,38 @@ interface MountOptions {
 }
 
 async function mountApp(options: MountOptions = {}) {
-  localStorage.setItem(`critiqs:session:${SIGN_IN}`, JSON.stringify(signInTokens()));
-  if (options.sidebarOpen !== undefined) localStorage.setItem("critiqs:sidebar-open", JSON.stringify(options.sidebarOpen));
-  const attached = attachHost(document.body);
-  host = attached.host;
-  root = createRoot(attached.container);
-  const session = new Session(SIGN_IN, localStorage, async () => new Response(null, { status: 204 }));
-  const deployment = {
-    backendUrl: "https://backend.convex.cloud",
-    siteUrl: "https://backend.convex.site",
-    signInUrl: SIGN_IN,
-    transport: "convex" as const,
-    signIn: null,
-    mockups: options.mockups ?? true,
-  };
   const backend: FakeBackend = {
-    project: { _id: "project", name: "Pilot", tags: [], createdAt: 1, reviewUrl: null, isOwner: true },
+    project: DEFAULT_PROJECT,
     threads: options.threads ?? [],
     thread: options.thread,
     mockups: { list: [] },
   };
-  const transport = fakeTransport(backend);
-
-  const render = async (next: MountOptions = options) => {
-    const props: CritiqsProps = { projectId: "project", getContext: () => ({ screen: "pilot" }), ...next.props };
-    await act(async () =>
-      root!.render(
-        <TransportContext.Provider value={transport}>
-          <App
-            props={props}
-            deployment={deployment}
-            session={session}
-            host={attached.host}
-            shadow={attached.shadow}
-            page={next.page}
-            mockups={next.mockupPlace}
-            review={next.review}
-            hidden={next.hidden}
-          />
-        </TransportContext.Provider>,
-      ),
-    );
-    await frames();
-  };
-
-  await render(options);
-  return {
-    shadow: attached.shadow,
-    host: attached.host,
-    rerender: render,
-    unmount: async () => {
-      await act(async () => root?.unmount());
-      root = null;
+  const mounted = await harness.mount({
+    backend,
+    url: null,
+    useAttachHost: true,
+    sidebarOpen: options.sidebarOpen,
+    deployment: { mockups: options.mockups ?? true },
+    props: options.props,
+    appProps: {
+      page: options.page,
+      mockups: options.mockupPlace,
+      review: options.review,
     },
+  });
+  return {
+    shadow: mounted.shadow,
+    host: mounted.host,
+    rerender: (next: MountOptions = options) =>
+      mounted.rerender({
+        props: next.props,
+        appProps: {
+          page: next.page,
+          mockups: next.mockupPlace,
+          review: next.review,
+        },
+      }),
+    unmount: mounted.unmount,
   };
 }
 
@@ -212,11 +150,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  await act(async () => root?.unmount());
-  root = null;
-  host?.remove();
-  host = null;
-  localStorage.clear();
+  await harness.cleanup();
   setViewport(originalWidth, originalHeight);
   window.matchMedia = originalMatchMedia;
   Element.prototype.getAnimations = originalGetAnimations;
