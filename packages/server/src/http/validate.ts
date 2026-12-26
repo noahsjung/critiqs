@@ -1,4 +1,4 @@
-import { MAX_DEVELOPER_INVITES_PER_PROJECT, MAX_TAG_LIST, MAX_THREAD_TAGS } from "@critiqs/core";
+import { isValidOverageCapNumber, MAX_DEVELOPER_INVITES_PER_PROJECT, MAX_OVERAGE_CAP, MAX_TAG_LIST, MAX_THREAD_TAGS } from "@critiqs/core";
 import { fail } from "../errors.ts";
 
 // Argument shapes for the self-hosted API, matching what Convex's validators
@@ -100,6 +100,9 @@ const capture = union(
   object({ status: literal("failed"), failureReason: string }),
 );
 const mentions = array(object({ userId: string, label: string }), 100);
+const overageCapNumber: Check = (value, path) => {
+  if (!isValidOverageCapNumber(value)) invalid(path, `a whole number of credits from 0 to ${MAX_OVERAGE_CAP.toLocaleString("en-US")}`);
+};
 const page = object({ numItems: number, cursor: nullable(string) });
 
 /** One connection's settings, a project's or a person's own. */
@@ -184,7 +187,7 @@ export const ARGUMENTS: Record<string, Check> = {
   deleteProject: object({ projectId: string }),
   restoreProject: object({ projectId: string }),
   deletedProjects: object({}),
-  setOverageCap: object({ organizationId: string, cap: union(nullable(number), literal("default")) }),
+  setOverageCap: object({ organizationId: string, cap: union(nullable(overageCapNumber), literal("default")) }),
   createThread: object({
     projectId: string,
     anchor,

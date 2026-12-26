@@ -320,9 +320,14 @@ test("runs Critiqs's operations for signed-in reviewers, and only from this site
   expect((await anonymous.api("myOrganizations", {})).status).toBe(401);
   const organizationId = (await dana.api("myOrganizations", {})).body.value[0].id;
   expect((await dana.api("setOverageCap", { organizationId, cap: 500 })).status).toBe(200);
+  expect((await dana.api("setOverageCap", { organizationId, cap: 0 })).status).toBe(200);
+  expect((await dana.api("setOverageCap", { organizationId, cap: 100_000_000 })).status).toBe(200);
   expect((await dana.api("setOverageCap", { organizationId, cap: null })).status).toBe(200);
   expect((await dana.api("setOverageCap", { organizationId, cap: "default" })).status).toBe(200);
   expect((await dana.api("setOverageCap", { organizationId, cap: "lots" })).body.error?.code).toBe("invalid");
+  expect((await dana.api("setOverageCap", { organizationId, cap: -1 })).body.error?.code).toBe("invalid");
+  expect((await dana.api("setOverageCap", { organizationId, cap: 2.5 })).body.error?.code).toBe("invalid");
+  expect((await dana.api("setOverageCap", { organizationId, cap: 100_000_001 })).body.error?.code).toBe("invalid");
   const lee = await signIn(handler, sent, "lee@example.com", "Lee");
   const outsider = await lee.api("setOverageCap", { organizationId, cap: 1 });
   expect([outsider.status, outsider.body.error]).toEqual([403, { code: "forbidden", message: "Only an organization's admins can change its name, members, or billing." }]);
