@@ -279,3 +279,48 @@ test("trackerToken refuses privacy use and claimRefresh restricts privacy use to
   });
   expect(linearClaim).toEqual({ status: "forbidden" });
 });
+
+test("when Atlassian answers updated and /me returns an ambiguous 403, preserves the Jira connection and refreshes once /me recovers; genuine Atlassian 403 refusal still erases", async () => {
+  const ambiguousResponses: [string, () => Response][] = [
+    ["403 HTML block page", () => new Response("<html><title>403 Forbidden</title><body>Blocked by WAF</body></html>", { status: 403, headers: { "Content-Type": "text/html" } })],
+    ["403 plain text", () => new Response("Forbidden", { status: 403, headers: { "Content-Type": "text/plain" } })],
+    ["403 unrecognized JSON", () => Response.json({ code: 403, message: "Blocked by proxy" }, { status: 403 })],
+  ];
+
+  for (const [label, makeResponse] of ambiguousResponses) {
+    const t = setup();
+    const lee = t.withIdentity(reviewer("Lee"));
+    await lee.mutation(api.users.sync, {});
+    await signIn(t, lee, "557058:lee");
+
+    jira.users.find((u) => u.accountId === "557058:lee")!.name = "Lee Recovered";
+    jira.privacy.updated.set("557058:lee", Date.now() + 60_000);
+    jira.privacy.reports = [];
+    jira.intercept = (method, path) => (method === "GET" && path === "/me" ? makeResponse() : undefined);
+
+    const first = await t.action(internal.trackers.reportJiraPrivacy, {});
+    expect(first, label).toEqual({ status: "ok", reported: 1, updated: 0, erased: 0, advanced: 1, hasMore: false });
+    expect(await lee.query(api.trackers.mine, {}), label).toHaveLength(1);
+    expect(jira.privacy.reports, label).toHaveLength(1);
+
+    // Once the ambiguous 403 clears, the next run retries only /me and updates the stored display name.
+    jira.intercept = null;
+    const second = await t.action(internal.trackers.reportJiraPrivacy, {});
+    expect(second, label).toEqual({ status: "ok", reported: 0, updated: 1, erased: 0, advanced: 1, hasMore: false });
+    expect(jira.privacy.reports, label).toHaveLength(1);
+    expect((await lee.query(api.trackers.mine, {}))[0]!.accountName, label).toBe("Lee Recovered");
+  }
+
+  // A genuine Atlassian 403 scope refusal on /me still erases the connection.
+  const t = setup();
+  const lee = t.withIdentity(reviewer("Lee"));
+  await lee.mutation(api.users.sync, {});
+  await signIn(t, lee, "557058:lee");
+  jira.privacy.updated.set("557058:lee", Date.now() + 60_000);
+  jira.intercept = (method, path) =>
+    method === "GET" && path === "/me" ? Response.json({ code: 403, message: "Unauthorized; scope does not match" }, { status: 403 }) : undefined;
+
+  const erased = await t.action(internal.trackers.reportJiraPrivacy, {});
+  expect(erased).toEqual({ status: "ok", reported: 1, updated: 0, erased: 1, advanced: 1, hasMore: false });
+  expect(await lee.query(api.trackers.mine, {})).toEqual([]);
+});

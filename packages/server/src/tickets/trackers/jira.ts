@@ -982,6 +982,48 @@ export async function reportJiraAccounts(
   return { status: "ok", accounts: actions, cyclePeriodDays };
 }
 
+/** Whether a `WWW-Authenticate` header carries an RFC 6750 Bearer OAuth error indicating revoked or insufficient access. */
+function hasBearerAuthError(header: string | null): boolean {
+  if (header === null) return false;
+  let rest = header.trim();
+  while (rest !== "") {
+    const scheme = /^([!#$%&'*+\-.^_`|~0-9A-Za-z]+)(?:\s+|(?=,)|$)/.exec(rest);
+    if (scheme === null) break;
+    const isBearer = scheme[1]!.toLowerCase() === "bearer";
+    rest = rest.slice(scheme[0].length);
+    while (rest !== "") {
+      const param = /^([!#$%&'*+\-.^_`|~0-9A-Za-z]+)\s*=\s*(?:"((?:\\.|[^"\\])*)"|([!#$%&'*+\-.^_`|~0-9A-Za-z]+))/.exec(rest);
+      if (param === null) break;
+      const tail = rest.slice(param[0].length);
+      if (!/^\s*(?:,|$)/.test(tail)) return false;
+      if (isBearer) {
+        const key = param[1]!.toLowerCase();
+        const value = (param[2] ?? param[3] ?? "").toLowerCase();
+        if (key === "error" && (value === "insufficient_scope" || value === "invalid_token")) return true;
+      }
+      const sep = /^\s*,\s*/.exec(tail);
+      if (sep === null) return false;
+      rest = tail.slice(sep[0].length);
+    }
+    const next = /^\s*,\s*/.exec(rest);
+    if (next !== null) rest = rest.slice(next[0].length);
+  }
+  return false;
+}
+
+/**
+ * Whether an HTTP 403 from Atlassian's `/me` endpoint is a recognizable OAuth
+ * scope/revocation refusal rather than an ambiguous proxy, CDN, or WAF block.
+ */
+function isAtlassianProfileForbidden(response: Response, parsed: unknown): boolean {
+  if (hasBearerAuthError(response.headers.get("WWW-Authenticate"))) return true;
+  if (!isRecord(parsed)) return false;
+  if (parsed.error === "insufficient_scope" || parsed.error === "invalid_token" || parsed.error === "invalid_grant") {
+    return true;
+  }
+  return (parsed.code === 403 || parsed.code === 401) && typeof parsed.message === "string" && /\bscope does not match\b/i.test(parsed.message);
+}
+
 /** Reads the signed-in Atlassian user's current profile (`/me`) to refresh stale personal data (`status: "updated"`). */
 export async function readJiraProfile(
   endpoint: TrackerEndpointOptions,
@@ -1005,11 +1047,14 @@ export async function readJiraProfile(
   }
   if (response.status === 401) throw new TrackerRefusal("invalid", "Atlassian no longer accepts this Jira sign-in.");
   if (response.status === 429) throw new TrackerRefusal("limit", "Atlassian is limiting requests right now.");
-  if (response.status === 403) throw new TrackerRefusal("forbidden", "Atlassian turned down reading this profile.");
-  if (response.status >= 400 && response.status < 500 && response.status !== 408) {
-    throw new TrackerRefusal("invalid", `Atlassian turned down reading this profile (status ${response.status}).`);
+  if (response.status === 403) {
+    if (isAtlassianProfileForbidden(response, parsed)) {
+      throw new TrackerRefusal("forbidden", "Atlassian turned down reading this profile.");
+    }
+    throw unexpected("status 403");
   }
-  if (!response.ok || !isRecord(parsed) || !text(parsed.account_id)) throw unexpected("no account");
+  if (!response.ok) throw unexpected(`status ${response.status}`);
+  if (!isRecord(parsed) || !text(parsed.account_id)) throw unexpected("no account");
   const closed = parsed.account_status === "closed";
   if (closed) return { accountId: parsed.account_id, accountName: "", closed: true };
   if (!text(parsed.name)) throw unexpected("no account");
