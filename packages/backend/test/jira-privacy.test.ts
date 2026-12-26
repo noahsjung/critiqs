@@ -232,6 +232,54 @@ test("when Atlassian answers updated and both access and refresh tokens are revo
   expect(await lee.query(api.trackers.mine, {})).toEqual([]);
 });
 
+test("when the only connected Jira account is revoked, erases it even though claimJiraPrivacyBatch lists it in fallbackReporters", async () => {
+  const t = setup();
+  const lee = t.withIdentity(reviewer("Lee"));
+  await lee.mutation(api.users.sync, {});
+  await signIn(t, lee, "557058:lee");
+
+  // Expire access token so token acquisition hits /oauth/token -> invalid_grant, and revoke both tokens on Atlassian.
+  const row = (await t.run((ctx) => ctx.db.query("trackerAccounts").collect()))[0]!;
+  await t.run((ctx) => ctx.db.patch(row._id, { expiresAt: Date.now() - 60_000 }));
+  for (const [tok, info] of [...jira.oauth.access.entries()]) {
+    if (info.accountId === "557058:lee") jira.oauth.access.delete(tok);
+  }
+  for (const [tok, id] of [...jira.oauth.refresh.entries()]) {
+    if (id === "557058:lee") jira.oauth.refresh.delete(tok);
+  }
+
+  const result = await t.action(internal.trackers.reportJiraPrivacy, {});
+  expect(result).toEqual({ status: "no-reporter", reported: 0, updated: 0, erased: 1, advanced: 1, hasMore: false });
+  expect(await lee.query(api.trackers.mine, {})).toEqual([]);
+});
+
+test("when the only connected Jira account has an unexpired but stale access token, forces one refresh to recover or erase if revoked", async () => {
+  const t = setup();
+  const lee = t.withIdentity(reviewer("Lee"));
+  await lee.mutation(api.users.sync, {});
+  await signIn(t, lee, "557058:lee");
+
+  // Case 1: access token stale (401), refresh token still valid -> forces refresh and reports cleanly.
+  for (const [tok, info] of [...jira.oauth.access.entries()]) {
+    if (info.accountId === "557058:lee") jira.oauth.access.delete(tok);
+  }
+  const recovered = await t.action(internal.trackers.reportJiraPrivacy, {});
+  expect(recovered).toEqual({ status: "ok", reported: 1, updated: 0, erased: 0, advanced: 1, hasMore: false });
+
+  // Case 2: make account due again, revoke both access and refresh tokens while access is still unexpired -> erases.
+  const row = (await t.run((ctx) => ctx.db.query("trackerAccounts").collect()))[0]!;
+  await t.run((ctx) => ctx.db.patch(row._id, { privacyNextReportAt: Date.now() - 1_000 }));
+  for (const [tok, info] of [...jira.oauth.access.entries()]) {
+    if (info.accountId === "557058:lee") jira.oauth.access.delete(tok);
+  }
+  for (const [tok, id] of [...jira.oauth.refresh.entries()]) {
+    if (id === "557058:lee") jira.oauth.refresh.delete(tok);
+  }
+  const erased = await t.action(internal.trackers.reportJiraPrivacy, {});
+  expect(erased).toEqual({ status: "no-reporter", reported: 0, updated: 0, erased: 1, advanced: 1, hasMore: false });
+  expect(await lee.query(api.trackers.mine, {})).toEqual([]);
+});
+
 test("picks up pre-existing Jira rows without privacyNextReportAt, profileUpdatedAt, or privacyAccountKey", async () => {
   const t = setup();
   const lee = t.withIdentity(reviewer("Lee"));

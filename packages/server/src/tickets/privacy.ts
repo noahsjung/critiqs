@@ -414,13 +414,26 @@ export async function reportJiraPersonalData(steps: JiraPrivacySteps, deployment
   }
 
   // 3. Try the healthiest recently-reported accounts FIRST, then newest batch accounts, bounded to MAX_REPORTER_PROBES.
-  const seenCandidates = new Set<string>();
-  const candidates: { userId: string; accountId: string; recordId?: string }[] = [];
+  // Merge batch `recordId`s onto matching fallback entries so `fallbackReporters` never shadows erasure or access caching.
+  type Candidate = { userId: string; accountId: string; recordIds: string[] };
+  const candidatesByKey = new Map<string, Candidate>();
+  const candidates: Candidate[] = [];
   const pushCandidate = (candidate: { userId: string; accountId: string; recordId?: string }) => {
-    const key = `${candidate.userId}:${candidate.accountId}`;
-    if (seenCandidates.has(key)) return;
-    seenCandidates.add(key);
-    candidates.push(candidate);
+    const key = JSON.stringify([candidate.userId, candidate.accountId]);
+    const existing = candidatesByKey.get(key);
+    if (existing !== undefined) {
+      if (candidate.recordId !== undefined && !existing.recordIds.includes(candidate.recordId)) {
+        existing.recordIds.push(candidate.recordId);
+      }
+      return;
+    }
+    const entry: Candidate = {
+      userId: candidate.userId,
+      accountId: candidate.accountId,
+      recordIds: candidate.recordId === undefined ? [] : [candidate.recordId],
+    };
+    candidatesByKey.set(key, entry);
+    candidates.push(entry);
   };
   for (const fallback of claim.fallbackReporters) pushCandidate(fallback);
   for (const item of [...claim.items].sort((a, b) => b.connectedAt - a.connectedAt)) {
@@ -432,30 +445,58 @@ export async function reportJiraPersonalData(steps: JiraPrivacySteps, deployment
   let report: JiraAccountReport | null = null;
   let transientFailure = false;
 
-  for (const candidate of candidates.slice(0, MAX_REPORTER_PROBES)) {
-    let access: JiraPrivacyAccess;
+  const acquireAccess = async (
+    candidate: Candidate,
+    forceRefresh = false,
+  ): Promise<{ kind: "ok"; access: JiraPrivacyAccess } | { kind: "skip" } | { kind: "transient" }> => {
     try {
-      access = await steps.privacy({ userId: candidate.userId, accountId: candidate.accountId });
-      if (candidate.recordId !== undefined) cachedAccess.set(candidate.recordId, access);
+      const access = await steps.privacy({ userId: candidate.userId, accountId: candidate.accountId }, forceRefresh);
+      for (const recordId of candidate.recordIds) cachedAccess.set(recordId, access);
+      return { kind: "ok", access };
     } catch (error) {
       // Explicit invalid_grant from Atlassian's token endpoint (TrackerRefusal("invalid")) means this grant is revoked;
       // decryption errors or `unavailable` (invalid_client / network / timeout) abort or skip without erasing anything.
       if (error instanceof TrackerRefusal && error.code === "invalid") {
-        if (candidate.recordId !== undefined) revokedRefreshRecords.add(candidate.recordId);
-        continue;
+        for (const recordId of candidate.recordIds) revokedRefreshRecords.add(recordId);
+        return { kind: "skip" };
       }
-      if (!isAtlassianAuthRefusal(error)) {
-        transientFailure = true;
-        break;
-      }
-      continue;
+      if (!isAtlassianAuthRefusal(error)) return { kind: "transient" };
+      return { kind: "skip" };
     }
+  };
+
+  for (const candidate of candidates.slice(0, MAX_REPORTER_PROBES)) {
+    const acquired = await acquireAccess(candidate, false);
+    if (acquired.kind === "transient") {
+      transientFailure = true;
+      break;
+    }
+    if (acquired.kind === "skip") continue;
+
     try {
-      report = await access.reportAccounts(payload, steps.now());
+      report = await acquired.access.reportAccounts(payload, steps.now());
       break;
     } catch (error) {
+      if (error instanceof TrackerRefusal && error.code === "invalid") {
+        // 401 from `/app/report-accounts/`: force one refresh so a stale access token recovers and a revoked
+        // refresh token (`invalid_grant`) is recorded for erasure.
+        const refreshed = await acquireAccess(candidate, true);
+        if (refreshed.kind === "transient") {
+          transientFailure = true;
+          break;
+        }
+        if (refreshed.kind === "skip") continue;
+        try {
+          report = await refreshed.access.reportAccounts(payload, steps.now());
+          break;
+        } catch (retryError) {
+          if (isAtlassianAuthRefusal(retryError)) continue;
+          transientFailure = true;
+          break;
+        }
+      }
       if (isAtlassianAuthRefusal(error)) {
-        // 401 (stale/revoked access token) or 403 (pre-existing token without `report:personal-data`): try next candidate.
+        // 403 (pre-existing token without `report:personal-data`): try next candidate without erasing.
         continue;
       }
       transientFailure = true;

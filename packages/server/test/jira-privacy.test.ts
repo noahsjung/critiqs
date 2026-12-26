@@ -289,6 +289,69 @@ test("reportJiraPersonalData erases on explicit TrackerRefusal invalid_grant, ne
   );
   expect(revoked).toEqual({ status: "no-reporter", reported: 0, updated: 0, erased: 1, advanced: 1, hasMore: false });
   expect(outcomes.get("r-revoked")).toEqual({ status: "erase" });
+
+  // Even when the revoked batch item also appears first in fallbackReporters (the normal case from recentByTracker),
+  // its recordId is preserved so invalid_grant still triggers erasure instead of retrying hourly forever.
+  outcomes.clear();
+  const shadowed = await reportJiraPersonalData(
+    {
+      claim: async () => ({
+        pendingRefreshes: [],
+        items: [{ recordId: "r-shadowed", userId: "u1", accountId: "cloud-1/557058:dana", connectedAt: 10_000, profileUpdatedAt: 10_000 }],
+        fallbackReporters: [{ userId: "u1", accountId: "cloud-1/557058:dana" }],
+        hasMore: false,
+      }),
+      privacy: async () => {
+        throw new TrackerRefusal("invalid", "Your Jira sign-in has ended.");
+      },
+      finish: async (recordId, _leaseId, _connectedAt, outcome) => {
+        outcomes.set(recordId, outcome);
+        return true;
+      },
+      leaseId: () => "lease-2b",
+      now: () => now,
+    },
+    deployment,
+  );
+  expect(shadowed).toEqual({ status: "no-reporter", reported: 0, updated: 0, erased: 1, advanced: 1, hasMore: false });
+  expect(outcomes.get("r-shadowed")).toEqual({ status: "erase" });
+
+  // A 401 from /app/report-accounts/ forces one token refresh: if the refresh token is revoked (invalid_grant),
+  // the account is erased; if the refresh token is valid, reporting succeeds.
+  outcomes.clear();
+  const forceCalls: boolean[] = [];
+  const staleThenRevoked = await reportJiraPersonalData(
+    {
+      claim: async () => ({
+        pendingRefreshes: [],
+        items: [{ recordId: "r-stale-revoked", userId: "u1", accountId: "cloud-1/557058:dana", connectedAt: 10_000, profileUpdatedAt: 10_000 }],
+        fallbackReporters: [{ userId: "u1", accountId: "cloud-1/557058:dana" }],
+        hasMore: false,
+      }),
+      privacy: async (_person, forceRefresh = false) => {
+        forceCalls.push(forceRefresh);
+        if (forceRefresh) throw new TrackerRefusal("invalid", "Your Jira sign-in has ended.");
+        return {
+          reportAccounts: async () => {
+            throw new TrackerRefusal("invalid", "Stale access token.");
+          },
+          refreshProfile: async () => {
+            throw new Error("unexpected refreshProfile");
+          },
+        };
+      },
+      finish: async (recordId, _leaseId, _connectedAt, outcome) => {
+        outcomes.set(recordId, outcome);
+        return true;
+      },
+      leaseId: () => "lease-2c",
+      now: () => now,
+    },
+    deployment,
+  );
+  expect(forceCalls).toEqual([false, true]);
+  expect(staleThenRevoked).toEqual({ status: "no-reporter", reported: 0, updated: 0, erased: 1, advanced: 1, hasMore: false });
+  expect(outcomes.get("r-stale-revoked")).toEqual({ status: "erase" });
 });
 
 test("reportJiraPersonalData backs off on 400 Bad Request so a poison pill rotates behind healthy batches", async () => {
