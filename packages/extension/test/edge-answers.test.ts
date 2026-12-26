@@ -100,7 +100,6 @@ const told = (chrome: FakeChrome) => chrome.tabMessages.some(([, message]) => JS
 for (const route of ROUTES) {
   for (const started of route.started) {
     test(`T9.13 ${route.name}, worker ${started}: every answer that isn't the route's own gives can't tell, keeps the sign-in, tells no tab`, async () => {
-      const rows: string[] = [];
       for (const each of ANSWERS) {
         const chrome = await setUp();
         if (started === "already running") expect((await ask(chrome, { type: "critiqs:session" }, page(chrome))).signIn?.state).toBe("good");
@@ -108,11 +107,9 @@ for (const route of ROUTES) {
         const answer = await route.send(chrome);
         await settle(20);
         const state = answer?.signIn?.state ?? `no state (${JSON.stringify(answer).slice(0, 80)})`;
-        rows.push(`${each.name}: ${state}`);
         expect({ answer: each.name, state, kept: kept(chrome), told: told(chrome) }).toEqual({ answer: each.name, state: "unknown", kept: true, told: false });
         backend!.restore();
       }
-      expect(rows).toHaveLength(ANSWERS.length);
     });
   }
 }

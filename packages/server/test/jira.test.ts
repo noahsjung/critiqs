@@ -262,9 +262,8 @@ test("the link back is one remote link per thread, the comment and capture reach
 test("labels are the site's, offered only where the issue type's create screen has them", async () => {
   const { adapter, pasted, standIn } = setup();
   expect((await adapter.labels!(pasted, "10001/10010")).map((label) => label.name)).toEqual(["Bug", "copy", "Wording"]);
-  standIn.projects[0]!.issueTypes[0]!.fields = [];
-  const fieldsWithoutLabels = standIn.projects[1]!.issueTypes[0]!.fields;
-  expect(fieldsWithoutLabels.some((field) => field.fieldId === "labels")).toBe(false);
+  standIn.projects[1]!.issueTypes[0]!.omitStandardFields = ["labels"];
+  expect(await adapter.labels!(pasted, "10002/10020")).toEqual([]);
 });
 
 test("webhooks: registered, renewed, and removed only with a sign-in, following the given projects", async () => {

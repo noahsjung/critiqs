@@ -239,9 +239,9 @@ test("personal override is accessible signed in and signed out, displays active 
   expect(app.isHidden()).toBe(false);
   await act(async () => app.shadow.querySelector<HTMLButtonElement>('button[aria-label="Signed in as Dana"]')!.click());
   await frames();
-  const startupItem = [...app.shadow.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')].find((el) => el.textContent?.includes("Startup visibility"))!;
-  expect(startupItem).not.toBeNull();
-  await act(async () => startupItem.click());
+  const startupItem = [...app.shadow.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')].find((el) => el.textContent?.includes("Startup visibility"));
+  expect(startupItem).toBeDefined();
+  await act(async () => startupItem!.click());
   await frames();
   const radios = [...app.shadow.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitemradio"]')];
   expect(radios.map((el) => el.textContent?.trim().replace(/^✓\s*/, ""))).toEqual([

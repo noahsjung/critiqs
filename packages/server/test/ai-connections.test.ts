@@ -13,7 +13,6 @@ import {
   connectionStatus,
   draftConnection,
   managedModelList,
-  parseManagedModels,
   personalSettingsView,
   prepareSettings,
   resolveConnection,
@@ -196,7 +195,6 @@ describe("Critiqs AI models from the deployment", () => {
       expect(config.managedProblem).not.toContain("managed-key");
     }
     expect(aiDeploymentFromEnv({ ...base, CRITIQS_MANAGED_AI_API_KEY: "" }).managedProblem).toContain("CRITIQS_MANAGED_AI_API_KEY");
-    expect(typeof parseManagedModels('[{"id":"x","label":"X","model":"m","credits":1}]')).toBe("object");
   });
 
   test("a priced model shows about what a request of 2,000 input and 1,000 output tokens costs, at 200 credits a dollar", () => {

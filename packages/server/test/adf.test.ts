@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { aiTicketText, draftedSections, markdownText, plainText, STANDARD_OUTLINE, ticketBody, ticketCaptureMissing, ticketLinkComment, type TicketMarkdown, webAddress } from "@critiqs/core";
+import { aiTicketText, draftedSections, markdownText, STANDARD_OUTLINE, ticketBody, ticketCaptureMissing, ticketLinkComment, type TicketMarkdown, webAddress } from "@critiqs/core";
 import { markdownToAdf, plainAdf } from "../src/tickets/trackers/adf.ts";
 import { adfText, validAdf } from "./jira-standin.ts";
 
@@ -72,7 +72,6 @@ test("Critiqs's own ticket text converts to valid ADF with every word kept", () 
   // The thread's link survives the escaping Critiqs writes in link addresses.
   expect(JSON.stringify(doc(draft))).toContain(JSON.stringify(link).slice(1, -1).replace("<", "%3C").replace(">", "%3E"));
   expect(adfText(doc(body))).toContain("unclosed fence");
-  expect(plainText("x")).toBe("x" as never);
 });
 
 test("plain text stays plain: paragraphs and line breaks, no Markdown read", () => {
