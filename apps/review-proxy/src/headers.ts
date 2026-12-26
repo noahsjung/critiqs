@@ -187,6 +187,17 @@ const CHARSET = /^[A-Za-z0-9][A-Za-z0-9._:+-]{0,63}$/;
 
 const isHttpWhitespace = (char: string) => char === " " || char === "\t" || char === "\r" || char === "\n";
 
+/** Trim leading/trailing ASCII spaces and tabs and validate against the safe charset allowlist. */
+function normalizeCharset(raw: string): string | null {
+  let start = 0;
+  let end = raw.length;
+  while (start < end && (raw[start] === " " || raw[start] === "\t")) start++;
+  while (end > start && (raw[end - 1] === " " || raw[end - 1] === "\t")) end--;
+  if (end - start === 0 || end - start > 64) return null;
+  const normalized = raw.slice(start, end).toLowerCase();
+  return CHARSET.test(normalized) ? normalized : null;
+}
+
 /** A Content-Type header's values: split at commas that aren't inside a quoted string. */
 function headerValues(text: string): string[] {
   const values: string[] = [];
@@ -262,14 +273,15 @@ function parseMimeType(text: string): ContentType | null {
       } else {
         const valStart = index;
         while (index < value.length && value[index] !== ";") index++;
-        rawValue = value.slice(valStart, index).replace(/[\t\n\r ]+$/, "");
+        let valEnd = index;
+        while (valEnd > valStart && isHttpWhitespace(value[valEnd - 1]!)) valEnd--;
+        rawValue = value.slice(valStart, valEnd);
       }
       if (index < value.length && value[index] === ";") index++;
       if (name === "" || !TOKEN.test(name) || rawValue === "" || !QUOTED_STRING_TOKENS.test(rawValue)) continue;
       if (name === "charset" && !seenCharset) {
         seenCharset = true;
-        const lowered = rawValue.toLowerCase();
-        if (CHARSET.test(lowered)) charset = lowered;
+        charset = normalizeCharset(rawValue);
       } else if (name === "boundary" && !seenBoundary && essence.startsWith("multipart/")) {
         seenBoundary = true;
         if (BOUNDARY.test(rawValue)) boundary = rawValue;
@@ -307,11 +319,12 @@ export function charsetOf(header: string | undefined | null): string | null {
 
 /** The Content-Type the proxy sends for a type it read: the essence, its validated charset, and a multipart type's boundary. */
 export function contentTypeHeader(type: ContentType): string {
+  const normalizedCharset = type.charset === null ? null : normalizeCharset(type.charset);
   const charset =
-    type.charset !== null && CHARSET.test(type.charset)
-      ? TOKEN.test(type.charset)
-        ? `; charset=${type.charset}`
-        : `; charset="${type.charset}"`
+    normalizedCharset !== null
+      ? TOKEN.test(normalizedCharset)
+        ? `; charset=${normalizedCharset}`
+        : `; charset="${normalizedCharset}"`
       : "";
   const boundary =
     type.boundary !== undefined && type.essence.startsWith("multipart/") && BOUNDARY.test(type.boundary)

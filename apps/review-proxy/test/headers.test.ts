@@ -195,4 +195,70 @@ describe("quoted parameters and safe charset serialization", () => {
     expect(() => new Headers().set("content-type", emitted)).not.toThrow();
     expect(contentType(emitted)).toEqual(parsed);
   });
+
+  test("leading and trailing ASCII spaces and tabs in charset values are trimmed before allowlist validation", () => {
+    const cases: readonly [string, string, string][] = [
+      ["text/javascript; charset= iso-8859-1", "iso-8859-1", "text/javascript; charset=iso-8859-1"],
+      ['text/javascript; charset=" shift_jis"', "shift_jis", "text/javascript; charset=shift_jis"],
+      ['text/javascript; charset="shift_jis "', "shift_jis", "text/javascript; charset=shift_jis"],
+      ["text/javascript; charset=iso-8859-1   ", "iso-8859-1", "text/javascript; charset=iso-8859-1"],
+      ["text/javascript; charset=\tiso-8859-1\t", "iso-8859-1", "text/javascript; charset=iso-8859-1"],
+      ['text/javascript; charset=" \t shift_jis \t "', "shift_jis", "text/javascript; charset=shift_jis"],
+      ['text/javascript; charset=" ISO_8859-1:1987 "', "iso_8859-1:1987", 'text/javascript; charset="iso_8859-1:1987"'],
+    ];
+
+    for (const [raw, expectedCharset, expectedHeader] of cases) {
+      const parsed = contentType(raw)!;
+      expect(parsed).toEqual({ essence: "text/javascript", charset: expectedCharset });
+      const emitted = contentTypeHeader(parsed);
+      expect(emitted).toBe(expectedHeader);
+      expect(() => new Headers().set("content-type", emitted)).not.toThrow();
+      expect(contentType(emitted)).toEqual(parsed);
+    }
+
+    expect(contentTypeHeader({ essence: "text/javascript", charset: " iso-8859-1 " })).toBe("text/javascript; charset=iso-8859-1");
+    expect(contentTypeHeader({ essence: "text/javascript", charset: "\tShift_JIS\t" })).toBe("text/javascript; charset=shift_jis");
+    expect(contentTypeHeader({ essence: "text/javascript", charset: " ISO_8859-1:1987 " })).toBe('text/javascript; charset="iso_8859-1:1987"');
+  });
+
+  test("whitespace-only charsets and charsets with internal whitespace, controls, or commas are dropped", () => {
+    for (const raw of [
+      "text/javascript; charset=   ",
+      'text/javascript; charset="   "',
+      'text/javascript; charset="\t \t"',
+      'text/javascript; charset="   "; charset=utf-8',
+      'text/javascript; charset="utf 8"',
+      "text/javascript; charset=utf 8",
+      'text/javascript; charset="utf\t8"',
+      'text/javascript; charset=" \rutf-8"',
+      'text/javascript; charset="utf-8\n "',
+      'text/javascript; charset=" \x00utf-8"',
+      "text/javascript; charset=\r\nutf-8",
+    ]) {
+      const parsed = contentType(raw)!;
+      expect(parsed).toEqual({ essence: "text/javascript", charset: null });
+      expect(contentTypeHeader(parsed)).toBe("text/javascript");
+    }
+
+    // Unquoted all-whitespace is empty after trailing HTTP whitespace removal, so a later charset still applies per MIME Sniffing.
+    expect(contentType("text/javascript; charset=   ; charset=utf-8")).toEqual({ essence: "text/javascript", charset: "utf-8" });
+
+    const smuggled = contentType('image/png; charset=" utf-8, text/html "')!;
+    expect(smuggled).toEqual({ essence: "image/png", charset: null });
+    expect(contentTypeHeader(smuggled)).toBe("image/png");
+
+    for (const badCharset of ["   ", "\t \t", "utf 8", "utf\t8", "\r\nutf-8", "utf-8\n", "utf-8\x00", " utf-8, text/html "]) {
+      expect(contentTypeHeader({ essence: "text/javascript", charset: badCharset })).toBe("text/javascript");
+    }
+  });
+
+  test("long runs of internal whitespace in quoted or unquoted parameters trim in linear time", () => {
+    const padded = `a${" ".repeat(60_000)}a`;
+    const started = performance.now();
+    expect(contentType(`image/png; charset=${padded}`)).toEqual({ essence: "image/png", charset: null });
+    expect(contentType(`image/png; charset="${padded}"`)).toEqual({ essence: "image/png", charset: null });
+    expect(contentType(`image/png; foo=${padded}; charset=utf-8`)).toEqual({ essence: "image/png", charset: "utf-8" });
+    expect(contentTypeHeader({ essence: "image/png", charset: padded })).toBe("image/png");
+    expect(performance.now() - started).toBeLessThan(200);
+  });
 });
