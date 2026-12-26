@@ -28,9 +28,6 @@ export const FilterIcon = () => (
 export const MoreIcon = () => (
   <svg {...base} aria-hidden="true"><circle cx="3.5" cy="8" r=".8" fill="currentColor" /><circle cx="8" cy="8" r=".8" fill="currentColor" /><circle cx="12.5" cy="8" r=".8" fill="currentColor" /></svg>
 );
-export const CheckIcon = () => (
-  <svg {...base} aria-hidden="true"><path d="M3 8.5l3 3 7-7" /></svg>
-);
 export const ResolveIcon = () => (
   <svg {...base} aria-hidden="true"><circle cx="8" cy="8" r="6" /><path d="M5.5 8.2l1.8 1.8 3.3-3.6" /></svg>
 );

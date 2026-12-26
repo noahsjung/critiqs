@@ -20,7 +20,7 @@ const hasSites = (tracker: TrackerId) => tracker === "jira";
 export const oauthOnly = (tracker: TrackerId) => tracker === "jira";
 
 /** What each tracker calls the personal token people paste, and how to make one; an API key where a tracker isn't listed. */
-const TOKEN_KINDS: Partial<Record<TrackerId, { field: string; instead: string; help: string; settings: string }>> = {
+const TOKEN_KINDS: Partial<Record<TrackerId, { field: string; instead?: string; help?: string; settings?: string }>> = {
   github: {
     field: "Personal access token",
     instead: "Use a personal access token instead",
@@ -29,22 +29,18 @@ const TOKEN_KINDS: Partial<Record<TrackerId, { field: string; instead: string; h
   },
   jira: {
     field: "API token",
-    instead: "Use an API token instead",
-    help: "Create an API token in your Atlassian account's security settings, then paste it here with your Jira site and the email you sign in to Atlassian with.",
-    settings: "Open Atlassian settings",
   },
 };
 
 function tokenKind(tracker: TrackerId) {
   const name = label(tracker);
-  return (
-    TOKEN_KINDS[tracker] ?? {
-      field: "API key",
-      instead: "Use an API key instead",
-      help: `Create a personal API key in ${name}'s settings, then paste it here.`,
-      settings: `Open ${name} settings`,
-    }
-  );
+  const custom = TOKEN_KINDS[tracker];
+  return {
+    field: custom?.field ?? "API key",
+    instead: custom?.instead ?? "Use an API key instead",
+    help: custom?.help ?? `Create a personal API key in ${name}'s settings, then paste it here.`,
+    settings: custom?.settings ?? `Open ${name} settings`,
+  };
 }
 
 const label = (tracker: TrackerId) => TRACKERS.find((entry) => entry.id === tracker)?.label ?? tracker;
@@ -444,10 +440,7 @@ function Connected({
 /** Connecting with a pasted personal token: where the backend has no sign-in for the tracker, or instead of it. */
 function TokenPage({ tracker, tickets, onBack, onConnected }: { tracker: TrackerId; tickets: TicketTransport; onBack: () => void; onConnected: (account: TrackerAccountView) => void }) {
   const [token, setToken] = useState("");
-  const [site, setSite] = useState("");
-  const [email, setEmail] = useState("");
-  const sited = hasSites(tracker);
-  const filled = token.trim() !== "" && (!sited || (site.trim() !== "" && email.trim() !== ""));
+  const filled = token.trim() !== "";
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const pageRef = useRef<HTMLDivElement>(null);
@@ -459,7 +452,7 @@ function TokenPage({ tracker, tickets, onBack, onConnected }: { tracker: Tracker
     setBusy(true);
     setError(null);
     try {
-      onConnected(await (sited ? tickets.connectTrackerWithToken(tracker, token, { email, site }) : tickets.connectTrackerWithToken(tracker, token)));
+      onConnected(await tickets.connectTrackerWithToken(tracker, token));
     } catch (failure) {
       setError(errorMessage(failure));
       setBusy(false);
@@ -476,18 +469,6 @@ function TokenPage({ tracker, tickets, onBack, onConnected }: { tracker: Tracker
       >
         <DialogHeader title={`Connect ${name}`} onBack={onBack} />
         <p className="note">{kind.help}</p>
-        {sited && (
-          <>
-            <label className="stacked">
-              <span className="field-label">Jira site</span>
-              <input className="field" autoComplete="url" value={site} placeholder="your-team.atlassian.net" onChange={(event) => setSite(event.target.value)} />
-            </label>
-            <label className="stacked">
-              <span className="field-label">Atlassian email</span>
-              <input className="field" type="email" autoComplete="email" value={email} placeholder="you@example.com" onChange={(event) => setEmail(event.target.value)} />
-            </label>
-          </>
-        )}
         <label className="stacked">
           <span className="field-label">{kind.field}</span>
           <input className="field" type="password" autoComplete="off" value={token} placeholder={`Paste the ${kind.field === "API key" ? "key" : "token"}`} onChange={(event) => setToken(event.target.value)} />
