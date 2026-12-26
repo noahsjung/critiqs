@@ -1,49 +1,17 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import type { PanelSignIn } from "@critiqs/core";
-import { act, type ReactNode } from "react";
-import type { ReviewOpen } from "../src/backend.ts";
-import type { PanelOptions } from "../src/shared.ts";
-import { type ReviewHost, ReviewHostContext, ReviewPage } from "../src/ui/ReviewPage.tsx";
+import { act } from "react";
+import type { ReviewHost } from "../src/ui/ReviewPage.tsx";
 import { button, click, fakeAuth, fakeBackend, render, settle, text } from "./render.tsx";
+import { fakeReviewHost, installReviewFrameWindows, readyReview as ready, REVIEW_FRAME as FRAME, REVIEW_WALLED_CSP as WALLED, reviewPage as page } from "./review-harness.tsx";
 
 // What keeps a review page's frame where it belongs, and what the page says
 // when something stops it: the frame policy the website's host must send,
 // the notices a frame can raise (kept apart, each with its own Dismiss), a
 // link that ends while the tab is open, and the bar on a phone.
 
-const frameWindows = new WeakMap<HTMLIFrameElement, { postMessage(): void }>();
-Object.defineProperty(HTMLIFrameElement.prototype, "contentWindow", {
-  configurable: true,
-  get(this: HTMLIFrameElement) {
-    if (!frameWindows.has(this)) frameWindows.set(this, { postMessage() {} });
-    return frameWindows.get(this);
-  },
-});
+installReviewFrameWindows();
 
-const KEY = "e3wpz767dgupur6kns2ox725mg";
-const FRAME = `http://v-${"abcdefghijklmnopqrstuvwxyz"}.review.localhost:5960`;
-const WALLED = "frame-ancestors 'none'; frame-src http://*.review.localhost:5960";
-const ready = (): ReviewOpen => ({
-  kind: "ready",
-  entry: { origin: FRAME, path: "/products/42", leaseId: "lease-1", renewalSecret: "renewal-secret", expiresAt: Date.now() + 600_000, renewEveryMs: 300_000 },
-  projectId: null,
-  projectName: null,
-  source: { kind: "site", origin: "https://shop.example.com" },
-});
-
-function fakeHost(policy: string | null = WALLED) {
-  const host = {
-    deployment: { backendUrl: "https://backend.convex.cloud", siteUrl: "https://backend.convex.site", signInUrl: "https://backend.convex.site", transport: "convex", signIn: null },
-    session: { acceptPanelSignIn: () => undefined } as unknown as ReviewHost["session"],
-    mountPanel: async () => (_container: HTMLElement, _options: PanelOptions) => ({ ready: Promise.resolve(), update: () => undefined, destroy: () => undefined }),
-    signInClient: undefined as PanelSignIn | undefined,
-    extensionUrl: "https://extension.example/critiqs",
-    framePolicy: async () => policy,
-  } as unknown as ReviewHost;
-  return host;
-}
-
-const page = (host: ReviewHost, node: ReactNode = <ReviewPage linkKey={KEY} />) => <ReviewHostContext.Provider value={host}>{node}</ReviewHostContext.Provider>;
+const fakeHost = (policy: string | null = WALLED) => fakeReviewHost({ framePolicy: policy }).host;
 
 async function openReview(host: ReviewHost, backend = fakeBackend({ openReviewLink: async () => ready() })) {
   const container = await render(page(host), { backend, auth: fakeAuth(null) });

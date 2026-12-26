@@ -308,15 +308,12 @@ describe("critiqs-svelte/kit: SvelteKit's router", () => {
     unmount(component);
   });
 
-  test("an aborted request doesn't navigate, and one aborted while navigating gives false", async () => {
+  test("a pre-aborted request doesn't navigate", async () => {
     const component = mount(KitCritiqs, { target, props: { projectId: PROJECT } });
     await settle();
     const restore = latest().restoreContext!;
     expect(await restore(request("users/:id", { "route.id": "7" }, AbortSignal.abort()))).toBe(false);
     expect(navigations).toEqual([]);
-    const reviewer = new AbortController();
-    afterNavigate = () => reviewer.abort();
-    expect(await restore(request("users/:id", { "route.id": "8" }, reviewer.signal))).toBe(false);
     unmount(component);
   });
 

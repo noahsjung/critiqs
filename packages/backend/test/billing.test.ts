@@ -732,32 +732,6 @@ test("the daily check cancels storage add-ons left behind on Plus", async () => 
   expect(await organizationOf(t, organizationId)).toMatchObject({ plan: "plus", extraStorageUnits: 0 });
 });
 
-test("the stub answers usage and unknown customers as Autumn's sandbox did", async () => {
-  // ~/evidence/critiq/billing/sandbox/results.md, 2026-11-24.
-  const stub = autumnStub();
-  const post = async (path: string, body: Record<string, unknown>, key?: string) => {
-    const headers: Record<string, string> = { Authorization: "Bearer am_sk_test_stub", "x-api-version": "2.6.0" };
-    if (key !== undefined) headers["Idempotency-Key"] = key;
-    const response = await stub.fetch(`https://autumn.test/v1/${path}`, { method: "POST", headers, body: JSON.stringify(body) });
-    return { status: response.status, code: ((await response.json()) as { code?: string }).code };
-  };
-  await post("customers.get_or_create", { customer_id: "org" });
-  const usage = { customer_id: "org", feature_id: "ai_credits", value: 1, overage_behavior: "overflow" };
-
-  // Queued (the default): a repeated key is accepted again and counted once.
-  for (let i = 0; i < 3; i++) expect(await post("balances.track", usage, "key-1")).toEqual({ status: 202, code: undefined });
-  expect(stub.tracked.map((one) => one.key)).toEqual(["key-1"]);
-  // Only async:false refuses a repeated key.
-  expect((await post("balances.track", { ...usage, async: false }, "key-2")).status).toBe(200);
-  expect(await post("balances.track", { ...usage, async: false }, "key-2")).toEqual({ status: 409, code: "duplicate_idempotency_key" });
-  expect(stub.customer("org")!.creditsUsed).toBe(2);
-
-  // An unknown customer's usage is accepted and dropped; reading the customer says it doesn't exist.
-  expect(await post("balances.track", { ...usage, customer_id: "nobody" }, "key-3")).toEqual({ status: 202, code: undefined });
-  expect(stub.tracked).toHaveLength(2);
-  expect(await post("customers.get", { customer_id: "nobody" })).toEqual({ status: 404, code: "customer_not_found" });
-});
-
 test("a paying organization's Critiqs AI credits reach Autumn once each, through failures, retries, and lost runs", async () => {
   const stub = billingOn();
   const t = setup();

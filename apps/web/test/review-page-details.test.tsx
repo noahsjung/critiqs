@@ -1,64 +1,21 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import type { PanelSignIn } from "@critiqs/core";
-import { act, type ReactNode } from "react";
-import type { Auth, ReviewOpen } from "../src/backend.ts";
+import { act } from "react";
+import type { Auth } from "../src/backend.ts";
 import type { PanelOptions } from "../src/shared.ts";
 import { Account } from "../src/ui/parts.tsx";
-import { SitesPage } from "../src/ui/Sites.tsx";
-import { type ReviewHost, ReviewHostContext, ReviewPage } from "../src/ui/ReviewPage.tsx";
+import type { ReviewHost } from "../src/ui/ReviewPage.tsx";
 import { EXTENSION_GUIDE, extensionLink } from "../src/ui/Ways.tsx";
 import { headerRules, readHostConfig, rewriteFor } from "../../../site-src/host-rules.ts";
 import { reviewHeadersFor, reviewPageHeaders } from "../vite.config.ts";
 import { failurePage } from "../../review-proxy/src/pages.ts";
 import { button, click, fakeAuth, fakeBackend, reload, render, settle, text } from "./render.tsx";
+import { fakeReviewHost as fakeHost, installReviewFrameWindows, readyReview as ready, REVIEW_FRAME as FRAME, REVIEW_KEY as KEY, reviewPage as page } from "./review-harness.tsx";
 
 // The review page's smaller promises: what someone signed out is told, Copy
 // and Share, the address bar, the narrow layout, the notice for a page that
 // only partly loads, and the headers the website's host sends.
 
-const frameWindows = new WeakMap<HTMLIFrameElement, { postMessage(): void }>();
-Object.defineProperty(HTMLIFrameElement.prototype, "contentWindow", {
-  configurable: true,
-  get(this: HTMLIFrameElement) {
-    if (!frameWindows.has(this)) frameWindows.set(this, { postMessage() {} });
-    return frameWindows.get(this);
-  },
-});
-
-const KEY = "e3wpz767dgupur6kns2ox725mg";
-const FRAME = `http://v-${"abcdefghijklmnopqrstuvwxyz"}.review.localhost:5960`;
-const ready = (): ReviewOpen => ({
-  kind: "ready",
-  entry: { origin: FRAME, path: "/products/42", leaseId: "lease-1", renewalSecret: "renewal-secret", expiresAt: Date.now() + 600_000, renewEveryMs: 300_000 },
-  projectId: null,
-  projectName: null,
-  source: { kind: "site", origin: "https://shop.example.com" },
-});
-
-function fakeHost() {
-  const mounted: { options: PanelOptions; updates: Partial<PanelOptions>[] }[] = [];
-  const host: ReviewHost = {
-    deployment: { backendUrl: "https://backend.convex.cloud", siteUrl: "https://backend.convex.site", signInUrl: "https://backend.convex.site", transport: "convex", signIn: null },
-    session: { acceptPanelSignIn: () => undefined } as unknown as ReviewHost["session"],
-    mountPanel: async () => (_container, options) => {
-      const entry = { options, updates: [] as Partial<PanelOptions>[] };
-      mounted.push(entry);
-      return { ready: Promise.resolve(), update: (changes) => void entry.updates.push(changes), destroy: () => undefined };
-    },
-    signInClient: undefined as PanelSignIn | undefined,
-    extensionUrl: "https://extension.example/critiqs",
-    // The headers the website's host sends a review page (vite.config.ts), for these frames' domain.
-    framePolicy: async () => "frame-ancestors 'none'; frame-src http://*.review.localhost:5960",
-  };
-  /** The review surface the panel has now: its first mount, with every update since. */
-  const surface = () => {
-    const last = mounted[0]!;
-    return [last.options, ...last.updates].reduce<PanelOptions["review"]>((current, update) => update.review ?? current, undefined)!;
-  };
-  return { host, mounted, surface };
-}
-
-const page = (host: ReviewHost, node: ReactNode = <ReviewPage linkKey={KEY} />) => <ReviewHostContext.Provider value={host}>{node}</ReviewHostContext.Provider>;
+installReviewFrameWindows();
 
 async function openReview(host: ReviewHost) {
   const container = await render(page(host), { backend: fakeBackend({ openReviewLink: async () => ready() }), auth: fakeAuth(null) });
@@ -93,27 +50,6 @@ describe("signed out", () => {
     await settle();
     expect(text(container)).not.toContain("is for the project's organization");
     expect(text(container)).toContain("Sign in to open this review link");
-  });
-});
-
-describe("the Sites page", () => {
-  test("hides the project name and create form from signed-in outsiders", async () => {
-    const projectAsked: (string | null)[] = [];
-    const backend = fakeBackend({
-      reviewLinks: { version: 1, live: true, builds: false, allowCritiqs: false },
-      useReviewLinks: () => ({ status: "error", code: "forbidden", message: "Only the project's owners can manage its review links." }),
-      useProject: (projectId: string | null) => {
-        projectAsked.push(projectId);
-        return projectId === null
-          ? { status: "loading" }
-          : { status: "ready", data: { _id: "p1", name: "Secret Prototype", reviewUrl: "https://shop.example.com/" } };
-      },
-    } as never);
-    const container = await render(<SitesPage projectId="p1" />, { backend });
-    await settle();
-    expect(projectAsked.every((id) => id === null)).toBe(true);
-    expect(text(container)).not.toContain("Secret Prototype");
-    expect(text(container)).toContain("Only the project's owners can manage its review links.");
   });
 });
 

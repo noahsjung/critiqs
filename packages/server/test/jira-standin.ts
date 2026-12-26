@@ -79,7 +79,7 @@ export interface JiraStandIn {
   handle(request: Request): Promise<Response>;
   site: JiraStandInSite;
   users: JiraStandInUser[];
-  projects: { id: string; key: string; name: string; issueTypes: { id: string; name: string; subtask: boolean; fields: JiraStandInField[] }[] }[];
+  projects: { id: string; key: string; name: string; issueTypes: { id: string; name: string; subtask: boolean; fields: JiraStandInField[]; omitStandardFields?: string[] }[] }[];
   issues: JiraStandInIssue[];
   labels: string[];
   remoteLinks: { issueId: string; globalId: string | null; url: string; title: string }[];
@@ -471,7 +471,10 @@ export function jiraStandIn(options: { users?: JiraStandInUser[]; now?: () => nu
   function createFields(projectId: string, typeId: string): JiraStandInField[] | null {
     const project = standIn.projects.find((each) => each.id === projectId || each.key === projectId);
     const type = project?.issueTypes.find((each) => each.id === typeId);
-    return type === undefined ? null : [...standardFields, ...type.fields];
+    if (type === undefined) return null;
+    const omitted = type.omitStandardFields;
+    const base = omitted === undefined ? standardFields : standardFields.filter((field) => !omitted.includes(field.fieldId));
+    return [...base, ...type.fields];
   }
 
   async function route(request: Request, path: string, url: URL, body: unknown, user: JiraStandInUser, base: string, viaGateway: boolean): Promise<Response> {

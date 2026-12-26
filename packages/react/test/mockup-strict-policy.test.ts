@@ -6,10 +6,10 @@ import { renderSnapshot } from "../src/mockup/render.ts";
 // page's Content-Security-Policy. A strict policy refuses the copy's <style>
 // elements and style attributes, and the copy loses its look. Constructed
 // stylesheets and CSSOM changes aren't governed by the policy, so the copy's
-// refused styles move there, in order. happy-dom has no policy: a refused
-// <style> is one whose `sheet` is null, as Chrome reports it; a refused style
-// attribute leaves the element's style empty (Chrome only;
-// the real-browser check covers it).
+// refused styles move there, in order. happy-dom has no policy: strictFrame()
+// makes each <style> report `sheet === null` and simulates CSP refusing parsed
+// inline style attributes (leaving `element.style` empty until CSSOM
+// `style.cssText` sets it), as Chrome does.
 
 const COPY = `<!DOCTYPE html><html><head>
 <style>body { font-family: system-ui; color: rgb(1, 2, 3); }</style>
@@ -28,15 +28,36 @@ afterEach(() => {
   }
 });
 
-/** A frame that refuses the copy's <style> elements as a strict policy would, once it loads. */
+/** A frame that refuses the copy's <style> elements and inline style attributes as a strict policy would, once it loads. */
 function strictFrame() {
   const frame = document.createElement("iframe");
   frames.push(frame);
   document.body.append(frame);
   frame.addEventListener("load", () => {
-    const { prototype } = (frame.contentWindow as unknown as typeof globalThis).HTMLStyleElement;
+    const view = frame.contentWindow as unknown as typeof globalThis;
+    const { prototype } = view.HTMLStyleElement;
     refusing.push({ prototype, sheet: Object.getOwnPropertyDescriptor(prototype, "sheet") });
     Object.defineProperty(prototype, "sheet", { configurable: true, get: () => null });
+    const doc = frame.contentDocument;
+    if (doc !== null) {
+      for (const element of Array.from(doc.querySelectorAll("[style]"))) {
+        if (!(element instanceof view.HTMLElement || element instanceof view.SVGElement)) continue;
+        // Simulate CSP refusing the HTML style attribute: attribute text stays, parsed CSSOM declarations are empty until set via cssText.
+        Object.defineProperty(element, "style", {
+          configurable: true,
+          get() {
+            return {
+              length: 0,
+              getPropertyValue: () => "",
+              set cssText(value: string) {
+                delete (element as unknown as { style?: unknown }).style;
+                element.style.cssText = value;
+              },
+            };
+          },
+        });
+      }
+    }
   }, { once: true });
   return frame;
 }

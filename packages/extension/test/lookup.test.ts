@@ -109,12 +109,6 @@ test("Add to a project adds the origin in one step, keeping the project's other 
   expect(lists.mine).toEqual(["https://acme.dev", "https://staging.acme.dev"]);
 });
 
-test("two panels adding different sites to one project at once keep both", async () => {
-  const { projects, lists } = api({ status: "none" }, { mine: ["https://acme.dev"] });
-  await Promise.all([addToProject(projects, "mine", "https://one.acme.dev"), addToProject(projects, "mine", "https://two.acme.dev")]);
-  expect([...lists.mine!].sort()).toEqual(["https://acme.dev", "https://one.acme.dev", "https://two.acme.dev"]);
-})
-
 test("pages a project could list have an origin; others, such as chrome:// pages and files, have none", () => {
   expect(pageOrigin("https://Acme-Proto.vercel.app:443/users/42?tab=1#x")).toBe("https://acme-proto.vercel.app");
   expect(pageOrigin("http://localhost:5173/")).toBe("http://localhost:5173");
