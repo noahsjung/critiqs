@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { connect as connectSocket, createServer } from "node:net";
 import { createCritiqsHandler, type CritiqsHandler } from "../src/http/index.ts";
+import { CritiqsError } from "../src/errors.ts";
 import type { Plan } from "../src/limits.ts";
 import * as operations from "../src/operations.ts";
 import * as projectDeletion from "../src/project-deletion.ts";
@@ -68,6 +69,134 @@ test("Postgres: bundling the server never looks for pg, which only apps that use
   expect(result.logs.filter((log) => log.level === "error")).toEqual([]);
   expect(result.success).toBe(true);
   expect(looked).toEqual([]);
+});
+
+test("Postgres: pgDriver disposes pooled connections only when rollback or the connection fails, not on application errors", async () => {
+  const runCase = async (
+    onQuery: (text: string) => Promise<{ rows: Record<string, unknown>[]; fields: { name: string; dataTypeID: number }[]; command?: string | null }>,
+    work: (client: { query<T>(text: string): Promise<T[]> }) => Promise<unknown>,
+  ) => {
+    const queries: string[] = [];
+    const releases: (Error | boolean | undefined)[] = [];
+    const pool: PgPool = {
+      query: async () => ({ rows: [], fields: [] }),
+      connect: async () => ({
+        query: async ({ text }) => {
+          queries.push(text);
+          return await onQuery(text);
+        },
+        release: (error) => void releases.push(error),
+      }),
+    };
+    const caught = await pgDriver(pool)
+      .transaction((client) => work(client))
+      .then(
+        () => null,
+        (error: unknown) => error,
+      );
+    return { queries, releases, caught };
+  };
+  const ok = (command?: string | null) => ({ rows: [], fields: [], ...(command === undefined ? {} : { command }) });
+
+  // Application error (CritiqsError) with healthy ROLLBACK keeps the pooled connection alive.
+  const appError = new CritiqsError("forbidden", "This project is limited to members of its organization.");
+  const appCase = await runCase(async (text) => ok(text), async () => {
+    throw appError;
+  });
+  expect(appCase.caught).toBe(appError);
+  expect(appCase.queries).toEqual(["BEGIN", "ROLLBACK"]);
+  expect(appCase.releases).toEqual([undefined]);
+
+  // Postgres SQLSTATE error with healthy ROLLBACK keeps the pooled connection alive.
+  const dupError = Object.assign(new Error("duplicate key"), { code: "23505" });
+  const sqlOkCase = await runCase(
+    async (text) => {
+      if (text.startsWith("INSERT")) throw dupError;
+      return ok(text);
+    },
+    (client) => client.query("INSERT INTO t VALUES (1)"),
+  );
+  expect(sqlOkCase.caught).toBe(dupError);
+  expect(sqlOkCase.queries).toEqual(["BEGIN", "INSERT INTO t VALUES (1)", "ROLLBACK"]);
+  expect(sqlOkCase.releases).toEqual([undefined]);
+
+  // Postgres SQLSTATE error followed by failed ROLLBACK drops the broken connection while rethrowing the original error.
+  const rollbackFailure = new Error("connection terminated during rollback");
+  const failedRollbackCase = await runCase(
+    async (text) => {
+      if (text.startsWith("INSERT")) throw dupError;
+      if (text === "ROLLBACK") throw rollbackFailure;
+      return ok(text);
+    },
+    (client) => client.query("INSERT INTO t VALUES (1)"),
+  );
+  expect(failedRollbackCase.caught).toBe(dupError);
+  expect(failedRollbackCase.queries).toEqual(["BEGIN", "INSERT INTO t VALUES (1)", "ROLLBACK"]);
+  expect(failedRollbackCase.releases).toEqual([rollbackFailure]);
+
+  // Application error followed by failed ROLLBACK also drops the connection.
+  const appFailedRollback = await runCase(
+    async (text) => {
+      if (text === "ROLLBACK") throw rollbackFailure;
+      return ok(text);
+    },
+    async () => {
+      throw appError;
+    },
+  );
+  expect(appFailedRollback.caught).toBe(appError);
+  expect(appFailedRollback.releases).toEqual([rollbackFailure]);
+
+  // Query transport error (no SQLSTATE) drops the connection even if ROLLBACK resolves or work catches it.
+  const transportError = new Error("read ECONNRESET");
+  const transportCase = await runCase(
+    async (text) => {
+      if (text.startsWith("SELECT")) throw transportError;
+      return ok(text);
+    },
+    async (client) => {
+      await client.query("SELECT 1").catch(() => undefined);
+    },
+  );
+  expect(sqlState(transportCase.caught)).toBe("25P02");
+  expect(transportCase.releases).toEqual([transportError]);
+
+  // Fatal connection SQLSTATE (08006 / 57P01) drops the connection even on BEGIN.
+  const shutdownError = Object.assign(new Error("terminating connection due to administrator command"), { code: "57P01" });
+  const fatalBegin = await runCase(
+    async (text) => {
+      if (text === "BEGIN") throw shutdownError;
+      return ok(text);
+    },
+    async () => "unreachable",
+  );
+  expect(fatalBegin.caught).toBe(shutdownError);
+  expect(fatalBegin.queries).toEqual(["BEGIN"]);
+  expect(fatalBegin.releases).toEqual([shutdownError]);
+
+  // Non-fatal SQLSTATE on BEGIN (e.g. syntax error) leaves the connection usable with no ROLLBACK.
+  const syntaxError = Object.assign(new Error("syntax error"), { code: "42601" });
+  const syntaxBegin = await runCase(
+    async (text) => {
+      if (text === "BEGIN") throw syntaxError;
+      return ok(text);
+    },
+    async () => "unreachable",
+  );
+  expect(syntaxBegin.caught).toBe(syntaxError);
+  expect(syntaxBegin.queries).toEqual(["BEGIN"]);
+  expect(syntaxBegin.releases).toEqual([undefined]);
+
+  // Unexpected command tag on ROLLBACK drops the connection.
+  const badRollbackTag = await runCase(
+    async (text) => (text === "ROLLBACK" ? ok("SELECT") : ok(text)),
+    async () => {
+      throw appError;
+    },
+  );
+  expect(badRollbackTag.caught).toBe(appError);
+  expect(badRollbackTag.releases).toHaveLength(1);
+  expect(badRollbackTag.releases[0]).toBeInstanceOf(Error);
 });
 
 test("Postgres: auto-bootstrap and first-user claim retry cleanly on serialization conflict (40001)", async () => {
