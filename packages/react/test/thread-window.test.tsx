@@ -7,7 +7,7 @@ import type { Deployment } from "../src/deployment.ts";
 import { Session } from "../src/session.ts";
 import { TransportContext } from "../src/transport.ts";
 import { placeBeside } from "../src/ui/Picker.tsx";
-import { followOccurrence, freeBounds, type Layout, SIDEBAR_WIDTH, windowLayout } from "../src/ui/ThreadWindow.tsx";
+import { freeBounds, type Layout, SIDEBAR_WIDTH, windowLayout } from "../src/ui/ThreadWindow.tsx";
 import { commentField, fieldText, typeInto } from "./comment-field.ts";
 import { type FakeBackend, fakeTransport } from "./fake-transport.tsx";
 
@@ -92,24 +92,6 @@ test("a window whose target can't be shown docks beside the sidebar", () => {
   const { mode, style } = windowLayout(layout({ anchor: null }), true, 300);
   expect(mode).toBe("docked");
   expect(Number(style.left) + 340).toBeLessThanOrEqual(1280 - SIDEBAR_WIDTH);
-});
-
-test("a window follows its occurrence's record, and docks rather than moving to another record", () => {
-  const row = (record: string) => {
-    const container = document.createElement("div");
-    container.setAttribute("data-critiqs-record", record);
-    const cell = document.createElement("span");
-    container.append(cell);
-    return cell;
-  };
-  const [alex, sam, samAgain] = [row("user:u1"), row("user:u2"), row("user:u2")];
-  const chosen = { element: sam, recordKey: "user:u2" };
-  expect(followOccurrence(chosen, [alex, sam])).toBe(sam);
-  // The prototype re-rendered Sam's row.
-  expect(followOccurrence(chosen, [alex, samAgain])).toBe(samAgain);
-  // Sam's row scrolled out of a virtualized list.
-  expect(followOccurrence(chosen, [alex])).toBeNull();
-  expect(followOccurrence(null, [alex, sam])).toBe(alex);
 });
 
 // Behavior in the mounted interface

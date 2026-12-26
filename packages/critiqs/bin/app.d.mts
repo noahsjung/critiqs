@@ -7,25 +7,6 @@ export declare function isFile(path: string): boolean;
 export declare function packageOf(adapter: FrameworkAdapter): string;
 /** A path as a shell reads it: as it is when that's safe, otherwise in double quotes. */
 export declare function quoted(path: string): string;
-export interface LocatedApp {
-  /** The first of `candidates`. */
-  adapter: FrameworkAdapter;
-  /**
-   * Adapters that could connect the app, the app's framework's first, each with the Critiqs it sees: with Critiqs in the code, the
-   * frameworks the app uses whose adapters see all of it (or the one adapter that does, when none of them does); without, the app's
-   * framework's (or React's), and with an entry, the other frameworks' the app uses too.
-   */
-  candidates: { adapter: FrameworkAdapter; usages: Usage[] }[];
-  /** The adapter of the framework the app is built with, or null when setup recognizes none. */
-  framework: FrameworkAdapter | null;
-  /** Critiqs already in the code. */
-  usages: Usage[];
-  /** Set when different framework packages each set up Critiqs: why setup changes nothing. */
-  problem: string | null;
-  /** Why the app's framework's adapter couldn't read its code, when it couldn't. */
-  error?: unknown;
-}
-export declare function locateApp(root: string, cwd?: string, options?: { entry?: string | null }): LocatedApp;
 export declare const UNRECOGNIZED: string;
 
 interface WiringBase {
@@ -34,7 +15,7 @@ interface WiringBase {
   detected: boolean;
   app: AppDescription;
   envFile: string | null;
-  /** Critiqs already in the code (see `locateApp`). */
+  /** Critiqs already in the code. */
   usages: Usage[];
   problem: string | null;
 }
@@ -45,7 +26,6 @@ export declare function chooseWiring(root: string, options?: { envFile?: string 
 export declare function connectionSettings(wiring: Wiring, projectId: string, backend?: string | null): Settings;
 export declare function envTargetOf(wiring: Wiring): EnvTarget | null;
 export declare function readLocalValue(wiring: Wiring & { mode: "env" }, shell?: Record<string, string | undefined>): { value: string; file: string | null } | null;
-export declare function installStep(adapter: FrameworkAdapter, root: string, cwd?: string): string | null;
 
 export interface Written {
   ok: boolean;

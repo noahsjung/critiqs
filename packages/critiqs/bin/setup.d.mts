@@ -23,8 +23,6 @@ export declare function resolveBackend(
   billing: boolean;
   website: string | null;
 }>;
-/** Exactly `localhost`, or a literal loopback address (127.0.0.0/8, [::1]). */
-export declare function isLoopbackHost(hostname: string): boolean;
 /** Whether `site` is the address Convex Cloud pairs with `backend` (both origins). */
 export declare function isConvexCloudPair(backend: string, site: string): boolean;
 /** Raised when a request carrying a sign-in is answered with a redirect, which isn't followed. */
@@ -84,26 +82,9 @@ export interface OrganizationPromptContext {
   limitedOrganization?: OrganizationChoice | null;
   limitMessage?: string;
 }
-export declare function isOrganizationFull(org: OrganizationChoice | null | undefined): boolean;
-export declare function hasOpenProjectSlots(org: OrganizationChoice | null | undefined): boolean;
 export declare function formatOrganizationPlan(org: OrganizationChoice | null | undefined): string | null;
 export declare function formatOrganizationChoice(org: OrganizationChoice, options?: { includeId?: boolean }): string;
 export declare function resolveOrganization(orgs: readonly OrganizationChoice[], query: string): OrganizationMatch;
-export declare function listMyOrganizations(args: {
-  backendUrl: string;
-  accessToken: string;
-  fetchFn?: Fetch;
-  now?: number;
-}): Promise<OrganizationChoice[]>;
-export declare function createProject(args: {
-  backendUrl: string;
-  accessToken: string;
-  name: string;
-  reviewUrl?: string | null;
-  organizationId?: string;
-  fetchFn?: Fetch;
-  sync?: boolean;
-}): Promise<string>;
 export declare function signOut(signInUrl: string, refreshToken: string, options?: { origin?: string; fetchFn?: Fetch }): Promise<void>;
 export declare function isHeadless(env?: Record<string, string | undefined>, platform?: string): boolean;
 /** A backend and where it serves screenshots and page copies (`site`), as origins. */
@@ -114,16 +95,6 @@ export declare const CLOUD_SIGN_IN_URL: string;
 export declare const CLOUD_BINDING: Readonly<Binding>;
 /** Critiqs Cloud's backend and site through Critiqs Cloud's own sign-in service. */
 export declare function isLegacyCloudApproval(signInUrl: string, binding: Binding): boolean;
-/**
- * Why an approval for `binding` can't go ahead, from what the service said its page names when it started and,
- * once approved, with the tokens (`undefined` before then); null when it can.
- */
-export declare function approvalRefusal(
-  signInUrl: string,
-  binding: Binding,
-  started: Binding | { invalid: true } | null,
-  granted: Binding | { invalid: true } | null | undefined,
-): string | null;
 export declare function startRemoteSignIn(options: {
   signInUrl: string;
   /** The backend the tokens are for; the approval page names it and where it serves downloads (`site`). */
@@ -162,13 +133,6 @@ export declare function convexEnv(
   target: { env: Record<string, string> },
   base?: Record<string, string | undefined>,
 ): Record<string, string | undefined>;
-export declare function deployOwnConvex(args: {
-  env?: Record<string, string | undefined>;
-  signInUrl?: string;
-  resendApiKey?: string;
-  emailFrom?: string;
-  log?: (message: string) => void;
-}): Promise<string>;
 export interface Check {
   /** `info`: an optional feature, such as AI, is off. */
   status: "pass" | "warn" | "fail" | "info";
@@ -208,7 +172,6 @@ export declare function readiness(result: {
   connected?: boolean;
 }): Stage[];
 export declare function defaultProjectName(root: string): string;
-export declare const MAX_PROJECT_NAME_LENGTH: number;
 export declare function shortenProjectName(name: string): string;
 export declare function checkProjectName(name: string | null | undefined): void;
 export interface SetupResult {

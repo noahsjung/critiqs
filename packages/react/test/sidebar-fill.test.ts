@@ -1,17 +1,16 @@
 import { expect, test } from "bun:test";
-import { setSidebarWidth, sidebarFillsWindow, sidebarLimits, sidebarWidth } from "../src/ui/sidebar-width.tsx";
+import { SIDEBAR_WIDTH, setSidebarWidth, sidebarLimits, sidebarWidth } from "../src/ui/sidebar-width.tsx";
 
-test("a panel with a window of its own lets the sidebar fill it; over a page it leaves a strip", () => {
+test("the sidebar leaves a strip of the page beside it and clamps wider widths", () => {
   const width = window.innerWidth;
   Object.defineProperty(window, "innerWidth", { configurable: true, value: 380 });
   try {
     expect(sidebarLimits().max).toBe(300);
-    sidebarFillsWindow();
-    expect(sidebarLimits().max).toBe(380);
     setSidebarWidth(720);
-    expect(sidebarWidth()).toBe(380);
+    expect(sidebarWidth()).toBe(300);
   } finally {
     Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
+    setSidebarWidth(SIDEBAR_WIDTH);
     localStorage.clear();
   }
 });

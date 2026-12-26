@@ -528,17 +528,6 @@ function checksFor(limits: PageLimits): PageChecks {
   return checks;
 }
 
-const installed = checksFor(INSTALLED_PAGE_LIMITS);
-
-/** Checks for what each request sends. Typed against `PageMethods`, so the two can't drift apart. */
-export const PAGE_PARAMS: { [M in PageMethod]: Check<PageParams<M>> } = installed.params;
-
-/** Checks for what each request returns, under installed Critiqs's limits; `pageResults` for others. */
-export const PAGE_RESULTS: { [M in PageMethod]: Check<PageResult<M>> } = installed.results;
-
-/** Checks for what each event carries. */
-export const PAGE_EVENTS: { [E in PageEvent]: Check<PageEvents[E]> } = installed.events;
-
 /** Checks for what each request returns under `limits`. */
 export function pageResults(limits: PageLimits): { [M in PageMethod]: Check<PageResult<M>> } {
   return checksFor(limits).results;
@@ -549,7 +538,7 @@ const PAGE_ERROR_CODES: readonly PageErrorCode[] = ["bad-request", "unknown-meth
 /**
  * What arrived, once checked: a Critiqs message on this channel with every
  * field as the protocol says, or the reason it can't be handled. Results are
- * checked by the panel against the request they answer (`PAGE_RESULTS`).
+ * checked by the panel against the request they answer (`pageResults`).
  */
 export type ParsedPageMessage =
   | { ok: true; message: PageMessage }
@@ -568,11 +557,12 @@ export function parsePageMessage(raw: unknown, channel: string, limits: PageLimi
   if (raw.v !== PAGE_PROTOCOL) {
     return { ok: false, ignore: false, reply, id, code: "unsupported-version", reason: `This page layer speaks version ${PAGE_PROTOCOL} of Critiqs's page protocol, not ${String(raw.v)}.` };
   }
+  const checks = checksFor(limits);
   try {
-    return { ok: true, message: parseKnown(raw, channel, checksFor(limits)) };
+    return { ok: true, message: parseKnown(raw, channel, checks) };
   } catch (error) {
     if (!(error instanceof ProtocolError)) throw error;
-    const unknownMethod = raw.kind === "request" && !(typeof raw.method === "string" && Object.hasOwn(PAGE_PARAMS, raw.method));
+    const unknownMethod = raw.kind === "request" && !(typeof raw.method === "string" && Object.hasOwn(checks.params, raw.method));
     return { ok: false, ignore: false, reply, id, code: unknownMethod ? "unknown-method" : "bad-request", reason: error.message };
   }
 }
@@ -586,7 +576,7 @@ function parseKnown(raw: Record<string, unknown>, channel: string, checks: PageC
     case "request": {
       keys(["id", "method", "params", "document"]);
       const method = raw.method;
-      if (typeof method !== "string" || !Object.hasOwn(PAGE_PARAMS, method)) throw new ProtocolError(`There is no request named ${JSON.stringify(method)}.`);
+      if (typeof method !== "string" || !Object.hasOwn(checks.params, method)) throw new ProtocolError(`There is no request named ${JSON.stringify(method)}.`);
       const check = checks.params[method as PageMethod] as Check<unknown>;
       return {
         ...base,
@@ -611,7 +601,7 @@ function parseKnown(raw: Record<string, unknown>, channel: string, checks: PageC
     case "event": {
       keys(["event", "data"]);
       const event = raw.event;
-      if (typeof event !== "string" || !Object.hasOwn(PAGE_EVENTS, event)) throw new ProtocolError(`There is no event named ${JSON.stringify(event)}.`);
+      if (typeof event !== "string" || !Object.hasOwn(checks.events, event)) throw new ProtocolError(`There is no event named ${JSON.stringify(event)}.`);
       const check = checks.events[event as PageEvent] as Check<unknown>;
       return { ...base, kind: "event", event, data: check(raw.data, "data") } as EventMessage;
     }
