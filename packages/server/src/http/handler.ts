@@ -955,7 +955,8 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     if (request.method !== "POST" || !sameSite(request)) return json({ error: { code: "forbidden", message: "Not allowed." } }, 403);
     const make = queries[name] ?? changes[name];
     const action = actions[name];
-    const shape = ARGUMENTS[name];
+    // Only its own names: every object also answers to `constructor` and `toString`.
+    const shape = Object.hasOwn(ARGUMENTS, name) ? ARGUMENTS[name] : undefined;
     if ((make === undefined && action === undefined) || shape === undefined) {
       return json({ error: { code: "not-found", message: "Unknown request." } }, 404);
     }

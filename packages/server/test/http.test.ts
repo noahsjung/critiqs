@@ -339,6 +339,7 @@ test("runs Critiqs's operations for signed-in reviewers, and only from this site
   expect([outsider.status, outsider.body.error]).toEqual([403, { code: "forbidden", message: "Only an organization's admins can change its name, members, or billing." }]);
   expect((await lee.api("setOverageCap", { organizationId, cap: 100_000_001 })).status).toBe(403);
   expect((await dana.api("dropTables", {})).status).toBe(404);
+  for (const name of ["constructor", "toString", "valueOf", "hasOwnProperty", "__proto__"]) expect([name, (await dana.api(name, {})).status]).toEqual([name, 404]);
   // This server doesn't build mockups: it says so and offers none, rather than storing a thread the sidebar would show.
   const mockup = { mockupId: "m1", snapshotId: null, node: null };
   const refused = await dana.api("createThread", { projectId, anchor, body: "Mock", tags: [], capture: { status: "failed", failureReason: "x" }, mockup });
