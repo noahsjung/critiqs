@@ -349,3 +349,24 @@ test("a removed setting's comment stays while the critiqs block does", () => {
   setUp(root, fromEnv(root));
   expect(config(root)).toBe("export default defineNuxtConfig({\n  modules: ['critiqs-nuxt'],\n  critiqs: {\n    // Staging until launch\n    // from the dashboard\n    version: 'v1'\n  }\n})\n");
 });
+
+test("unclosed block comments and malformed template literals return unreadable instead of hanging", () => {
+  const malformed = [
+    // Unclosed block comment right after opening `{`.
+    "export default defineNuxtConfig({\n  /* unclosed opening comment\n",
+    // Unclosed block comment after an entry and comma.
+    "export default defineNuxtConfig({\n  devtools: { enabled: true }, /* unclosed trailing comment\n",
+    // Unclosed block comment inside an array literal.
+    "export default defineNuxtConfig({\n  modules: ['critiqs-nuxt', /* unclosed\n",
+    // Unclosed template expression after an earlier template literal (previously jumped backward in skipString).
+    "const prev = `ok`;\nexport default defineNuxtConfig({\n  a: `${foo(\n",
+    // Unclosed string with trailing escape.
+    "export default defineNuxtConfig({\n  a: 'unterminated\\",
+  ];
+  for (const source of malformed) {
+    const root = app({ "nuxt.config.ts": source });
+    expect(nuxt.find(root)).toEqual([]);
+    const plan = nuxt.plan(root, fromEnv(root), { entry: null });
+    expect(plan).toMatchObject({ ok: false, reason: "unreadable" });
+  }
+});
