@@ -145,3 +145,54 @@ describe("of a list of types, the last valid one wins", () => {
     expect(contentType("text/html; charset=latin1, text/plain")).toEqual({ essence: "text/plain", charset: null });
   });
 });
+
+describe("quoted parameters and safe charset serialization", () => {
+  test("semicolons and escaped quotes inside quoted parameter values do not split parameters", () => {
+    expect(contentType('text/plain; foo="a; charset=utf-8"')).toEqual({ essence: "text/plain", charset: null });
+    expect(contentType('text/plain; foo="a\\"b; charset=latin1"; charset="UTF-8"')).toEqual({ essence: "text/plain", charset: "utf-8" });
+    expect(contentType('multipart/mixed; foo="a; boundary=fake"; boundary="real-1"')).toEqual({
+      essence: "multipart/mixed",
+      charset: null,
+      boundary: "real-1",
+    });
+    expect(contentType('text/plain; charset="utf-8" trailing; foo=bar')).toEqual({ essence: "text/plain", charset: "utf-8" });
+  });
+
+  test("invalid charsets with commas, semicolons, or control characters are dropped instead of smuggled or throwing in Headers.set", () => {
+    const smuggled = contentType('image/png; charset="utf-8, text/html"')!;
+    expect(smuggled).toEqual({ essence: "image/png", charset: null });
+    expect(contentTypeHeader(smuggled)).toBe("image/png");
+    expect(contentType(contentTypeHeader(smuggled))?.essence).toBe("image/png");
+
+    // First valid quoted-string charset wins per MIME Sniffing even when rejected by the charset allowlist.
+    expect(contentType('text/plain; charset="utf-8, text/html"; charset=latin1')).toEqual({ essence: "text/plain", charset: null });
+
+    for (const raw of [
+      'text/plain; charset="utf-8\x00"',
+      'text/plain; charset="utf-8\r\nX-Injected: 1"',
+      'text/plain; charset="utf-8\x7f"',
+      'text/plain; charset="utf-8\u0100"',
+      'text/plain; charset="utf-8;foo=bar"',
+    ]) {
+      const parsed = contentType(raw)!;
+      expect(parsed).toEqual({ essence: "text/plain", charset: null });
+      const emitted = contentTypeHeader(parsed);
+      expect(emitted).toBe("text/plain");
+      expect(() => new Headers().set("content-type", emitted)).not.toThrow();
+    }
+
+    // Direct callers passing an unsafe charset or boundary to contentTypeHeader are sanitized too.
+    expect(contentTypeHeader({ essence: "image/png", charset: "utf-8, text/html" })).toBe("image/png");
+    expect(contentTypeHeader({ essence: "text/plain", charset: "utf-8\r\nX-Bad: 1" })).toBe("text/plain");
+    expect(contentTypeHeader({ essence: "text/plain", charset: "utf-8", boundary: "not-multipart" })).toBe("text/plain; charset=utf-8");
+  });
+
+  test("valid charset labels including colon-containing IANA labels round-trip safely", () => {
+    const parsed = contentType('text/plain; charset="ISO_8859-1:1987"')!;
+    expect(parsed).toEqual({ essence: "text/plain", charset: "iso_8859-1:1987" });
+    const emitted = contentTypeHeader(parsed);
+    expect(emitted).toBe('text/plain; charset="iso_8859-1:1987"');
+    expect(() => new Headers().set("content-type", emitted)).not.toThrow();
+    expect(contentType(emitted)).toEqual(parsed);
+  });
+});

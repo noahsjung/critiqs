@@ -179,6 +179,14 @@ const BOUNDARY = /^[0-9A-Za-z'()+_,\-./:=? ]{0,69}[0-9A-Za-z'()+_,\-./:=?]$/;
 
 const TOKEN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 
+/** WHATWG MIME Sniffing HTTP quoted-string token code points (TAB, visible ASCII, Latin-1; no C0 controls or DEL). */
+const QUOTED_STRING_TOKENS = /^[\t \x21-\x7e\x80-\xff]+$/;
+
+/** Safe ASCII charset label (covers WHATWG/IANA labels such as `utf-8` and `iso_8859-1:1987`; no delimiters or controls). */
+const CHARSET = /^[A-Za-z0-9][A-Za-z0-9._:+-]{0,63}$/;
+
+const isHttpWhitespace = (char: string) => char === " " || char === "\t" || char === "\r" || char === "\n";
+
 /** A Content-Type header's values: split at commas that aren't inside a quoted string. */
 function headerValues(text: string): string[] {
   const values: string[] = [];
@@ -210,17 +218,62 @@ function parseMimeType(text: string): ContentType | null {
   const subtype = (semicolon === -1 ? value.slice(slash + 1) : value.slice(slash + 1, semicolon)).trimEnd();
   if (!TOKEN.test(type) || subtype === "" || !TOKEN.test(subtype)) return null;
   let charset: string | null = null;
+  let seenCharset = false;
   let boundary: string | null = null;
+  let seenBoundary = false;
   const essence = `${type}/${subtype}`.toLowerCase();
   if (semicolon !== -1) {
-    for (const parameter of value.slice(semicolon + 1).split(";")) {
-      const equals = parameter.indexOf("=");
-      if (equals === -1) continue;
-      const name = parameter.slice(0, equals).trim().toLowerCase();
-      const raw = parameter.slice(equals + 1).trim();
-      const unquoted = raw.startsWith('"') ? raw.slice(1, raw.indexOf('"', 1) === -1 ? undefined : raw.indexOf('"', 1)).replace(/\\(.)/g, "$1") : raw;
-      if (name === "charset" && charset === null && unquoted !== "") charset = unquoted.toLowerCase();
-      else if (name === "boundary" && boundary === null && essence.startsWith("multipart/") && BOUNDARY.test(unquoted)) boundary = unquoted;
+    let index = semicolon + 1;
+    while (index < value.length) {
+      while (index < value.length && isHttpWhitespace(value[index]!)) index++;
+      const nameStart = index;
+      while (index < value.length && value[index] !== ";" && value[index] !== "=") index++;
+      const name = value.slice(nameStart, index).toLowerCase();
+      if (index >= value.length) break;
+      if (value[index] === ";") {
+        index++;
+        continue;
+      }
+      index++;
+      if (index >= value.length) break;
+      let rawValue = "";
+      if (value[index] === '"') {
+        index++;
+        while (index < value.length) {
+          const char = value[index]!;
+          if (char === '"') {
+            index++;
+            break;
+          }
+          if (char === "\\") {
+            index++;
+            if (index < value.length) {
+              rawValue += value[index]!;
+              index++;
+            } else {
+              rawValue += "\\";
+            }
+          } else {
+            rawValue += char;
+            index++;
+          }
+        }
+        while (index < value.length && value[index] !== ";") index++;
+      } else {
+        const valStart = index;
+        while (index < value.length && value[index] !== ";") index++;
+        rawValue = value.slice(valStart, index).replace(/[\t\n\r ]+$/, "");
+      }
+      if (index < value.length && value[index] === ";") index++;
+      if (name === "" || !TOKEN.test(name) || rawValue === "" || !QUOTED_STRING_TOKENS.test(rawValue)) continue;
+      if (name === "charset" && !seenCharset) {
+        seenCharset = true;
+        const lowered = rawValue.toLowerCase();
+        if (CHARSET.test(lowered)) charset = lowered;
+      } else if (name === "boundary" && !seenBoundary && essence.startsWith("multipart/")) {
+        seenBoundary = true;
+        if (BOUNDARY.test(rawValue)) boundary = rawValue;
+      }
     }
   }
   return boundary === null ? { essence, charset } : { essence, charset, boundary };
@@ -252,10 +305,19 @@ export function charsetOf(header: string | undefined | null): string | null {
   return contentType(header)?.charset ?? null;
 }
 
-/** The Content-Type the proxy sends for a type it read: the essence, its charset, and a multipart type's boundary. */
+/** The Content-Type the proxy sends for a type it read: the essence, its validated charset, and a multipart type's boundary. */
 export function contentTypeHeader(type: ContentType): string {
-  const charset = type.charset === null ? "" : `; charset=${type.charset}`;
-  return `${type.essence}${charset}${type.boundary === undefined ? "" : `; boundary="${type.boundary}"`}`;
+  const charset =
+    type.charset !== null && CHARSET.test(type.charset)
+      ? TOKEN.test(type.charset)
+        ? `; charset=${type.charset}`
+        : `; charset="${type.charset}"`
+      : "";
+  const boundary =
+    type.boundary !== undefined && type.essence.startsWith("multipart/") && BOUNDARY.test(type.boundary)
+      ? `; boundary="${type.boundary}"`
+      : "";
+  return `${type.essence}${charset}${boundary}`;
 }
 
 /**

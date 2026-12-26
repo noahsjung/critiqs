@@ -487,12 +487,13 @@ export function createReviewProxy(config: ProxyConfig, deps: ProxyDeps) {
   const MAX_LIVE = 100_000;
   /**
    * Frame hosts each client key is asking about now, with how many requests
-   * wait on each. A host in flight counts as a miss until it answers, so a
+   * wait on each and whether a miss has already been recorded for this
+   * in-flight group. A host in flight counts as a miss until it answers, so a
    * burst of random hosts can't pass the limit before any miss is counted;
    * many requests for one host (a page's files, before its first answer)
-   * count once.
+   * count once even if the first request aborts before the directory settles.
    */
-  const pending = new Map<string, Map<string, number>>();
+  const pending = new Map<string, Map<string, { count: number; missRecorded: boolean }>>();
   /** Until when the directory is taken to be unreachable: a host not seen live isn't asked about meanwhile. */
   let unreachableUntil = 0;
 
@@ -508,13 +509,22 @@ export function createReviewProxy(config: ProxyConfig, deps: ProxyDeps) {
   const leaseFor = async (label: string, key: string, signal: AbortSignal): Promise<Lookup> => {
     const seen = live.get(label);
     const known = seen !== undefined && seen.expiresAt > now();
-    const asking = pending.get(key) ?? new Map<string, number>();
-    const first = !asking.has(label);
+    let asking: Map<string, { count: number; missRecorded: boolean }> | undefined;
+    let entry: { count: number; missRecorded: boolean } | undefined;
     if (!known) {
       if (now() < unreachableUntil) return { kind: "unavailable" };
-      if (first && lookupMisses.usage(key).requests + asking.size >= limits.lookupMissesPerClient) return { kind: "none" };
-      asking.set(label, (asking.get(label) ?? 0) + 1);
-      pending.set(key, asking);
+      asking = pending.get(key) ?? new Map();
+      entry = asking.get(label);
+      if (entry !== undefined && entry.missRecorded) return { kind: "none" };
+      if (entry === undefined) {
+        let inFlight = 0;
+        for (const item of asking.values()) if (!item.missRecorded) inFlight++;
+        if (lookupMisses.usage(key).requests + inFlight >= limits.lookupMissesPerClient) return { kind: "none" };
+        entry = { count: 0, missRecorded: false };
+        asking.set(label, entry);
+        pending.set(key, asking);
+      }
+      entry.count++;
     }
     try {
       let lease: ReviewResolution | null;
@@ -527,7 +537,10 @@ export function createReviewProxy(config: ProxyConfig, deps: ProxyDeps) {
       }
       if (lease === null) {
         live.delete(label);
-        if (!known && first) lookupMisses.admit(key);
+        if (entry !== undefined && !entry.missRecorded) {
+          entry.missRecorded = true;
+          lookupMisses.admit(key);
+        }
         return { kind: "none" };
       }
       live.delete(label);
@@ -535,11 +548,12 @@ export function createReviewProxy(config: ProxyConfig, deps: ProxyDeps) {
       if (live.size > MAX_LIVE) live.delete(live.keys().next().value!);
       return { kind: "lease", lease };
     } finally {
-      if (!known) {
-        const left = (asking.get(label) ?? 1) - 1;
-        if (left > 0) asking.set(label, left);
-        else asking.delete(label);
-        if (asking.size === 0 && pending.get(key) === asking) pending.delete(key);
+      if (entry !== undefined && asking !== undefined) {
+        entry.count--;
+        if (entry.count === 0) {
+          if (asking.get(label) === entry) asking.delete(label);
+          if (asking.size === 0 && pending.get(key) === asking) pending.delete(key);
+        }
       }
     }
   };
