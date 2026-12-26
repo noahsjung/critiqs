@@ -1,7 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
-import { act } from "react";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
 import type { MessageSender } from "../src/chrome.ts";
 import { installedCritiqs, type OverlayChrome, type RunningOverlay, startOverlay } from "../src/overlay.tsx";
+import { Gate, type Store } from "../src/overlay/Gate.tsx";
+import { type Send, WorkerSession } from "../src/overlay/WorkerSession.ts";
 
 // The content script: Critiqs drawn on the page. The worker is a stand-in
 // that answers its messages; Critiqs's closed shadow root is caught as it is
@@ -464,3 +467,167 @@ test("T9.14 the page's own read of the settings meeting an answer that isn't the
     globalThis.fetch = inner;
   }
 }, 15_000);
+
+test("Add to a project handles expired, unreachable, and normal manageable answers without crashing", async () => {
+  const dana = { id: "dana", name: "Dana", email: "dana@example.com" };
+  const project = { _id: "project-1", name: "Pilot", tags: [], createdAt: 1, reviewUrl: null, isOwner: true };
+  const normalRuntime = fakeRuntime({
+    "critiqs:session": { signIn: { state: "good", reviewer: dana, endsAt: null } },
+    "critiqs:project": { kind: "none", origin: "https://acme.dev" },
+    "critiqs:project/manageable": { projects: [project], complete: true },
+  });
+  const normalRoot = await start(normalRuntime);
+  await click(button(normalRoot, "Add to a project")!);
+  await frames();
+  expect(headings(normalRoot)).toEqual(["Add this site to a project"]);
+  expect(normalRoot.textContent).toContain("Pilot");
+  await act(async () => running?.stop());
+  running = null;
+  document.body.replaceChildren();
+
+  for (const state of [{ state: "ended" as const }, { state: "unknown" as const, retryAfterMs: null }]) {
+    const runtime = fakeRuntime({
+      "critiqs:session": { signIn: { state: "good", reviewer: dana, endsAt: null } },
+      "critiqs:project": { kind: "none", origin: "https://acme.dev" },
+      "critiqs:project/manageable": { signIn: state },
+    });
+    const root = await start(runtime);
+    expect(headings(root)).toEqual(["No project for this site yet"]);
+    await click(button(root, "Add to a project")!);
+    await frames();
+    if (state.state === "ended") {
+      expect(signInFrames(root)).toHaveLength(1);
+    } else {
+      expect(headings(root)).toEqual(["Critiqs can't reach its service"]);
+      expect(signInFrames(root)).toHaveLength(0);
+    }
+    await act(async () => running?.stop());
+    running = null;
+    document.body.replaceChildren();
+  }
+});
+
+test("re-signing in after an expired session ask does not overlay a second sign-in frame on the active project UI", async () => {
+  const dana = { id: "dana", name: "Dana", email: "dana@example.com" };
+  const project = { _id: "project-1", name: "Pilot", tags: [], createdAt: 1, reviewUrl: null, isOwner: true };
+  function makeStore<T>(initial: T): Store<T> & { set(value: T): void } {
+    let value = initial;
+    const listeners = new Set<() => void>();
+    return {
+      get: () => value,
+      set(next) {
+        value = next;
+        listeners.forEach((listener) => listener());
+      },
+      subscribe(listener) {
+        listeners.add(listener);
+        return () => void listeners.delete(listener);
+      },
+    };
+  }
+  const inner = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (url.endsWith("/critiqs/config")) return Response.json({ signInUrl: "https://backend.convex.site", protocol: 5, transport: "http" });
+    if (url.startsWith("https://backend.example/")) return Response.json({ error: { code: "unauthenticated", message: "Sign in." } }, { status: 401 });
+    return await inner(input, init);
+  }) as typeof fetch;
+  try {
+    for (const mode of ["inline", "window", "cross-tab"] as const) {
+      let signedIn = true;
+      let cards = 0;
+      const ports: FakeCardPort[] = [];
+      const host = document.createElement("div");
+      const shadow = host.attachShadow({ mode: "open" });
+      const container = document.createElement("div");
+      shadow.append(container);
+      document.body.append(host);
+      const asks = makeStore(0);
+      const send: Send = (async (request: { type: string }) => {
+        if (request.type === "critiqs:session") return { signIn: signedIn ? { state: "good", reviewer: dana, endsAt: null } : { state: "ended" } };
+        if (request.type === "critiqs:token") return { signIn: signedIn ? { state: "good", reviewer: dana, endsAt: null } : { state: "ended" }, token: signedIn ? "tok" : null };
+        if (request.type === "critiqs:project") return { kind: "show", project, choices: null, origin: "https://acme.dev" };
+        if (request.type === "critiqs:auto") return { on: false };
+        if (request.type === "critiqs:card") {
+          const nonce = `nonce-${++cards}-${"n".repeat(20)}`;
+          return { url: `chrome-extension://${ID}/signin.html#${nonce}`, nonce };
+        }
+        return null;
+      }) as Send;
+      const session = new WorkerSession(send, () => asks.set(asks.get() + 1));
+      const connect = (name: string) => {
+        const heard = new Set<(message: unknown) => void>();
+        const dropped = new Set<() => void>();
+        const port: FakeCardPort = {
+          name,
+          disconnected: false,
+          emit: (message) => heard.forEach((listener) => listener(message)),
+          drop: () => dropped.forEach((listener) => listener()),
+        };
+        ports.push(port);
+        return {
+          name,
+          postMessage: () => undefined,
+          disconnect: () => void (port.disconnected = true),
+          onMessage: { addListener: (listener: (message: unknown) => void) => void heard.add(listener), removeListener: () => undefined },
+          onDisconnect: { addListener: (listener: () => void) => void dropped.add(listener), removeListener: () => undefined },
+        };
+      };
+      const gateRoot = createRoot(container);
+      try {
+        await act(async () => {
+          gateRoot.render(
+            createElement(Gate, {
+              send,
+              session,
+              host,
+              shadow,
+              backend: "https://backend.example",
+              supplyCapture: async () => null,
+              hidden: makeStore(false),
+              onHiddenChange: () => undefined,
+              changes: makeStore(0),
+              asks,
+              allowUrl: "",
+              connect,
+              signInUrl: (nonce) => `chrome-extension://${ID}/signin.html#${nonce}`,
+              reattached: makeStore(0),
+              secretScreens: { open: async () => "closed" as const },
+              openWindow: async () => {
+                signedIn = true;
+                return "saved" as const;
+              },
+            }),
+          );
+        });
+        await act(async () => await session.refresh());
+        await frames();
+        // Session expires and the interface asks to sign in, incrementing `asks`.
+        signedIn = false;
+        await act(async () => await session.signIn());
+        await frames();
+        expect(asks.get()).toBe(1);
+        expect(signInFrames(shadow)).toHaveLength(1);
+        const cardsWhileSignedOut = cards;
+        if (mode === "inline") {
+          signedIn = true;
+          await act(async () => ports.at(-1)!.emit({ type: "signed-in" }));
+        } else if (mode === "window") {
+          await act(async () => ports.at(-1)!.emit({ type: "covered", covered: true }));
+          await act(async () => new Promise((resolve) => setTimeout(resolve, 450)));
+          await click(button(shadow, "Sign in in a window")!);
+        } else {
+          signedIn = true;
+          await act(async () => await session.refresh());
+        }
+        await frames();
+        expect({ mode, frames: signInFrames(shadow).length, cards }).toEqual({ mode, frames: 0, cards: cardsWhileSignedOut });
+      } finally {
+        await act(async () => gateRoot.unmount());
+        host.remove();
+      }
+    }
+  } finally {
+    globalThis.fetch = inner;
+  }
+});

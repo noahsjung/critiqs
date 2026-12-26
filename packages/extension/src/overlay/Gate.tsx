@@ -81,6 +81,11 @@ export function Gate({ send, session, host, shadow, backend, supplyCapture, hidd
   const [lookups, setLookups] = useState(0);
   const askedAt = useSyncExternalStore(asks.subscribe, asks.get);
   const [answeredAt, setAnsweredAt] = useState(askedAt);
+  const [hadReviewer, setHadReviewer] = useState(reviewer !== null);
+  if (hadReviewer !== (reviewer !== null)) {
+    setHadReviewer(reviewer !== null);
+    if (reviewer !== null && askedAt > answeredAt) setAnsweredAt(askedAt);
+  }
   const asked = askedAt > answeredAt;
   const answerAsk = () => setAnsweredAt(askedAt);
   // Each sign-in through the asked card: Critiqs's interface connects again, since its connection gave up on the
@@ -190,7 +195,16 @@ export function Gate({ send, session, host, shadow, backend, supplyCapture, hidd
               </div>
             </Card>
           ) : (
-            <SignInFrame send={send} connect={connect} frameUrl={signInUrl} reattached={reattached} shadow={shadow} handle={card} onSignedIn={() => void session.refresh()} onWindow={signInInWindow(() => void session.refresh())} />
+            <SignInFrame
+              send={send}
+              connect={connect}
+              frameUrl={signInUrl}
+              reattached={reattached}
+              shadow={shadow}
+              handle={card}
+              onSignedIn={() => (answerAsk(), void session.refresh())}
+              onWindow={signInInWindow(() => (answerAsk(), void session.refresh()))}
+            />
           )}
           <Toolbar
             mode="browse"
@@ -285,8 +299,17 @@ export function Gate({ send, session, host, shadow, backend, supplyCapture, hidd
                   const origin = place.origin;
                   setPlace({ name: "add", origin, request, projects: null, failure: null });
                   void send({ type: "critiqs:project/manageable" }).then((answer) => {
+                    if (session.observe(answer) !== null) {
+                      setPlace((current) => (waitingFor(current, request) ? { name: "looking" } : current));
+                      return;
+                    }
                     const failure = problemOf(answer);
-                    const change = failure === null ? { projects: answer as ManageableProjects, failure: null } : { projects: null, failure };
+                    const change =
+                      failure !== null
+                        ? { projects: null, failure }
+                        : isManageableProjects(answer)
+                          ? { projects: answer, failure: null }
+                          : { projects: null, failure: "Critiqs couldn't list your projects. Try again." };
                     // An answer that comes after the person went back is dropped.
                     setPlace((current) => (waitingFor(current, request) ? { ...current, ...change } : current));
                   });
@@ -378,6 +401,15 @@ export function Gate({ send, session, host, shadow, backend, supplyCapture, hidd
       );
     }
   }
+}
+
+function isManageableProjects(value: unknown): value is ManageableProjects {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    Array.isArray((value as { projects?: unknown }).projects) &&
+    typeof (value as { complete?: unknown }).complete === "boolean"
+  );
 }
 
 /** What the worker's answer about the page's project means for the page; what it says of the sign-in goes to the tab's sign-in state. */
