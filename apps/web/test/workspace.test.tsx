@@ -7,6 +7,7 @@ import { routeOf } from "../src/route.ts";
 import { Workspace } from "../src/ui/Workspace.tsx";
 import { act } from "react";
 import { button, click, fakeAuth, fakeBackend, labelled, reload, render, rerender, settle, text, type } from "./render.tsx";
+import { backendFeatures, follows } from "./web-harness.tsx";
 
 // The workspace at /workspace: add a prototype's link to make its project and
 // install Critiqs, or open a project's site below, with its open and unread comments.
@@ -42,26 +43,21 @@ const moreButton = (row: Element) => button(row, /^More actions for /);
 const sitesButton = (row: Element) => button(row, /^Choose a site for /);
 /** The items of the menu open in `scope`, as people read them. */
 const menuItems = (scope: ParentNode) => [...scope.querySelectorAll(".menu .menu-item")].map((item) => text(item));
-/** What a menu offers, read with the menu open, which then closes; empty with no button. */
-async function itemsOf(row: Element, toggle: HTMLButtonElement | undefined): Promise<string[]> {
+/** What a row's More menu offers, read with the menu open, which then closes; empty with no button. */
+async function moreItems(row: Element): Promise<string[]> {
+  const toggle = moreButton(row);
   if (toggle === undefined) return [];
   await click(toggle);
   const items = menuItems(row);
   await click(toggle);
   return items;
 }
-/** What a row's More menu offers. */
-const moreItems = (row: Element) => itemsOf(row, moreButton(row));
 const names = (backend: ReturnType<typeof fakeBackend>) => backend.calls.map((call) => call.name).filter((name) => name !== "syncReviewer");
 const creates = (backend: ReturnType<typeof fakeBackend>) => backend.calls.filter((call) => call.name === "createProject").map((call) => call.args[0] as NewProject);
 
 /** Opens Add, unless its dialog is open, and adds `value`'s project. */
-async function openAdd(page: Element) {
-  if (page.querySelector("[role='dialog']") === null) await click(button(page, "Add"));
-}
-
 async function paste(page: Element, value: string) {
-  await openAdd(page);
+  if (page.querySelector("[role='dialog']") === null) await click(button(page, "Add"));
   await type(labelled(page, "Prototype link"), value);
   await click(button(page, "Add project"));
   await settle();
@@ -74,7 +70,6 @@ function workspaceBackend(overrides: Parameters<typeof fakeBackend>[0] = {}) {
     reviewLinks: LIVE,
     organizations: [org("o1", "Acme", true)],
     workspaceState: { status: "ready", data: { projects: [], complete: true } },
-    createReviewLink: async () => ({ linkId: "new" as never, key: "k", url: "https://critiqs.app/r/newkey", status: "checking" as const }),
     ...overrides,
   });
 }
@@ -524,19 +519,6 @@ const SITES: ProjectSite[] = [
   { origin: "https://admin.acme.com", name: null, primary: false, linked: false, installed: true },
 ];
 
-/** Clicks `link` and says whether the page stopped the browser following it; the browser itself never follows it here. */
-async function follows(link: Element | null): Promise<boolean> {
-  let followed = false;
-  const after = (event: Event) => {
-    followed = !event.defaultPrevented;
-    event.preventDefault();
-  };
-  document.addEventListener("click", after);
-  await act(async () => void link?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })));
-  document.removeEventListener("click", after);
-  return followed;
-}
-
 /** Records `window.open` calls instead of opening anything. */
 function openedTabs(): string[][] {
   const opened: string[][] = [];
@@ -584,7 +566,6 @@ test("the chevron lists every site, the default first and marked, each with an i
     await click(toggle);
     expect(menuItems(page)).toEqual(["Open Production(default)", "Open QA", "Open admin.acme.com"]);
     expect([...row.querySelectorAll(".menu .menu-item")].map((item) => item.firstElementChild?.tagName.toLowerCase())).toEqual(["svg", "svg", "svg"]);
-    // Each site opens at the review address's path; the default at the address itself.
     await click([...page.querySelectorAll<HTMLElement>(".menu .menu-item")][2]);
     expect(tabs).toEqual([["https://admin.acme.com/", "_blank", "noopener noreferrer"]]);
     expect(page.querySelector(".menu")).toBeNull();
@@ -659,12 +640,7 @@ test("a project whose every site is hidden shows no Open site, never the hidden 
   expect(await moreItems(row)).toEqual(["Manage sites"]);
 });
 test("the list of sites closes on Escape and gives focus back to its button", async () => {
-  const backend = workspaceBackend({
-    sites: true,
-    workspaceState: { status: "ready", data: { projects: [project("p1", { reviewUrl: "https://acme.com/" })], complete: true } },
-    projectSites: { p1: SITES },
-  });
-  const page = await render(<Workspace />, { backend });
+  const page = await render(<Workspace />, { backend: sitesBackend(true) });
   const toggle = sitesButton(page)!;
   await click(toggle);
   await settle();
@@ -891,11 +867,20 @@ test("Change thumbnail shows the current picture; Upload image picks a PNG, JPEG
   expect(document.activeElement).toBe(moreButton(page.querySelector(".workspace-row")!)!);
 });
 
-test("a custom thumbnail offers Use automatic, which removes it; a failure says why and keeps the dialog open", async () => {
-  let refuse = true;
-  const backend = workspaceBackend({
+const customProject = (overrides: Parameters<typeof fakeBackend>[0] = {}) =>
+  workspaceBackend({
     thumbnails: true,
     customThumbnails: true,
+    workspaceState: {
+      status: "ready",
+      data: { projects: [project("p1", { name: "Checkout", thumbnail: { url: "https://backend.convex.site/capture?thumbnail=p1&at=5", capturedAt: 5, source: "custom" } })], complete: true },
+    },
+    ...overrides,
+  });
+
+test("a custom thumbnail offers Use automatic, which removes it; a failure says why and keeps the dialog open", async () => {
+  let refuse = true;
+  const backend = customProject({
     resetThumbnail: async () => {
       if (refuse) throw new Error("offline");
     },
@@ -903,10 +888,6 @@ test("a custom thumbnail offers Use automatic, which removes it; a failure says 
       throw Object.assign(new Error("[CONVEX] Uncaught CritiqsError: This project's thumbnail has changed a lot in the last hour. Try again later."), {
         data: { code: "limit", message: "This project's thumbnail has changed a lot in the last hour. Try again later." },
       });
-    },
-    workspaceState: {
-      status: "ready",
-      data: { projects: [project("p1", { name: "Checkout", thumbnail: { url: "https://backend.convex.site/capture?thumbnail=p1&at=5", capturedAt: 5, source: "custom" } })], complete: true },
     },
   });
   const page = await render(<Workspace />, { backend });
@@ -934,22 +915,11 @@ test("a custom thumbnail offers Use automatic, which removes it; a failure says 
   expect(dialogOf(page)).toBeNull();
 });
 
-const customProject = (overrides: Parameters<typeof fakeBackend>[0] = {}) =>
-  workspaceBackend({
-    thumbnails: true,
-    customThumbnails: true,
-    workspaceState: {
-      status: "ready",
-      data: { projects: [project("p1", { name: "Checkout", thumbnail: { url: "https://backend.convex.site/capture?thumbnail=p1&at=5", capturedAt: 5, source: "custom" } })], complete: true },
-    },
-    ...overrides,
-  });
-
 test("an image the browser can't read asks for another; only a failed upload says to try again", async () => {
   // The website's own Convex backend, with a browser that can't decode the bytes picked (a truncated PNG, or HTML named .png).
   const sent: string[] = [];
   const client = { mutation: async (ref: unknown) => void sent.push(getFunctionName(ref as never)) };
-  const convex = convexBackend(client as never, null, { siteUrl: "https://backend.convex.site", getToken: async () => "token" }, { createKeys: false, addressEdits: false, developerResends: false, workspace: true, sites: false, siteLookup: false, thumbnails: true, customThumbnails: true, mockups: false, insights: false, projectDeletion: false, startupVisibility: false, reviewLinks: null });
+  const convex = convexBackend(client as never, null, { siteUrl: "https://backend.convex.site", getToken: async () => "token" }, backendFeatures({ workspace: true, thumbnails: true, customThumbnails: true }));
   let upload: "convex" | "fails" = "convex";
   const backend = customProject({
     chooseThumbnail: async (projectId, image) => {

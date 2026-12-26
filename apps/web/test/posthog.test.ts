@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 import type { CaptureResult } from "posthog-js";
+import { setLocationUrl } from "./web-harness.tsx";
 
 type CapturedWireRequest = {
   url: string;
@@ -95,10 +96,6 @@ const PREVIEW_ORIGIN = "https://critiqs-pr-160.vercel.app";
 const FAKE_JWT = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyXzEyMyJ9.dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 const FAKE_HEX_TOKEN = "9f8e7d6c5b4a32109f8e7d6c5b4a3210";
 const WEB_DIR = fileURLToPath(new URL("..", import.meta.url));
-
-function setLocationUrl(url: string) {
-  (window as unknown as { happyDOM?: { setURL(next: string): void } }).happyDOM?.setURL(url);
-}
 
 function makeEvent(properties: Record<string, unknown>, overrides: Partial<CaptureResult> = {}): CaptureResult {
   return {

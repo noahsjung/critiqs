@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { getFunctionName } from "convex/server";
-import { convexBackend, resolveBackend } from "../src/backend.ts";
+import { type BackendFeatures, convexBackend, resolveBackend } from "../src/backend.ts";
+import { backendFeatures } from "./web-harness.tsx";
 
 // Which backend the website talks to, and whether it takes create keys, from one read of its configuration.
 
@@ -31,67 +32,47 @@ test("a backend that doesn't report create keys gets none", async () => {
   }
 });
 
-test("address edits come from the same read, and only a backend that reports them gets them", async () => {
-  expect((await resolveBackend(BACKEND, configServer({ addressEdits: true }).fetchFn)).addressEdits).toBe(true);
-  for (const config of [{}, { addressEdits: "yes" }, { addressLists: true }]) {
-    expect((await resolveBackend(BACKEND, configServer(config).fetchFn)).addressEdits).toBe(false);
-  }
-});
+type BooleanFeature = { [K in keyof BackendFeatures]: BackendFeatures[K] extends boolean ? K : never }[keyof BackendFeatures];
 
-test("the workspace comes from the same read, and only a backend that reports it gets it", async () => {
-  expect((await resolveBackend(BACKEND, configServer({ workspace: true }).fetchFn)).workspace).toBe(true);
-  for (const config of [{}, { workspace: "yes" }, { workspace: false }]) {
-    expect((await resolveBackend(BACKEND, configServer(config).fetchFn)).workspace).toBe(false);
-  }
-});
-
-test("sites come from the same read, and only a backend that reports them gets them", async () => {
-  expect((await resolveBackend(BACKEND, configServer({ sites: true }).fetchFn)).sites).toBe(true);
-  for (const config of [{}, { sites: "yes" }, { sites: false }]) {
-    expect((await resolveBackend(BACKEND, configServer(config).fetchFn)).sites).toBe(false);
-  }
-});
-
-test("the site lookup comes from the same read, and only a backend that reports it gets it", async () => {
-  expect((await resolveBackend(BACKEND, configServer({ siteLookup: true }).fetchFn)).siteLookup).toBe(true);
-  for (const config of [{}, { siteLookup: "yes" }, { siteLookup: false }]) {
-    expect((await resolveBackend(BACKEND, configServer(config).fetchFn)).siteLookup).toBe(false);
-  }
-});
+for (const [title, flag, invalidConfigs] of [
+  ["address edits come from the same read, and only a backend that reports them gets them", "addressEdits", [{}, { addressEdits: "yes" }, { addressLists: true }]],
+  ["the workspace comes from the same read, and only a backend that reports it gets it", "workspace", [{}, { workspace: "yes" }, { workspace: false }]],
+  ["sites come from the same read, and only a backend that reports them gets them", "sites", [{}, { sites: "yes" }, { sites: false }]],
+  ["the site lookup comes from the same read, and only a backend that reports it gets it", "siteLookup", [{}, { siteLookup: "yes" }, { siteLookup: false }]],
+] as [string, BooleanFeature, Record<string, unknown>[]][]) {
+  test(title, async () => {
+    expect((await resolveBackend(BACKEND, configServer({ [flag]: true }).fetchFn))[flag]).toBe(true);
+    for (const config of invalidConfigs) {
+      expect((await resolveBackend(BACKEND, configServer(config).fetchFn))[flag]).toBe(false);
+    }
+  });
+}
 
 test("a pasted link's lookup asks for the whole site only of a backend with the site lookup", async () => {
   const asked: string[] = [];
   const client = { query: async (fn: unknown, args: unknown) => (asked.push(`${getFunctionName(fn as never)} ${JSON.stringify(args)}`), { status: "none" }) };
-  const features = { createKeys: false, addressEdits: false, developerResends: false, workspace: true, sites: true, siteLookup: false, thumbnails: false, customThumbnails: false, mockups: false, insights: false, projectDeletion: false, startupVisibility: false, reviewLinks: null };
+  const features = backendFeatures({ workspace: true, sites: true });
   const captures = { siteUrl: "https://backend.convex.site", getToken: async () => null };
   await convexBackend(client as never, null, captures, { ...features, siteLookup: true }).findProjectsForOrigin("https://acme.com");
   await convexBackend(client as never, null, captures, { ...features, siteLookup: false }).findProjectsForOrigin("https://acme.com");
   expect(asked).toEqual(['projects:findForSite {"origin":"https://acme.com"}', 'projects:findForOrigin {"origin":"https://acme.com"}']);
 });
 
-test("thumbnails come from the same read, and only a backend that reports them gets them", async () => {
-  expect((await resolveBackend(BACKEND, configServer({ thumbnails: true }).fetchFn)).thumbnails).toBe(true);
-  for (const config of [{}, { thumbnails: "yes" }, { thumbnails: false }]) {
-    expect((await resolveBackend(BACKEND, configServer(config).fetchFn)).thumbnails).toBe(false);
-  }
-});
-
-test("mockups come from the same read, and only a backend that reports them gets them", async () => {
-  expect((await resolveBackend(BACKEND, configServer({ mockups: true }).fetchFn)).mockups).toBe(true);
-  for (const config of [{}, { mockups: "yes" }, { mockups: false }]) {
-    expect((await resolveBackend(BACKEND, configServer(config).fetchFn)).mockups).toBe(false);
-  }
-});
-
-test("the insights page's reads come from the same read, and only a backend that reports them gets them", async () => {
-  expect((await resolveBackend(BACKEND, configServer({ insights: true }).fetchFn)).insights).toBe(true);
-  for (const config of [{}, { insights: "yes" }, { insights: false }, { mockups: true, sites: true }]) {
-    expect((await resolveBackend(BACKEND, configServer(config).fetchFn)).insights).toBe(false);
-  }
-});
+for (const [title, flag, invalidConfigs] of [
+  ["thumbnails come from the same read, and only a backend that reports them gets them", "thumbnails", [{}, { thumbnails: "yes" }, { thumbnails: false }]],
+  ["mockups come from the same read, and only a backend that reports them gets them", "mockups", [{}, { mockups: "yes" }, { mockups: false }]],
+  ["the insights page's reads come from the same read, and only a backend that reports them gets them", "insights", [{}, { insights: "yes" }, { insights: false }, { mockups: true, sites: true }]],
+] as [string, BooleanFeature, Record<string, unknown>[]][]) {
+  test(title, async () => {
+    expect((await resolveBackend(BACKEND, configServer({ [flag]: true }).fetchFn))[flag]).toBe(true);
+    for (const config of invalidConfigs) {
+      expect((await resolveBackend(BACKEND, configServer(config).fetchFn))[flag]).toBe(false);
+    }
+  });
+}
 
 test("a comment's image and a mockup's page copy are read with the sign-in from the backend's own routes", async () => {
-  const features = { createKeys: false, addressEdits: false, developerResends: false, workspace: false, sites: false, siteLookup: false, thumbnails: false, customThumbnails: false, mockups: true, insights: true, projectDeletion: false, startupVisibility: false, reviewLinks: null };
+  const features = backendFeatures({ mockups: true, insights: true });
   const backend = convexBackend({} as never, null, { siteUrl: "https://backend.convex.site", getToken: async () => "token" }, features);
   const sent: { url: string; authorization: string | null; redirect: string | undefined }[] = [];
   const nativeFetch = globalThis.fetch;
@@ -117,7 +98,7 @@ test("a comment's image and a mockup's page copy are read with the sign-in from 
 });
 
 test("a thumbnail is read with the sign-in only from the backend's own capture route", async () => {
-  const features = { createKeys: false, addressEdits: false, developerResends: false, workspace: false, sites: false, siteLookup: false, thumbnails: true, customThumbnails: false, mockups: false, insights: false, projectDeletion: false, startupVisibility: false, reviewLinks: null };
+  const features = backendFeatures({ thumbnails: true });
   const backend = convexBackend({} as never, null, { siteUrl: "https://backend.convex.site", getToken: async () => "token" }, features);
   const sent: { url: string; authorization: string | null }[] = [];
   const nativeFetch = globalThis.fetch;
@@ -149,7 +130,7 @@ test("custom thumbnails come from the same read, only with thumbnails", async ()
 });
 
 test("a custom thumbnail is scaled, uploaded to the backend's own route with the sign-in, and saved as custom; one the browser can't draw sends nothing", async () => {
-  const features = { createKeys: false, addressEdits: false, developerResends: false, workspace: false, sites: false, siteLookup: false, thumbnails: true, customThumbnails: true, mockups: false, insights: false, projectDeletion: false, startupVisibility: false, reviewLinks: null };
+  const features = backendFeatures({ thumbnails: true, customThumbnails: true });
   const calls: [string, unknown][] = [];
   const client = {
     mutation: async (ref: unknown, args: unknown) => {
@@ -216,7 +197,7 @@ test("projectDeletion comes from /critiqs/config and wires remove, restore, and 
       return { deletedAt: 1, purgeAfter: 2 };
     },
   };
-  const features = { createKeys: false, addressEdits: false, developerResends: false, workspace: true, sites: false, siteLookup: false, thumbnails: false, customThumbnails: false, mockups: false, insights: false, projectDeletion: true, startupVisibility: false, reviewLinks: null };
+  const features = backendFeatures({ workspace: true, projectDeletion: true });
   const backend = convexBackend(client as never, null, { siteUrl: "https://backend.convex.site", getToken: async () => "token" }, features);
   await backend.deleteProject("p1");
   await backend.restoreProject("p1");

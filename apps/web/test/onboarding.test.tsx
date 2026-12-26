@@ -19,6 +19,12 @@ function Flow({ from }: { from: FlowState }) {
 }
 
 const atWho = (text = "acme-proto.vercel.app"): FlowState => [{ type: "address-text", text } as const, { type: "address-continue" } as const].reduce(flowReducer, initialFlow(SAM));
+const atSetup = async (who: RegExp, backend = fakeBackend()) => {
+  const page = await render(<Flow from={atWho()} />, { backend });
+  await click(button(page, who));
+  await settle();
+  return page;
+};
 const title = (page: Element) => page.querySelector("h1")?.textContent;
 const created = (backend: ReturnType<typeof fakeBackend>) => backend.calls.filter((call) => call.name === "createProject").map((call) => call.args[0] as NewProject);
 const I_WILL = /^I will/;
@@ -372,13 +378,6 @@ describe("the second screen: who adds Critiqs", () => {
 });
 
 describe("the third screen", () => {
-  const atSetup = async (who: RegExp, backend = fakeBackend()) => {
-    const page = await render(<Flow from={atWho()} />, { backend });
-    await click(button(page, who));
-    await settle();
-    return page;
-  };
-
   test("no Back once the project exists; a quiet link switches between the command and the email", async () => {
     const page = await atSetup(I_WILL);
     expect(button(page, "Back")).toBeUndefined();
@@ -424,12 +423,6 @@ describe("the third screen", () => {
 });
 
 describe("the suggested plan", () => {
-  const atSetup = async (who: RegExp, backend = fakeBackend()) => {
-    const page = await render(<Flow from={atWho()} />, { backend });
-    await click(button(page, who));
-    await settle();
-    return page;
-  };
   const limits = (reviewers: number | null, projects: number | null) => [
     { metric: "aiCredits" as const, period: "month" as const, max: 200 },
     { metric: "projects" as const, period: "total" as const, max: projects },

@@ -6,7 +6,8 @@ import { act } from "react";
 import { anchor } from "../../../packages/backend/test/harness.ts";
 import { type BackendFeatures, convexBackend } from "../src/backend.ts";
 import { ProjectPage } from "../src/ui/ProjectPage.tsx";
-import { fakeBackend, render } from "./render.tsx";
+import { click, fakeBackend, render } from "./render.tsx";
+import { backendFeatures } from "./web-harness.tsx";
 
 interface FakeWatch {
   localQueryResult(): unknown;
@@ -19,24 +20,9 @@ interface FakeClient {
 }
 
 const project: ProjectInfo = { _id: "p", name: "Sample", isOwner: true, reviewUrl: null, tags: [], createdAt: 1 };
-const defaultFeatures: BackendFeatures = {
-  createKeys: false,
-  developerResends: false,
-  addressEdits: false,
-  siteLookup: false,
-  workspace: false,
-  sites: true,
-  thumbnails: false,
-  customThumbnails: false,
-  mockups: true,
-  insights: true,
-  projectDeletion: false,
-  startupVisibility: false,
-  reviewLinks: null,
-};
 
 const backendFor = (client: FakeClient, overrides: Partial<BackendFeatures> = {}) => {
-  const features = { ...defaultFeatures, ...overrides };
+  const features = backendFeatures({ sites: true, mockups: true, insights: true, ...overrides });
   const backend = fakeBackend({ ...features, project, projectSites: { p: [] } });
   const real = convexBackend(
     client as unknown as ConvexReactClient,
@@ -45,11 +31,6 @@ const backendFor = (client: FakeClient, overrides: Partial<BackendFeatures> = {}
     features,
   );
   return { backend, real };
-};
-
-const click = async (element: Element | null | undefined) => {
-  expect(element).toBeDefined();
-  await act(async () => (element as HTMLElement).click());
 };
 
 test("site choice survives a subscribed page error and retry", async () => {

@@ -3,7 +3,7 @@ import type { TrackerAccountView, TrackerId, TrackerSignInStart } from "@critiqs
 import { act } from "react";
 import type { TrackersBackend } from "../src/backend.ts";
 import { YourTrackers } from "../src/ui/Trackers.tsx";
-import { fakeBackend, render } from "./render.tsx";
+import { button, click, fakeBackend, render, text, type } from "./render.tsx";
 
 // Your trackers on the website's setup screen: each tracker the backend
 // offers, connected through the backend's sign-in window or a pasted token,
@@ -27,18 +27,7 @@ function trackers(accounts: TrackerAccountView[] = [], refuse: string | null = n
   return { backend, calls };
 }
 
-const text = (element: Element) => element.textContent ?? "";
-const button = (scope: ParentNode, label: string) => [...scope.querySelectorAll("button")].find((candidate) => candidate.textContent === label) ?? null;
 const row = (page: Element, name: string) => [...page.querySelectorAll(".tracker-row")].find((candidate) => candidate.querySelector("strong")?.textContent === name)!;
-async function click(element: Element | null) {
-  await act(async () => (element as HTMLElement).click());
-}
-async function type(field: HTMLInputElement | null, value: string) {
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field!, value);
-    field!.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-}
 
 describe("Your trackers on the website", () => {
   test("lists each tracker the backend offers, with the person's connected account", async () => {
@@ -47,7 +36,7 @@ describe("Your trackers on the website", () => {
     expect(page.querySelector("h2")?.textContent).toBe("Your trackers");
     expect([...page.querySelectorAll(".tracker-row strong")].map(text)).toEqual(["Linear", "GitHub Issues", "Jira"]);
     expect(text(row(page, "Linear"))).toContain("Connected as Sam Lee in Acme");
-    expect(button(row(page, "GitHub Issues"), "Connect")).not.toBeNull();
+    expect(button(row(page, "GitHub Issues"), "Connect")).toBeDefined();
   });
 
   test("signing in opens the backend's window and posts the state and binding, never in an address; Jira asks for its site first", async () => {
