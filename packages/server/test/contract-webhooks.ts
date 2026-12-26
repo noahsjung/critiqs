@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { verifyWebhookSignature, type WebhookPayload } from "@critiqs/core";
+import type { WebhookPayload } from "@critiqs/core";
 import { decryptWebhookSecret, webhookSecretBinding } from "../src/ai/secrets.ts";
 import * as ops from "../src/operations.ts";
 import { deleteProject } from "../src/project-deletion.ts";
@@ -252,7 +252,6 @@ export function defineWebhooksContract(name: string, create: () => ContractBacke
     );
     expect(finishedTest.status).toBe("delivered");
     expect(finishedTest.httpStatus).toBe(200);
-    expect(await verifyWebhookSignature("unused", 1, "{}", "v1=00")).toBe(false);
 
     // Soft-deleting the project cancels pending webhook deliveries.
     await backend.run((s) => deleteProject(s, owner, { projectId }, now + 5000));

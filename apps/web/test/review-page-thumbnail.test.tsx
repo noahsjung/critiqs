@@ -1,24 +1,15 @@
 import { afterEach, expect, test } from "bun:test";
-import { type PanelSignIn, type ProjectInfo, type ProjectSite, THUMBNAIL_RULES, type WorkspaceProject } from "@critiqs/core";
+import { type ProjectInfo, type ProjectSite, THUMBNAIL_RULES, type WorkspaceProject } from "@critiqs/core";
 import { act } from "react";
-import type { ReviewOpen, ReviewReady } from "../src/backend.ts";
-import type { PanelOptions } from "../src/shared.ts";
-import { type ReviewHost, ReviewHostContext, ReviewPage } from "../src/ui/ReviewPage.tsx";
 import { fakeAuth, fakeBackend, render, settle } from "./render.tsx";
+import { fakeReviewHost, installReviewFrameWindows, readyReview, REVIEW_FRAME as FRAME, reviewPage } from "./review-harness.tsx";
 
 // When the review page asks the panel for the project's thumbnail: an owner
 // or organization member on the project's primary site, at its review
 // address's path, in a wide frame that has settled on its first page, when
 // the project has no thumbnail or only an old one. Never otherwise.
 
-const frameWindows = new WeakMap<HTMLIFrameElement, { postMessage(): void }>();
-Object.defineProperty(HTMLIFrameElement.prototype, "contentWindow", {
-  configurable: true,
-  get(this: HTMLIFrameElement) {
-    if (!frameWindows.has(this)) frameWindows.set(this, { postMessage() {} });
-    return frameWindows.get(this);
-  },
-});
+installReviewFrameWindows();
 
 // happy-dom lays nothing out: the browser here lays the frame out at its chosen width, or 1,280 pixels when it fills the space.
 Object.defineProperty(HTMLIFrameElement.prototype, "getBoundingClientRect", {
@@ -29,8 +20,6 @@ Object.defineProperty(HTMLIFrameElement.prototype, "getBoundingClientRect", {
   },
 });
 
-const KEY = "e3wpz767dgupur6kns2ox725mg";
-const FRAME = `http://v-${"abcdefghijklmnopqrstuvwxyz"}.review.localhost:5960`;
 const PRODUCTION: ProjectSite = { origin: "https://shop.example.com", name: "Production", primary: true, linked: true };
 const QA: ProjectSite = { origin: "https://qa.shop.example.com", name: "QA", primary: false, linked: true };
 const project: ProjectInfo = { _id: "p1", name: "Shop", tags: [], createdAt: 0, reviewUrl: "https://shop.example.com/home?tab=1", isOwner: false };
@@ -44,16 +33,8 @@ afterEach(() => {
   window.history.replaceState(null, "", "/");
 });
 
-function ready(origin = PRODUCTION.origin): ReviewOpen {
-  const source: ReviewReady["source"] = { kind: "site", origin };
-  return {
-    kind: "ready",
-    entry: { origin: FRAME, path: "/home", leaseId: "lease-1", renewalSecret: "renewal-secret", expiresAt: Date.now() + 600_000, renewEveryMs: 300_000 },
-    projectId: "p1",
-    projectName: "Shop",
-    source,
-  };
-}
+const ready = (origin = PRODUCTION.origin) =>
+  readyReview({ projectId: "p1", projectName: "Shop", path: "/home", source: { kind: "site", origin } });
 
 function backendFor(options: { origin?: string; sites?: ProjectSite[] | null; thumbnail?: WorkspaceProject["thumbnail"]; thumbnails?: boolean } = {}) {
   return fakeBackend({
@@ -68,23 +49,10 @@ function backendFor(options: { origin?: string; sites?: ProjectSite[] | null; th
 }
 
 async function open(backend: ReturnType<typeof fakeBackend>, signedIn = true) {
-  const mounted: { options: PanelOptions; updates: Partial<PanelOptions>[] }[] = [];
-  const host: ReviewHost = {
-    deployment: { backendUrl: "https://backend.convex.cloud", siteUrl: "https://backend.convex.site", signInUrl: "https://backend.convex.site", transport: "convex", signIn: null },
-    session: { acceptPanelSignIn: () => undefined } as unknown as ReviewHost["session"],
-    mountPanel: async () => (_container, options) => {
-      const entry = { options, updates: [] as Partial<PanelOptions>[] };
-      mounted.push(entry);
-      return { ready: Promise.resolve(), update: (changes) => void entry.updates.push(changes), destroy: () => undefined };
-    },
-    signInClient: undefined as PanelSignIn | undefined,
-    extensionUrl: "https://extension.example/critiqs",
-    framePolicy: async () => "frame-ancestors 'none'; frame-src http://*.review.localhost:5960",
-  };
-  await render(<ReviewHostContext.Provider value={host}><ReviewPage linkKey={KEY} /></ReviewHostContext.Provider>, { backend, auth: fakeAuth(signedIn ? "sam@acme.com" : null) });
+  const { host, surface } = fakeReviewHost();
+  await render(reviewPage(host), { backend, auth: fakeAuth(signedIn ? "sam@acme.com" : null) });
   await settle();
   await settle();
-  const surface = () => [mounted[0]!.options, ...mounted[0]!.updates].reduce<PanelOptions["review"]>((current, update) => update.review ?? current, undefined)!;
   return {
     /** Whether the page asks the panel for a thumbnail now. */
     asks: () => surface().captureThumbnail !== undefined,

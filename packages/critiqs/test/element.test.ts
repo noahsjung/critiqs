@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import type { ThreadSummary } from "@critiqs/core";
 import { combineContext } from "../../react/src/mount.tsx";
 import { mountCritiqs } from "../src/index.ts";
 import { CritiqsElement } from "../src/element.ts";
@@ -134,27 +135,97 @@ test("a getContext that throws still leaves the pushed context", () => {
 });
 
 test("setContext reaches Critiqs and survives updates; <critiqs-app> keeps it across reconnects", async () => {
-  fakeBackend();
-  const critiqs = mountCritiqs({ backend: BACKEND, projectId: PROJECT });
-  critiqs.setContext({ screen: "orders/:id" });
-  critiqs.update({ backend: BACKEND, projectId: PROJECT, version: "2" });
-  await settle();
-  expect(hosts()).toBe(1);
-  critiqs.destroy();
-  critiqs.setContext({ screen: "ignored" });
-  await settle();
-  expect(hosts()).toBe(0);
+  const threadOn = (id: string, screen: string, body: string): ThreadSummary => ({
+    _id: id,
+    status: "open",
+    anchor: {
+      screen,
+      viewState: {},
+      scope: "shared",
+      target: { purposeId: id, recordKey: null, clues: { tagName: "button", role: null, label: body, path: "body:1/button:1" } },
+      evidence: { url: window.location.href, capturedAt: 1, revision: null, persona: null, viewport: { width: 1280, height: 800 }, marker: null, userAgent: null },
+    },
+    location: null,
+    tags: [],
+    createdAt: 1,
+    lastMessageAt: 1,
+    messageCount: 1,
+    unread: false,
+    preview: { body, authorName: "Dana", authorImageUrl: null },
+  });
+  const threads: ThreadSummary[] = [
+    threadOn("t-orders", "orders/:id", "Order note"),
+    threadOn("t-reconnect", "before-connect", "Reconnected note"),
+  ];
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (url.endsWith("/critiqs/config")) return Response.json({ protocol: 5, transport: "http", signIn: "host", signInUrl: BACKEND });
+    if (url.includes("/critiqs/health")) return Response.json({ protocol: 5, signIn: "host", project: "found" });
+    if (url.endsWith("/me")) return Response.json({ reviewer: { id: "u1", name: "Dana", email: "dana@example.com" } });
+    if (url.endsWith("/changes")) return Response.json({ version: 1 });
+    if (url.endsWith("/api/project")) return Response.json({ value: { _id: PROJECT, name: "Shop", reviewUrl: "https://shop.example/", tags: [], createdAt: 1, isOwner: true, startupVisibility: "visible" } });
+    if (url.endsWith("/api/threads")) return Response.json({ value: threads });
+    if (url.endsWith("/api/sync") || url.endsWith("/api/usage")) return Response.json({ value: null });
+    return Response.json({ error: { code: "not-found", message: "Unknown request." } }, { status: 404 });
+  }) as typeof fetch;
 
-  const element = document.createElement("critiqs-app");
-  element.setAttribute("backend", BACKEND);
-  element.setAttribute("project-id", PROJECT);
-  element.setContext({ screen: "before-connect" });
-  document.body.append(element);
-  await settle();
-  expect(hosts()).toBe(1);
-  element.remove();
-  await settle();
-  expect(hosts()).toBe(0);
+  const onThisPageText = () =>
+    document.querySelector(HOST)?.shadowRoot?.querySelector('section[aria-label="Hidden on this page"]')?.textContent ?? "";
+  const waitForScreenNote = async (expected: string) => {
+    for (let waited = 0; waited < 2000; waited += 25) {
+      const shadow = document.querySelector(HOST)?.shadowRoot;
+      const showComments = [...(shadow?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find((btn) => btn.textContent?.trim() === "Show comments");
+      if (showComments) showComments.click();
+      if (onThisPageText().includes(expected)) return;
+      await settle(25);
+    }
+  };
+
+  localStorage.setItem("critiqs:sidebar-open", "true");
+  try {
+    const critiqs = mountCritiqs({ backend: BACKEND, projectId: PROJECT });
+    critiqs.setContext({ screen: "orders/:id" });
+    await waitForScreenNote("Order note");
+    expect(onThisPageText()).toContain("Order note");
+    expect(onThisPageText()).not.toContain("Reconnected note");
+
+    critiqs.update({ backend: BACKEND, projectId: PROJECT, version: "2" });
+    await settle(60);
+    expect(hosts()).toBe(1);
+    expect(onThisPageText()).toContain("Order note");
+    expect(onThisPageText()).not.toContain("Reconnected note");
+
+    critiqs.destroy();
+    critiqs.setContext({ screen: "ignored" });
+    await settle();
+    expect(hosts()).toBe(0);
+
+    const element = document.createElement("critiqs-app");
+    element.setAttribute("backend", BACKEND);
+    element.setAttribute("project-id", PROJECT);
+    element.setContext({ screen: "before-connect" });
+    document.body.append(element);
+    await waitForScreenNote("Reconnected note");
+    expect(hosts()).toBe(1);
+    expect(onThisPageText()).toContain("Reconnected note");
+    expect(onThisPageText()).not.toContain("Order note");
+
+    // Disconnect and reconnect: <critiqs-app> reapplies the pushed context.
+    element.remove();
+    await settle();
+    expect(hosts()).toBe(0);
+    document.body.append(element);
+    await waitForScreenNote("Reconnected note");
+    expect(hosts()).toBe(1);
+    expect(onThisPageText()).toContain("Reconnected note");
+    expect(onThisPageText()).not.toContain("Order note");
+
+    element.remove();
+    await settle();
+    expect(hosts()).toBe(0);
+  } finally {
+    localStorage.clear();
+  }
 });
 
 test("getContext set on <critiqs-app> before the element is defined still reaches Critiqs", async () => {

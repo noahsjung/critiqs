@@ -1,58 +1,22 @@
 import { describe, expect, test } from "bun:test";
 import type { PanelSignIn } from "@critiqs/core";
-import { act, type ReactNode } from "react";
-import { type Backend, type ReviewOpen, reviewLinksOf } from "../src/backend.ts";
+import { act } from "react";
+import { type Backend, reviewLinksOf } from "../src/backend.ts";
 import { reviewPathOf } from "@critiqs/core";
 import { routeOf } from "../src/route.ts";
-import { type PanelOptions, STYLES } from "../src/shared.ts";
+import { STYLES } from "../src/shared.ts";
 import { APP_STYLES } from "../src/styles.ts";
-import { type ReviewHost, ReviewHostContext, leaseOrigin, ReviewPage, prototypeUrl } from "../src/ui/ReviewPage.tsx";
+import { leaseOrigin, ReviewPage, prototypeUrl } from "../src/ui/ReviewPage.tsx";
 import { button, click, fakeAuth, fakeBackend, render, settle, text, type } from "./render.tsx";
+import { fakeReviewHost, installReviewFrameWindows, readyReview, REVIEW_FRAME as FRAME, REVIEW_KEY as KEY, reviewPage as page } from "./review-harness.tsx";
 
 // A review link's page, /r/<key>: which states its link opens in, the frame
 // it shows, and how it hands the panel the frame, its mode and sign-in.
 
-// The test DOM loads no frames: each frame gets a window of its own that only takes messages.
-const frameWindows = new WeakMap<HTMLIFrameElement, { postMessage(): void }>();
-Object.defineProperty(HTMLIFrameElement.prototype, "contentWindow", {
-  configurable: true,
-  get(this: HTMLIFrameElement) {
-    if (!frameWindows.has(this)) frameWindows.set(this, { postMessage() {} });
-    return frameWindows.get(this);
-  },
-});
+installReviewFrameWindows();
 
-const KEY = "e3wpz767dgupur6kns2ox725mg";
-const FRAME = `http://v-${"abcdefghijklmnopqrstuvwxyz"}.review.localhost:5960`;
-const ready = (projectId: string | null = null, renewEveryMs = 300_000): ReviewOpen => ({
-  kind: "ready",
-  entry: { origin: FRAME, path: "/products/42", leaseId: "lease-1", renewalSecret: "renewal-secret", expiresAt: Date.now() + 600_000, renewEveryMs },
-  projectId,
-  projectName: projectId === null ? null : "Acme",
-  source: { kind: "site", origin: "https://shop.example.com" },
-});
-
-/** A host whose panel is a fake that records how it was mounted and updated. */
-function fakeHost(signInClient?: Partial<PanelSignIn>) {
-  const mounted: { options: PanelOptions; updates: Partial<PanelOptions>[]; destroyed: boolean }[] = [];
-  const accepted: unknown[] = [];
-  const host: ReviewHost = {
-    deployment: { backendUrl: "https://backend.convex.cloud", siteUrl: "https://backend.convex.site", signInUrl: "https://backend.convex.site", transport: "convex", signIn: null },
-    session: { acceptPanelSignIn: (tokens: unknown) => void accepted.push(tokens) } as unknown as ReviewHost["session"],
-    mountPanel: async () => (_container, options) => {
-      const entry = { options, updates: [] as Partial<PanelOptions>[], destroyed: false };
-      mounted.push(entry);
-      return { ready: Promise.resolve(), update: (changes) => void entry.updates.push(changes), destroy: () => void (entry.destroyed = true) };
-    },
-    signInClient: signInClient as PanelSignIn | undefined,
-    extensionUrl: "https://extension.example/critiqs",
-    // The headers the website's host sends a review page (vite.config.ts), for these frames' domain.
-    framePolicy: async () => "frame-ancestors 'none'; frame-src http://*.review.localhost:5960",
-  };
-  return { host, mounted, accepted };
-}
-
-const page = (host: ReviewHost, node: ReactNode = <ReviewPage linkKey={KEY} />) => <ReviewHostContext.Provider value={host}>{node}</ReviewHostContext.Provider>;
+const ready = (projectId: string | null = null, renewEveryMs = 300_000) => readyReview({ projectId, renewEveryMs });
+const fakeHost = (signInClient?: Partial<PanelSignIn>) => fakeReviewHost({ signInClient });
 
 describe("routes and addresses", () => {
   test("/r/<key> is a review link; /sites/<id> a project's sites, also at /review-links/<id>", () => {

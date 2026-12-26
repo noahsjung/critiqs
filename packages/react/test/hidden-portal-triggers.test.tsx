@@ -446,11 +446,11 @@ describe("subtle trigger hint pins, hybrid safe auto-open, plain button fallback
 
     const openBtn = Array.from(threadWindow(shadow)!.querySelectorAll<HTMLButtonElement>("button")).find(
       (btn) => btn.textContent?.trim() === "Open More options",
-    )!;
-    expect(openBtn).not.toBeNull();
+    );
+    expect(openBtn).toBeDefined();
 
     // 1-click Open More options opens the popover and snaps ThreadWindow onto the newly visible pin.
-    await act(async () => openBtn.click());
+    await act(async () => openBtn!.click());
     await frames(6);
 
     expect(clicks).toBe(1);

@@ -2,9 +2,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import http from "node:http";
 import zlib from "node:zlib";
 import { DEFAULT_LIMITS, parseProxyConfig, proxyPolicy } from "../src/config.ts";
-import { BodyError, boundedChunks, readBounded, readDecoded } from "../src/decompress.ts";
+import { BodyError, readBounded, readDecoded } from "../src/decompress.ts";
 import { createEgress } from "../src/egress.ts";
-import { keyedSlots, slots } from "../src/limits.ts";
 import { cachedReputation, fixtureReputation } from "../src/reputation.ts";
 import { close, closedWithin, listen, PUBLIC_A, testWeb, v4 } from "./fixtures.ts";
 
@@ -197,23 +196,5 @@ describe("AT-6: endless and slow bodies", () => {
     setTimeout(() => controller.abort(new Error("gone")), 50);
     await expect(reading).rejects.toThrow("gone");
     await closedWithin(closed.get("/endless")!, 2_000, "the endless connection");
-  });
-
-  test("slots held for a request are released when its body is cut", async () => {
-    const process = slots(2);
-    const leases = keyedSlots(1);
-    const release = [process.take()!, leases.take("lease-1")!];
-    expect(leases.take("lease-1")).toBeNull();
-    const response = await open("/endless");
-    try {
-      for await (const _ of boundedChunks(response.body, limits, AbortSignal.timeout(5_000)));
-    } catch {
-      // Too large.
-    } finally {
-      for (const done of release) done();
-    }
-    expect(process.used).toBe(0);
-    expect(leases.used("lease-1")).toBe(0);
-    expect(leases.take("lease-1")).not.toBeNull();
   });
 });

@@ -109,7 +109,6 @@ const toldSignedOut = (chrome: FakeChrome) => chrome.tabMessages.some(([, messag
 for (const started of ["just started", "already running"] as const) {
   for (const fault of FAULTS) {
     test(`T9.11 ${fault.name}, worker ${started}: every request answers "can't tell", the session stays, and no tab is told the person signed out`, async () => {
-      const outcomes: string[] = [];
       for (const request of REQUESTS) {
         const chrome = await setUp();
         if (request.prepare !== undefined) {
@@ -125,11 +124,9 @@ for (const started of ["just started", "already running"] as const) {
         const state = answer?.signIn?.state ?? `no state (${JSON.stringify(answer).slice(0, 80)})`;
         // A running worker answers who is signed in from the session it holds, without the service.
         const wanted = started === "already running" && !request.reachesService ? "good" : "unknown";
-        outcomes.push(`${request.name}: ${state}${kept(chrome) ? "" : ", session cleared"}${toldSignedOut(chrome) ? ", tabs told" : ""}`);
         expect({ request: request.name, state, kept: kept(chrome), told: toldSignedOut(chrome) }).toEqual({ request: request.name, state: wanted, kept: true, told: false });
         backend!.restore();
       }
-      expect(outcomes.length).toBe(REQUESTS.length);
     });
   }
 }

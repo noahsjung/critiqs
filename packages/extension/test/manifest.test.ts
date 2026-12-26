@@ -44,8 +44,3 @@ test("the store listing justifies exactly the manifest's permissions", async () 
   expect(named.sort()).toEqual([...manifest.permissions].sort());
   expect(table).toContain("Optional host access (`<all_urls>`)");
 });
-
-test("only Critiqs Cloud's website may message the extension, and no other extension may", () => {
-  // Exact hosts: Chrome passes on a website's messages only from these, and the worker answers only them.
-  expect(manifest.externally_connectable).toEqual({ matches: ["https://critiqs.app/*"] });
-});

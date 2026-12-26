@@ -56,13 +56,7 @@ test("the worker emails a mentioned reviewer through Resend once the gathering p
   await t.action(internal.notificationEmails.deliver, {});
   expect(sent).toHaveLength(0);
 
-  const clock = spyOn(Date, "now").mockImplementation(() => realNow() + GATHER_MS + 60_000);
-  try {
-    await t.action(internal.notificationEmails.deliver, {});
-    await t.action(internal.notificationEmails.deliver, {});
-  } finally {
-    clock.mockRestore();
-  }
+  await deliverAfter(t, GATHER_MS + 60_000, 2);
   expect(sent).toHaveLength(1);
   const [mail] = sent;
   expect(mail.headers.authorization).toBe("Bearer re_key");
@@ -81,6 +75,16 @@ test("the worker emails a mentioned reviewer through Resend once the gathering p
 
 const realNow = Date.now;
 
+/** Runs the notification email worker with `Date.now()` shifted forward by `offset` ms. */
+async function deliverAfter(t: ReturnType<typeof setup>, offset = GATHER_MS + 60_000, runs = 1) {
+  const clock = spyOn(Date, "now").mockImplementation(() => realNow() + offset);
+  try {
+    for (let i = 0; i < runs; i++) await t.action(internal.notificationEmails.deliver, {});
+  } finally {
+    clock.mockRestore();
+  }
+}
+
 test("with CRITIQS_WEB_URL, mention and reply emails link to the thread's page, an older thread's made as it is emailed", async () => {
   process.env.RESEND_API_KEY = "re_key";
   process.env.CRITIQS_EMAIL_FROM = "Critiqs <mentions@example.com>";
@@ -93,12 +97,7 @@ test("with CRITIQS_WEB_URL, mention and reply emails link to the thread's page, 
   await lee.mutation(api.threads.reply, { threadId: older, body: "Mine too", revision: null });
   await t.run(async (ctx) => ctx.db.patch(older, { pageKey: undefined }));
   await dana.mutation(api.threads.reply, { threadId: older, body: "Still?", revision: null });
-  const clock = spyOn(Date, "now").mockImplementation(() => realNow() + GATHER_MS + 60_000);
-  try {
-    await t.action(internal.notificationEmails.deliver, {});
-  } finally {
-    clock.mockRestore();
-  }
+  await deliverAfter(t);
   expect(sent).toHaveLength(2);
   const keys = await t.run(async (ctx) => Object.fromEntries((await ctx.db.query("threads").collect()).map((thread) => [thread._id, thread.pageKey])));
   expect(keys[older]).toMatch(/^[A-Za-z0-9_-]{22}$/);
@@ -121,12 +120,7 @@ test("without CRITIQS_WEB_URL, emails link to the prototype and an older thread 
   const sent = resend();
   const { t, threadId } = await mentionLee();
   await t.run(async (ctx) => ctx.db.patch(threadId, { pageKey: undefined }));
-  const clock = spyOn(Date, "now").mockImplementation(() => realNow() + GATHER_MS + 60_000);
-  try {
-    await t.action(internal.notificationEmails.deliver, {});
-  } finally {
-    clock.mockRestore();
-  }
+  await deliverAfter(t);
   expect(sent).toHaveLength(1);
   expect(sent[0].body.text).toContain(`https://proto.example/?critiqs=${threadId}.`);
   expect(sent[0].raw).not.toContain("/t/");
@@ -137,12 +131,7 @@ test("without CRITIQS_WEB_URL, emails link to the prototype and an older thread 
 test("without an email key, owed emails are skipped rather than kept waiting", async () => {
   const sent = resend();
   const { t } = await mentionLee();
-  const clock = spyOn(Date, "now").mockImplementation(() => realNow() + GATHER_MS + 60_000);
-  try {
-    await t.action(internal.notificationEmails.deliver, {});
-  } finally {
-    clock.mockRestore();
-  }
+  await deliverAfter(t);
   expect(sent).toHaveLength(0);
   const rows = await t.run((ctx) => ctx.db.query("deliveries").collect());
   expect(rows.map((row) => [row.status, row.reason])).toEqual([["skipped", "Email isn't set up for this deployment."]]);
@@ -153,12 +142,7 @@ test("a failed send is retried later", async () => {
   process.env.CRITIQS_EMAIL_FROM = "Critiqs <mentions@example.com>";
   const sent = resend(503);
   const { t } = await mentionLee();
-  const clock = spyOn(Date, "now").mockImplementation(() => realNow() + GATHER_MS + 60_000);
-  try {
-    await t.action(internal.notificationEmails.deliver, {});
-  } finally {
-    clock.mockRestore();
-  }
+  await deliverAfter(t);
   expect(sent).toHaveLength(1);
   const [row] = await t.run((ctx) => ctx.db.query("deliveries").collect());
   expect(row).toMatchObject({ status: "pending", attempts: 1 });
@@ -171,12 +155,7 @@ test("a mute link asks for confirmation, then mutes only that project", async ()
   process.env.CONVEX_SITE_URL = "https://backend.example.site";
   const sent = resend();
   const { t, lee, projectId } = await mentionLee();
-  const clock = spyOn(Date, "now").mockImplementation(() => realNow() + GATHER_MS + 60_000);
-  try {
-    await t.action(internal.notificationEmails.deliver, {});
-  } finally {
-    clock.mockRestore();
-  }
+  await deliverAfter(t);
   const mute = /Mute Pilot review: (\S+)/.exec(sent[0].body.text)![1]!;
   const path = new URL(mute).pathname + new URL(mute).search;
   const confirm = await t.fetch(path);
@@ -228,12 +207,7 @@ async function captureEmail(prepare: (t: ReturnType<typeof setup>, storageId: Id
     mentions: [{ userId: leeId as Id<"users">, label: "Lee" }],
   });
   await prepare(t, storageId);
-  const clock = spyOn(Date, "now").mockImplementation(() => realNow() + GATHER_MS + 60_000);
-  try {
-    await t.action(internal.notificationEmails.deliver, {});
-  } finally {
-    clock.mockRestore();
-  }
+  await deliverAfter(t);
   expect(sent).toHaveLength(1);
   return { mail: sent[0].body, png, storageId };
 }
@@ -272,23 +246,12 @@ test("a retry after the capture is gone sends the identical request, capture inc
     capture: { status: "captured", storageId },
     mentions: [{ userId: leeId as Id<"users">, label: "Lee" }],
   });
-  const at = (offset: number) => spyOn(Date, "now").mockImplementation(() => realNow() + offset);
   const failing = resend(503);
-  let clock = at(GATHER_MS + 60_000);
-  try {
-    await t.action(internal.notificationEmails.deliver, {});
-  } finally {
-    clock.mockRestore();
-  }
+  await deliverAfter(t);
   expect(failing[0].body.attachments).toHaveLength(1);
   await t.run((ctx) => ctx.storage.delete(storageId));
   const sent = resend();
-  clock = at(GATHER_MS + 60 * 60_000);
-  try {
-    await t.action(internal.notificationEmails.deliver, {});
-  } finally {
-    clock.mockRestore();
-  }
+  await deliverAfter(t, GATHER_MS + 60 * 60_000);
   expect(sent).toHaveLength(1);
   expect(sent[0].headers["idempotency-key"]).toBe(failing[0].headers["idempotency-key"]);
   expect(sent[0].raw).toBe(failing[0].raw);
@@ -316,12 +279,7 @@ test("a discussion larger than one transaction may read is still emailed whole, 
     revision,
     mentions: [{ userId: leeId as Id<"users">, label: "Lee" }],
   });
-  const clock = spyOn(Date, "now").mockImplementation(() => realNow() + GATHER_MS + 60_000);
-  try {
-    await t.action(internal.notificationEmails.deliver, {});
-  } finally {
-    clock.mockRestore();
-  }
+  await deliverAfter(t);
   expect(sent).toHaveLength(1);
   for (let i = 0; i < 19; i++) expect(sent[0].body.text).toContain(`Reply ${i}\n`);
   expect(sent[0].body.text).toContain("@Lee last one");
@@ -361,12 +319,7 @@ async function longMention(options: { projectName: string; count: number; captur
     revision: null,
     mentions: [{ userId: leeId as Id<"users">, label: "Lee" }],
   });
-  const clock = spyOn(Date, "now").mockImplementation(() => realNow() + GATHER_MS + 60_000);
-  try {
-    await t.action(internal.notificationEmails.deliver, {});
-  } finally {
-    clock.mockRestore();
-  }
+  await deliverAfter(t);
   return { t, sent };
 }
 
@@ -427,12 +380,7 @@ test("with CRITIQS_WEB_URL, a full batch of emails about large threads is claime
   for (let i = 0; i < 25; i++) {
     await dana.mutation(api.threads.create, { projectId, anchor: large, body: `@Lee ${i}`, tags: [], capture: failed, mentions: [{ userId: leeId as Id<"users">, label: "Lee" }] });
   }
-  const clock = spyOn(Date, "now").mockImplementation(() => realNow() + GATHER_MS + 60_000);
-  try {
-    await t.action(internal.notificationEmails.deliver, {});
-  } finally {
-    clock.mockRestore();
-  }
+  await deliverAfter(t);
   expect(sent).toHaveLength(25);
   for (const mail of sent) expect(mail.body.text).toMatch(/Open the comment: https:\/\/critiqs\.example\/t#[A-Za-z0-9_-]{22}\n/);
 }, 60_000);
@@ -467,12 +415,7 @@ test("with CRITIQS_WEB_URL, an email about a thread from before its people were 
   expect(waiting).toMatchObject({ status: "pending", attempts: 5 });
   // A minute from when it was tried, by the backend's clock, which can be a millisecond ahead of the test's.
   expect(waiting!.dueAt).toBeLessThanOrEqual((await t.run(async () => Date.now())) + 60_000);
-  const clock = spyOn(Date, "now").mockImplementation(() => realNow() + 2 * 60_000);
-  try {
-    await t.action(internal.notificationEmails.deliver, {});
-  } finally {
-    clock.mockRestore();
-  }
+  await deliverAfter(t, 2 * 60_000);
   expect(sent).toHaveLength(1);
   const key = await t.run(async (ctx) => (await ctx.db.get(threadId))!.pageKey);
   expect(sent[0].body.text).toContain(`Open the comment: https://critiqs.example/t#${key}\n`);
@@ -512,12 +455,7 @@ test("a deferred email is given back at once, not after the rest of its batch, s
     }
     return realFetch(input as Request, init);
   }) as typeof fetch;
-  const clock = spyOn(Date, "now").mockImplementation(() => realNow() + GATHER_MS + 60_000);
-  try {
-    await t.action(internal.notificationEmails.deliver, {});
-  } finally {
-    clock.mockRestore();
-  }
+  await deliverAfter(t);
   // While the other email was still being sent, the waiting one was already back in line, with its attempt given back.
   expect(seenDuringSend).toEqual(["pending"]);
   expect(await t.run(async (ctx) => await ctx.db.get(waitingId))).toMatchObject({ status: "pending", attempts: 5 });
@@ -542,12 +480,7 @@ test("a mention email names the thread's linked tickets with their key, status, 
     // Still being created: not named.
     await ctx.db.insert("ticketLinks", { ...base, state: "pending", tracker: "github", externalId: "n1", key: "acme/web#9", url: "https://github.com/acme/web/issues/9", title: "Pending" });
   });
-  const clock = spyOn(Date, "now").mockImplementation(() => realNow() + GATHER_MS + 60_000);
-  try {
-    await t.action(internal.notificationEmails.deliver, {});
-  } finally {
-    clock.mockRestore();
-  }
+  await deliverAfter(t);
   expect(sent).toHaveLength(1);
   const { text, html } = sent[0].body;
   expect(text).toContain("Ticket: Linear ENG-12 · In Progress https://linear.app/acme/issue/ENG-12\n");
@@ -573,12 +506,7 @@ test("a mention email marks a ticket's status last known when Critiqs can no lon
     // Still connected, but the last check found the issue hidden from them.
     await ctx.db.insert("ticketLinks", { ...base, tracker: "github", externalId: "n1", key: "acme/web#9", url: "https://github.com/acme/web/issues/9", title: "Two", status: { label: "Open", category: "open" }, statusStale: true });
   });
-  const clock = spyOn(Date, "now").mockImplementation(() => realNow() + GATHER_MS + 60_000);
-  try {
-    await t.action(internal.notificationEmails.deliver, {});
-  } finally {
-    clock.mockRestore();
-  }
+  await deliverAfter(t);
   expect(sent).toHaveLength(1);
   const { text, html } = sent[0].body;
   expect(text).toContain("Ticket: Linear ENG-12 · In Progress · last known https://linear.app/acme/issue/ENG-12\n");
@@ -596,12 +524,7 @@ test("a ticket line that is a link still escapes what the tracker sent: its key 
     const linkedBy = (await ctx.db.query("users").collect())[0]!._id;
     await ctx.db.insert("ticketLinks", { projectId, threadId, state: "linked", linkedBy, linkedAt: 1, createdFromCritiqs: true, tracker: "jira", externalId: "c1:100", key: 'WEB-3 <img src=x onerror="alert(1)">', url: "https://acme.atlassian.net/browse/WEB-3", title: "Odd", status: { label: "<b>Done</b> &copy;", category: "done" } });
   });
-  const clock = spyOn(Date, "now").mockImplementation(() => realNow() + GATHER_MS + 60_000);
-  try {
-    await t.action(internal.notificationEmails.deliver, {});
-  } finally {
-    clock.mockRestore();
-  }
+  await deliverAfter(t);
   const { html } = sent[0].body;
   const line = /Ticket: <a href="https:\/\/acme\.atlassian\.net\/browse\/WEB-3"[^>]*>(.*?)<\/a>/.exec(html);
   expect(line?.[1]).toBe('Jira WEB-3 &lt;img src=x onerror="alert(1)"> · &lt;b>Done&lt;/b> &amp;copy; · last known');

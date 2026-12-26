@@ -41,8 +41,10 @@ describe("supportedVersions", () => {
 
   test("the window's length is a parameter", () => {
     const published = [release("0.3.0", "2026-10-30"), release("0.4.0", "2027-01-01")];
-    expect(supportedVersions(published, at("2027-06-01"), 6).map((s) => s.version)).toEqual(["0.3.0", "0.4.0"]);
-    expect(supportedVersions(published, at("2027-07-01"), 6).map((s) => s.version)).toEqual(["0.4.0"]);
+    expect(supportedVersions(published, at("2027-03-31"), 3).map((s) => s.version)).toEqual(["0.3.0", "0.4.0"]);
+    expect(supportedVersions(published, at("2027-04-01"), 3).map((s) => s.version)).toEqual(["0.4.0"]);
+    expect(supportedVersions(published, at("2027-12-31"), 12).map((s) => s.version)).toEqual(["0.3.0", "0.4.0"]);
+    expect(supportedVersions(published, at("2028-01-01"), 12).map((s) => s.version)).toEqual(["0.4.0"]);
   });
 });
 
@@ -200,11 +202,6 @@ describe("the release group", () => {
   });
 
   test("this repository's group names every published package and nothing else", async () => {
-    const root = await treeWithGroup(["critiqs", "critiqs-*"]);
-    try {
-      expect((await supportedPackages(root, new Date(), unknown)).length).toBeGreaterThan(5);
-    } finally {
-      await rm(root, { recursive: true });
-    }
+    expect((await supportedPackages(repo, new Date(), unknown)).length).toBeGreaterThan(5);
   });
 });

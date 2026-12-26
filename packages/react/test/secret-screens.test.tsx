@@ -3,6 +3,7 @@ import type { PersonalAiSettingsView, TicketsConfig } from "@critiqs/core";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { type SecretOutcome, type SecretScreen, type SecretScreens, SecretScreensContext } from "../src/secrets.ts";
+import type { TokenSession } from "../src/session.ts";
 import { TransportContext } from "../src/transport.ts";
 import { TagsAiDialog } from "../src/ui/TagsAiDialog.tsx";
 import { YourAiDialog } from "../src/ui/YourAiDialog.tsx";
@@ -157,11 +158,62 @@ test("the project's key drawn alone names the project in its heading; Tags and A
 });
 
 test("a tracker that connects only through its own sign-in gets no token page in a page of its own", async () => {
-  container = document.body.appendChild(document.createElement("div"));
   const { mountSecretScreen } = await import("../src/secret-screen.tsx");
-  expect(typeof mountSecretScreen).toBe("function");
   const { oauthOnly } = await import("../src/ui/YourTrackersDialog.tsx");
   expect([oauthOnly("jira"), oauthOnly("linear"), oauthOnly("github")]).toEqual([true, false, false]);
+
+  const realFetch = globalThis.fetch;
+  const realWebSocket = globalThis.WebSocket;
+  class SilentSocket {
+    readyState = 0;
+    addEventListener() {}
+    removeEventListener() {}
+    send() {}
+    close() {
+      this.readyState = 3;
+    }
+  }
+  globalThis.fetch = (async () =>
+    Response.json({
+      protocol: 5,
+      transport: "convex",
+      signIn: "cloud",
+      signInUrl: "https://auth.example",
+      tickets: { trackers: [{ id: "jira", signIn: "oauth" }] },
+    })) as unknown as typeof fetch;
+  globalThis.WebSocket = SilentSocket as unknown as typeof WebSocket;
+
+  container = document.body.appendChild(document.createElement("div"));
+  let unmount: (() => void) | null = null;
+  try {
+    const snapshot = { reviewer: { id: "dana", name: "Dana", email: "dana@example.com", pictureUrl: null } };
+    const session: TokenSession = {
+      getSnapshot: () => snapshot,
+      subscribe: () => () => undefined,
+      signIn: async () => undefined,
+      signOut: async () => undefined,
+      setDisplayName: async () => true,
+      fetchAccessToken: async () => null,
+    };
+    await act(async () => {
+      unmount = mountSecretScreen(container!, {
+        screen: { kind: "tracker-token", tracker: "jira" },
+        backend: "https://demo.convex.cloud",
+        session,
+        onDone: () => undefined,
+      });
+    });
+    for (let i = 0; i < 20 && !container.textContent?.includes("own sign-in"); i++) {
+      await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 10))));
+    }
+    expect(container.textContent).toContain("This tracker connects only through its own sign-in");
+    expect(container.querySelectorAll('input[type="password"]')).toHaveLength(0);
+  } finally {
+    await act(async () => unmount?.());
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    globalThis.fetch = realFetch;
+    globalThis.WebSocket = realWebSocket;
+  }
 });
 
 test("drawn alone (`only`), the dialog's key page is the screen: leaving it ends it closed, and saving ends it saved", async () => {

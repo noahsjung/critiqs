@@ -424,21 +424,16 @@ describe("WorkOS social configuration", () => {
     expect(outbound).toEqual([]);
   });
 
-  test("unknown entries in a mixed list are ignored or disable social sign-in cleanly", async () => {
+  test("unknown entries in a mixed list are ignored", async () => {
     process.env.WORKOS_SOCIAL_PROVIDERS = "apple,github,google";
     const t = setup();
     const response = await t.fetch("/critiqs/config");
     expect(response.status).toBe(200);
     const { socialSignIn } = await response.json();
     const browser = await popup(t);
-    if (socialSignIn === undefined) {
-      expectSocialChoices(browser, []);
-      expect((await startSocial(t, browser, "google")).status).toBe(503);
-    } else {
-      expect(socialSignIn).toEqual(["google", "apple"]);
-      expectSocialChoices(browser, ["google", "apple"]);
-      await refused(await startSocial(t, browser, "github"));
-    }
+    expect(socialSignIn).toEqual(["google", "apple"]);
+    expectSocialChoices(browser, ["google", "apple"]);
+    await refused(await startSocial(t, browser, "github"));
     expect(outbound).toEqual([]);
   });
 

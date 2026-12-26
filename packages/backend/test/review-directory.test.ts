@@ -68,18 +68,27 @@ async function opened(options: { secret?: string } = {}) {
 
 test("the directory resolves a frame host with the proxy's own request, and reuses the answer for at most five seconds", async () => {
   const f = await opened();
-  const resolution = await f.directory.resolve(f.label);
-  expect(resolution).toMatchObject({ v: 1, kind: "site", linkId: f.link.linkId, leaseId: f.lease.entry.leaseId, origin: "https://app.acme.com", assetOrigins: [] });
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  f.failWith(async (path, init) => {
+    await gate;
+    return await f.t.fetch(path, init);
+  });
+  // Many concurrent requests on a cold cache share one backend question.
+  const pending = Promise.all([f.directory.resolve(f.label), f.directory.resolve(f.label), f.directory.resolve(f.label)]);
+  release();
+  const [first, second, third] = await pending;
+  expect(first).toMatchObject({ v: 1, kind: "site", linkId: f.link.linkId, leaseId: f.lease.entry.leaseId, origin: "https://app.acme.com", assetOrigins: [] });
+  expect(second).toEqual(first);
+  expect(third).toEqual(first);
   // The request carries the secret and the label's hash, never the label.
   expect(f.requests).toHaveLength(1);
   expect(f.requests[0]!.path).toBe("/internal/review/v1/resolve");
   expect(f.requests[0]!.authorization).toBe(`Bearer ${SECRET}`);
   expect(JSON.stringify(f.requests[0]!.body)).not.toContain(f.label);
   expect(f.requests[0]!.body).toEqual({ hostHash: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/) });
-
-  // Many requests at once share one question.
-  await Promise.all([f.directory.resolve(f.label), f.directory.resolve(f.label), f.directory.resolve(f.label)]);
-  expect(f.requests).toHaveLength(1);
 });
 
 test("a revoked link stops serving through the directory within five seconds", async () => {

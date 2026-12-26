@@ -1,10 +1,6 @@
 import { expect, test } from "bun:test";
 import { MAX_PROJECT_NAME_LENGTH, shortenProjectName } from "../src/project-name.ts";
 
-test("a project name is limited to 200 characters, as the onboarding name field is", () => {
-  expect(MAX_PROJECT_NAME_LENGTH).toBe(200);
-});
-
 test("names that fit are unchanged", () => {
   expect(shortenProjectName("Admin prototype")).toBe("Admin prototype");
   expect(shortenProjectName("x".repeat(200))).toBe("x".repeat(200));

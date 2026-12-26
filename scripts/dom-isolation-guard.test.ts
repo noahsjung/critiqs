@@ -3,7 +3,6 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Glob } from "bun";
-import { captureDomBaseline, resetDomState } from "./dom-isolation-guard.ts";
 
 const ROOT = join(import.meta.dir, "..");
 const GUARD = join(import.meta.dir, "dom-isolation-guard.ts");
@@ -70,8 +69,6 @@ export async function workspacesMissingDomIsolation(root: string): Promise<strin
 }
 
 test("every Happy DOM workspace preloads the DOM isolation guard and isolates test files", async () => {
-  expect(typeof captureDomBaseline).toBe("function");
-  expect(typeof resetDomState).toBe("function");
   expect(await workspacesMissingDomIsolation(ROOT)).toEqual([]);
 });
 

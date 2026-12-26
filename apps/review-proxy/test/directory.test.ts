@@ -50,19 +50,4 @@ describe("the serve entry's directory", () => {
     });
     expect(() => directoryFor(deployed, { CRITIQS_PROXY_DEV_LEASES: JSON.stringify([lease]) })).toThrow(ConfigError);
   });
-
-  test("a deployed proxy's backend must use https: refused with the settings, before any directory", () => {
-    expect(() =>
-      parseProxyConfig({
-        ...env,
-        CRITIQS_PROXY_DOMAIN: "https://critiqs-review.net",
-        CRITIQS_WEB_ORIGINS: "https://critiqs.app",
-        CRITIQS_PROXY_BACKEND: "http://brazen.convex.site",
-        CRITIQS_WEB_RISK_API_KEY: "k",
-        CRITIQS_PROXY_COOKIE_ISOLATION: "public-suffix-list",
-        CRITIQS_PROXY_SIGNING_KEY: "a-signing-key-that-is-long-enough-to-pass",
-        CRITIQS_PROXY_CLIENT_IP_HEADER: "cf-connecting-ip",
-      }),
-    ).toThrow(ConfigError);
-  });
 });

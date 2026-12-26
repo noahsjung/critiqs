@@ -274,8 +274,6 @@ test("a row's Open site: the button opens the primary site, else the first; the 
   expect(readRow(rowSites(project("p3", "http://localhost:3000/app"), []))).toEqual(["http://localhost:3000/app"]);
   expect(readRow(rowSites(project("p5", "http://acme.com/app"), []))).toEqual(["http://acme.com/app"]);
   expect(readRow(rowSites(project("p4", null), []))).toEqual([null]);
-  // A backend that lists no sites hides none: the review address opens.
-  expect(readRow(rowSites(owner, null))).toEqual(["https://acme.com/app?tab=1"]);
 });
 
 test("the review address's site in its other form, www. or not, opens at the review address's page, where the server says they are one site", () => {

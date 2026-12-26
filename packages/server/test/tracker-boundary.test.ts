@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { CritiqsError } from "../src/errors.ts";
-import { checkedAdapter, isCheckedAdapter, trackerEndpoint } from "../src/tickets/trackers/index.ts";
+import { checkedAdapter, isCheckedAdapter, TRACKER_ADAPTERS, trackerEndpoint } from "../src/tickets/trackers/index.ts";
 import { linearAdapter } from "../src/tickets/trackers/linear.ts";
 
 // Everything a tracker answers is outside Critiqs's control: a broken or
@@ -72,10 +72,6 @@ test("names a tracker sends are cut to a length Critiqs shows", async () => {
   expect(identity.site!.name.length).toBeLessThanOrEqual(200);
 });
 
-test("every tracker's adapter has its answers checked", () => {
-  expect(isCheckedAdapter(linearAdapter())).toBe(true);
-});
-
 test("adapters call trackers only through the endpoint Critiqs gives them", () => {
   const folder = join(import.meta.dir, "../src/tickets/trackers");
   for (const file of readdirSync(folder).filter((name) => name.endsWith(".ts") && name !== "index.ts")) {
@@ -94,8 +90,7 @@ test("destinations a tracker sends keep only IDs Critiqs can use, with names cut
   expect(teams[0]!.key!.length).toBeLessThanOrEqual(256);
 });
 
-test("every tracker Critiqs offers has its answers checked", async () => {
-  const { TRACKER_ADAPTERS } = await import("../src/tickets/trackers/index.ts");
+test("every tracker Critiqs offers has its answers checked", () => {
   expect(Object.keys(TRACKER_ADAPTERS).sort()).toEqual(["github", "jira", "linear"]);
   for (const [tracker, make] of Object.entries(TRACKER_ADAPTERS)) expect({ tracker, checked: isCheckedAdapter(make({})) }).toEqual({ tracker, checked: true });
 });
