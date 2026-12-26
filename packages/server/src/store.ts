@@ -1067,7 +1067,7 @@ export interface Store {
     /** A thread's messages by time, then by the order they were written. */
     list(threadId: string, request: PageRequest): Promise<PageResult<MessageRecord>>;
     first(threadId: string): Promise<MessageRecord | null>;
-    /** `first` for each of these existing threads, by thread ID, leaving out threads with no messages. A page of threads sends up to 40, a search up to 50. */
+    /** `first` for each of these existing threads, by thread ID, leaving out threads with no messages. A page of threads sends up to 40, a search up to 50, and a whole thread list on a SQL store 200 at a time. */
     firstForThreads(threadIds: string[]): Promise<Map<string, MessageRecord>>;
     /** A thread's newest messages, newest first; at most `limit`. */
     latest(threadId: string, limit: number): Promise<MessageRecord[]>;
@@ -1086,7 +1086,7 @@ export interface Store {
   };
   readStates: {
     find(userId: string, threadId: string): Promise<ReadStateRecord | null>;
-    /** `find` for each of a page of threads (at most `PAGE_SIZE`), by thread ID, leaving out threads with no read state. */
+    /** `find` for each of these threads, by thread ID, leaving out threads with no read state. A page of threads sends up to 40, and a whole thread list on a SQL store 200 at a time. */
     findForThreads(userId: string, threadIds: string[]): Promise<Map<string, ReadStateRecord>>;
     insert(state: New<ReadStateRecord>): Promise<string>;
     patch(id: string, changes: ReadStateChanges): Promise<void>;

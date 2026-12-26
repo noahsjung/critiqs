@@ -52,7 +52,7 @@ export function defineSqlThreadListTests(name: string, open: () => Promise<{ sto
     const { store, statements } = await open();
     const { projectId } = await membersOnly(store);
     let count = 0;
-    for (const [total, pages] of [[0, 1], [40, 1], [41, 2], [121, 4]] as const) {
+    for (const [total, pages] of [[0, 1], [40, 1], [41, 1], [121, 1], [200, 1], [201, 2], [405, 3]] as const) {
       await addThreads(store, projectId, total - count);
       count = total;
       statements.length = 0;
@@ -61,10 +61,12 @@ export function defineSqlThreadListTests(name: string, open: () => Promise<{ sto
       expect(tables.slice(0, CHECK.length + 1)).toEqual([...CHECK, "threads"]);
       expect(tables.filter((table) => table === "projects" || table === "organizations" || table === "memberships")).toHaveLength(3);
       expect(statements.filter((sql) => sql.startsWith("SELECT * FROM threads WHERE project_id"))).toHaveLength(pages);
+      // For each page: its threads, then their first messages, Riley's read states, and their authors, in one statement each.
+      expect(statements.filter((sql) => /^SELECT/.test(sql))).toHaveLength(CHECK.length + pages * (total === 0 ? 1 : 4));
       expect(all).toHaveLength(total);
       expect(JSON.stringify(all)).toBe(JSON.stringify(await store.transaction((s) => pagedThreads(s, riley, { projectId }))));
     }
-  });
+  }, 30_000);
 
   test(`${name}: reading every thread refuses whoever a page of them refuses, with the same error, before reading any`, async () => {
     const { store, statements } = await open();
@@ -127,26 +129,32 @@ export function defineSqlThreadListTests(name: string, open: () => Promise<{ sto
     let seed = 20261225;
     const random = (below: number) => (seed = (seed * 1103515245 + 12345) % 2147483648) % below;
     const people = [dana, riley, reviewer("Sam"), reviewer("Lee")];
+    let longest = 0;
     for (let round = 0; round < 4; round++) {
       const { projectId } = await membersOnly(store);
-      await store.transaction((s) => operations.setReviewAccess(s, dana, { projectId, reviewAccess: "anyone" }));
+      // Written straight to the store, which is much faster on Postgres; several threads share each time.
       await store.transaction(async (s) => {
-        // Every other project has more than one page.
-        for (let i = round % 2 ? 50 + random(50) : random(40); i > 0; i--) {
-          const threadId = await operations.createThread(s, people[random(4)]!, { projectId, anchor, body: `Thread ${i} #t${random(5)}`, tags: random(2) ? ["Bug"] : [], capture });
-          if (random(3) === 0) await operations.reply(s, people[random(4)]!, { threadId, body: "Reply", revision: null });
-          if (random(4) === 0) await operations.markRead(s, people[random(4)]!, { threadId, seenThrough: Date.now() });
-          if (random(6) === 0) await operations.setStatus(s, dana, { threadId, status: "resolved" });
-          if (random(9) === 0) await operations.removeThread(s, dana, { threadId });
+        const users: string[] = [];
+        for (const person of people) users.push((await operations.requireUser(s, person))._id);
+        // Every other project has more than one page of 200, even without its deleted threads.
+        const total = round % 2 ? 250 + random(30) : random(100);
+        for (let i = 0; i < total; i++) {
+          const at = 1_000 + Math.floor(i / 3);
+          const status = random(9) === 0 ? "deleted" : random(6) === 0 ? "resolved" : "open";
+          const messages = random(12) === 0 ? 0 : 1 + random(2);
+          const threadId = await s.threads.insert({ projectId, status, anchor, tags: random(2) ? ["Bug"] : [], capture, createdBy: users[random(4)]!, createdAt: at, lastMessageAt: at, messageCount: messages });
+          for (let m = 0; m < messages; m++) await s.messages.insert({ threadId, authorId: users[random(4)]!, body: `Message ${i}.${m}`, createdAt: at, editedAt: null, revision: null, projectId });
+          if (random(4) === 0) await s.readStates.insert({ userId: users[random(4)]!, threadId, lastReadAt: at - random(2), manualUnread: random(5) === 0 });
         }
       });
-      if (random(2)) await store.transaction((s) => operations.setReviewAccess(s, dana, { projectId, reviewAccess: "organization" }));
+      if (round < 2) await store.transaction((s) => operations.setReviewAccess(s, dana, { projectId, reviewAccess: "anyone" }));
       for (const who of [...people, reviewer("Newcomer")])
         for (const order of [undefined, "newest"] as const) {
           const answer = (read: typeof pagedThreads) =>
-            store.transaction((s) => read(s, who, { projectId, order })).then((threads) => JSON.stringify(threads), (error: { code: string; message: string }) => `${error.code}: ${error.message}`);
+            store.transaction((s) => read(s, who, { projectId, order })).then((threads) => ((longest = Math.max(longest, threads.length)), JSON.stringify(threads)), (error: { code: string; message: string }) => `${error.code}: ${error.message}`);
           expect(await answer(operations.listAllThreads)).toBe(await answer(pagedThreads));
         }
     }
+    expect(longest).toBeGreaterThan(200);
   }, 30_000);
 }

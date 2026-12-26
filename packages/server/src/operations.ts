@@ -82,6 +82,12 @@ export const DEFAULT_TAGS: string[] = [...CORE_DEFAULT_TAGS];
 
 /** Operational request bound, independent of product storage/export limits. */
 export const PAGE_SIZE = 40;
+/**
+ * How many threads `listAllThreads` reads at a time. SQL stores look up as many IDs in one statement
+ * (`IDS_PER_STATEMENT` in `sql-store.ts`), so each read stays one statement of each kind; change the two together.
+ * Don't raise them: with 400 IDs, Postgres can read the whole messages table to find the threads' first messages.
+ */
+const WHOLE_LIST_PAGE_SIZE = 200;
 export const MAX_BODY_LENGTH = 10_000;
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 /** Image types captures and screenshots may have: raster formats that can't carry scripts, unlike SVG. */
@@ -628,15 +634,16 @@ export async function listThreads(
 ): Promise<Page<ThreadSummary>> {
   const { user } = await currentReviewer(store, identity);
   const project = await requireProject(store, user, args.projectId);
-  return await threadsPage(store, user, project, args.order, request);
+  return await threadsPage(store, user, project, args.order, boundedPage(request));
 }
 
 /**
- * Every page of `listThreads`, for backends that read them all in one
- * transaction. Access is checked once, before anything is read: the pages come
- * from the same transaction, so a check for each would only read the same
- * answer again. A backend that reads each page in a transaction of its own
- * calls `listThreads`, which checks every time.
+ * Every thread `listThreads` would page through, for backends that read them
+ * all in one transaction, in larger pages than a request may ask for. Access is
+ * checked once, before anything is read: the pages come from the same
+ * transaction, so a check for each would only read the same answer again. A
+ * backend that reads each page in a transaction of its own calls `listThreads`,
+ * which checks every time.
  */
 export async function listAllThreads(store: Store, identity: Identity | null, args: { projectId: string; order?: ThreadOrder }): Promise<ThreadSummary[]> {
   const { user } = await currentReviewer(store, identity);
@@ -644,16 +651,16 @@ export async function listAllThreads(store: Store, identity: Identity | null, ar
   const threads: ThreadSummary[] = [];
   let cursor: string | null = null;
   for (;;) {
-    const result: Page<ThreadSummary> = await threadsPage(store, user, project, args.order, { numItems: PAGE_SIZE, cursor });
+    const result: Page<ThreadSummary> = await threadsPage(store, user, project, args.order, { numItems: WHOLE_LIST_PAGE_SIZE, cursor });
     threads.push(...result.page);
     if (result.isDone) return threads;
     cursor = result.continueCursor;
   }
 }
 
-/** One page of a project's threads, without checking access. Never export it: `listThreads` and `listAllThreads` check first, in the same transaction. */
+/** One page of a project's threads, without checking access or the page's size. Never export it: `listThreads` and `listAllThreads` check first, in the same transaction. */
 async function threadsPage(store: Store, user: UserRecord | null, project: ProjectRecord, order: ThreadOrder | undefined, request: PageRequest): Promise<Page<ThreadSummary>> {
-  const result = await store.threads.listVisible(project._id, boundedPage(request), order);
+  const result = await store.threads.listVisible(project._id, request, order);
   return { page: await threadSummaries(store, user, result.page), isDone: result.isDone, continueCursor: result.continueCursor };
 }
 
