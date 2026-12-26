@@ -382,3 +382,172 @@ test("transient /me failure advances privacyNextReportAt (refresh-pending) and c
   expect(outcomes.get("r-dana")).toEqual({ status: "refresh-pending", nextReportAt: expectedNext });
   expect(outcomes.get("r-closed")).toEqual({ status: "erase" });
 });
+
+test("readJiraProfile treats ambiguous 403 and unexpected 4xx as unavailable, and recognizable Atlassian auth refusals as TrackerRefusal", async () => {
+  const standIn = jiraStandIn();
+  const token = await oauthToken(standIn);
+  const endpoint = { fetch: standIn.fetchFn, baseUrl: ORIGIN };
+
+  const ambiguousResponses: [string, () => Response][] = [
+    ["403 HTML WAF block page", () => new Response("<html><head><title>403 Forbidden</title></head><body>Blocked by CloudFront</body></html>", { status: 403, headers: { "Content-Type": "text/html" } })],
+    ["403 plain text", () => new Response("Forbidden", { status: 403, headers: { "Content-Type": "text/plain" } })],
+    ["403 empty body", () => new Response(null, { status: 403 })],
+    ["403 generic JSON message", () => Response.json({ message: "Forbidden" }, { status: 403 })],
+    ["403 generic code+message", () => Response.json({ code: 403, message: "Access Denied" }, { status: 403 })],
+    ["403 unrecognized JSON error", () => Response.json({ error: "waf_blocked", detail: "Blocked by edge" }, { status: 403 })],
+    ["403 generic access_denied", () => Response.json({ error: "access_denied" }, { status: 403 })],
+    ["403 Basic WWW-Authenticate", () => new Response(null, { status: 403, headers: { "WWW-Authenticate": 'Basic realm="Proxy", error="invalid_token"' } })],
+    ["403 quoted Basic realm spoofing Bearer", () => new Response(null, { status: 403, headers: { "WWW-Authenticate": 'Basic realm="Proxy, Bearer error=invalid_token, end"' } })],
+    ["403 Bearer followed by Basic error", () => new Response(null, { status: 403, headers: { "WWW-Authenticate": 'Bearer realm="api.atlassian.com", Basic realm="Proxy", error="insufficient_scope"' } })],
+    ["403 Bearer WWW-Authenticate without error", () => new Response(null, { status: 403, headers: { "WWW-Authenticate": 'Bearer realm="api.atlassian.com"' } })],
+    ["403 Bearer error_description spoof", () => new Response(null, { status: 403, headers: { "WWW-Authenticate": 'Bearer error_description="error=invalid_token"' } })],
+    ["404 unexpected gateway 4xx", () => new Response("Not Found", { status: 404 })],
+    ["400 unexpected gateway 4xx", () => Response.json({ message: "Bad Request" }, { status: 400 })],
+  ];
+
+  for (const [label, makeResponse] of ambiguousResponses) {
+    standIn.intercept = (method, path) => (method === "GET" && path === "/me" ? makeResponse() : undefined);
+    let caught: unknown;
+    try {
+      await readJiraProfile(endpoint, token.value);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught, label).toBeInstanceOf(CritiqsError);
+    expect(caught, label).not.toBeInstanceOf(TrackerRefusal);
+    expect((caught as CritiqsError).code, label).toBe("unavailable");
+  }
+
+  const genuineRefusals: [string, () => Response, "invalid" | "forbidden"][] = [
+    ["401 Unauthorized", () => Response.json({ code: 401, message: "Unauthorized" }, { status: 401 }), "invalid"],
+    ["403 Atlassian scope mismatch JSON", () => Response.json({ code: 403, message: "Unauthorized; scope does not match" }, { status: 403 }), "forbidden"],
+    ["403 OAuth insufficient_scope JSON", () => Response.json({ error: "insufficient_scope", error_description: "Missing read:me scope" }, { status: 403 }), "forbidden"],
+    ["403 OAuth invalid_token JSON", () => Response.json({ error: "invalid_token" }, { status: 403 }), "forbidden"],
+    ["403 OAuth invalid_grant JSON", () => Response.json({ error: "invalid_grant" }, { status: 403 }), "forbidden"],
+    ["403 Bearer insufficient_scope header", () => new Response(null, { status: 403, headers: { "WWW-Authenticate": 'Bearer realm="api.atlassian.com", error="insufficient_scope"' } }), "forbidden"],
+    ["403 Bearer invalid_token header", () => new Response(null, { status: 403, headers: { "WWW-Authenticate": 'Bearer error="invalid_token"' } }), "forbidden"],
+  ];
+
+  for (const [label, makeResponse, expectedCode] of genuineRefusals) {
+    standIn.intercept = (method, path) => (method === "GET" && path === "/me" ? makeResponse() : undefined);
+    let caught: unknown;
+    try {
+      await readJiraProfile(endpoint, token.value);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught, label).toBeInstanceOf(TrackerRefusal);
+    expect((caught as TrackerRefusal).code, label).toBe(expectedCode);
+  }
+});
+
+test("ambiguous 403 on /me after updated preserves the Jira connection, while genuine Atlassian refusals still erase", async () => {
+  const standIn = jiraStandIn({
+    users: [{ accountId: "557058:dana", email: "dana@example.com", name: "Dana Smith", apiToken: "t1" }],
+  });
+  const danaToken = await oauthToken(standIn, "557058:dana");
+  const now = 100_000;
+  const expectedNext = now + 7 * 24 * 60 * 60_000;
+
+  const ambiguousCases: [string, () => Response][] = [
+    ["HTML WAF block page", () => new Response("<html><body>403 Forbidden</body></html>", { status: 403, headers: { "Content-Type": "text/html" } })],
+    ["plain text", () => new Response("Access denied by proxy", { status: 403, headers: { "Content-Type": "text/plain" } })],
+    ["empty body", () => new Response(null, { status: 403 })],
+    ["unrecognized JSON", () => Response.json({ code: 403, message: "Blocked by proxy" }, { status: 403 })],
+  ];
+
+  for (const [label, makeMeResponse] of ambiguousCases) {
+    standIn.intercept = (method, path) => {
+      if (method === "POST" && path === "/app/report-accounts/") {
+        return Response.json({ accounts: [{ accountId: "557058:dana", status: "updated" }] }, { status: 200, headers: { "Cycle-Period": "7" } });
+      }
+      if (method === "GET" && path === "/me") return makeMeResponse();
+      return undefined;
+    };
+    const outcomes = new Map<string, JiraPrivacyOutcome>();
+    const result = await reportJiraPersonalData(
+      {
+        claim: async () => ({
+          pendingRefreshes: [],
+          items: [{ recordId: "r-dana", userId: "u1", accountId: `${standIn.site.cloudId}/557058:dana`, connectedAt: 10_000, profileUpdatedAt: 10_000 }],
+          fallbackReporters: [],
+          hasMore: false,
+        }),
+        privacy: async () => jiraPrivacyCapability(deployment, danaToken, standIn.fetchFn),
+        finish: async (recordId, _leaseId, _connectedAt, outcome) => {
+          outcomes.set(recordId, outcome);
+          return true;
+        },
+        leaseId: () => `lease-ambiguous-${label}`,
+        now: () => now,
+      },
+      deployment,
+    );
+    expect(result, label).toEqual({ status: "ok", reported: 1, updated: 0, erased: 0, advanced: 1, hasMore: false });
+    expect(outcomes.get("r-dana"), label).toEqual({ status: "refresh-pending", nextReportAt: expectedNext });
+  }
+
+  // Pending /me retry hitting an ambiguous 403 also preserves the connection (`retry`, never `erase`).
+  standIn.intercept = (method, path) =>
+    method === "GET" && path === "/me" ? new Response("<html>403 WAF</html>", { status: 403, headers: { "Content-Type": "text/html" } }) : undefined;
+  const pendingOutcomes = new Map<string, JiraPrivacyOutcome>();
+  const pendingResult = await reportJiraPersonalData(
+    {
+      claim: async () => ({
+        pendingRefreshes: [{ recordId: "r-dana", userId: "u1", accountId: `${standIn.site.cloudId}/557058:dana`, connectedAt: 10_000, profileUpdatedAt: 10_000 }],
+        items: [],
+        fallbackReporters: [],
+        hasMore: false,
+      }),
+      privacy: async () => jiraPrivacyCapability(deployment, danaToken, standIn.fetchFn),
+      finish: async (recordId, _leaseId, _connectedAt, outcome) => {
+        pendingOutcomes.set(recordId, outcome);
+        return true;
+      },
+      leaseId: () => "lease-pending-ambiguous",
+      now: () => now,
+    },
+    deployment,
+  );
+  expect(pendingResult).toEqual({ status: "ok", reported: 0, updated: 0, erased: 0, advanced: 0, hasMore: false });
+  expect(pendingOutcomes.get("r-dana")).toEqual({ status: "retry" });
+
+  // Genuine Atlassian refusals on /me after `updated` still erase the connection.
+  const genuineCases: [string, () => Response][] = [
+    ["403 Atlassian scope mismatch", () => Response.json({ code: 403, message: "Unauthorized; scope does not match" }, { status: 403 })],
+    ["403 OAuth invalid_grant", () => Response.json({ error: "invalid_grant" }, { status: 403 })],
+    ["403 Bearer insufficient_scope", () => new Response(null, { status: 403, headers: { "WWW-Authenticate": 'Bearer realm="api.atlassian.com", error="insufficient_scope"' } })],
+    ["401 Unauthorized after forced refresh", () => Response.json({ code: 401, message: "Unauthorized" }, { status: 401 })],
+  ];
+
+  for (const [label, makeMeResponse] of genuineCases) {
+    standIn.intercept = (method, path) => {
+      if (method === "POST" && path === "/app/report-accounts/") {
+        return Response.json({ accounts: [{ accountId: "557058:dana", status: "updated" }] }, { status: 200, headers: { "Cycle-Period": "7" } });
+      }
+      if (method === "GET" && path === "/me") return makeMeResponse();
+      return undefined;
+    };
+    const outcomes = new Map<string, JiraPrivacyOutcome>();
+    const result = await reportJiraPersonalData(
+      {
+        claim: async () => ({
+          pendingRefreshes: [],
+          items: [{ recordId: "r-dana", userId: "u1", accountId: `${standIn.site.cloudId}/557058:dana`, connectedAt: 10_000, profileUpdatedAt: 10_000 }],
+          fallbackReporters: [],
+          hasMore: false,
+        }),
+        privacy: async () => jiraPrivacyCapability(deployment, danaToken, standIn.fetchFn),
+        finish: async (recordId, _leaseId, _connectedAt, outcome) => {
+          outcomes.set(recordId, outcome);
+          return true;
+        },
+        leaseId: () => `lease-genuine-${label}`,
+        now: () => now,
+      },
+      deployment,
+    );
+    expect(result, label).toEqual({ status: "ok", reported: 1, updated: 0, erased: 1, advanced: 1, hasMore: false });
+    expect(outcomes.get("r-dana")?.status, label).toBe("erase");
+  }
+});
