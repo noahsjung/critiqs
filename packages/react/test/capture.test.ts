@@ -467,7 +467,18 @@ test("markSuppliedCapture also crops the pushed right-hand strip while keeping m
 const NONE = "rgba(0, 0, 0, 0)";
 
 async function withPageColors<T>(
-  colors: { html?: string; htmlImage?: string; htmlContain?: string; body?: string; bodyContain?: string; probe?: string },
+  colors: {
+    html?: string;
+    htmlImage?: string;
+    htmlContain?: string;
+    htmlContainerType?: string;
+    htmlContentVisibility?: string;
+    body?: string;
+    bodyContain?: string;
+    bodyContainerType?: string;
+    bodyContentVisibility?: string;
+    probe?: string;
+  },
   run: () => Promise<T>,
 ): Promise<T> {
   const globals = globalThis as { getComputedStyle: typeof getComputedStyle };
@@ -477,12 +488,24 @@ async function withPageColors<T>(
     const key = element.localName === "critiqs-probe" ? "probe" : element.localName;
     const color = colors[key as "html" | "body" | "probe"];
     const contain = key === "html" ? colors.htmlContain : key === "body" ? colors.bodyContain : undefined;
-    if (color === undefined && contain === undefined && !(key === "html" && colors.htmlImage !== undefined)) return style;
+    const containerType = key === "html" ? colors.htmlContainerType : key === "body" ? colors.bodyContainerType : undefined;
+    const contentVisibility = key === "html" ? colors.htmlContentVisibility : key === "body" ? colors.bodyContentVisibility : undefined;
+    if (
+      color === undefined &&
+      contain === undefined &&
+      containerType === undefined &&
+      contentVisibility === undefined &&
+      !(key === "html" && colors.htmlImage !== undefined)
+    ) {
+      return style;
+    }
     return new Proxy(style, {
       get(target, name) {
         if (name === "backgroundColor" && color !== undefined) return color;
         if (name === "backgroundImage") return key === "html" && colors.htmlImage !== undefined ? colors.htmlImage : "none";
         if (name === "contain" && contain !== undefined) return contain;
+        if (name === "containerType" && containerType !== undefined) return containerType;
+        if (name === "contentVisibility" && contentVisibility !== undefined) return contentVisibility;
         const value = Reflect.get(target, name, target) as unknown;
         return typeof value === "function" ? value.bind(target) : value;
       },
@@ -521,7 +544,7 @@ test("short-page capture resolves viewport background and avoids double-painting
   const translucentBlue = "hsla(210, 80%, 50%, 0.4)";
   const translucentOklch = "oklch(0.6 0.2 30 / 0.5)";
 
-  const capture = async (colors: { html?: string; htmlImage?: string; htmlContain?: string; body?: string; bodyContain?: string; probe?: string }) => {
+  const capture = async (colors: Parameters<typeof withPageColors>[0]) => {
     painted = [];
     const copy = document.createElement("html");
     copy.style.backgroundColor = colors.html ?? NONE;
@@ -594,19 +617,47 @@ test("short-page capture resolves viewport background and avoids double-painting
     bodyBg: NONE,
   });
 
-  // CSS `contain: paint` or `layout` on <html> or <body> stops <body> background propagation.
-  expect(await capture({ html: NONE, body: "rgb(15, 17, 21)", bodyContain: "paint" })).toEqual({
-    behind: ["#ffffff"],
-    optionBg: "transparent",
-    htmlBg: NONE,
-    bodyBg: "rgb(15, 17, 21)",
-  });
+  // CSS containment (`contain !== none`, `container-type: size|inline-size`, `content-visibility: auto|hidden`)
+  // on <html> or <body> stops <body> background propagation, while normal/visible/scroll-state allow it.
+  for (const blocked of [
+    { bodyContain: "paint" },
+    { htmlContain: "layout" },
+    { bodyContain: "size" },
+    { bodyContain: "style" },
+    { bodyContain: "inline-size" },
+    { htmlContain: "size" },
+    { htmlContain: "style" },
+    { htmlContain: "inline-size" },
+    { bodyContainerType: "inline-size" },
+    { htmlContainerType: "size" },
+    { bodyContentVisibility: "auto" },
+    { htmlContentVisibility: "hidden" },
+  ]) {
+    expect(await capture({ html: NONE, body: "rgb(15, 17, 21)", ...blocked })).toEqual({
+      behind: ["#ffffff"],
+      optionBg: "transparent",
+      htmlBg: NONE,
+      bodyBg: "rgb(15, 17, 21)",
+    });
+  }
   expect(await capture({ html: NONE, htmlContain: "layout", body: translucentRed })).toEqual({
     behind: ["#ffffff"],
     optionBg: "transparent",
     htmlBg: NONE,
     bodyBg: translucentRed,
   });
+  // Negative controls: normal containment settings keep propagating <body> background.
+  for (const allowed of [
+    { htmlContain: "none", bodyContain: "none", htmlContainerType: "normal", bodyContainerType: "normal", htmlContentVisibility: "visible", bodyContentVisibility: "visible" },
+    { bodyContainerType: "scroll-state" },
+  ]) {
+    expect(await capture({ html: NONE, body: "rgb(15, 17, 21)", ...allowed })).toEqual({
+      behind: ["#ffffff", "rgb(15, 17, 21)"],
+      optionBg: "rgb(15, 17, 21)",
+      htmlBg: NONE,
+      bodyBg: "rgb(15, 17, 21)",
+    });
+  }
 
   // Masked <body> or <html> keeps its cover instead of being reset to transparent.
   document.body.setAttribute("data-critiqs-mask", "");

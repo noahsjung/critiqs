@@ -3185,7 +3185,7 @@ target. Critiqs's own interface is left out: every mounted Critiqs, not only
 the one saving the comment, is skipped while the page is copied, so nothing on
 screen is hidden or changed. The page is painted over its resolved viewport
 background color (`<html>`'s, or `<body>`'s when `<html>` has none and neither
-blocks propagation with CSS `contain`, composited once without double-painting
+blocks propagation with CSS containment, composited once without double-painting
 translucent backgrounds) over the browser's own `Canvas` color so short pages
 keep their background below their content. It is saved as a lossless WebP
 (`VP8L`, verified lossless in the RIFF container and matched against the canvas

@@ -254,3 +254,55 @@ test("encodeCapture returns a finished PNG when WebP stalls or the capture deadl
   expect(rescued?.type).toBe("image/webp");
   expect(rescued?.size).toBe(validVp8l.byteLength);
 });
+
+test("encodeCapture preserves a completed PNG when optional WebP read/encode rejects, and avoids unhandled rejections when both fail", async () => {
+  const pngBytes = new Uint8Array(200).fill(0x89);
+  const validVp8l = riffWebp([chunk("VP8L", vp8lPayload(800, 600))]);
+  const pixels = new Uint8ClampedArray(8 * 8 * 4).fill(50);
+  stubPixelVerification({ sourcePixels: pixels, decodedPixels: new Uint8ClampedArray(pixels) });
+
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => {
+    unhandled.push(reason);
+  };
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    // 1. webp.arrayBuffer() rejects with NotReadableError -> MUST still return the completed PNG.
+    HTMLCanvasElement.prototype.toBlob = function (cb, type) {
+      if (type === "image/png") {
+        cb(new Blob([pngBytes], { type: "image/png" }));
+        return;
+      }
+      const unreadable = new Blob([validVp8l], { type: "image/webp" });
+      unreadable.arrayBuffer = () => Promise.reject(new DOMException("Blob could not be read", "NotReadableError"));
+      cb(unreadable);
+    };
+    const fromUnreadable = await encodeCapture(makeCanvas());
+    expect(fromUnreadable?.type).toBe("image/png");
+    expect(fromUnreadable?.size).toBe(pngBytes.byteLength);
+
+    // 2. WebP toBlob throws synchronously while PNG succeeds -> MUST still return the completed PNG.
+    HTMLCanvasElement.prototype.toBlob = function (cb, type) {
+      if (type === "image/png") {
+        cb(new Blob([pngBytes], { type: "image/png" }));
+        return;
+      }
+      throw new Error("WebP encoder crashed");
+    };
+    const fromWebpThrow = await encodeCapture(makeCanvas());
+    expect(fromWebpThrow?.type).toBe("image/png");
+    expect(fromWebpThrow?.size).toBe(pngBytes.byteLength);
+
+    // 3. Both PNG and WebP toBlob throw (e.g. tainted SecurityError canvas) -> rejects with the genuine PNG error and zero unhandled rejections.
+    const taintError = new DOMException("Tainted canvases may not be exported.", "SecurityError");
+    HTMLCanvasElement.prototype.toBlob = function (_cb, type) {
+      if (type === "image/png") throw taintError;
+      throw new DOMException("Tainted canvases may not be exported (webp).", "SecurityError");
+    };
+    await expect(encodeCapture(makeCanvas())).rejects.toThrow("Tainted canvases may not be exported.");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(unhandled).toEqual([]);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
+});

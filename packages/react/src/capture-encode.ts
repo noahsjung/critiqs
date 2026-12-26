@@ -45,7 +45,9 @@ export async function encodeCapture(canvas: HTMLCanvasElement, options?: EncodeC
   const encode = (type: string, quality?: number) =>
     new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, quality));
   const pngPromise = encode("image/png");
-  const webpPromise = encode("image/webp", 1);
+  // Optional WebP encoding must never cause an unhandled rejection when PNG
+  // also rejects (e.g. a tainted canvas) or discard an already-finished PNG.
+  const webpPromise = encode("image/webp", 1).catch(() => null);
 
   const png = await pngPromise;
   if (png === null) return null;
@@ -64,7 +66,7 @@ export async function encodeCapture(canvas: HTMLCanvasElement, options?: EncodeC
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const candidate = await Promise.race([
-      verifyLosslessCandidate(canvas, png, webpPromise),
+      verifyLosslessCandidate(canvas, png, webpPromise).catch(() => null),
       new Promise<null>((resolve) => {
         timer = setTimeout(() => resolve(null), budgetMs);
       }),

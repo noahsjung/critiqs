@@ -82,20 +82,19 @@ async function renderViewport(exclude: Element, marker: Rect | null, deadline: n
 
   // Behind the whole viewport the browser shows <html>'s background color, or
   // <body>'s where <html> has neither a background image nor a visible
-  // background color and neither element blocks propagation via CSS `contain`
-  // (CSS Backgrounds Level 3 §2.11.2, CSS Containment Level 2 §3.1). That color
-  // is painted once on the canvas below, so a translucent color (0 < alpha < 1)
-  // must be cleared from the cloned element that supplied it to avoid
-  // double-painting.
+  // background color and neither element blocks propagation via CSS containment
+  // (`contain`, `container-type`, or `content-visibility`; CSS Backgrounds
+  // Level 3 §2.11.2, CSS Containment Level 2 §3.1). That color is painted once
+  // on the canvas below, so a translucent color (0 < alpha < 1) must be cleared
+  // from the cloned element that supplied it to avoid double-painting.
   const root = getComputedStyle(document.documentElement);
   const bodyStyle = document.body === null ? null : getComputedStyle(document.body);
-  const blocksPropagation = (style: CSSStyleDeclaration) => /\b(?:layout|paint|strict|content)\b/.test(style.contain ?? "");
   const fromBody =
     bodyStyle !== null &&
     root.backgroundImage === "none" &&
     colorAlpha(root.backgroundColor) === 0 &&
-    !blocksPropagation(root) &&
-    !blocksPropagation(bodyStyle);
+    !blocksBackgroundPropagation(root) &&
+    !blocksBackgroundPropagation(bodyStyle);
   const background = (fromBody ? bodyStyle : root).backgroundColor;
   const backgroundAlpha = colorAlpha(background);
   const hasBackground = backgroundAlpha > 0;
@@ -233,6 +232,22 @@ function parseAlphaToken(value: string, percent: string): number {
   if (!Number.isFinite(parsed)) return 1;
   const scaled = percent === "%" ? parsed / 100 : parsed;
   return Math.min(1, Math.max(0, scaled));
+}
+
+/**
+ * Whether an element's CSS containment stops `<body>`'s background from
+ * propagating to the viewport canvas: any `contain` other than `none`,
+ * `container-type` with size/inline-size containment, or `content-visibility`
+ * other than `visible` (`auto` / `hidden`).
+ */
+function blocksBackgroundPropagation(style: CSSStyleDeclaration): boolean {
+  const contain = (style.contain ?? "").trim().toLowerCase();
+  if (contain !== "" && contain !== "none") return true;
+  const containerType = ((style as CSSStyleDeclaration & { containerType?: string }).containerType ?? "").trim().toLowerCase();
+  if (/\b(?:size|inline-size)\b/.test(containerType)) return true;
+  const contentVisibility = ((style as CSSStyleDeclaration & { contentVisibility?: string }).contentVisibility ?? "").trim().toLowerCase();
+  if (contentVisibility !== "" && contentVisibility !== "visible") return true;
+  return false;
 }
 
 /** The color the browser shows behind the page: white, or dark where the page's `color-scheme` is dark. */
