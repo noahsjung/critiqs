@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { ticketBody, ticketLinkComment, type TicketMarkdown, type WebAddress, webAddress } from "@critiqs/core";
-import { CritiqsError } from "../src/errors.ts";
 import {
   creationMark,
   exchangeGithubCode,
@@ -15,6 +14,7 @@ import {
 } from "../src/tickets/trackers/github.ts";
 import { TrackerRefusal, type TrackerToken } from "../src/tickets/trackers/index.ts";
 import { addGithubIssue, type GithubStandIn, githubIssueWebhook, githubSignature, githubStandIn } from "./github-standin.ts";
+import { expectRefusal as refusal } from "./test-helpers.ts";
 
 // GitHub's adapter against a local stand-in for GitHub's REST and GraphQL
 // APIs and its GitHub App sign-in: what it sends, how it reads GitHub's
@@ -31,16 +31,6 @@ const REDIRECT = "https://deployment.example/trackers/github/callback";
 function setup(): { standIn: GithubStandIn; github: ReturnType<typeof githubAdapter> } {
   const standIn = githubStandIn();
   return { standIn, github: githubAdapter({ fetch: standIn.fetchFn, baseUrl: standIn.origin }) };
-}
-
-async function refusal(promise: Promise<unknown>): Promise<CritiqsError> {
-  try {
-    await promise;
-  } catch (error) {
-    if (error instanceof CritiqsError) return error;
-    throw error;
-  }
-  throw new Error("expected a refusal");
 }
 
 async function challenge(verifier: string): Promise<string> {
@@ -118,7 +108,7 @@ describe("accounts and destinations", () => {
   });
 
   test("every request names Critiqs, the API version, and the token as a bearer token", async () => {
-    const { standIn, github } = setup();
+    const { standIn } = setup();
     const seen: Request[] = [];
     const watched = githubAdapter({ fetch: (async (input: string, init?: RequestInit) => (seen.push(new Request(input, init)), standIn.fetchFn(input, init))) as typeof fetch, baseUrl: standIn.origin });
     await watched.verify(PAT);
@@ -126,7 +116,6 @@ describe("accounts and destinations", () => {
     expect(seen[0]!.headers.get("User-Agent")).toBe("Critiqs");
     expect(seen[0]!.headers.get("X-GitHub-Api-Version")).toBe("2022-11-28");
     expect(seen[0]!.headers.get("Accept")).toBe("application/vnd.github+json");
-    void github;
   });
 
   test("a sign-in's destinations are the repositories where the app is installed and that take issues; a pasted token's, every repository it reaches", async () => {
@@ -173,7 +162,7 @@ describe("finding and reading issues", () => {
   test("search words are quoted literally, so what a person types never becomes a qualifier or an operator; an app's token always sends is:issue", async () => {
     expect(githubSearchWords('label repo:evil/secret OR "x\\" is:pr')).toBe('"label" "repo:evil/secret" "OR" "x" "is:pr"');
     expect(githubSearchWords(' "" \\ ')).toBe("");
-    const { standIn, github } = setup();
+    const { standIn } = setup();
     const tokens = await signIn(standIn);
     const queries: string[] = [];
     standIn.intercept = (method, path) => {
@@ -186,7 +175,6 @@ describe("finding and reading issues", () => {
     const q = new URL(seen.find((address) => address.includes("/search/issues"))!).searchParams.get("q")!;
     expect(q).toBe('"label" "repo:dana-smith/notes" "OR" is:issue repo:acme/api repo:acme/web');
     expect(queries).toEqual(["GET"]);
-    void github;
   });
 
   test("get and status read an issue by its node ID; one the person can't see, or GitHub deleted, is refused", async () => {

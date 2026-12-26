@@ -1,9 +1,7 @@
 import { expect, test } from "bun:test";
 import type { NewTicket, TicketLinkInput, TrackerId } from "@critiqs/core";
-import { encryptToken, trackerTokenBinding } from "../src/ai/secrets.ts";
-import { CritiqsError } from "../src/errors.ts";
 import * as ops from "../src/operations.ts";
-import { claimTokenRefresh, finishTokenRefresh, saveTrackerAccount, type TicketsDeployment, type TokenRead, type TokenUse, trackerAccessToken } from "../src/tickets/accounts.ts";
+import type { TokenUse } from "../src/tickets/accounts.ts";
 import {
   addTicketLinkBack,
   claimTicketCreation,
@@ -26,32 +24,22 @@ import {
   unlinkTicket,
 } from "../src/tickets/links.ts";
 import { prepareDraft, ticketDraft } from "../src/tickets/drafts.ts";
-import type { Identity, Store } from "../src/store.ts";
+import type { Identity } from "../src/store.ts";
 import { anchor, type ContractBackend, reviewer } from "./contract.ts";
-import { NO_GITHUB } from "./github-standin.ts";
-import { NO_JIRA } from "./jira-standin.ts";
 import { type LinearStandIn, linearStandIn, STAND_IN_UPDATED_AT } from "./linear-standin.ts";
+import {
+  connectLinearAccount,
+  createSequentialIds,
+  expectRefusal as refusal,
+  LINEAR_TEST_DEPLOYMENT as deployment,
+  linearTokens,
+  ticketsStore as tickets,
+  userIdOf as userId,
+} from "./test-helpers.ts";
 
 const page = { numItems: 40, cursor: null };
 const failed = { status: "failed" as const, failureReason: "Blocked" };
-const KEY = "operator-encryption-key-".padEnd(48, "x");
-const deployment: TicketsDeployment = { encryptionKey: KEY, linear: null, linearWebhookSecret: null, linearApiUrl: "https://linear.test", linearAppUrl: "https://linear.test", ...NO_GITHUB, ...NO_JIRA };
 const REVIEW = "https://review.example/app?tab=users";
-
-function tickets(store: Store) {
-  if (store.tickets === undefined) throw new Error("This backend doesn't store tickets.");
-  return store.tickets;
-}
-
-async function refusal(promise: Promise<unknown>): Promise<CritiqsError> {
-  try {
-    await promise;
-  } catch (error) {
-    if (error instanceof CritiqsError) return error;
-    throw error;
-  }
-  throw new Error("expected a refusal");
-}
 
 /**
  * Creating, linking, and unlinking tickets, the same on every backend that
@@ -60,8 +48,6 @@ async function refusal(promise: Promise<unknown>): Promise<CritiqsError> {
  */
 /** For tests that read tokens around other steps: what a token may be read for (`TokenUse`) has its own test. */
 const LEASE_ONLY: TokenUse = { by: "cleanup" };
-/** What these tests read a token for; their store steps claim it as `LEASE_ONLY`, which needs no request or project. */
-const LEASE_READ: TokenRead = { by: "person" };
 
 export function defineTicketLinkContract(name: string, fresh: () => ContractBackend) {
   const dana = reviewer("Dana");
@@ -70,34 +56,13 @@ export function defineTicketLinkContract(name: string, fresh: () => ContractBack
   /** The deployment's website for thread pages, as a backend passes it with each ticket call; none unless a test sets one. */
   let website: string | null = null;
 
-  async function userId(backend: ContractBackend, who: Identity) {
-    const user = await backend.run((store) => store.users.byToken(who.tokenIdentifier));
-    if (user === null) throw new Error(`${who.name} has no user record`);
-    return user._id;
-  }
-
   /**
    * Connects `who`'s Linear with a pasted key, stored encrypted as connecting
    * does: `accountId` is the Linear account's ID, and `key` the key, by default
    * `lin_api_<name>`.
    */
-  async function connect(backend: ContractBackend, who: Identity, attribution = true, accountId?: string, key = `lin_api_${who.name!.toLowerCase()}`) {
-    await backend.run((store) => ops.requireUser(store, who));
-    const id = await userId(backend, who);
-    const access = await encryptToken(KEY, trackerTokenBinding("linear", id), key);
-    await backend.run((store) =>
-      saveTrackerAccount(
-        store,
-        id,
-        { tracker: "linear", method: "token", identity: { accountId: accountId ?? `u-${id}`, accountName: who.name!, emails: [], site: { id: "org-1", name: "Acme" } }, access, refresh: null, expiresAt: null },
-        1_000,
-      ),
-    );
-    if (!attribution) {
-      const account = await backend.run((store) => tickets(store).accounts.find(id, "linear"));
-      await backend.run((store) => tickets(store).accounts.patch(account!._id, { attribution: false }));
-    }
-  }
+  const connect = (backend: ContractBackend, who: Identity, attribution = true, accountId?: string, key?: string) =>
+    connectLinearAccount(backend, who, { attribution, accountId, key });
 
   /** A project (Dana's) with a review address, and a thread Lee started; `capture` gives it an image. */
   async function setup(backend: ContractBackend, options: { review?: boolean; capture?: boolean } = {}) {
@@ -111,25 +76,14 @@ export function defineTicketLinkContract(name: string, fresh: () => ContractBack
   }
 
   /** A person's token for the Linear account a request checked, read and decrypted from their stored account as the backend reads it for a tracker call. */
-  const tokens =
-    (backend: ContractBackend) =>
-    ({ userId: id, accountId }: { userId: string; accountId: string }) =>
-      trackerAccessToken(
-        {
-          claim: (leaseId) => backend.run((store) => claimTokenRefresh(store, { userId: id, tracker: "linear", accountId, leaseId, use: LEASE_ONLY }, 1_000)),
-          finish: (leaseId, refreshed) => backend.run((store) => finishTokenRefresh(store, { userId: id, tracker: "linear", leaseId, tokens: refreshed }, 1_000)),
-          sleep: async () => undefined,
-          now: () => 1_000,
-          leaseId: () => "lease",
-        },
-        deployment,
-        { userId: id, tracker: "linear", accountId, use: LEASE_READ },
-      );
+  const tokens = (backend: ContractBackend) => {
+    const read = linearTokens(backend, { claimUse: LEASE_ONLY });
+    return (person: { userId: string; accountId: string }) => read(person);
+  };
   const token = (who: Identity) => async () => ({ method: "token" as const, value: `lin_api_${who.name!.toLowerCase()}` });
 
-  let ids = 0;
   /** A fresh UUID v4, as the Create dialog makes one for each submission and an action for each lease. */
-  const newId = () => `6f1c2b9a-3d4e-4f50-8a1b-${String(++ids).padStart(12, "0")}`;
+  const newId = createSequentialIds();
 
   interface Clock {
     now: number;
@@ -353,11 +307,7 @@ export function defineTicketLinkContract(name: string, fresh: () => ContractBack
     const { projectId, threadId } = await setup(backend);
     await connect(backend, dana);
     const danaId = await userId(backend, dana);
-    for (let index = 0; index < ops.MAX_THREAD_TICKETS - 1; index++) {
-      await backend.run((store) =>
-        tickets(store).links.insert({ projectId, threadId, tracker: "linear", externalId: `x${index}`, key: `ENG-${100 + index}`, url: "https://linear.app/x", title: "t", state: "linked", linkedBy: danaId, linkedAt: 1, createdFromCritiqs: false }),
-      );
-    }
+    await fill(backend, { projectId, threadId }, danaId, ops.MAX_THREAD_TICKETS - 1);
     const leeId = await userId(backend, lee);
     await backend.run((store) =>
       tickets(store).links.insert({ projectId, threadId, tracker: "linear", externalId: "", key: "", url: "", title: "", state: "pending", creationId: "someone-else", linkedBy: leeId, linkedAt: 1, createdFromCritiqs: true }),

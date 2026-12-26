@@ -26,6 +26,7 @@ import type { Identity } from "../src/store.ts";
 import { applyTicketStatus, resolveWhenDone } from "../src/tickets/status.ts";
 import { getProjectActivity, listWorkspace } from "../src/workspace.ts";
 import { anchor, type ContractBackend, reviewer } from "./contract.ts";
+import { joinOrganization as join, refusalInfo as refusal } from "./test-helpers.ts";
 
 /**
  * Project soft deletion, restore, quota release/enforcement, access gating,
@@ -42,21 +43,8 @@ export function defineProjectDeletionContract(name: string, fresh: () => Contrac
 
   afterEach(() => setSystemTime());
 
-  const refusal = (call: Promise<unknown>) =>
-    call.then(
-      () => null,
-      (error: { code?: string; message?: string }) => ({ code: error.code, message: error.message }),
-    );
-
   const create = (backend: ContractBackend, who: Identity, projectName: string, options: { organizationId?: string; reviewUrl?: string; idempotencyKey?: string; reviewAccess?: "anyone" | "organization" } = {}) =>
     backend.run((store) => ops.createProject(store, who, { name: projectName, ...options }));
-
-  async function join(backend: ContractBackend, who: Identity, organizationId: string, role: "admin" | "member") {
-    await backend.run(async (store) => {
-      const user = await ops.requireUser(store, who);
-      await store.memberships.insert({ organizationId, userId: user._id, role, createdAt: Date.now() });
-    });
-  }
 
   test(`${name}: only organization admins and the project creator while a member can delete and restore`, async () => {
     const backend = fresh();

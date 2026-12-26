@@ -14,6 +14,7 @@ import { INSTALLED_MS } from "../src/installs.ts";
 import { listProjectSites } from "../src/sites.ts";
 import type { Identity } from "../src/store.ts";
 import { anchor, type ContractBackend, reviewer } from "./contract.ts";
+import { joinOrganization } from "./test-helpers.ts";
 
 /**
  * A project's sites on every backend: the places its comments can be opened
@@ -36,10 +37,7 @@ export function defineSitesContract(name: string, fresh: () => ContractBackend) 
   const entries = (backend: ContractBackend, projectId: string) => backend.run((store) => getProjectAddressEntries(store, dana, { projectId }));
   async function join(backend: ContractBackend, who: Identity, projectId: string, role: "admin" | "member") {
     const organizationId = (await backend.run((store) => ops.getProject(store, dana, { projectId }))).organization!.id;
-    await backend.run(async (store) => {
-      const user = await ops.requireUser(store, who);
-      await store.memberships.insert({ organizationId, userId: user._id, role, createdAt: Date.now() });
-    });
+    await joinOrganization(backend, who, organizationId, role);
   }
   /** A site's forms where no public suffix is involved: its origin first, then its other form, `www.` or not. */
   const bothForms = (origin: string) => [origin, origin.includes("://www.") ? origin.replace("://www.", "://") : origin.replace("://", "://www.")];

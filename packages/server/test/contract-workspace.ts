@@ -5,6 +5,7 @@ import { ORGANIZATION_ONLY } from "../src/organizations.ts";
 import type { Identity } from "../src/store.ts";
 import { getProjectActivity, listWorkspace } from "../src/workspace.ts";
 import { anchor, type ContractBackend, reviewer } from "./contract.ts";
+import { joinOrganization as join, refusalInfo as refusal } from "./test-helpers.ts";
 
 /**
  * The website's workspace on every backend: which projects a person sees
@@ -30,18 +31,6 @@ export function defineWorkspaceContract(name: string, fresh: () => ContractBacke
   const activity = (backend: ContractBackend, who: Identity | null, projectId: string) => backend.run((store) => getProjectActivity(store, who, { projectId }));
   const organizationOf = async (backend: ContractBackend, projectId: string) =>
     (await backend.run((store) => ops.getProject(store, dana, { projectId }))).organization!.id;
-  async function join(backend: ContractBackend, who: Identity, organizationId: string, role: "admin" | "member") {
-    await backend.run(async (store) => {
-      const user = await ops.requireUser(store, who);
-      await store.memberships.insert({ organizationId, userId: user._id, role, createdAt: Date.now() });
-    });
-  }
-  /** How a refused call answers, to compare with another call's refusal. */
-  const refusal = (call: Promise<unknown>) =>
-    call.then(
-      () => null,
-      (error: { code?: string; message?: string }) => ({ code: error.code, message: error.message }),
-    );
 
   test(`${name}: signed out, or before a first change, the workspace is empty and complete`, async () => {
     const backend = fresh();
