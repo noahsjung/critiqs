@@ -378,7 +378,8 @@ test("lists every thread of a project after one access check a request, and refu
   handlers.push(handler);
   const dana = await signIn(handler, sent, "dana@example.com", "Dana");
   const projectId = (await dana.api("createProject", { name: "Pilot" })).body.value as string;
-  for (let i = 0; i < 121; i++) await dana.api("createThread", { projectId, anchor, body: `Thread ${i}`, tags: [], capture: { status: "failed", failureReason: "x" } });
+  // More than one page of the 200 the server reads at a time.
+  for (let i = 0; i < 205; i++) await dana.api("createThread", { projectId, anchor, body: `Thread ${i}`, tags: [], capture: { status: "failed", failureReason: "x" } });
   const organizationId = (await dana.api("project", { projectId })).body.value.organization.id as string;
   await dana.api("inviteMember", { organizationId, email: "riley@example.com", role: "member" });
   const riley = await signIn(handler, sent, "riley@example.com", "Riley");
@@ -386,7 +387,8 @@ test("lists every thread of a project after one access check a request, and refu
 
   statements = [];
   const listed = await riley.api("threads", { projectId });
-  expect(listed.body.value.map((thread: { preview: { body: string } }) => thread.preview.body)).toEqual(Array.from({ length: 121 }, (_, i) => `Thread ${i}`));
+  expect(listed.body.value.map((thread: { preview: { body: string } }) => thread.preview.body)).toEqual(Array.from({ length: 205 }, (_, i) => `Thread ${i}`));
+  expect(statements.filter((sql) => sql.startsWith("SELECT * FROM threads WHERE project_id"))).toHaveLength(2);
   expect(statements.filter((sql) => sql.includes("FROM memberships"))).toHaveLength(1);
   expect(statements.filter((sql) => sql.includes("FROM projects"))).toHaveLength(1);
   // The server pages by itself: a request can't start it from a cursor.
@@ -402,10 +404,10 @@ test("lists every thread of a project after one access check a request, and refu
   const userId = (await dana.api("organization", { organizationId })).body.value.members.find((member: { name: string }) => member.name === "Riley").userId;
   expect((await dana.api("removeMember", { organizationId, userId })).status).toBe(200);
   expect(await answer(riley)).toEqual([403, "forbidden"]);
-  expect(await answer(dana)).toEqual([200, 121]);
+  expect(await answer(dana)).toEqual([200, 205]);
   await dana.api("deleteProject", { projectId });
   expect(await answer(dana)).toEqual([404, "not-found"]);
-});
+}, 30_000);
 
 test("stores uploaded images and serves them after the same checks as the thread", async () => {
   const { handler, sent } = await server();

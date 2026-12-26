@@ -300,6 +300,8 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
         users.push(await insertUser(store, i));
         threads.push(await insertThread(store, i));
         await store.messages.insert({ threadId: threads[i]!, authorId: users[i]!, body: `Message ${i}`, createdAt: i, editedAt: null, revision: null, projectId });
+        // The first two people's read states, in turns.
+        await store.readStates.insert({ userId: users[i % 2]!, threadId: threads[i]!, lastReadAt: i, manualUnread: false });
       }
       return { threads, users };
     });
@@ -316,17 +318,20 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
       expect(await store.threads.getMany([])).toEqual(new Map());
       expect(await store.users.getMany([])).toEqual(new Map());
       expect(await store.messages.firstForThreads([])).toEqual(new Map());
+      expect(await store.readStates.findForThreads(users[0]!, [])).toEqual(new Map());
       expect(await store.threads.getMany([missing.thread])).toEqual(new Map());
       for (const size of [1, 200, 201, count]) {
         const twice = (ids: string[], extra: string[] = []) => [...ids.slice(0, size).reverse(), ...extra, ...ids.slice(0, size)];
         const foundThreads = await store.threads.getMany(twice(threads, [missing.thread]));
         const foundUsers = await store.users.getMany(twice(users, [missing.user]));
         const firsts = await store.messages.firstForThreads(twice(threads));
-        expect([foundThreads.size, foundUsers.size, firsts.size]).toEqual([size, size, size]);
+        const read = await store.readStates.findForThreads(users[0]!, twice(threads, [missing.thread]));
+        expect([foundThreads.size, foundUsers.size, firsts.size, read.size]).toEqual([size, size, size, Math.ceil(size / 2)]);
         for (let i = 0; i < size; i++) {
           expect(foundThreads.get(threads[i]!)).toMatchObject({ _id: threads[i], tags: [`t${i}`] });
           expect(foundUsers.get(users[i]!)?.name).toBe(`Person ${i}`);
           expect(firsts.get(threads[i]!)?.body).toBe(`Message ${i}`);
+          expect(read.get(threads[i]!)?.lastReadAt).toBe(i % 2 ? undefined : i);
         }
       }
       // Exactly the record `get` gives.
