@@ -280,6 +280,57 @@ test("when the only connected Jira account has an unexpired but stale access tok
   expect(await lee.query(api.trackers.mine, {})).toEqual([]);
 });
 
+test("non-invalid_grant 400/403 token-endpoint answers never erase connected Jira accounts", async () => {
+  const responses: [string, () => Response][] = [
+    ["403 HTML block page", () => new Response("<html>Blocked</html>", { status: 403, headers: { "Content-Type": "text/html" } })],
+    ["400 invalid_request", () => Response.json({ error: "invalid_request" }, { status: 400 })],
+    ["400 unsupported_grant_type", () => Response.json({ error: "unsupported_grant_type" }, { status: 400 })],
+    ["403 access_denied", () => Response.json({ error: "access_denied" }, { status: 403 })],
+  ];
+  for (const [, makeResponse] of responses) {
+    const t = setup();
+    const lee = t.withIdentity(reviewer("Lee"));
+    await lee.mutation(api.users.sync, {});
+    await signIn(t, lee, "557058:lee");
+    const row = (await t.run((ctx) => ctx.db.query("trackerAccounts").collect()))[0]!;
+    await t.run((ctx) => ctx.db.patch(row._id, { expiresAt: Date.now() - 60_000 }));
+    jira.intercept = (method, path) => (method === "POST" && path === "/oauth/token" ? makeResponse() : undefined);
+
+    const result = await t.action(internal.trackers.reportJiraPrivacy, {});
+    expect(result).toEqual({ status: "failed", reported: 0, updated: 0, erased: 0, advanced: 0, hasMore: false });
+    expect(await lee.query(api.trackers.mine, {})).toHaveLength(1);
+    jira.intercept = null;
+  }
+});
+
+test("revoking one Critiqs user's Jira grant erases only that row and keeps a sibling user's 403-only connection", async () => {
+  const t = setup();
+  const lee = t.withIdentity(reviewer("Lee"));
+  const leeAlt = t.withIdentity({ ...reviewer("Lee"), tokenIdentifier: "https://auth.example|lee-alt" });
+  await lee.mutation(api.users.sync, {});
+  await leeAlt.mutation(api.users.sync, {});
+  await signIn(t, lee, "557058:lee");
+  await signIn(t, leeAlt, "557058:lee");
+
+  const users = await t.run((ctx) => ctx.db.query("users").collect());
+  const leeUser = users.find((u) => !u.tokenIdentifier.endsWith("lee-alt"))!;
+  const accounts = await t.run((ctx) => ctx.db.query("trackerAccounts").collect());
+  const leeAccount = accounts.find((a) => a.userId === leeUser._id)!;
+  const leeAltAccount = accounts.find((a) => a.userId !== leeUser._id)!;
+
+  // Revoke only lee's refresh token (earliest connected token pair); keep leeAlt's token valid but lacking report scope (403).
+  await t.run((ctx) => ctx.db.patch(leeAccount._id, { expiresAt: Date.now() - 60_000, privacyNextReportAt: undefined }));
+  await t.run((ctx) => ctx.db.patch(leeAltAccount._id, { privacyNextReportAt: undefined }));
+  const refreshTokens = [...jira.oauth.refresh.keys()];
+  jira.oauth.refresh.delete(refreshTokens[0]!);
+  jira.intercept = (method, path) => (method === "POST" && path === "/app/report-accounts/" ? new Response("forbidden", { status: 403 }) : undefined);
+
+  const result = await t.action(internal.trackers.reportJiraPrivacy, {});
+  expect(result).toEqual({ status: "no-reporter", reported: 0, updated: 0, erased: 1, advanced: 1, hasMore: false });
+  expect(await lee.query(api.trackers.mine, {})).toEqual([]);
+  expect(await leeAlt.query(api.trackers.mine, {})).toHaveLength(1);
+});
+
 test("picks up pre-existing Jira rows without privacyNextReportAt, profileUpdatedAt, or privacyAccountKey", async () => {
   const t = setup();
   const lee = t.withIdentity(reviewer("Lee"));

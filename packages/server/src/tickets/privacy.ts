@@ -62,7 +62,7 @@ export type JiraPrivacyOutcome =
   | { status: "updated"; accountName: string; nextReportAt: number }
   | { status: "refresh-pending"; nextReportAt: number }
   | { status: "refreshed"; accountName: string }
-  | { status: "erase" }
+  | { status: "erase"; siblings?: boolean }
   | { status: "retry"; nextReportAt?: number };
 
 /**
@@ -274,8 +274,9 @@ export async function finishJiraPrivacyAccount(
       return true;
     case "erase": {
       await eraseJiraAccountRow(store, account);
-      // Erase every sibling row sharing this closed Atlassian accountId so closed personal data never lingers.
-      if (rawId !== null) {
+      // Erase sibling rows sharing this Atlassian accountId only for account-wide closure (default),
+      // never when a single Critiqs user's OAuth grant was revoked (`siblings: false`).
+      if (args.outcome.siblings !== false && rawId !== null) {
         for (const sibling of await tickets.accounts.withPrivacyKey("jira", rawId, MAX_SIBLING_ACCOUNTS)) {
           if (sibling._id === account._id) continue;
           await eraseJiraAccountRow(store, sibling);
@@ -317,27 +318,29 @@ async function refreshAccountProfile(
   item: ClaimedJiraPrivacyAccount,
   rawId: string,
   cached?: JiraPrivacyAccess,
-): Promise<{ status: "updated"; accountName: string } | { status: "erase" } | { status: "transient" }> {
+): Promise<{ status: "updated"; accountName: string } | { status: "erase"; siblings: boolean } | { status: "transient" }> {
   const tryRead = async (forceRefresh: boolean) => {
     const access = !forceRefresh && cached !== undefined ? cached : await steps.privacy({ userId: item.userId, accountId: item.accountId }, forceRefresh);
     return await access.refreshProfile();
   };
   try {
     const profile = await tryRead(false);
-    if (profile.closed || profile.accountId !== rawId) return { status: "erase" };
+    if (profile.closed) return { status: "erase", siblings: true };
+    if (profile.accountId !== rawId) return { status: "erase", siblings: false };
     return { status: "updated", accountName: profile.accountName };
   } catch (firstError) {
     // Only retry with a forced refresh on 401 from `/me` (not on 403 or refresh-token invalid_grant).
     if (firstError instanceof TrackerRefusal && firstError.code === "invalid") {
       try {
         const profile = await tryRead(true);
-        if (profile.closed || profile.accountId !== rawId) return { status: "erase" };
+        if (profile.closed) return { status: "erase", siblings: true };
+        if (profile.accountId !== rawId) return { status: "erase", siblings: false };
         return { status: "updated", accountName: profile.accountName };
       } catch (retryError) {
-        return isAtlassianAuthRefusal(retryError) ? { status: "erase" } : { status: "transient" };
+        return isAtlassianAuthRefusal(retryError) ? { status: "erase", siblings: false } : { status: "transient" };
       }
     }
-    return isAtlassianAuthRefusal(firstError) ? { status: "erase" } : { status: "transient" };
+    return isAtlassianAuthRefusal(firstError) ? { status: "erase", siblings: false } : { status: "transient" };
   }
 }
 
@@ -382,7 +385,7 @@ export async function reportJiraPersonalData(steps: JiraPrivacySteps, deployment
         advanced++;
       }
     } else if (refreshed.status === "erase") {
-      if (await safeFinish(item, { status: "erase" })) {
+      if (await safeFinish(item, { status: "erase", siblings: refreshed.siblings })) {
         erased++;
         advanced++;
       }
@@ -444,6 +447,7 @@ export async function reportJiraPersonalData(steps: JiraPrivacySteps, deployment
   const revokedRefreshRecords = new Set<string>();
   let report: JiraAccountReport | null = null;
   let transientFailure = false;
+  let sawCandidateTransient = false;
 
   const acquireAccess = async (
     candidate: Candidate,
@@ -455,7 +459,7 @@ export async function reportJiraPersonalData(steps: JiraPrivacySteps, deployment
       return { kind: "ok", access };
     } catch (error) {
       // Explicit invalid_grant from Atlassian's token endpoint (TrackerRefusal("invalid")) means this grant is revoked;
-      // decryption errors or `unavailable` (invalid_client / network / timeout) abort or skip without erasing anything.
+      // decryption errors or `unavailable` (invalid_client / network / timeout) skip without erasing anything.
       if (error instanceof TrackerRefusal && error.code === "invalid") {
         for (const recordId of candidate.recordIds) revokedRefreshRecords.add(recordId);
         return { kind: "skip" };
@@ -468,8 +472,8 @@ export async function reportJiraPersonalData(steps: JiraPrivacySteps, deployment
   for (const candidate of candidates.slice(0, MAX_REPORTER_PROBES)) {
     const acquired = await acquireAccess(candidate, false);
     if (acquired.kind === "transient") {
-      transientFailure = true;
-      break;
+      sawCandidateTransient = true;
+      continue;
     }
     if (acquired.kind === "skip") continue;
 
@@ -482,8 +486,8 @@ export async function reportJiraPersonalData(steps: JiraPrivacySteps, deployment
         // refresh token (`invalid_grant`) is recorded for erasure.
         const refreshed = await acquireAccess(candidate, true);
         if (refreshed.kind === "transient") {
-          transientFailure = true;
-          break;
+          sawCandidateTransient = true;
+          continue;
         }
         if (refreshed.kind === "skip") continue;
         try {
@@ -504,7 +508,7 @@ export async function reportJiraPersonalData(steps: JiraPrivacySteps, deployment
     }
   }
 
-  if (transientFailure) {
+  if (report === null && (transientFailure || sawCandidateTransient)) {
     // Rotate failing batches behind healthy due accounts so a poison pill or outage never starves the queue.
     const retryAt = steps.now() + JIRA_PRIVACY_RETRY_MS;
     for (const item of claim.items) await safeFinish(item, { status: "retry", nextReportAt: retryAt });
@@ -512,12 +516,13 @@ export async function reportJiraPersonalData(steps: JiraPrivacySteps, deployment
   }
 
   if (report === null) {
-    // No connected Jira account could call `/app/report-accounts/`. Only erase batch items whose own refresh token
-    // was explicitly refused by Atlassian (`invalid_grant`), never on 403/401/decryption/misconfig errors.
+    // No connected Jira account could call `/app/report-accounts/`. Only erase the specific batch rows whose own
+    // refresh token was explicitly refused by Atlassian (`invalid_grant`), never cascading to other users' rows and
+    // never on 403/401/decryption/misconfig errors.
     const retryAt = steps.now() + JIRA_PRIVACY_RETRY_MS;
     for (const item of claim.items) {
       if (revokedRefreshRecords.has(item.recordId)) {
-        if (await safeFinish(item, { status: "erase" })) {
+        if (await safeFinish(item, { status: "erase", siblings: false })) {
           erased++;
           advanced++;
         }
@@ -568,7 +573,7 @@ export async function reportJiraPersonalData(steps: JiraPrivacySteps, deployment
         advanced++;
       }
     } else if (refreshed.status === "erase") {
-      if (await safeFinish(item, { status: "erase" })) {
+      if (await safeFinish(item, { status: "erase", siblings: refreshed.siblings })) {
         erased++;
         advanced++;
       }

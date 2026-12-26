@@ -703,7 +703,10 @@ async function jiraTokenRequest(endpoint: TrackerEndpointOptions, body: Record<s
     if (response.status === 401 || (isRecord(answer) && (answer.error === "invalid_client" || answer.error === "unauthorized_client"))) {
       fail("unavailable", "Atlassian doesn't recognize this deployment's Jira app. Its operator must check CRITIQS_JIRA_CLIENT_ID and CRITIQS_JIRA_CLIENT_SECRET.");
     }
-    throw new TrackerRefusal("invalid", refused);
+    if (isRecord(answer) && answer.error === "invalid_grant") {
+      throw new TrackerRefusal("invalid", refused);
+    }
+    throw unexpected(`status ${response.status}`);
   }
   if (!response.ok || !isRecord(answer) || !text(answer.access_token)) throw unexpected(`status ${response.status}`);
   const expiresIn = typeof answer.expires_in === "number" && answer.expires_in > 0 ? answer.expires_in : null;
