@@ -547,7 +547,6 @@ export async function setTrackerAttribution(store: Store, identity: Identity | n
 }
 
 const MAX_TOKEN_LENGTH = 500;
-const MAX_EMAIL_LENGTH = 254;
 
 /** A pasted token, trimmed, or why it can't be one. */
 export function parsePastedToken(raw: string): string {
@@ -564,24 +563,8 @@ export interface ConnectSteps {
 }
 
 /**
- * What a pasted token is sent with: for Jira, the token with the person's
- * Atlassian email, as Basic authentication sends them (`email:token`), and
- * the site's host; for other trackers, the token alone.
- */
-export function pastedCredential(args: { tracker: TrackerId; token: string; email?: string | null; site?: string | null }): TrackerToken {
-  const value = parsePastedToken(args.token);
-  if (!trackerHasSites(args.tracker)) return { method: "token", value };
-  const site = parseJiraSite(args.site ?? "");
-  const email = (args.email ?? "").trim();
-  if (email === "") fail("invalid", "Enter the email address of your Atlassian account.");
-  if (email.length > MAX_EMAIL_LENGTH || !/^[^\s:@]+@[^\s:@]+$/.test(email)) fail("invalid", "That doesn't look like an email address. Enter the one you sign in to Atlassian with.");
-  return { method: "token", value: `${email}:${value}`, site: { id: "", name: site } };
-}
-
-/**
- * Connects a tracker with a personal token the person pasted (for Jira, with
- * their email and the site): checks they may, asks the tracker whose token
- * it is, and stores it encrypted for them.
+ * Connects a tracker with a personal token the person pasted: checks they may,
+ * asks the tracker whose token it is, and stores it encrypted for them.
  */
 export async function connectTrackerWithToken(
   steps: ConnectSteps,
@@ -590,8 +573,8 @@ export async function connectTrackerWithToken(
   fetchFn: typeof fetch = fetch,
 ): Promise<TrackerAccountView> {
   if (args.tracker === "jira") fail("invalid", "Jira connects through Atlassian sign-in only.");
-  const credential = pastedCredential(args);
-  const { value } = credential;
+  const value = parsePastedToken(args.token);
+  const credential: TrackerToken = { method: "token", value };
   const { userId } = await steps.requirePerson();
   const identity = await trackerAdapter(args.tracker, deployment, fetchFn).verify(credential);
   const access = await encryptToken(requireKey(deployment), trackerTokenBinding(args.tracker, userId), value);
