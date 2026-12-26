@@ -32,17 +32,21 @@ function skipString(src, i) {
   i++;
   while (i < src.length && src[i] !== quote) {
     if (src[i] === "\\") i += 2;
-    else if (quote === "`" && src.startsWith("${", i)) i = skipValue(src, i + 2, "}") + 1;
-    else i++;
+    else if (quote === "`" && src.startsWith("${", i)) {
+      const close = skipValue(src, i + 2, "}", false);
+      if (close === -1) return src.length;
+      i = close + 1;
+    } else i++;
   }
-  return i + 1;
+  return Math.min(i + 1, src.length);
 }
 
 /**
- * The index of the first `,` at this nesting level or of `close`, from `i`:
- * the end of one value. Brackets, strings, and comments are skipped whole.
+ * The index of the first `,` at this nesting level (when `stopAtComma` is
+ * true) or of `close`, from `i`: the end of one value. Brackets, strings, and
+ * comments are skipped whole.
  */
-function skipValue(src, i, close) {
+function skipValue(src, i, close, stopAtComma = true) {
   const stack = [];
   while (i < src.length) {
     const char = src[i];
@@ -54,7 +58,7 @@ function skipValue(src, i, close) {
       i = skipTrivia(src, i);
       continue;
     }
-    if (stack.length === 0 && (char === "," || char === close)) return i;
+    if (stack.length === 0 && ((stopAtComma && char === ",") || char === close)) return i;
     if (char === "{" || char === "[" || char === "(") stack.push({ "{": "}", "[": "]", "(": ")" }[char]);
     else if (char === "}" || char === "]" || char === ")") {
       if (stack.pop() !== char) return -1;
@@ -75,8 +79,8 @@ function codeEnd(src, start, end) {
   let last = start;
   let i = start;
   while (i < end) {
-    if (src[i] === '"' || src[i] === "'" || src[i] === "`") last = i = skipString(src, i);
-    else if (src.startsWith("//", i) || src.startsWith("/*", i)) i = skipTrivia(src, i);
+    if (src[i] === '"' || src[i] === "'" || src[i] === "`") last = i = Math.min(skipString(src, i), end);
+    else if (src.startsWith("//", i) || src.startsWith("/*", i)) i = Math.min(skipTrivia(src, i), end);
     else if (/\s/.test(src[i])) i++;
     else last = ++i;
   }
@@ -96,7 +100,14 @@ function commentsBetween(src, from, to) {
   let i = from;
   while (i < to) {
     if (src.startsWith("//", i) || src.startsWith("/*", i)) {
-      const end = src.startsWith("//", i) ? (src.includes("\n", i) ? Math.min(src.indexOf("\n", i), to) : to) : Math.min(src.indexOf("*/", i + 2) + 2, to);
+      let end;
+      if (src.startsWith("//", i)) {
+        const newline = src.indexOf("\n", i);
+        end = newline === -1 ? to : Math.min(newline, to);
+      } else {
+        const close = src.indexOf("*/", i + 2);
+        end = close === -1 ? to : Math.min(close + 2, to);
+      }
       if (broken) lead.push(src.slice(i, end));
       else {
         trail.push(src.slice(i, end));
