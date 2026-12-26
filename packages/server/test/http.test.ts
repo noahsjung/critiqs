@@ -325,12 +325,19 @@ test("runs Critiqs's operations for signed-in reviewers, and only from this site
   expect((await dana.api("setOverageCap", { organizationId, cap: null })).status).toBe(200);
   expect((await dana.api("setOverageCap", { organizationId, cap: "default" })).status).toBe(200);
   expect((await dana.api("setOverageCap", { organizationId, cap: "lots" })).body.error?.code).toBe("invalid");
-  expect((await dana.api("setOverageCap", { organizationId, cap: -1 })).body.error?.code).toBe("invalid");
-  expect((await dana.api("setOverageCap", { organizationId, cap: 2.5 })).body.error?.code).toBe("invalid");
-  expect((await dana.api("setOverageCap", { organizationId, cap: 100_000_001 })).body.error?.code).toBe("invalid");
+  for (const bad of [-1, 2.5, 100_000_001]) {
+    const refused = await dana.api("setOverageCap", { organizationId, cap: bad });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toEqual({
+      code: "invalid",
+      message: "The cap must be a whole number of credits from 0 to 100,000,000, none, or the plan's default.",
+    });
+  }
+  expect((await anonymous.api("setOverageCap", { organizationId, cap: 100_000_001 })).status).toBe(401);
   const lee = await signIn(handler, sent, "lee@example.com", "Lee");
   const outsider = await lee.api("setOverageCap", { organizationId, cap: 1 });
   expect([outsider.status, outsider.body.error]).toEqual([403, { code: "forbidden", message: "Only an organization's admins can change its name, members, or billing." }]);
+  expect((await lee.api("setOverageCap", { organizationId, cap: 100_000_001 })).status).toBe(403);
   expect((await dana.api("dropTables", {})).status).toBe(404);
   // This server doesn't build mockups: it says so and offers none, rather than storing a thread the sidebar would show.
   const mockup = { mockupId: "m1", snapshotId: null, node: null };

@@ -265,7 +265,7 @@ export function httpTransport(
       if (typeof args.cap === "number" && !isValidOverageCapNumber(args.cap)) {
         return Promise.reject(new CritiqsRequestError("invalid", OVERAGE_CAP_INVALID_MESSAGE));
       }
-      return change("setOverageCap", args.cap === 0 ? { ...args, cap: 0 } : args);
+      return change("setOverageCap", args);
     },
     uploadImage: async (projectId, image) => {
       const response = await fetchFn(`${base}/upload?projectId=${encodeURIComponent(projectId)}`, {
