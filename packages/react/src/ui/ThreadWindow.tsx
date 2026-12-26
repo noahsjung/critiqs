@@ -1,4 +1,4 @@
-import { type Rect, recordKeyOf } from "@critiqs/core";
+import type { Rect } from "@critiqs/core";
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useFrameValue } from "../hooks.ts";
 import { madeUp, useCritiqsRoot } from "../root.ts";
@@ -176,21 +176,6 @@ export function windowLayout(
   const pin = layout.pin ?? { x: x + width - PIN_REACH, y: y - PIN_REACH, width: 2 * PIN_REACH, height: 2 * PIN_REACH };
   const size = { width: WINDOW_WIDTH, height: Math.min(windowHeight, maxHeight) };
   return { mode: "beside", style: { ...placeBeside(pin, size, bounds), maxHeight } };
-}
-
-/**
- * The occurrence a thread window should stay beside, after the prototype
- * re-renders: the chosen element while it still matches, else the match on the
- * same record. When that record is no longer shown, there is none, so the
- * window docks rather than moving to another record.
- */
-export function followOccurrence(
-  chosen: { element: Element; recordKey: string | null } | null,
-  elements: Element[],
-): Element | null {
-  if (chosen === null) return elements[0] ?? null;
-  if (elements.includes(chosen.element)) return chosen.element;
-  return elements.find((element) => recordKeyOf(element) === chosen.recordKey) ?? null;
 }
 
 /** A band at the top of the window that thread windows stay below, such as a review link's bar; none when installed. */

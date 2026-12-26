@@ -8,12 +8,10 @@ import {
   type PageHandlers,
   type PageState,
   type PageTransport,
-  type PortLike,
   PageLayerError,
   pageLayerEndpoint,
   panelEndpoint,
   parsePageMessage,
-  portTransport,
   type WindowLike,
   windowTransport,
 } from "../src/index.ts";
@@ -320,6 +318,15 @@ describe("requests and events", () => {
     expect(await pending).toMatchObject({ code: "closed" });
     expect(await panel.request("conceal", { concealed: true }).catch((error: unknown) => error)).toMatchObject({ code: "closed" });
   });
+
+  test("closing the transport aborts in-flight page layer work", async () => {
+    let aborted = false;
+    const { panel, panelSide } = connected({ copyPage: (_params, signal) => new Promise(() => signal.addEventListener("abort", () => (aborted = true))) });
+    const pending = panel.request("copyPage", {}).catch((error: unknown) => error);
+    panelSide.close();
+    expect(await pending).toMatchObject({ code: "closed" });
+    expect(aborted).toBe(true);
+  });
 });
 
 /**
@@ -387,114 +394,5 @@ describe("postMessage transport", () => {
     for (const peerOrigin of ["*", "https://prototype.example/", "https://prototype.example/path", "null", "prototype.example", ""]) {
       expect(() => windowTransport({ self: a, peer: b, peerOrigin })).toThrow("exact origin");
     }
-  });
-});
-
-/** An in-memory pair of extension ports: JSON only, delivered asynchronously, as `chrome.runtime` ports are. */
-function fakePorts(): [PortLike & { sent: string[] }, PortLike & { sent: string[] }] {
-  type End = PortLike & { sent: string[]; other: () => End; messages: Set<(message: unknown) => void>; disconnects: Set<() => void> };
-  const ends: End[] = [];
-  const shared = { connected: true };
-  const make = (index: number): End => {
-    const messages = new Set<(message: unknown) => void>();
-    const disconnects = new Set<() => void>();
-    const end: End = {
-      sent: [],
-      messages,
-      disconnects,
-      other: () => ends[1 - index]!,
-      postMessage(message) {
-        if (!shared.connected) throw new Error("Attempting to use a disconnected port object");
-        const json = JSON.stringify(message);
-        end.sent.push(json);
-        setTimeout(() => {
-          for (const listener of [...end.other().messages]) listener(JSON.parse(json));
-        });
-      },
-      onMessage: { addListener: (listener) => void messages.add(listener), removeListener: (listener) => void messages.delete(listener) },
-      onDisconnect: { addListener: (listener) => void disconnects.add(listener), removeListener: (listener) => void disconnects.delete(listener) },
-      disconnect() {
-        shared.connected = false;
-        // Chrome tells only the other end.
-        setTimeout(() => {
-          for (const listener of [...end.other().disconnects]) listener();
-        });
-      },
-    };
-    return end;
-  };
-  ends.push(make(0), make(1));
-  return [ends[0]!, ends[1]!];
-}
-
-describe("extension port transport", () => {
-  test("images cross a JSON-only port and arrive as images", async () => {
-    const [panelPort, pagePort] = fakePorts();
-    let received: Blob | null = null;
-    pageLayerEndpoint(portTransport(pagePort), {
-      channel: CHANNEL,
-      handlers: handlers({
-        capture: async ({ image }) => {
-          received = image;
-          return { status: "captured", image: new Blob([new Uint8Array([137, 80, 78, 71, 0, 255])], { type: "image/png" }) };
-        },
-      }),
-    });
-    const panel = panelEndpoint(portTransport(panelPort), { channel: CHANNEL });
-    const supplied = new Blob([new Uint8Array([1, 2, 3, 250])], { type: "image/jpeg" });
-    const outcome = await panel.request("capture", { marker: { x: 1, y: 2, width: 3, height: 4 }, image: supplied });
-    expect(received).toBeInstanceOf(Blob);
-    expect(received!.type).toBe("image/jpeg");
-    expect([...new Uint8Array(await received!.arrayBuffer())]).toEqual([1, 2, 3, 250]);
-    expect(outcome.status).toBe("captured");
-    if (outcome.status === "captured") expect([...new Uint8Array(await outcome.image.arrayBuffer())]).toEqual([137, 80, 78, 71, 0, 255]);
-    // Nothing but JSON went through the port.
-    expect(panelPort.sent.every((json) => typeof JSON.parse(json) === "object")).toBe(true);
-  });
-
-  test("messages keep their order while an image ahead of them is encoded", async () => {
-    const [panelPort, pagePort] = fakePorts();
-    const order: string[] = [];
-    pageLayerEndpoint(portTransport(pagePort), {
-      channel: CHANNEL,
-      handlers: handlers({
-        capture: () => (order.push("capture"), { status: "failed", reason: "no" }),
-        conceal: ({ concealed }) => (order.push(`conceal ${concealed}`), null),
-      }),
-    });
-    const panel = panelEndpoint(portTransport(panelPort), { channel: CHANNEL });
-    await Promise.all([
-      panel.request("conceal", { concealed: true }),
-      panel.request("capture", { marker: null, image: new Blob([new Uint8Array(200_000)], { type: "image/png" }) }),
-      panel.request("conceal", { concealed: false }),
-    ]);
-    expect(order).toEqual(["conceal true", "capture", "conceal false"]);
-  });
-
-  test("a disconnected port fails requests still waiting", async () => {
-    const [panelPort, pagePort] = fakePorts();
-    pageLayerEndpoint(portTransport(pagePort), { channel: CHANNEL, handlers: handlers({ copyPage: () => new Promise(() => {}) }) });
-    const panel = panelEndpoint(portTransport(panelPort), { channel: CHANNEL });
-    const pending = panel.request("copyPage", {}).catch((error: unknown) => error);
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    // The tab navigated away: Chrome disconnects the content script's port.
-    pagePort.disconnect();
-    expect(await pending).toMatchObject({ code: "closed" });
-  });
-
-  test("the page layer stops its work when the panel's port disconnects", async () => {
-    const [panelPort, pagePort] = fakePorts();
-    let aborted = false;
-    pageLayerEndpoint(portTransport(pagePort), {
-      channel: CHANNEL,
-      handlers: handlers({ copyPage: (_params, signal) => new Promise(() => signal.addEventListener("abort", () => (aborted = true))) }),
-    });
-    const panelSide = portTransport(panelPort);
-    const panel = panelEndpoint(panelSide, { channel: CHANNEL });
-    void panel.request("copyPage", {}).catch(() => undefined);
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    panelSide.close();
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    expect(aborted).toBe(true);
   });
 });

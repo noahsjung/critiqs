@@ -101,25 +101,3 @@ export function threadPageLink(websiteUrl: string, key: string): string {
   const { origin, path } = websiteBase(websiteUrl);
   return `${origin}${path}/${THREAD_PAGE_PATH}#${key}`;
 }
-
-/** The page key a thread page link on the website at `websiteUrl` names, or null when `href` isn't one. */
-export function parseThreadPageLink(href: string, websiteUrl: string): string | null {
-  const base = websiteBase(websiteUrl);
-  let url: URL;
-  try {
-    url = new URL(href);
-  } catch {
-    return null;
-  }
-  if (url.origin !== base.origin) return null;
-  const pagePath = `${base.path}/${THREAD_PAGE_PATH}`;
-  if (url.pathname === pagePath || url.pathname === `${pagePath}/`) {
-    const key = url.hash.startsWith("#") ? url.hash.slice(1) : "";
-    return isThreadPageKey(key) ? key : null;
-  }
-  // Legacy path links (`/t/<key>`) sent before keys moved to the fragment still parse.
-  const prefix = `${pagePath}/`;
-  if (!url.pathname.startsWith(prefix)) return null;
-  const key = url.pathname.slice(prefix.length).replace(/\/$/, "");
-  return isThreadPageKey(key) ? key : null;
-}
