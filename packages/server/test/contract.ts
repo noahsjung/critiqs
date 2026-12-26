@@ -411,6 +411,18 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
     expect(oldest.slice(0, existing.length)).toEqual(existing);
   });
 
+  test(`${name}: each page of threads checks access again, so access that ends between two pages ends the list`, async () => {
+    const backend = fresh();
+    const { projectId, organizationId, riley } = await limitedProject(backend);
+    const next = (cursor: string | null) => backend.run((store) => ops.listThreads(store, riley, { projectId }, { numItems: 1, cursor }));
+    for (const body of ["Second", "Third"]) await backend.run((store) => ops.createThread(store, dana, { projectId, anchor, body, tags: [], capture: failed }));
+    const first = await next(null);
+    expect((await next(first.continueCursor)).page).toHaveLength(1);
+    const userId = (await backend.run((store) => store.users.byToken(riley.tokenIdentifier)))!._id;
+    await backend.run((store) => organizations.removeMember(store, dana, { organizationId, userId }));
+    await expect(next(first.continueCursor)).rejects.toThrow(organizations.ORGANIZATION_ONLY);
+  });
+
   test(`${name}: page sizes are bounded`, async () => {
     const backend = fresh();
     const { projectId } = await projectWithThread(backend);

@@ -25,6 +25,7 @@ import { defineWorkspaceContract } from "./contract-workspace.ts";
 import { defineSqlProjectPurgeTests } from "./sql-project-purge.ts";
 import { defineSqlMaintenanceTests } from "./sql-maintenance.ts";
 import { expectBatchedSearch } from "./sql-search.ts";
+import { defineSqlThreadListTests } from "./sql-thread-list.ts";
 
 function sqliteBackend(plans?: Record<string, Plan>): ContractBackend {
   const live = { ...plans };
@@ -62,6 +63,16 @@ defineSqlProjectPurgeTests("SQLite", (plans) => {
     store,
     count: async (sql, params = []) => driver.get<{ count: number }>(sql, params)?.count ?? 0,
   };
+});
+defineSqlThreadListTests("SQLite", async () => {
+  const base = bunDriver(new Database(":memory:"));
+  const statements: string[] = [];
+  const store = new SqliteStore({
+    ...base,
+    get: (sql, params) => (statements.push(sql), base.get(sql, params)),
+    all: (sql, params) => (statements.push(sql), base.all(sql, params)),
+  });
+  return { store, statements };
 });
 defineSqlMaintenanceTests("SQLite", () => {
   const driver = bunDriver(new Database(":memory:"));
