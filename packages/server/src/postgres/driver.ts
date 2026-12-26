@@ -126,8 +126,18 @@ export function pgDriver(pool: PgPool | PgClient): PgDriver {
       return result.rows.map((row) => normalize<T>(row, columns));
     },
   });
-  const inTransaction = async <T>(connection: PgClient, begin: string, work: (client: PgQueryClient) => Promise<T>): Promise<T> => {
-    await connection.query({ text: begin, values: [] });
+  const inTransaction = async <T>(
+    connection: PgClient,
+    begin: string,
+    work: (client: PgQueryClient) => Promise<T>,
+    markBroken?: (error: Error) => void,
+  ): Promise<T> => {
+    try {
+      await connection.query({ text: begin, values: [] });
+    } catch (error) {
+      if (!isUsableServerError(error)) markBroken?.(toError(error));
+      throw error;
+    }
     try {
       // After a statement fails, even one whose error the work caught, Postgres refuses the rest of the transaction
       // and answers COMMIT by rolling it back. Critiqs never uses savepoints, so one failed statement fails the work.
@@ -136,18 +146,34 @@ export function pgDriver(pool: PgPool | PgClient): PgDriver {
         query: (config) =>
           connection.query(config).catch((error: unknown) => {
             failed = true;
+            if (!isUsableServerError(error)) markBroken?.(toError(error));
             throw error;
           }),
       };
       const result = await work(client(watched));
       if (failed) throw new RolledBackError();
-      const committed = await connection.query({ text: "COMMIT", values: [] });
+      let committed: PgResult | PgResult[];
+      try {
+        committed = await connection.query({ text: "COMMIT", values: [] });
+      } catch (error) {
+        if (!isUsableServerError(error)) markBroken?.(toError(error));
+        throw error;
+      }
       // A wrapper around pg may leave the command tag out; when it's there, anything but COMMIT means rolled back.
       const command = (Array.isArray(committed) ? committed.at(-1) : committed)?.command;
       if (command !== undefined && command !== null && command !== "COMMIT") throw new RolledBackError();
       return result;
     } catch (error) {
-      await connection.query({ text: "ROLLBACK", values: [] }).catch(() => undefined);
+      try {
+        const rolledBack = await connection.query({ text: "ROLLBACK", values: [] });
+        const command = (Array.isArray(rolledBack) ? rolledBack.at(-1) : rolledBack)?.command;
+        if (command !== undefined && command !== null && command !== "ROLLBACK") {
+          markBroken?.(new Error(`Unexpected command tag for ROLLBACK: ${command}`));
+        }
+      } catch (rollbackError) {
+        // A connection whose rollback failed may still hold the transaction; the pool drops it.
+        markBroken?.(toError(rollbackError));
+      }
       throw error;
     }
   };
@@ -161,12 +187,11 @@ export function pgDriver(pool: PgPool | PgClient): PgDriver {
     return withTransactions(client(pool), (begin) => async (work) => {
       const connection = await pool.connect();
       let broken: Error | undefined;
+      const markBroken = (error: Error) => {
+        broken ??= error;
+      };
       try {
-        return await inTransaction(connection, begin, work);
-      } catch (error) {
-        // A connection whose rollback failed may still hold the transaction; the pool drops it.
-        if (!isServerError(error)) broken = error instanceof Error ? error : new Error(String(error));
-        throw error;
+        return await inTransaction(connection, begin, work, markBroken);
       } finally {
         connection.release(broken);
       }
@@ -221,9 +246,17 @@ export function sqlState(error: unknown): string | null {
   return null;
 }
 
-/** An error the database answered with, after which the connection is still usable. */
-function isServerError(error: unknown): boolean {
-  return sqlState(error) !== null;
+/** SQLSTATEs indicating the connection itself is terminating or unusable, rather than a statement refusal. */
+const FATAL_SQLSTATES = new Set(["57P01", "57P02", "57P03"]);
+
+/** An error the database answered with, after which the connection is still usable once idle. */
+function isUsableServerError(error: unknown): boolean {
+  const state = sqlState(error);
+  return state !== null && !state.startsWith("08") && !FATAL_SQLSTATES.has(state);
+}
+
+function toError(error: unknown): Error {
+  return error instanceof Error ? error : new Error(String(error));
 }
 
 /** Whether `database` names a Postgres database: a `postgres://` or `postgresql://` URL. */
