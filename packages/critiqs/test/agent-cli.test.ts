@@ -311,6 +311,29 @@ test("a screenshot too large to return is refused unless it can be saved to a fi
   expect(readFileSync(join(config, "big.png")).length).toBe(large.length);
 });
 
+test("readScreenshot returns image/webp captures with base64 payload and mimeType", async () => {
+  const config = folder();
+  const env = { CRITIQS_CONFIG_DIR: config };
+  signedIn(config);
+  const webp = new Uint8Array([
+    0x52, 0x49, 0x46, 0x46, 0x12, 0x00, 0x00, 0x00,
+    0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x4c,
+    0x05, 0x00, 0x00, 0x00, 0x2f, 0x00, 0x00, 0x00, 0x00, 0x00,
+  ]);
+  const { fetchFn } = team((path, init) => {
+    if (path === "/api/query") {
+      const page = { _id: "t1", projectId: "p1", capture: { status: "captured" }, anchor: { evidence: { url: "https://p.example/", viewport: { width: 1, height: 1 }, marker: null } }, page: [], isDone: true, continueCursor: "" };
+      return JSON.parse(String(init.body)).path === "threads:get" ? Response.json({ status: "success", value: page }) : undefined;
+    }
+    return path === "/capture" ? new Response(webp, { headers: { "Content-Type": "image/webp" } }) : undefined;
+  });
+  const result = await readScreenshot({ thread: "t1", backend: TEAM, file: "shot.webp" }, { env, fetchFn, cwd: config });
+  expect(result.mimeType).toBe("image/webp");
+  expect(result.bytes).toBe(webp.byteLength);
+  expect(result.image).toBe(Buffer.from(webp).toString("base64"));
+  expect(new Uint8Array(readFileSync(join(config, "shot.webp")))).toEqual(webp);
+});
+
 test("an approval that arrives after the sign-in was cancelled ends that session instead of keeping it", async () => {
   const config = folder();
   let pending: Awaited<ReturnType<typeof beginSignIn>> | null = null;

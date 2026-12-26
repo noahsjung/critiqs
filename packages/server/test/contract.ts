@@ -526,6 +526,9 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
     const threadId = await create(image);
     await expect(create(image)).rejects.toThrow("already belongs");
     expect(await backend.run((store) => ops.authorizedCapture(store, lee, { threadId }))).toBe(image);
+    const webp = await backend.saveFile("image/webp");
+    const webpThreadId = await create(webp);
+    expect(await backend.run((store) => ops.authorizedCapture(store, lee, { threadId: webpThreadId }))).toBe(webp);
     await expect(create("not-a-file")).rejects.toThrow("not found");
   });
 

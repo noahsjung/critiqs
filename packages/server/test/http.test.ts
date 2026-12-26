@@ -427,18 +427,31 @@ test("stores uploaded images and serves them after the same checks as the thread
   const { handler, sent } = await server();
   const dana = await signIn(handler, sent, "dana@example.com", "Dana");
   const projectId = (await dana.api("createProject", { name: "Pilot" })).body.value;
-  const png = new Uint8Array([137, 80, 78, 71, 1, 2, 3]);
-  const uploaded = await dana.request(`/critiqs/upload?projectId=${projectId}`, {
-    method: "POST",
-    headers: { "X-Critiqs-Request": "1", "Content-Type": "image/png", Origin: SITE },
-    body: png,
-  });
-  const { fileId } = await uploaded.json();
-  const threadId = (await dana.api("createThread", { projectId, anchor, body: "Look", tags: [], capture: { status: "captured", fileId } })).body.value;
-  const image = await dana.request(`/critiqs/capture?threadId=${threadId}`);
-  expect(image.headers.get("Content-Type")).toBe("image/png");
-  expect(new Uint8Array(await image.arrayBuffer())).toEqual(png);
-  expect((await browser(handler).request(`/critiqs/capture?threadId=${threadId}`)).status).toBe(401);
+  for (const [contentType, bytes] of [
+    ["image/png", new Uint8Array([137, 80, 78, 71, 1, 2, 3])],
+    [
+      "image/webp",
+      new Uint8Array([
+        0x52, 0x49, 0x46, 0x46, 0x12, 0x00, 0x00, 0x00,
+        0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x4c,
+        0x05, 0x00, 0x00, 0x00, 0x2f, 0x00, 0x00, 0x00, 0x00, 0x00,
+      ]),
+    ],
+  ] as const) {
+    const uploaded = await dana.request(`/critiqs/upload?projectId=${projectId}`, {
+      method: "POST",
+      headers: { "X-Critiqs-Request": "1", "Content-Type": contentType, Origin: SITE },
+      body: bytes,
+    });
+    expect(uploaded.status).toBe(200);
+    const { fileId } = await uploaded.json();
+    const threadId = (await dana.api("createThread", { projectId, anchor, body: "Look", tags: [], capture: { status: "captured", fileId } })).body.value;
+    const image = await dana.request(`/critiqs/capture?threadId=${threadId}`);
+    expect(image.status).toBe(200);
+    expect(image.headers.get("Content-Type")).toBe(contentType);
+    expect(new Uint8Array(await image.arrayBuffer())).toEqual(bytes);
+    expect((await browser(handler).request(`/critiqs/capture?threadId=${threadId}`)).status).toBe(401);
+  }
 });
 
 test("a thread page, its image, and replies from it reach the people in the thread, and give anyone else the answer for a page that doesn't exist", async () => {
@@ -639,7 +652,13 @@ test("a self-hosted server keeps emails and Share on the prototype's links, even
 });
 
 /** Dana's captured thread mentioning Lee, with a later reply that doesn't, ready to send. */
-async function capturedMention(beforeSending: (database: Database) => void = () => {}) {
+async function capturedMention(
+  beforeSending: (database: Database) => void = () => {},
+  image: { contentType: string; bytes: Uint8Array<ArrayBuffer> } = {
+    contentType: "image/png",
+    bytes: new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3]),
+  },
+) {
   const database = new Database(":memory:");
   const { handler, sent } = await server({ database });
   const dana = await signIn(handler, sent, "dana@example.com", "Dana");
@@ -647,10 +666,10 @@ async function capturedMention(beforeSending: (database: Database) => void = () 
   const projectId = (await dana.api("createProject", { name: "Pilot", reviewUrl: `${SITE}/app`, reviewAccess: "anyone" })).body.value;
   await lee.api("createThread", { projectId, anchor, body: "Hi", tags: [], capture: { status: "failed", failureReason: "x" } });
   const leeId = (await (await lee.request("/critiqs/me")).json()).reviewer.id;
-  const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3]);
+  const png = image.bytes;
   const uploaded = await dana.request(`/critiqs/upload?projectId=${projectId}`, {
     method: "POST",
-    headers: { "X-Critiqs-Request": "1", "Content-Type": "image/png", Origin: SITE },
+    headers: { "X-Critiqs-Request": "1", "Content-Type": image.contentType, Origin: SITE },
     body: png,
   });
   const { fileId } = await uploaded.json();
@@ -686,6 +705,17 @@ test("a mention email embeds the thread's capture and shows its whole discussion
   // The capture itself still needs a signed-in reviewer; the email carries no address for it.
   expect(email!.html).not.toContain("/critiqs/capture");
   expect((await browser(handler).request(`/critiqs/capture?threadId=${threadId}`)).status).toBe(401);
+
+  const webp = new Uint8Array([
+    0x52, 0x49, 0x46, 0x46, 0x12, 0x00, 0x00, 0x00,
+    0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x4c,
+    0x05, 0x00, 0x00, 0x00, 0x2f, 0x00, 0x00, 0x00, 0x00, 0x00,
+  ]);
+  const webpMention = await capturedMention(undefined, { contentType: "image/webp", bytes: webp });
+  expect(webpMention.emails).toHaveLength(1);
+  expect(webpMention.emails[0]!.attachments).toEqual([
+    { filename: "capture.webp", contentType: "image/webp", content: webp, contentId: "critiqs-capture" },
+  ]);
 });
 
 test("a mention email whose capture can't be read says so instead of showing a broken image", async () => {
