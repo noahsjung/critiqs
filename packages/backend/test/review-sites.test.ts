@@ -1,45 +1,25 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { REVIEW_LINK_LIMITS } from "@critiqs/server";
 import { api } from "../convex/_generated/api";
-import { reviewer, setup } from "./harness";
+import { applyTestEnv, REVIEW_PROXY_ENV, REVIEW_PROXY_SECRET, setupReviewTeam } from "./review-harness";
 
 // A project's sites on Convex, beyond the shared contract (`defineSitesContract`):
 // which sites have a review link served to the viewer (`linked`), and the one
 // link `reviewLinks:forSite` hands out for a site, to the project's owners and
 // its organization's members only.
 
-const SECRET = "proxy-secret-for-tests-0123456789abcdefghij";
-const ENV: Record<string, string> = {
-  CRITIQS_REVIEW_PROXY_URL: "http://review.localhost:5260",
-  CRITIQS_PROXY_SECRET: SECRET,
-  CRITIQS_WEB_URL: "https://critiqs.example",
-  CONVEX_SITE_URL: "https://test.convex.site",
-  CRITIQS_AUTH_ISSUER: "https://test.convex.site",
-};
-const saved = new Map<string, string | undefined>();
+const SECRET = REVIEW_PROXY_SECRET;
+let restoreEnv: (() => void) | null = null;
 beforeEach(() => {
-  for (const name of [...Object.keys(ENV), "CRITIQS_WEB_RISK_API_KEY"]) saved.set(name, process.env[name]);
-  Object.assign(process.env, ENV);
-  delete process.env.CRITIQS_WEB_RISK_API_KEY;
+  restoreEnv = applyTestEnv(REVIEW_PROXY_ENV, ["CRITIQS_WEB_RISK_API_KEY"]);
 });
 afterEach(() => {
-  for (const [name, value] of saved) {
-    if (value === undefined) delete process.env[name];
-    else process.env[name] = value;
-  }
+  restoreEnv?.();
+  restoreEnv = null;
 });
 
-async function fixture() {
-  const t = setup();
-  const dana = t.withIdentity(reviewer("Dana"));
-  const riley = t.withIdentity(reviewer("Riley"));
-  const lee = t.withIdentity(reviewer("Lee"));
-  const projectId = await dana.mutation(api.projects.create, { name: "Pilot", reviewUrl: "https://app.acme.com/home", reviewAccess: "anyone" });
-  const [organization] = await dana.query(api.organizations.mine, {});
-  await dana.mutation(api.organizations.invite, { organizationId: organization!.id, email: "riley@example.com", role: "member" });
-  await riley.mutation(api.users.sync, {});
-  await lee.mutation(api.users.sync, {});
-  return { t, dana, riley, lee, projectId };
+function fixture() {
+  return setupReviewTeam({ reviewUrl: "https://app.acme.com/home", reviewAccess: "anyone" });
 }
 
 test("forSite gives owners and organization members one link for the site, at the path after #; anyone else gets null", async () => {

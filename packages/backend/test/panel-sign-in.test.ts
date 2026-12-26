@@ -4,6 +4,7 @@ import { hashSecret } from "../convex/lib/tokens";
 import { internal } from "../convex/_generated/api";
 import { START_GLOBAL_LIMIT, START_WINDOW_MS } from "../convex/signIn";
 import { setup } from "./harness";
+import { mockResendFetch } from "./resend-harness";
 
 // Signing in inside Critiqs's own panels (its website and its extension's side
 // panel) with JSON routes, and how those origins are trusted.
@@ -561,17 +562,12 @@ test("a reviewer who allowed a site keeps that grant; panel sign-in changes no o
 test("with email configured, the code is emailed, naming the panel, and never returned", async () => {
   process.env.CRITIQS_AUTH_ISSUER = HOSTED;
   delete process.env.CRITIQS_DEV_SIGN_IN;
-  process.env.RESEND_API_KEY = "re_test_key";
-  process.env.CRITIQS_EMAIL_FROM = "Critiqs <sign-in@critiqs.example>";
-  const sent: { body: any; idempotencyKey: string }[] = [];
-  const realFetch = globalThis.fetch;
-  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-    if (String(input).startsWith("https://api.resend.com/")) {
-      sent.push({ body: JSON.parse(String(init?.body)), idempotencyKey: new Headers(init?.headers).get("Idempotency-Key") ?? "" });
-      return Response.json({ id: "email_1" });
-    }
-    return realFetch(input as Request, init);
-  }) as typeof fetch;
+  const resend = mockResendFetch({
+    apiKey: "re_test_key",
+    from: "Critiqs <sign-in@critiqs.example>",
+    emailId: "email_1",
+  });
+  const sent = resend.sent;
   try {
     const t = setup();
     const web = await json(await call(t, "/auth/panel/email", { email: "dana@example.com" }, WEB));
@@ -588,29 +584,29 @@ test("with email configured, the code is emailed, naming the panel, and never re
       expect(mail.body.text).not.toContain("sign-in window");
     }
     // The mail provider never sees the attempt key the panel holds.
-    expect(sent.map((mail) => mail.idempotencyKey).join(" ")).not.toContain(web.attempt);
-    expect(sent.map((mail) => mail.idempotencyKey).join(" ")).not.toContain(extension.attempt);
+    expect(sent.map((mail) => mail.idempotencyKey ?? "").join(" ")).not.toContain(web.attempt);
+    expect(sent.map((mail) => mail.idempotencyKey ?? "").join(" ")).not.toContain(extension.attempt);
     const code = String(sent[0]!.body.subject).slice(0, 6);
     expect((await json(await call(t, "/auth/panel/code", { attempt: web.attempt, code }, WEB))).status).toBe("needs-name");
   } finally {
-    globalThis.fetch = realFetch;
+    resend.restore();
   }
 });
 
 test("a code that couldn't be sent is reported", async () => {
   process.env.CRITIQS_AUTH_ISSUER = HOSTED;
   delete process.env.CRITIQS_DEV_SIGN_IN;
-  process.env.RESEND_API_KEY = "re_test_key";
-  process.env.CRITIQS_EMAIL_FROM = "Critiqs <sign-in@critiqs.example>";
-  const realFetch = globalThis.fetch;
-  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
-    String(input).startsWith("https://api.resend.com/") ? new Response("nope", { status: 422 }) : realFetch(input as Request, init)) as typeof fetch;
+  const resend = mockResendFetch({
+    apiKey: "re_test_key",
+    from: "Critiqs <sign-in@critiqs.example>",
+    statuses: [422],
+  });
   try {
     const response = await call(setup(), "/auth/panel/email", { email: "dana@example.com" });
     expect(response.status).toBe(502);
     expect(await json(response)).toMatchObject({ error: "send-failed" });
   } finally {
-    globalThis.fetch = realFetch;
+    resend.restore();
   }
 });
 

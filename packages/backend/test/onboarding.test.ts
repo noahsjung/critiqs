@@ -3,6 +3,7 @@ import { afterEach, expect, test } from "bun:test";
 import { api, internal } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import { anchor, reviewer, setup } from "./harness";
+import { mockResendFetch } from "./resend-harness";
 
 const failed = { status: "failed" as const, failureReason: "Blocked" };
 
@@ -10,25 +11,22 @@ const failed = { status: "failed" as const, failureReason: "Blocked" };
 // how developer setup emails go out. The rules themselves are in the shared
 // contract (contract-onboarding).
 
-const realFetch = globalThis.fetch;
+let restoreResend: (() => void) | null = null;
 afterEach(() => {
-  globalThis.fetch = realFetch;
+  restoreResend?.();
+  restoreResend = null;
   for (const name of ["RESEND_API_KEY", "CRITIQS_EMAIL_FROM", "CONVEX_SITE_URL", "CRITIQS_WEB_URL", "CONVEX_CLOUD_URL"]) delete process.env[name];
 });
 
 /** Turns email on and captures Resend requests, answering each with the next status (200 once they run out). */
 function resend(statuses: number[] = []) {
-  process.env.RESEND_API_KEY = "re_key";
-  process.env.CRITIQS_EMAIL_FROM = "Critiqs <hello@critiqs.example>";
-  process.env.CONVEX_SITE_URL = "https://backend.example.site";
-  const sent: { key: string | null; body: any }[] = [];
-  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-    if (!String(input).startsWith("https://api.resend.com/")) return realFetch(input as Request, init);
-    sent.push({ key: new Headers(init?.headers).get("Idempotency-Key"), body: JSON.parse(await new Response(init?.body).text()) });
-    const status = statuses.shift() ?? 200;
-    return status === 200 ? Response.json({ id: "email" }) : new Response("no", { status });
-  }) as typeof fetch;
-  return sent;
+  restoreResend?.();
+  const mock = mockResendFetch({
+    extraEnv: { CONVEX_SITE_URL: "https://backend.example.site" },
+    statuses,
+  });
+  restoreResend = mock.restore;
+  return mock.sent;
 }
 
 test("onboarding saves the person's answers and creates a project with its answers, stack, and starting tags", async () => {
@@ -67,7 +65,7 @@ test("a setup email goes out from a scheduled action as the inviter via Critiqs,
   const sendId = result!.status === "sent" ? result!.sendId : "";
   expect(await dana.query(api.onboarding.developerSends, { projectId })).toMatchObject([{ status: "uncertain" }]);
   await t.finishAllScheduledFunctions(() => undefined);
-  expect(sent.map(({ key, body }) => [key, body.from, body.reply_to, body.to])).toEqual([
+  expect(sent.map(({ idempotencyKey, body }) => [idempotencyKey, body.from, body.reply_to, body.to])).toEqual([
     [`critiqs-developer:${sendId}:0`, '"Dana via Critiqs" <hello@critiqs.example>', "dana@example.com", ["sam@example.com"]],
   ]);
   expect(sent[0]!.body.text).toContain(`Setup steps: https://critiqs.app/setup/${sendId}`);
@@ -104,10 +102,10 @@ test("an unknown result is retried later under the same key; a refusal is record
   // The retry waits a minute, with the same email and key.
   const retries = await t.run(async (ctx) => (await ctx.db.system.query("_scheduled_functions").collect()).filter((job) => job.state.kind === "pending"));
   expect(retries.map((job) => [job.name, job.args[0]])).toEqual([
-    ["onboarding:deliverDeveloperEmail", { sendId: result!.status === "sent" ? result!.sendId : "", idempotencyKey: sent[0]!.key, attempt: 1 }],
+    ["onboarding:deliverDeveloperEmail", { sendId: result!.status === "sent" ? result!.sendId : "", idempotencyKey: sent[0]!.idempotencyKey, attempt: 1 }],
   ]);
   await t.action(internal.onboarding.deliverDeveloperEmail, retries[0]!.args[0]);
-  expect(sent.map((each) => each.key)).toEqual([sent[0]!.key, sent[0]!.key]);
+  expect(sent.map((each) => each.idempotencyKey)).toEqual([sent[0]!.idempotencyKey, sent[0]!.idempotencyKey]);
   expect(sent[1]!.body).toEqual(sent[0]!.body);
   expect(await dana.query(api.onboarding.developerSends, { projectId })).toMatchObject([{ status: "sent" }]);
   const [other] = await dana.mutation(api.onboarding.sendDeveloperSetup, { projectId, emails: ["kim@acme.example"] });

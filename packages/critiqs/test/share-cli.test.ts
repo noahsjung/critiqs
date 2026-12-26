@@ -194,7 +194,13 @@ test("critiqs share uploads each file the backend asks for once, to its upload r
   const begin = stand.calls.find((call) => call.path === "reviewBuilds:begin")!;
   expect(begin.args).toMatchObject({ projectId: "p1", spa: true, expiresInDays: 7 });
   expect((begin.args.files as { path: string }[]).map((file) => file.path)).toEqual(["assets/app.css", "assets/app.js", "index.html"]);
+  const expectedBySha = new Map(
+    readBuild(dist).files.map((file) => [file.sha256, file.size]),
+  );
   expect(stand.uploads).toHaveLength(3);
+  expect(
+    stand.uploads.map((upload) => [new URL(upload.url).searchParams.get("sha256"), upload.bytes]).sort(),
+  ).toEqual([...expectedBySha.entries()].sort());
   // The grant is the upload's only credential: the computer's sign-in never goes with a file.
   expect(stand.uploads.every((upload) => upload.auth === null)).toBe(true);
   expect(stand.calls.map((call) => call.path)).toEqual(["projects:listMine", "reviewBuilds:begin", "reviewBuilds:publish"]);
@@ -202,9 +208,23 @@ test("critiqs share uploads each file the backend asks for once, to its upload r
 
 test("an interrupted share run again sends only what the backend still needs", async () => {
   const dist = folderWith(SITE);
+  const expectedFirst = readBuild(dist).files[0]!;
   const stand = standIn({ wanted: (shas) => shas.slice(0, 1) });
-  expect((await cli(["share", dist, "--backend", BACKEND, "--project", "p9", "--expires", "2", "--json"], stand)).code).toBe(0);
+  const result = await cli(["share", dist, "--backend", BACKEND, "--project", "p9", "--expires", "2", "--json"], stand);
+  expect(result.code).toBe(0);
+  expect(JSON.parse(result.out)).toEqual({
+    ok: true,
+    buildId: "b1",
+    url: "https://critiqs.example/r/abcdefghijklmnopqrstuvwxyz",
+    expiresAt: Date.UTC(2026, 11, 2),
+    files: 3,
+    bytes: readBuild(dist).bytes,
+    spa: true,
+    projectId: "p9",
+  });
   expect(stand.uploads).toHaveLength(1);
+  expect(new URL(stand.uploads[0]!.url).searchParams.get("sha256")).toBe(expectedFirst.sha256);
+  expect(stand.uploads[0]!.bytes).toBe(expectedFirst.size);
   expect(stand.calls.find((call) => call.path === "reviewBuilds:begin")!.args).toMatchObject({ projectId: "p9", expiresInDays: 2 });
 });
 
@@ -225,6 +245,7 @@ test("share says what to do when it can't: no builds on the backend, several pro
   expect(several.out).toEndWith("Choose the project to share into with --project <id>:\n  p1  One\n  p2  Two");
   const none = await cli(["share", dist, "--backend", BACKEND], standIn({ projects: [] }));
   expect(none.code).toBe(1);
+  expect(none.out).toContain("You have no Critiqs project to share into.");
   const signedOut = await cli(["share", dist, "--backend", BACKEND, "--project", "p1"], standIn(), { CRITIQS_CONFIG_DIR: scratch() });
   expect(signedOut.out).toContain("npx critiqs sign-in --backend 'https://team.example'");
   // A person at a terminal is told the command, not an agent's tool.
@@ -239,11 +260,14 @@ test("share says what to do when it can't: no builds on the backend, several pro
 test("share list and share delete", async () => {
   const stand = standIn();
   const listed = await cli(["share", "list", "--backend", BACKEND, "--project", "p1"], stand);
+  expect(listed.code).toBe(0);
   expect(listed.out).toBe(`b1  https://critiqs.example/r/abcdefghijklmnopqrstuvwxyz  3 files, 2.0 KB, until ${day(Date.UTC(2026, 11, 2))}, by Dana`);
   const removed = await cli(["share", "delete", "https://critiqs.example/r/abcdefghijklmnopqrstuvwxyz", "--backend", BACKEND], stand);
   expect(removed.code).toBe(0);
   expect(stand.calls.at(-1)).toEqual({ path: "reviewBuilds:remove", args: { key: "abcdefghijklmnopqrstuvwxyz" } });
-  expect((await cli(["share", "--help"], stand)).out).toContain("critiqs share <folder>");
+  const help = await cli(["share", "--help"], stand);
+  expect(help.code).toBe(0);
+  expect(help.out).toContain("critiqs share <folder>");
 });
 
 test("a folder that is the app's source, not its build, is named as such before any of its files", async () => {
