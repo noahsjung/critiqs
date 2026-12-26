@@ -1,4 +1,4 @@
-import type { BillingChange, BillingPlan, BillingPrices, BillingStatus, OrganizationSummary, OrganizationUsage, PlanIncludes } from "@critiqs/core";
+import { type BillingChange, type BillingPlan, type BillingPrices, type BillingStatus, isValidOverageCapNumber, MAX_OVERAGE_CAP, type OrganizationSummary, type OrganizationUsage, type PlanIncludes } from "@critiqs/core";
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { type BillingTransport, errorMessage, useTransport } from "../transport.ts";
 import { Dialog } from "./common.tsx";
@@ -675,7 +675,11 @@ function CapPage({ organization, status, usage, locked, notify, go }: BillingCon
   const savingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   if (credits === undefined || extra === undefined) return null;
-  const number = /^\d+$/.test(typed.trim()) ? Number(typed.trim()) : null;
+  const trimmed = typed.trim();
+  const digits = /^\d+$/.test(trimmed);
+  const parsed = digits ? Number(trimmed) : null;
+  const number = isValidOverageCapNumber(parsed) ? parsed : null;
+  const tooHigh = digits && number === null;
   const value: number | null | "default" | undefined = choice === "default" ? "default" : choice === "none" ? null : (number ?? undefined);
   const save = async () => {
     if (value === undefined || savingRef.current || locked) return;
@@ -736,7 +740,9 @@ function CapPage({ organization, status, usage, locked, notify, go }: BillingCon
       </div>
       <p className={choice === "number" && number === null ? "error" : "note"} role="status">
         {choice === "number" && number === null
-          ? "Enter a whole number of credits, such as 5000."
+          ? tooHigh
+            ? `Enter a whole number of credits up to ${count(MAX_OVERAGE_CAP)}.`
+            : "Enter a whole number of credits, such as 5000."
           : most === null
             ? `Extra credits have no cap${price === null ? "" : `; each ${count(price.credits)} cost ${dollars(price.amount)}`}.`
             : most === 0

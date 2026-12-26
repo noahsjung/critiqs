@@ -241,3 +241,47 @@ test("useThread aggregates reactions in first-seen order and preserves result id
   await act(async () => root!.render(<Probe tick={1} />));
   expect(seen.at(-1)).toBe(first);
 });
+
+test("convexTransport.setOverageCap refuses non-finite and out-of-range caps before calling the mutation", async () => {
+  const sent: unknown[] = [];
+  const client = {
+    mutation: async (_ref: unknown, args: unknown) => {
+      sent.push(args);
+      return undefined;
+    },
+    query: async () => undefined,
+    action: async () => undefined,
+  } as unknown as ConvexReactClient;
+  const deployment = {
+    backendUrl: "https://backend.convex.cloud",
+    siteUrl: "https://backend.convex.site",
+    signInUrl: "https://auth.example",
+    transport: "convex" as const,
+    signIn: null,
+  };
+  const session: TokenSession = {
+    subscribe: () => () => {},
+    getSnapshot: () => ({ reviewer: null }),
+    fetchAccessToken: async () => null,
+    signIn: async () => {},
+    signOut: async () => {},
+    setDisplayName: async () => true,
+  };
+  const transport = convexTransport(client, deployment, session);
+  for (const invalid of [Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NaN, -1, 2.5, 100_000_001]) {
+    await expect(transport.setOverageCap({ organizationId: "org-1", cap: invalid })).rejects.toMatchObject({ code: "invalid" });
+  }
+  expect(sent).toEqual([]);
+
+  await transport.setOverageCap({ organizationId: "org-1", cap: -0 });
+  await transport.setOverageCap({ organizationId: "org-1", cap: 100_000_000 });
+  await transport.setOverageCap({ organizationId: "org-1", cap: null });
+  await transport.setOverageCap({ organizationId: "org-1", cap: "default" });
+  expect(sent).toEqual([
+    { organizationId: "org-1", cap: 0 },
+    { organizationId: "org-1", cap: 100_000_000 },
+    { organizationId: "org-1", cap: null },
+    { organizationId: "org-1", cap: "default" },
+  ]);
+  expect(Object.is((sent[0] as { cap: number }).cap, 0)).toBe(true);
+});

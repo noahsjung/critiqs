@@ -608,6 +608,50 @@ test("admins set the cap on extra credits as a number, none, or the plan's, seei
   expect(calls(data, "setOverageCap").at(-1)).toEqual({ organizationId: "acme", cap: null });
 });
 
+test("out-of-range and overflowing numeric caps are refused in CapPage instead of saving Infinity or null", async () => {
+  const data = backend(billingOf(plus, plusUsage));
+  const { page } = await renderDialog(data);
+  await click(navRow(page, "Cap on extra credits"));
+  await choose(page, "Cap", "Set a number");
+
+  const input = page.querySelector<HTMLInputElement>("input.billing-cap-field")!;
+  for (const nonWhole of ["-1", "2.5", "abc"]) {
+    await type(input, nonWhole);
+    const status = page.querySelector('form [role="status"]');
+    expect(status?.className).toBe("error");
+    expect(status?.textContent).toBe("Enter a whole number of credits, such as 5000.");
+    expect(button(page, "Save cap")?.disabled).toBe(true);
+    await act(async () => page.querySelector("form")!.requestSubmit());
+  }
+  for (const invalid of ["9".repeat(309), "100000001", "9007199254740993"]) {
+    await type(input, invalid);
+    const status = page.querySelector('form [role="status"]');
+    expect(status?.className).toBe("error");
+    expect(status?.textContent).toBe("Enter a whole number of credits up to 100,000,000.");
+    expect(status?.textContent).not.toContain("∞");
+    expect(button(page, "Save cap")?.disabled).toBe(true);
+    await act(async () => page.querySelector("form")!.requestSubmit());
+  }
+  expect(calls(data, "setOverageCap")).toEqual([]);
+
+  await type(input, "0");
+  expect(page.querySelector('form [role="status"]')?.textContent).toBe("AI stops when the included credits run out.");
+  expect(button(page, "Save cap")?.disabled).toBe(false);
+  await click(button(page, "Save cap"));
+  expect(calls(data, "setOverageCap")).toEqual([{ organizationId: "acme", cap: 0 }]);
+
+  await click(navRow(page, "Cap on extra credits"));
+  await choose(page, "Cap", "Set a number");
+  await type(page.querySelector<HTMLInputElement>("input.billing-cap-field")!, "100000000");
+  expect(page.querySelector('form [role="status"]')?.textContent).toBe("Up to 100,000,000 extra credits, at most $1,000,000 a month.");
+  expect(button(page, "Save cap")?.disabled).toBe(false);
+  await click(button(page, "Save cap"));
+  expect(calls(data, "setOverageCap")).toEqual([
+    { organizationId: "acme", cap: 0 },
+    { organizationId: "acme", cap: 100_000_000 },
+  ]);
+});
+
 test("Pro admins add the storage add-on after seeing its price, and remove it at the end of the period", async () => {
   const data = backend(billingOf(pro, plusUsage));
   const toasts: string[] = [];

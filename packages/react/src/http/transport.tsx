@@ -1,4 +1,4 @@
-import { type ExportPage, loadExport, type PageRequest, type ProjectSite } from "@critiqs/core";
+import { type ExportPage, isValidOverageCapNumber, loadExport, OVERAGE_CAP_INVALID_MESSAGE, type PageRequest, type ProjectSite } from "@critiqs/core";
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { anchorForBackend, creditsArg, type Deployment, locationForBackend, madeWithArg, mentionThreadArg } from "../deployment.ts";
 import { useUtcDay } from "../hooks.ts";
@@ -261,7 +261,12 @@ export function httpTransport(
     },
     // This server serves no review links.
     siteReviewLink: async () => null,
-    setOverageCap: (args) => change("setOverageCap", args),
+    setOverageCap: (args) => {
+      if (typeof args.cap === "number" && !isValidOverageCapNumber(args.cap)) {
+        return Promise.reject(new CritiqsRequestError("invalid", OVERAGE_CAP_INVALID_MESSAGE));
+      }
+      return change("setOverageCap", args);
+    },
     uploadImage: async (projectId, image) => {
       const response = await fetchFn(`${base}/upload?projectId=${encodeURIComponent(projectId)}`, {
         method: "POST",

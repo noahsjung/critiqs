@@ -2733,6 +2733,9 @@ export function defineContract(name: string, fresh: () => ContractBackend) {
     await expect(setCap(reviewer("Riley"), 100)).rejects.toMatchObject({ code: "forbidden", message: "Only an organization's admins can change its name, members, or billing." });
     await expect(setCap(dana, -1)).rejects.toThrow("whole number of credits");
     await expect(setCap(dana, 2.5)).rejects.toThrow("whole number of credits");
+    await expect(setCap(dana, Number.POSITIVE_INFINITY)).rejects.toThrow("whole number of credits");
+    await expect(setCap(dana, Number.NaN)).rejects.toThrow("whole number of credits");
+    await expect(setCap(dana, 100_000_001)).rejects.toThrow("whole number of credits");
     await setCap(dana, 10);
     await charge(backend, projectId, 5);
     expect(await creditsRow(backend, projectId)).toMatchObject({ used: 20, overage: { cap: 10 } });

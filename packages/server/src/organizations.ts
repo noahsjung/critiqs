@@ -1,5 +1,5 @@
 import type { OrganizationDetails, OrganizationMember, OrganizationRole, OrganizationSummary, OrganizationUsage, ProjectInfo } from "@critiqs/core";
-import { inboxOf } from "@critiqs/core";
+import { inboxOf, isValidOverageCapNumber, MAX_OVERAGE_CAP, OVERAGE_CAP_INVALID_MESSAGE } from "@critiqs/core";
 import { fail } from "./errors.ts";
 import {
   ALSO_PER_PROJECT,
@@ -282,8 +282,7 @@ export async function assignPlan(store: Store, args: { organizationId?: string; 
   await store.organizations.patch(organizationId, { plan: args.plan, overageCap: "default" });
 }
 
-/** Most extra Critiqs AI credits an admin may allow in a month. */
-export const MAX_OVERAGE_CAP = 100_000_000;
+export { MAX_OVERAGE_CAP };
 
 /**
  * Sets how many Critiqs AI credits past the plan's an organization may use
@@ -293,10 +292,10 @@ export const MAX_OVERAGE_CAP = 100_000_000;
 export async function setOverageCap(store: Store, identity: Identity | null, args: { organizationId: string; cap: OverageCapChoice }): Promise<void> {
   // Outsiders have always been refused with `forbidden` here, not told it isn't found.
   const { organization } = await requireAdmin(store, identity, args.organizationId, "forbidden");
-  if (typeof args.cap === "number" && !(Number.isInteger(args.cap) && args.cap >= 0 && args.cap <= MAX_OVERAGE_CAP)) {
-    fail("invalid", `The cap must be a whole number of credits from 0 to ${MAX_OVERAGE_CAP.toLocaleString("en-US")}, none, or the plan's default.`);
+  if (typeof args.cap === "number" && !isValidOverageCapNumber(args.cap)) {
+    fail("invalid", OVERAGE_CAP_INVALID_MESSAGE);
   }
-  await store.organizations.patch(organization._id, { overageCap: args.cap });
+  await store.organizations.patch(organization._id, { overageCap: args.cap === 0 ? 0 : args.cap });
 }
 
 /**
