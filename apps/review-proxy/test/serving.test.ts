@@ -50,6 +50,7 @@ const NOT_PAGES: Record<string, [string | null, string]> = {
   "/none": [null, XHTML],
   "/unknown": ["application/x-critiqs-unknown", XHTML],
   "/html-then-plain": ["text/html, text/plain", XHTML],
+  "/smuggled-charset": ['image/png; charset="utf-8, text/html"', XHTML],
   "/bad-type": ["html", XHTML],
 };
 /** Labels a browser reads as HTML: always the proxy's rewritten page. */
@@ -127,9 +128,22 @@ function setup(options: { config?: ProxyConfig; leases?: MemoryLease[]; lookupMs
   let lookups = 0;
   const counted = {
     ...directory,
-    resolve: async (name: string) => {
+    resolve: async (name: string, signal?: AbortSignal) => {
       lookups++;
-      if (options.lookupMs !== undefined) await Bun.sleep(options.lookupMs);
+      if (options.lookupMs !== undefined) {
+        await new Promise<void>((resolve, reject) => {
+          if (signal?.aborted) return reject(signal.reason ?? new Error("aborted"));
+          const timer = setTimeout(() => {
+            signal?.removeEventListener("abort", onAbort);
+            resolve();
+          }, options.lookupMs);
+          const onAbort = () => {
+            clearTimeout(timer);
+            reject(signal?.reason ?? new Error("aborted"));
+          };
+          signal?.addEventListener("abort", onAbort, { once: true });
+        });
+      }
       return await directory.resolve(name);
     },
   };
@@ -197,6 +211,11 @@ describe("a response is a page if a browser would show it as one", () => {
     // An MJPEG stream in an <img> can't be read without its boundary; a navigation to it is still a download.
     expect(response.headers.get("content-type")).toBe('multipart/x-mixed-replace; boundary="x"');
     expect(response.headers.get("content-disposition")).toBe("attachment");
+
+    // An unsafe quoted charset containing a comma is stripped instead of being re-emitted unquoted.
+    const smuggled = await ask(proxy, "/smuggled-charset", { dest: "image" });
+    expect(smuggled.headers.get("content-type")).toBe("image/png");
+    await smuggled.arrayBuffer();
   });
 });
 
@@ -250,6 +269,42 @@ describe("the per-client lookup limit", () => {
     for (let index = 0; index < 40; index++) await ask(proxy, "/", { host: `${randomLabel()}.${DOMAIN}` });
     directory.paused.add("link-1");
     expect((await ask(proxy, "/")).status).toBe(404);
+  });
+  test("aborting the first of two concurrent lookups for an unknown host still records the miss when the second settles", async () => {
+    const { proxy, lookups } = setup({ lookupMs: 25 });
+    const alphabet = "abcdefghijklmnopqrstuvwxyz234567";
+    const uniqueLabel = (index: number) =>
+      `v-z${alphabet[index % 32]!.repeat(23)}${alphabet[Math.floor(index / 32) % 32]!}${alphabet[index % 32]!}`;
+    for (let index = 0; index < DEFAULT_LIMITS.lookupMissesPerClient + 10; index++) {
+      const host = `${uniqueLabel(index)}.${DOMAIN}`;
+      const abort = new AbortController();
+      const first = proxy.fetch(new Request(`http://${host}/`, { headers: { host, "sec-fetch-dest": "iframe" }, signal: abort.signal }), { client: "198.51.100.77" });
+      const second = proxy.fetch(new Request(`http://${host}/`, { headers: { host, "sec-fetch-dest": "iframe" } }), { client: "198.51.100.77" });
+      abort.abort();
+      const [firstRes, secondRes] = await Promise.all([first, second]);
+      expect(firstRes.status).toBe(index < DEFAULT_LIMITS.lookupMissesPerClient ? 503 : 404);
+      expect(secondRes.status).toBe(404);
+    }
+    // Exactly 2 directory calls per allowed miss (first aborted + second settled), then blocked at the limit.
+    expect(lookups()).toBe(DEFAULT_LIMITS.lookupMissesPerClient * 2);
+    const beforeExtra = lookups();
+    expect((await ask(proxy, "/", { host: `${uniqueLabel(999)}.${DOMAIN}`, client: "198.51.100.77" })).status).toBe(404);
+    expect(lookups()).toBe(beforeExtra);
+  });
+  test("many concurrent requests for one unknown host count as one miss, not many", async () => {
+    const { proxy, lookups } = setup({ lookupMs: 25 });
+    const host = `${randomLabel()}.${DOMAIN}`;
+    const responses = await Promise.all(Array.from({ length: 10 }, () => ask(proxy, "/", { host, client: "198.51.100.88" })));
+    expect(responses.every((res) => res.status === 404)).toBe(true);
+    // Only 1 miss was consumed, so 29 more distinct unknown hosts still reach the directory before the 30-miss limit kicks in.
+    const afterBurst = lookups();
+    for (let index = 0; index < DEFAULT_LIMITS.lookupMissesPerClient - 1; index++) {
+      await ask(proxy, "/", { host: `${randomLabel()}.${DOMAIN}`, client: "198.51.100.88" });
+    }
+    expect(lookups() - afterBurst).toBe(DEFAULT_LIMITS.lookupMissesPerClient - 1);
+    const atLimit = lookups();
+    expect((await ask(proxy, "/", { host: `${randomLabel()}.${DOMAIN}`, client: "198.51.100.88" })).status).toBe(404);
+    expect(lookups()).toBe(atLimit);
   });
 });
 
