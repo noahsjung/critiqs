@@ -2,32 +2,26 @@
 // flow, doctor, and workspaces apply `plan.writes`, set the `.env` value when
 // `env` names a local file, and print `plan.next` and the package to install.
 // Small fake adapters stand in for real frameworks.
-import { afterEach, expect, mock, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import type { EnvConvention, FrameworkAdapter, Plan, PlanOptions, Settings } from "../bin/frameworks/types.d.mts";
+import { expect, test } from "bun:test";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { workspaceApps } from "../bin/app.mjs";
+import { runCli } from "../bin/cli.mjs";
+import { beginSetup, doctor } from "../bin/setup.mjs";
+import type { FrameworkAdapter, Plan, PlanOptions, Settings } from "../bin/frameworks/types.d.mts";
+import { depends, read, tree } from "./cli-files.ts";
+import { begin, init, initIn, projectHealth, useFrameworks } from "./cli-fixtures.ts";
 
 const PROJECT = "js71q5kzssedhq0rp6myv7zdf58gbb1t";
 const OTHER = "k57a2b3c4d5e6f7g8h9j0k1m2n3p4q5r";
 
-/** Every plan call, to check what the CLI asked for. */
-const planned: { id: string; settings: Settings; options: PlanOptions }[] = [];
-
-const depends = (root: string, name: string) => {
-  try {
-    const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-    return name in { ...manifest.dependencies, ...manifest.devDependencies };
-  } catch {
-    return false;
-  }
-};
+type PlanCall = { id: string; settings: Settings; options: PlanOptions };
 
 /**
  * A framework whose apps render from `src/main.js` and get Critiqs from a
  * `src/critiqs.js` file setup creates, plus a line in main.js that imports it.
  */
-function fake(id: "vue" | "rails", { env, install }: { env: (root: string, suffix: string) => EnvConvention | null; install: FrameworkAdapter["install"] }): FrameworkAdapter {
+function fake(planned: PlanCall[], id: "vue" | "rails", { env, install }: Pick<FrameworkAdapter, "env" | "install">): FrameworkAdapter {
   const text = (settings: Settings) =>
     `mount({ projectId: ${"literal" in settings.projectId ? JSON.stringify(settings.projectId.literal) : settings.projectId.env.expression}${settings.requireProjectId ? ", requireProjectId: true" : ""}${settings.backend ? `, backend: ${JSON.stringify(settings.backend)}` : ""} });\n`;
   const adapter: FrameworkAdapter = {
@@ -80,61 +74,31 @@ function fake(id: "vue" | "rails", { env, install }: { env: (root: string, suffi
   return adapter;
 }
 
-const vue = fake("vue", {
-  install: { ecosystem: "npm", packages: ["critiqs-vue"] },
-  env: (root, suffix) => ({
-    variable: `VITE_CRITIQS_PROJECT_ID${suffix}`,
-    expression: `import.meta.env.VITE_CRITIQS_PROJECT_ID${suffix}`,
-    readsAt: "build",
-    localFile: ".env.local",
-    deploymentAdvice: `Set VITE_CRITIQS_PROJECT_ID${suffix} in each deployment's build settings.`,
-  }),
-});
-const rails = fake("rails", {
-  install: { ecosystem: "rubygems", gem: "critiqs-rails" },
-  env: () => ({ variable: "CRITIQS_PROJECT_ID", expression: "ENV.CRITIQS_PROJECT_ID", readsAt: "runtime", localFile: null, deploymentAdvice: "Set CRITIQS_PROJECT_ID in each deployment's environment." }),
-});
-/** A framework with no public variable: the ID is written into the code. */
-const plain = { ...fake("vue", { install: { ecosystem: "npm", packages: ["critiqs-vue"] }, env: () => null }), detect: (root: string) => depends(root, "fake-plain") };
-
-mock.module("../bin/frameworks/index.mjs", () => ({
-  FRAMEWORKS: [vue, rails, plain],
-  detectApp: (root: string) => [vue, rails, plain].find((adapter) => adapter.detect(root)) ?? null,
-}));
-const { runInit } = await import("../bin/init.mjs");
-const { runCli } = await import("../bin/cli.mjs");
-const { beginSetup, doctor } = await import("../bin/setup.mjs");
-const { workspaceApps } = await import("../bin/app.mjs");
-
-const folders: string[] = [];
-afterEach(() => {
-  planned.length = 0;
-  for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
-});
-
-/** A folder with these files; a `.git` folder makes it a repository root. */
-function tree(files: Record<string, string>) {
-  const root = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "critiqs-dispatch-"));
-  folders.push(root);
-  mkdirSync(join(root, ".git"));
-  for (const [path, text] of Object.entries(files)) {
-    mkdirSync(dirname(join(root, path)), { recursive: true });
-    writeFileSync(join(root, path), text);
-  }
-  return root;
+function app(files: Record<string, string>) {
+  const planned: PlanCall[] = [];
+  const vue = fake(planned, "vue", {
+    install: { ecosystem: "npm", packages: ["critiqs-vue"] },
+    env: (root, suffix) => ({
+      variable: `VITE_CRITIQS_PROJECT_ID${suffix}`,
+      expression: `import.meta.env.VITE_CRITIQS_PROJECT_ID${suffix}`,
+      readsAt: "build",
+      localFile: ".env.local",
+      deploymentAdvice: `Set VITE_CRITIQS_PROJECT_ID${suffix} in each deployment's build settings.`,
+    }),
+  });
+  const rails = fake(planned, "rails", {
+    install: { ecosystem: "rubygems", gem: "critiqs-rails" },
+    env: () => ({ variable: "CRITIQS_PROJECT_ID", expression: "ENV.CRITIQS_PROJECT_ID", readsAt: "runtime", localFile: null, deploymentAdvice: "Set CRITIQS_PROJECT_ID in each deployment's environment." }),
+  });
+  const plain = { ...vue, env: () => null, detect: (root: string) => depends(root, "fake-plain") };
+  useFrameworks(vue, rails, plain);
+  return { root: tree(files), planned };
 }
-const read = (root: string, path: string) => readFileSync(join(root, path), "utf8");
-/** Runs `init` in `root` with this shell environment. */
-const initIn = (env: Record<string, string>, root: string, ...args: string[]) => {
-  const lines: string[] = [];
-  const code = runInit(["init", ...args], { cwd: root, print: (line) => void lines.push(line), env });
-  return { code, output: lines.join("\n") };
-};
-const init = (root: string, ...args: string[]) => initIn({}, root, ...args);
+
 const MAIN = 'createApp(App).mount("#app");\n';
 
 test("init applies a framework's plan, sets its .env value, and names its package", () => {
-  const root = tree({ "package.json": JSON.stringify({ name: "shop", dependencies: { "fake-vue": "1" } }), "pnpm-lock.yaml": "", "src/main.js": MAIN });
+  const { root, planned } = app({ "package.json": JSON.stringify({ name: "shop", dependencies: { "fake-vue": "1" } }), "pnpm-lock.yaml": "", "src/main.js": MAIN });
   const first = init(root, PROJECT);
   expect(first.code).toBe(0);
   expect(planned[0]).toMatchObject({ id: "vue", settings: { projectId: { env: { variable: "VITE_CRITIQS_PROJECT_ID" } }, requireProjectId: true }, options: { entry: null, cwd: root } });
@@ -160,7 +124,7 @@ test("init applies a framework's plan, sets its .env value, and names its packag
 });
 
 test("a framework that loads no .env file is told where the variable goes, with its own next steps", () => {
-  const root = tree({ "package.json": JSON.stringify({ dependencies: { "fake-rails": "1" } }), Gemfile: 'source "https://rubygems.org"\ngem "rails"\n', "src/main.js": MAIN });
+  const { root } = app({ "package.json": JSON.stringify({ dependencies: { "fake-rails": "1" } }), Gemfile: 'source "https://rubygems.org"\ngem "rails"\n', "src/main.js": MAIN });
   const { code, output } = init(root, PROJECT);
   expect(code).toBe(0);
   expect(read(root, "src/critiqs.js")).toContain("projectId: ENV.CRITIQS_PROJECT_ID");
@@ -170,7 +134,7 @@ test("a framework that loads no .env file is told where the variable goes, with 
 });
 
 test("without a public variable the ID is written into the code; options reach the adapter", () => {
-  const root = tree({ "package.json": JSON.stringify({ dependencies: { "fake-plain": "1", "critiqs-vue": "0.3.0" } }), "src/app.js": MAIN });
+  const { root, planned } = app({ "package.json": JSON.stringify({ dependencies: { "fake-plain": "1", "critiqs-vue": "0.3.0" } }), "src/app.js": MAIN });
   expect(init(root, PROJECT, "--entry", "src/missing.js")).toMatchObject({ code: 2, output: expect.stringContaining("src/missing.js is not a file") });
   expect(planned).toEqual([]);
   const { code, output } = init(root, PROJECT, "--entry", "src/app.js", "--dry-run");
@@ -183,7 +147,7 @@ test("without a public variable the ID is written into the code; options reach t
 });
 
 test("an adapter's refusal is shown with nothing written", () => {
-  const root = tree({ "package.json": JSON.stringify({ dependencies: { "fake-vue": "1" } }) });
+  const { root } = app({ "package.json": JSON.stringify({ dependencies: { "fake-vue": "1" } }) });
   const { code, output } = init(root, PROJECT);
   expect(code).toBe(1);
   expect(output).toBe(`Add Critiqs to the vue app by hand:\nIn src/critiqs.js: mount({ projectId: import.meta.env.VITE_CRITIQS_PROJECT_ID, requireProjectId: true });\nThen add VITE_CRITIQS_PROJECT_ID=${PROJECT} to .env.local.`);
@@ -195,25 +159,21 @@ test("an app setup doesn't recognize is set up as React, and the refusal says wh
   const { code, output } = init(root, PROJECT);
   expect(code).toBe(1);
   expect(output).toContain("No <Critiqs /> component found");
-  expect(output).toContain("Setup didn't recognize this app's framework, so it looked for a React app. It also sets up Vue, Ruby on Rails");
+  expect(output).toContain("Setup didn't recognize this app's framework, so it looked for a React app. It also sets up Next.js, Nuxt, SvelteKit, Astro, Vue, Svelte, Angular, Solid, Ruby on Rails, Django, Flask apps");
   expect(output).toContain("<critiqs-app>");
 });
 
 test("doctor reads the variable a framework's code uses from the .env file it loads", async () => {
-  const root = tree({ "package.json": JSON.stringify({ dependencies: { "fake-vue": "1", "critiqs-vue": "0.3.0" } }), "src/main.js": MAIN });
+  const { root } = app({ "package.json": JSON.stringify({ dependencies: { "fake-vue": "1", "critiqs-vue": "0.3.0" } }), "src/main.js": MAIN });
   expect(init(root, PROJECT).code).toBe(0);
-  const fetchFn = (async (url: string) => {
-    if (url.endsWith("/critiqs/config")) return Response.json({ signInUrl: "https://brazen-snail-591.convex.site", protocol: 5 });
-    const asked = new URL(url).searchParams.get("projectId");
-    return Response.json({ protocol: 5, signIn: "email", email: true, mentionEmails: {}, ...(asked === null ? {} : { project: asked === PROJECT ? "found" : "missing" }) });
-  }) as unknown as typeof fetch;
+  const fetchFn = projectHealth(PROJECT);
   const checks = await doctor({ root, fetchFn, env: {} });
   expect(checks.find((check) => check.name === "Component")?.detail).toBe("Critiqs is set up at src/critiqs.js:1.");
   expect(checks.find((check) => check.name === "Project")).toMatchObject({ status: "pass", detail: `${PROJECT} (VITE_CRITIQS_PROJECT_ID in .env.local) exists on this backend.` });
 });
 
 test("the setup flow checks the framework's plan before sign-in and writes it with the new project", async () => {
-  const root = tree({ "package.json": JSON.stringify({ name: "shop", dependencies: { "fake-plain": "1" } }), "src/main.js": MAIN });
+  const { root, planned } = app({ "package.json": JSON.stringify({ name: "shop", dependencies: { "fake-plain": "1" } }), "src/main.js": MAIN });
   let named: { backend?: string; site?: string } = {};
   const fetchFn = (async (url: string, init?: RequestInit) => {
     const body = typeof init?.body === "string" ? JSON.parse(init.body) : null;
@@ -228,8 +188,7 @@ test("the setup flow checks the framework's plan before sign-in and writes it wi
     if (url.endsWith("/api/mutation")) return Response.json({ status: "success", value: body.path === "projects:create" ? PROJECT : null });
     return new Response(null, { status: 204 });
   }) as unknown as typeof fetch;
-  const setup = await beginSetup({ root, target: "https://team.convex.cloud", signIn: "remote", fetchFn, sleep: async () => {} });
-  if (setup.connected !== undefined) throw new Error("Expected setup to sign in.");
+  const setup = await begin({ root, target: "https://team.convex.cloud", signIn: "remote", fetchFn, sleep: async () => {} });
   // Checked with a stand-in ID before anyone signs in, and nothing written yet.
   expect(planned.map((call) => call.settings)).toEqual([{ projectId: { literal: "p".repeat(32) }, requireProjectId: false, backend: "https://team.convex.cloud" }]);
   expect(existsSync(join(root, "src/critiqs.js"))).toBe(false);
@@ -239,7 +198,7 @@ test("the setup flow checks the framework's plan before sign-in and writes it wi
 });
 
 test("in a workspace, the apps are the packages whose framework setup can set up", () => {
-  const root = tree({
+  const { root } = app({
     "package.json": JSON.stringify({ name: "acme", workspaces: ["apps/*", "packages/*"] }),
     "apps/shop/package.json": JSON.stringify({ name: "shop", dependencies: { "fake-vue": "1" } }),
     "apps/shop/src/main.js": MAIN,
@@ -258,7 +217,7 @@ test("in a workspace, the apps are the packages whose framework setup can set up
 });
 
 test("where a framework loads no .env file, init reads the shell as doctor does, and claims only an ID it read", async () => {
-  const root = tree({ "package.json": JSON.stringify({ name: "admin", dependencies: { "fake-rails": "1" } }), Gemfile: 'gem "rails"\ngem "critiqs-rails"\n', "src/main.js": MAIN });
+  const { root } = app({ "package.json": JSON.stringify({ name: "admin", dependencies: { "fake-rails": "1" } }), Gemfile: 'gem "rails"\ngem "critiqs-rails"\n', "src/main.js": MAIN });
   expect(init(root, PROJECT).code).toBe(0);
   const code = read(root, "src/critiqs.js");
   expect(code).toContain("projectId: ENV.CRITIQS_PROJECT_ID");
@@ -275,12 +234,7 @@ test("where a framework loads no .env file, init reads the shell as doctor does,
   expect(read(root, "src/critiqs.js")).toBe(code);
 
   // Plain init keeps the project the shell names without signing in, and doctor agrees.
-  const health = (async (url: string) => {
-    if (url.endsWith("/critiqs/config")) return Response.json({ signInUrl: "https://brazen-snail-591.convex.site", protocol: 5 });
-    if (!url.includes("/critiqs/health")) return new Response("Not found", { status: 404 });
-    const asked = new URL(url).searchParams.get("projectId");
-    return Response.json({ protocol: 5, signIn: "email", email: true, mentionEmails: {}, ...(asked === null ? {} : { project: asked === PROJECT ? "found" : "missing" }) });
-  }) as unknown as typeof fetch;
+  const health = projectHealth(PROJECT);
   const noFetch = (async () => {
     throw new Error("A project the shell names needs no network.");
   }) as unknown as typeof fetch;
@@ -293,16 +247,7 @@ test("where a framework loads no .env file, init reads the shell as doctor does,
   expect(checks.find((check) => check.name === "Project")).toMatchObject({ status: "pass", detail: `${PROJECT} (CRITIQS_PROJECT_ID in this shell's environment) exists on this backend.` });
 
   // The command line says where it found the project.
-  const previous = { fetch: globalThis.fetch, id: process.env.CRITIQS_PROJECT_ID };
-  globalThis.fetch = health;
-  process.env.CRITIQS_PROJECT_ID = PROJECT;
-  try {
-    const lines: string[] = [];
-    expect(await runCli(["init", "--remote"], { cwd: root, print: (line) => void lines.push(line) })).toBe(0);
-    expect(lines[0]).toBe(`The code already uses project ${PROJECT} (CRITIQS_PROJECT_ID in this shell's environment) on Critiqs Cloud, so nothing was created. Checking it…`);
-  } finally {
-    globalThis.fetch = previous.fetch;
-    if (previous.id === undefined) delete process.env.CRITIQS_PROJECT_ID;
-    else process.env.CRITIQS_PROJECT_ID = previous.id;
-  }
+  const lines: string[] = [];
+  expect(await runCli(["init", "--remote"], { cwd: root, env: shell, fetchFn: health, print: (line) => void lines.push(line) })).toBe(0);
+  expect(lines[0]).toBe(`The code already uses project ${PROJECT} (CRITIQS_PROJECT_ID in this shell's environment) on Critiqs Cloud, so nothing was created. Checking it…`);
 });

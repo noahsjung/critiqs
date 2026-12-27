@@ -1,8 +1,7 @@
 // Setup that connects each app, and each deployment, to its own project
 // through the app's public environment variable.
-import { afterEach, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { expect, test } from "bun:test";
+import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parseCommand, runCli } from "../bin/cli.mjs";
 import { chooseWiring, envTargetOf, readUsage } from "../bin/app.mjs";
@@ -11,6 +10,8 @@ import { runInit } from "../bin/init.mjs";
 import { createTools } from "../bin/mcp.mjs";
 import { shortenProjectName as coreShorten } from "@critiqs/core";
 import { beginSetup, CLOUD_BACKEND_URL, defaultProjectName, doctor, doctorReport, readiness, SetupError, shortenProjectName } from "../bin/setup.mjs";
+import { folder, read, tree } from "./cli-files.ts";
+import { begin } from "./cli-fixtures.ts";
 
 const PROJECT = "js71q5kzssedhq0rp6myv7zdf58gbb1t";
 const OTHER = "p_0123456789abcdef0123456789abcdef";
@@ -18,23 +19,6 @@ const RESTRICTED = "kd71q5kzssedhq0rp6myv7zdf58gbb2r";
 const VITE_MAIN = `import { createRoot } from "react-dom/client";\nimport App from "./App";\n\ncreateRoot(document.getElementById("root")!).render(<App />);\n`;
 const NEXT_LAYOUT = `export default function RootLayout({ children }) {\n  return (\n    <html lang="en">\n      <body>\n        {children}\n      </body>\n    </html>\n  );\n}\n`;
 
-const folders: string[] = [];
-afterEach(() => {
-  for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
-});
-
-/** A folder with these files; a `.git` folder makes it a repository root. */
-function tree(files: Record<string, string>) {
-  const root = mkdtempSync(join(tmpdir(), "critiqs-env-"));
-  folders.push(root);
-  mkdirSync(join(root, ".git"));
-  for (const [path, text] of Object.entries(files)) {
-    mkdirSync(dirname(join(root, path)), { recursive: true });
-    writeFileSync(join(root, path), text);
-  }
-  return root;
-}
-const read = (root: string, path: string) => readFileSync(join(root, path), "utf8");
 const vite = (name = "billing", extra: Record<string, string> = {}) =>
   tree({ "package.json": JSON.stringify({ name, devDependencies: { vite: "^8.0.0" } }), "src/main.tsx": VITE_MAIN, ...extra });
 /** A Bun/npm workspace with two Vite apps, the first loading `.env` files from the workspace root. */
@@ -87,12 +71,6 @@ const wiringOf = (root: string, envFile: string | null = null) => {
   return { ...wiring, variable: wiring.mode === "env" ? wiring.env.variable : null, target: envTargetOf(wiring) };
 };
 const signIn = { signIn: "remote" as const, sleep: noWait };
-
-async function begin(args: Parameters<typeof beginSetup>[0]) {
-  const setup = await beginSetup(args);
-  if (setup.connected !== undefined) throw new Error("Expected setup to sign in.");
-  return setup;
-}
 
 // ---------------------------------------------------------------------------
 // Long names
@@ -690,7 +668,7 @@ test("from inside the app's own folders, pnpm's selector climbs to the app", () 
 });
 
 test("in Python and Ruby a default is read and replaced in place; Python places a new one after Django's or the last import, Ruby at the end", () => {
-  const dir = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "critiqs-code-env-"));
+  const dir = folder();
   const at = (name: string, text: string) => {
     writeFileSync(join(dir, name), text);
     return { files: [join(dir, name)], local: join(dir, name), label: null };
@@ -721,5 +699,4 @@ test("in Python and Ruby a default is read and replaced in place; Python places 
   expect(planEnv(plain, "CRITIQS_PROJECT_ID", PROJECT).source).toBe(`Rails.application.configure do\nend\n  ENV["CRITIQS_PROJECT_ID"] = "${PROJECT}"\n`);
   // A comparison isn't a definition.
   expect(readEnvValue(at("compare.rb", `puts 1 if ENV["CRITIQS_PROJECT_ID"] == "old"\n`), "CRITIQS_PROJECT_ID")).toBeNull();
-  rmSync(dir, { recursive: true, force: true });
 });

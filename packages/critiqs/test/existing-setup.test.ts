@@ -3,27 +3,21 @@
 // the new project ID, and two different Critiqs packages in one app are
 // refused rather than one of them chosen. A small fake Astro adapter stands in
 // for the real one, beside the real React and Next.js adapters.
-import { afterEach, expect, mock, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { beforeEach, expect, test } from "bun:test";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { chooseWiring, readUsage } from "../bin/app.mjs";
+import { beginSetup, doctor } from "../bin/setup.mjs";
 import { next } from "../bin/frameworks/next.mjs";
 import { react } from "../bin/frameworks/react.mjs";
 import type { FrameworkAdapter, Plan, Settings, Usage } from "../bin/frameworks/types.d.mts";
+import { depends, read, tree } from "./cli-files.ts";
+import { init, projectHealth, useFrameworks } from "./cli-fixtures.ts";
 
 const OLD = "js71q5kzssedhq0rp6myv7zdf58gbb1t";
 const NEW = "k57a2b3c4d5e6f7g8h9j0k1m2n3p4q5r";
 const LAYOUT = "src/layouts/Layout.astro";
 const ISLAND = "src/components/Feedback.tsx";
-
-const depends = (root: string, name: string) => {
-  try {
-    const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-    return name in { ...manifest.dependencies, ...manifest.devDependencies };
-  } catch {
-    return false;
-  }
-};
 
 /** Astro: `<Critiqs />` from critiqs-astro inside `<body>` in the layout. */
 const astro: FrameworkAdapter = {
@@ -53,38 +47,8 @@ const astro: FrameworkAdapter = {
   manual: (settings) => `Add <Critiqs /> from critiqs-astro to ${LAYOUT} with ${JSON.stringify(settings.projectId)}.`,
 };
 
-// Detection order as in the real registry: a meta-framework before the library it builds on.
-const FRAMEWORKS = [next, astro, react];
-mock.module("../bin/frameworks/index.mjs", () => ({
-  FRAMEWORKS,
-  detectApp: (root: string) => FRAMEWORKS.find((adapter) => adapter.detect(root)) ?? null,
-}));
-const { runInit } = await import("../bin/init.mjs");
-const { beginSetup, doctor } = await import("../bin/setup.mjs");
-const { chooseWiring, readUsage } = await import("../bin/app.mjs");
+beforeEach(() => useFrameworks(next, astro, react));
 
-const folders: string[] = [];
-afterEach(() => {
-  for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
-});
-
-/** A folder with these files; a `.git` folder makes it a repository root. */
-function tree(files: Record<string, string>) {
-  const root = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "critiqs-existing-"));
-  folders.push(root);
-  mkdirSync(join(root, ".git"));
-  for (const [path, text] of Object.entries(files)) {
-    mkdirSync(dirname(join(root, path)), { recursive: true });
-    writeFileSync(join(root, path), text);
-  }
-  return root;
-}
-const read = (root: string, path: string) => readFileSync(join(root, path), "utf8");
-const init = (root: string, ...args: string[]) => {
-  const lines: string[] = [];
-  const code = runInit(["init", ...args], { cwd: root, print: (line) => void lines.push(line), env: {} });
-  return { code, output: lines.join("\n") };
-};
 const noFetch = (async () => {
   throw new Error("A project the code already names needs no network.");
 }) as unknown as typeof fetch;
@@ -110,17 +74,12 @@ test("a React island's Critiqs in an Astro app is the one init updates; no criti
   expect(read(root, ISLAND)).toBe(island(NEW));
   expect(read(root, LAYOUT)).toBe(LAYOUT_SOURCE);
   expect(output).toBe(`Set the project ID in ${ISLAND}:4.`);
-  // A second run changes nothing.
   expect(init(root, NEW)).toEqual({ code: 0, output: `${ISLAND}:4 already uses this project ID.` });
 });
 
 test("doctor and the setup flow find the island's Critiqs and keep its project", async () => {
   const root = astroWithIsland();
-  const fetchFn = (async (url: string) => {
-    if (url.endsWith("/critiqs/config")) return Response.json({ signInUrl: "https://brazen-snail-591.convex.site", protocol: 5 });
-    const asked = new URL(url).searchParams.get("projectId");
-    return Response.json({ protocol: 5, signIn: "email", email: true, mentionEmails: {}, ...(asked === null ? {} : { project: asked === OLD ? "found" : "missing" }) });
-  }) as unknown as typeof fetch;
+  const fetchFn = projectHealth(OLD);
   const checks = await doctor({ root, fetchFn, env: {} });
   expect(checks.find((check) => check.name === "Component")).toMatchObject({ status: "pass", detail: `Critiqs is set up at ${ISLAND}:4.` });
   expect(checks.find((check) => check.name === "Project")).toMatchObject({ status: "pass", detail: `${OLD} exists on this backend.` });
@@ -159,19 +118,14 @@ test("adapters that read the same Critiqs are one setup: a Next.js app's compone
 });
 
 test("an adapter that sees every Critiqs in the code connects the app; two setups it sees are still two", () => {
-  // As a Vue adapter scanning every .vue file might, where a Nuxt one reads only the root component.
   const wide: FrameworkAdapter = { ...astro, id: "vue", name: "Vue", install: { ecosystem: "npm", packages: ["critiqs-vue"] }, detect: () => false, find: (root) => [...astro.find(root), ...react.find(root)] };
-  FRAMEWORKS.push(wide);
-  try {
-    const one = astroWithIsland(ASTRO_LAYOUT);
-    rmSync(join(one, ISLAND));
-    expect(chooseWiring(one)).toMatchObject({ adapter: { id: "astro" }, problem: null, usages: [{ file: join(one, LAYOUT), line: 6 }] });
-    const two = astroWithIsland(ASTRO_LAYOUT);
-    expect(chooseWiring(two)).toMatchObject({ adapter: { id: "vue" }, problem: null, usages: [{ line: 6 }, { line: 4 }] });
-    expect(readUsage(two)).toEqual({ error: `Critiqs is set up in 2 places (${LAYOUT}:6, ${ISLAND}:4), so nothing was changed. Keep one, where the app renders.` });
-  } finally {
-    FRAMEWORKS.pop();
-  }
+  useFrameworks(next, astro, react, wide);
+  const one = astroWithIsland(ASTRO_LAYOUT);
+  rmSync(join(one, ISLAND));
+  expect(chooseWiring(one)).toMatchObject({ adapter: { id: "astro" }, problem: null, usages: [{ file: join(one, LAYOUT), line: 6 }] });
+  const two = astroWithIsland(ASTRO_LAYOUT);
+  expect(chooseWiring(two)).toMatchObject({ adapter: { id: "vue" }, problem: null, usages: [{ line: 6 }, { line: 4 }] });
+  expect(readUsage(two)).toEqual({ error: `Critiqs is set up in 2 places (${LAYOUT}:6, ${ISLAND}:4), so nothing was changed. Keep one, where the app renders.` });
 });
 
 const aliased = (id: string) => `import { Critiqs as Review } from 'critiqs-react';\n\nexport default function Feedback() {\n  return <Review projectId="${id}" />;\n}\n`;
@@ -200,7 +154,6 @@ test("a critiqs-* import no adapter reads stops setup from adding a second Criti
     );
     expect(read(root, LAYOUT)).toBe(LAYOUT_SOURCE);
     expect(read(root, ISLAND)).toBe(text!);
-    // The setup flow stops there before anyone signs in.
     await expect(beginSetup({ root, fetchFn: noFetch, env: {} })).rejects.toThrow(`${ISLAND} already loads ${module} in a way setup can't read`);
   }
 });
@@ -216,7 +169,6 @@ test("type imports, MASK_ATTRIBUTE and a server handler from a Critiqs package a
 test("several config files for one framework stop setup, naming them, since it can't tell which one the framework uses", () => {
   const root = astroWithIsland();
   rmSync(join(root, ISLAND));
-  // astro.config.mjs, which Astro loads first, already runs critiqs-astro; the adapter read astro.config.ts.
   writeFileSync(join(root, "astro.config.mjs"), 'import react from "@astrojs/react";\nimport critiqs from "critiqs-astro";\nexport default { integrations: [react(), critiqs()] };\n');
   writeFileSync(join(root, "astro.config.ts"), 'import react from "@astrojs/react";\nexport default { integrations: [react()] };\n');
   const { code, output } = init(root, NEW);

@@ -1,7 +1,6 @@
-import { afterEach, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { expect, test } from "bun:test";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseCommand, runCli } from "../bin/cli.mjs";
 import { chooseWiring, readUsage, writeConnection } from "../bin/app.mjs";
@@ -29,15 +28,11 @@ import {
 import { HOSTED_BACKEND_URL, BACKEND_PROTOCOL as COMPONENT_PROTOCOL, SIGN_IN_PROTOCOL as COMPONENT_SIGN_IN_PROTOCOL } from "../../react/src/deployment.ts";
 import { isPrivateReviewAddress, shortenProjectName } from "@critiqs/core";
 import { OTHER_ADDRESSES, PRIVATE_ADDRESSES } from "../../core/test/review-addresses.ts";
-
-const folders: string[] = [];
-afterEach(() => {
-  for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
-});
+import { folder } from "./cli-files.ts";
+import { begin } from "./cli-fixtures.ts";
 
 function app(component = "<Critiqs />") {
-  const root = mkdtempSync(join(tmpdir(), "critiqs-cli-"));
-  folders.push(root);
+  const root = folder();
   mkdirSync(join(root, "src"));
   writeFileSync(join(root, "package.json"), JSON.stringify({ name: "@acme/prototype" }));
   writeFileSync(join(root, "src", "App.tsx"), `import { Critiqs } from "critiqs-react";\nexport const App = () => ${component};\n`);
@@ -46,13 +41,6 @@ function app(component = "<Critiqs />") {
 const appSource = (root: string) => readFileSync(join(root, "src", "App.tsx"), "utf8");
 
 const PROJECT = "js71q5kzssedhq0rp6myv7zdf58gbb1t";
-
-/** Starts setup that signs in, as opposed to keeping a project the code already names. */
-async function begin(args: Parameters<typeof beginSetup>[0]) {
-  const setup = await beginSetup(args);
-  if (setup.connected !== undefined) throw new Error("Expected setup to sign in.");
-  return setup;
-}
 
 /** A fake backend at https://team.convex.cloud. */
 function backend(health: Record<string, unknown> = {}, config: Record<string, unknown> = {}) {
@@ -363,13 +351,16 @@ test("doctor flags incomplete R2 configuration without exposing credential value
   expect(checks.find(check => check.name === "Screenshots")).toMatchObject({ status: "fail" });
 });
 
+function aiBackend(signInUrl: string, health: Record<string, unknown>) {
+  return (async (url: string) => {
+    if (url.endsWith("/critiqs/config")) return Response.json({ signInUrl, protocol: 5 });
+    return Response.json({ protocol: 5, signIn: "email", email: true, project: "found", mentionEmails: {}, ...health });
+  }) as unknown as typeof fetch;
+}
+
 test("doctor reports which AI the backend offers, never a key", async () => {
   const root = app(`<Critiqs projectId="${PROJECT}" backend="https://team.convex.cloud" />`);
-  const withAi = (ai: Record<string, unknown> | undefined) =>
-    (async (url: string) => {
-      if (url.endsWith("/critiqs/config")) return Response.json({ signInUrl: "https://team.convex.site", protocol: 5 });
-      return Response.json({ protocol: 5, signIn: "email", email: true, project: "found", reviewAddress: true, mentionEmails: {}, ai });
-    }) as unknown as typeof fetch;
+  const withAi = (ai: Record<string, unknown> | undefined) => aiBackend("https://team.convex.site", { reviewAddress: true, ai });
   const off = await doctor({ root, fetchFn: withAi({ managed: false, defaultProvider: null, keysStorable: false }) });
   // AI is optional: off is information, never a warning or failure.
   expect(off.find((check) => check.name === "AI")).toMatchObject({ status: "info", stage: "optional", detail: expect.stringContaining("CRITIQS_AI_ENCRYPTION_KEY") });
@@ -383,8 +374,7 @@ test("doctor reports which AI the backend offers, never a key", async () => {
 
 /** A Vite-style app with no Critiqs yet. */
 function viteApp() {
-  const root = mkdtempSync(join(tmpdir(), "critiqs-cli-"));
-  folders.push(root);
+  const root = folder();
   mkdirSync(join(root, "src"));
   writeFileSync(join(root, "package.json"), JSON.stringify({ name: "billing" }));
   writeFileSync(join(root, "src", "main.tsx"), `import { createRoot } from "react-dom/client";\nimport App from "./App";\n\ncreateRoot(document.getElementById("root")!).render(<App />);\n`);
@@ -611,30 +601,17 @@ test("setup finds a project with a long suggested name both before and after the
 
 test("init refuses a long --name before asking for any Convex credentials", async () => {
   const out: string[] = [];
-  const saved = { deploy: process.env.CONVEX_DEPLOY_KEY, admin: process.env.CONVEX_SELF_HOSTED_ADMIN_KEY };
-  delete process.env.CONVEX_DEPLOY_KEY;
-  delete process.env.CONVEX_SELF_HOSTED_ADMIN_KEY;
-  try {
-    const code = await runCli(["init", "--own-convex", "--name", "x".repeat(201)], { cwd: viteApp(), print: (line: string) => out.push(line) });
-    expect(code).not.toBe(0);
-    expect(out.join("\n")).toContain("at most 200 characters");
-    expect(out.join("\n")).not.toContain("CONVEX_DEPLOY_KEY");
-  } finally {
-    if (saved.deploy !== undefined) process.env.CONVEX_DEPLOY_KEY = saved.deploy;
-    if (saved.admin !== undefined) process.env.CONVEX_SELF_HOSTED_ADMIN_KEY = saved.admin;
-  }
+  const code = await runCli(["init", "--own-convex", "--name", "x".repeat(201)], { cwd: viteApp(), env: {}, print: (line) => out.push(line) });
+  expect(code).not.toBe(0);
+  expect(out.join("\n")).toContain("at most 200 characters");
+  expect(out.join("\n")).not.toContain("CONVEX_DEPLOY_KEY");
 });
 
 test("an unused long --name doesn't stop init from checking a project the code already names", async () => {
   const root = app(`<Critiqs projectId="${PROJECT}" />`);
   const out: string[] = [];
-  const realFetch = globalThis.fetch;
-  globalThis.fetch = (async () => new Response(null, { status: 503 })) as unknown as typeof fetch;
-  try {
-    await runCli(["init", "--name", "x".repeat(201)], { cwd: root, print: (line: string) => out.push(line) });
-  } finally {
-    globalThis.fetch = realFetch;
-  }
+  const fetchFn = (async () => new Response(null, { status: 503 })) as unknown as typeof fetch;
+  await runCli(["init", "--name", "x".repeat(201)], { cwd: root, fetchFn, print: (line) => out.push(line) });
   expect(out.join("\n")).not.toContain("at most 200 characters");
   expect(out.join("\n")).toContain(`The code already uses project ${PROJECT}`);
 });
@@ -780,8 +757,7 @@ test("the command line classifies review addresses as the package and its backen
 });
 
 test("setup refuses before anyone signs in when the app has no recognizable root", async () => {
-  const root = mkdtempSync(join(tmpdir(), "critiqs-cli-"));
-  folders.push(root);
+  const root = folder();
   writeFileSync(join(root, "widget.tsx"), "export const Widget = () => <div />;\n");
   const { calls, fetchFn } = remoteCloud();
   const failure = beginSetup({ root, target: "cloud", signIn: "remote", fetchFn });
@@ -828,10 +804,7 @@ test("MCP remote setup hands over an address and a code, never the device secret
 
 test("on Critiqs Cloud, AI that is off asks nothing of the app's developer", async () => {
   const root = app(`<Critiqs projectId="${PROJECT}" />`);
-  const fetchFn = (async (url: string) => {
-    if (url.endsWith("/critiqs/config")) return Response.json({ signInUrl: "https://brazen-snail-591.convex.site", protocol: 5 });
-    return Response.json({ protocol: 5, signIn: "email", email: true, project: "found", mentionEmails: {}, ai: { managed: false, defaultProvider: null, keysStorable: false } });
-  }) as unknown as typeof fetch;
+  const fetchFn = aiBackend("https://brazen-snail-591.convex.site", { ai: { managed: false, defaultProvider: null, keysStorable: false } });
   const ai = (await doctor({ root, fetchFn })).find((check) => check.name === "AI");
   expect(ai?.status).toBe("info");
   expect(ai?.detail).toContain("nothing to set up in your app");
