@@ -177,13 +177,14 @@ export const backfillCreatorMemberships = internalMutation({
     const result = await ctx.db.query("projects").paginate({ numItems: 100, cursor });
     let added = 0;
     for (const project of result.page) {
-      if (project.organizationId === undefined) continue;
+      if (project.organizationId === undefined || project.creatorMembershipInitialized) continue;
+      await ctx.db.patch(project._id, { creatorMembershipInitialized: true });
       const orgId = project.organizationId;
       const member = await ctx.db
         .query("memberships")
         .withIndex("by_organization_user", (q) => q.eq("organizationId", orgId).eq("userId", project.createdBy))
         .unique();
-      if (member === null) continue;
+      if (member === null || (member.role !== "admin" && (member.projectScope === "specific" || project.reviewAccess === "invited"))) continue;
       const existing = await ctx.db
         .query("projectMemberships")
         .withIndex("by_project_user", (q) => q.eq("projectId", project._id).eq("userId", project.createdBy))

@@ -726,10 +726,13 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
             [organizationId, limit],
           )
         ).map(projectInvite),
-      pendingForEmail: async (email, limit) =>
+      activeForEmail: async (email, limit) =>
         (
           await sql.all<ProjectInviteRow>(
-            "SELECT * FROM project_invites WHERE email = ? AND accepted_at IS NULL ORDER BY seq LIMIT ?",
+            `SELECT i.* FROM project_invites i
+             JOIN projects p ON p.id = i.project_id AND p.organization_id = i.organization_id
+             JOIN organizations o ON o.id = i.organization_id
+             WHERE i.email = ? AND i.accepted_at IS NULL AND p.deleted_at IS NULL ORDER BY i.seq LIMIT ?`,
             [email, limit],
           )
         ).map(projectInvite),
@@ -872,6 +875,20 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
         ).map(project),
       inOrganization: async (organizationId, limit) =>
         (await sql.all<ProjectRow>("SELECT * FROM projects WHERE organization_id = ? AND deleted_at IS NULL ORDER BY seq LIMIT ?", [organizationId, limit])).map(project),
+      withMembership: async (organizationId, userId, selection) => {
+        const params: SqlParam[] = [userId, organizationId];
+        let query = `SELECT p.*, m.id AS grant_id FROM projects p
+          LEFT JOIN project_memberships m ON m.project_id = p.id AND m.organization_id = p.organization_id AND m.user_id = ?
+          WHERE p.organization_id = ? AND p.deleted_at IS NULL`;
+        if (selection !== "report") {
+          query += selection.scope === "specific"
+            ? " AND m.id IS NOT NULL ORDER BY m.seq LIMIT ?"
+            : " AND (p.review_access IS NULL OR p.review_access <> 'invited' OR m.id IS NOT NULL) ORDER BY p.seq LIMIT ?";
+          params.push(selection.limit);
+        }
+        const rows = await sql.all<ProjectRow & { grant_id: string | null }>(query, params);
+        return rows.map((row) => ({ project: project(row), explicit: row.grant_id !== null }));
+      },
       deletedInOrganization: async (organizationId, limit) =>
         (await sql.all<ProjectRow>("SELECT * FROM projects WHERE organization_id = ? AND deleted_at IS NOT NULL ORDER BY deleted_at DESC, seq DESC LIMIT ?", [organizationId, limit])).map(project),
       deletedCreatedIn: async (userId, organizationId, limit) =>

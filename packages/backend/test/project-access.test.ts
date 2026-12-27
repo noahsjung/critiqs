@@ -1,14 +1,16 @@
 import { afterEach, expect, test } from "bun:test";
 import { api, internal } from "../convex/_generated/api";
 import { reviewer, setup } from "./harness";
+import { mockResendFetch } from "./resend-harness";
 
-const realFetch = globalThis.fetch;
+let restoreResend: (() => void) | null = null;
 const dana = reviewer("Dana");
 const lee = reviewer("Lee");
 const riley = reviewer("Riley");
 
 afterEach(() => {
-  globalThis.fetch = realFetch;
+  restoreResend?.();
+  restoreResend = null;
   delete process.env.RESEND_API_KEY;
   delete process.env.CRITIQS_EMAIL_FROM;
   delete process.env.CRITIQS_AUTH_ISSUER;
@@ -25,16 +27,8 @@ test("Convex /critiqs/config advertises projectAccess: true", async () => {
 });
 
 test("Convex project-level access functions, split control, member scope, and project invite emails work end-to-end", async () => {
-  process.env.RESEND_API_KEY = "re_key";
-  process.env.CRITIQS_EMAIL_FROM = "Critiqs <sign-in@example.com>";
-  const sent: { to: string[]; subject: string; text: string; key: string | null }[] = [];
-  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-    if (!String(input).startsWith("https://api.resend.com/")) return realFetch(input as Request, init);
-    const body = JSON.parse(await new Response(init?.body).text());
-    sent.push({ to: body.to, subject: body.subject, text: body.text, key: new Headers(init?.headers).get("Idempotency-Key") });
-    return Response.json({ id: "email" });
-  }) as typeof fetch;
-
+  const { sent, restore } = mockResendFetch();
+  restoreResend = restore;
   const t = setup();
   const danaClient = t.withIdentity(dana);
   const leeClient = t.withIdentity(lee);
@@ -53,14 +47,14 @@ test("Convex project-level access functions, split control, member scope, and pr
     reviewAccess: "organization",
   });
 
-  // Invite Lee with projectScope: "specific" and projectIds: [projectA].
+  // Repeated IDs count as one selected project.
   expect(
     await danaClient.mutation(api.organizations.invite, {
       organizationId,
       email: "lee@example.com",
       role: "member",
       projectScope: "specific",
-      projectIds: [projectA],
+      projectIds: Array(101).fill(projectA),
     }),
   ).toEqual({ status: "invited", email: "pending" });
   await t.finishAllScheduledFunctions(() => undefined);
@@ -92,7 +86,7 @@ test("Convex project-level access functions, split control, member scope, and pr
     email: "pending",
   });
   await t.finishAllScheduledFunctions(() => undefined);
-  expect(sent).toEqual([
+  expect(sent.map(({ body, idempotencyKey }) => ({ to: body.to, subject: body.subject, text: body.text, key: idempotencyKey }))).toEqual([
     {
       to: ["riley@example.com"],
       subject: "Dana invited you to Alpha on Critiqs",
@@ -100,8 +94,8 @@ test("Convex project-level access functions, split control, member scope, and pr
       key: expect.stringMatching(/^critiqs-project-invite:/),
     },
   ]);
-  expect(sent[0]!.text).toContain("https://alpha.example/app");
-  expect(sent[0]!.text).not.toContain("Beta");
+  expect(sent[0]!.body.text).toContain("https://alpha.example/app");
+  expect(sent[0]!.body.text).not.toContain("Beta");
 
   // Pending project invite shows in projects:access and organizations:get; withdrawInvite works cleanly.
   const accessBefore = await danaClient.query(api.projects.access, { projectId: projectA });
@@ -130,15 +124,10 @@ test("Convex project-level access functions, split control, member scope, and pr
 test("Convex projects:backfillCreatorMemberships idempotently backfills missing creator rows", async () => {
   const t = setup();
   const danaClient = t.withIdentity(dana);
-  const projectId = await danaClient.mutation(api.projects.create, { name: "Legacy Project", reviewAccess: "organization" });
-
-  // Simulate a pre-existing project with no projectMemberships row for its creator.
-  await t.run(async (ctx) => {
-    const rows = await ctx.db
-      .query("projectMemberships")
-      .withIndex("by_project", (q) => q.eq("projectId", projectId))
-      .collect();
-    for (const row of rows) await ctx.db.delete(row._id);
+  const seed = await danaClient.mutation(api.projects.create, { name: "Seed" });
+  const projectId = await t.run(async (ctx) => {
+    const { createdBy, organizationId } = (await ctx.db.get(seed))!;
+    return ctx.db.insert("projects", { name: "Legacy Project", tags: [], createdBy, organizationId, createdAt: 1 });
   });
 
   expect(await t.mutation(internal.projects.backfillCreatorMemberships, {})).toEqual({ added: 1 });
@@ -164,9 +153,10 @@ test("Convex creator backfill never reinstates an explicitly revoked non-admin c
   const userId = (await admin.query(api.organizations.get, { organizationId })).members.find((m) => m.email === "lee@example.com")!.userId;
   expect((await creator.query(api.projects.get, { projectId })).isOwner).toBe(true);
   await admin.mutation(api.projects.removeMember, { projectId, userId });
-  const access = () => creator.query(api.projects.get, { projectId }).then((project) => project.isOwner, () => false);
-  const results: unknown[] = [await access()];
-  for (let i = 0; i < 2; i++) results.push(await t.mutation(internal.projects.backfillCreatorMemberships, {}), await access());
-  expect(results).toEqual([false, { added: 0 }, false, { added: 0 }, false]);
-  await expect(creator.query(api.projects.get, { projectId })).rejects.toThrow("invited");
+  const denied = () => expect(creator.query(api.projects.get, { projectId })).rejects.toThrow("limited to people invited");
+  await denied();
+  for (let i = 0; i < 2; i++) {
+    expect(await t.mutation(internal.projects.backfillCreatorMemberships, {})).toEqual({ added: 0 });
+    await denied();
+  }
 });

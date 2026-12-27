@@ -912,6 +912,7 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     "markUnread",
     "deleteProject",
     "inviteMember",
+    "inviteToProject",
     "saveAiSettings",
     "savePersonalAiSettings",
     "createWebhook",

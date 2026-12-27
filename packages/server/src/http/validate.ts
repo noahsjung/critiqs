@@ -142,7 +142,7 @@ export const ARGUMENTS: Record<string, Check> = {
     email: string,
     role: literal("admin", "member"),
     "projectScope?": literal("all", "specific"),
-    "projectIds?": array(string, 100),
+    "projectIds?": array(string, Infinity),
     "projectId?": string,
   }),
   revokeInvite: object({ inviteId: string }),

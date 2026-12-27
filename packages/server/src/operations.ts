@@ -308,9 +308,10 @@ export async function createProject(
   }
   const reviewUrl = args.reviewUrl == null ? null : validReviewUrl(args.reviewUrl.trim());
   const onboarding = projectOnboarding(args.onboarding, args.stack);
-  const organization = args.organizationId === undefined ? await homeOrganization(store, user, now) : await chosenOrganization(store, user, args.organizationId);
+  const organization = args.organizationId === undefined ? await homeOrganization(store, user, now) : await chosenOrganization(store, args.organizationId);
   const creatorMembership = await store.memberships.find(organization._id, user._id);
-  if (creatorMembership !== null && effectiveProjectScope(creatorMembership) === "specific") {
+  if (creatorMembership === null) fail("forbidden", "You can create projects only in organizations you belong to.");
+  if (effectiveProjectScope(creatorMembership) === "specific") {
     fail("forbidden", "Members with specific project access cannot create new projects in this organization. Ask an organization admin for access.");
   }
   await useQuota(store, { plan: await planFor(store, organization), metric: "projects", accountId: organization._id, projectId: null, now });
@@ -351,16 +352,10 @@ function projectOnboarding(answers: ProjectAnswersInput | undefined, stack: stri
   return Object.keys(kept).length === 0 ? null : kept;
 }
 
-async function chosenOrganization(store: Store, user: UserRecord, organizationId: string) {
+async function chosenOrganization(store: Store, organizationId: string) {
   const id = store.normalizeId("organizations", organizationId);
   const organization = id === null ? null : await store.organizations.get(id);
-  const membership = organization === null ? null : await store.memberships.find(organization._id, user._id);
-  if (organization === null || membership === null) {
-    fail("forbidden", "You can create projects only in organizations you belong to.");
-  }
-  if (effectiveProjectScope(membership) === "specific") {
-    fail("forbidden", "Members with specific project access cannot create new projects in this organization. Ask an organization admin for access.");
-  }
+  if (organization === null) fail("forbidden", "You can create projects only in organizations you belong to.");
   return organization;
 }
 
@@ -379,8 +374,8 @@ export async function setReviewUrl(
 }
 
 /**
- * Who can review the project: anyone who signs in, or only members of its
- * organization. Only those who manage the project may change it. Someone
+ * Who can review the project: anyone signed in, its organization, or only
+ * invited people and admins. Only project managers may change it. Someone
  * invited to the organization joins when they next sign in.
  */
 export async function setReviewAccess(

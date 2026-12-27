@@ -46,7 +46,7 @@ export const rename = mutation({
 /**
  * Invites someone by email, then emails them. Admins only. Someone already a
  * member or invited is left alone. `projectId`, the project the admin invited
- * from, adds a link to its prototype in the email. `email` is `not-sent`
+ * from, adds a link only if the recipient will have access. `email` is `not-sent`
  * where the deployment has no email set up, so they join by signing in, and
  * otherwise `pending`: the email is sent afterwards, and an email limit or a
  * failed send can still stop it.

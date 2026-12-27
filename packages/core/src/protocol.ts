@@ -228,7 +228,7 @@ export interface ProjectExplicitMember {
   effectiveReason: Exclude<ProjectAccessReason, "none">;
 }
 
-/** A pending project-level invitation, visible to project managers and organization admins. */
+/** A pending project-level invitation, visible only to organization admins. */
 export interface ProjectPendingInvite {
   _id: string;
   email: string;

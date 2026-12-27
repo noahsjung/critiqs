@@ -168,6 +168,8 @@ export default defineSchema({
     organizationId: v.optional(v.id("organizations")),
     /** Present when the project was created in onboarding with at least one answer. */
     onboarding: v.optional(projectOnboardingValidator),
+    /** Missing on projects predating explicit creator grants. Kept after revocation. */
+    creatorMembershipInitialized: v.optional(v.boolean()),
     /** Who can review it: anyone who signs in, members of its organization, or invited people only. Absent means anyone. */
     reviewAccess: v.optional(v.union(v.literal("anyone"), v.literal("organization"), v.literal("invited"))),
     /** Default Critiqs startup visibility: remember last state, always visible, or always hidden. Absent means remember. */

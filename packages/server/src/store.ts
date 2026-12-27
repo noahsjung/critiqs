@@ -1024,8 +1024,8 @@ export interface Store {
     pendingForProject(projectId: string, limit: number): Promise<ProjectInviteRecord[]>;
     /** Pending project invites in an organization, oldest first; at most `limit`. */
     pendingForOrganization(organizationId: string, limit: number): Promise<ProjectInviteRecord[]>;
-    /** Pending project invites for this normalized address across all organizations, oldest first; at most `limit`. */
-    pendingForEmail(email: string, limit: number): Promise<ProjectInviteRecord[]>;
+    /** Oldest pending invites for active projects still in the inviting organization. */
+    activeForEmail(email: string, limit: number): Promise<ProjectInviteRecord[]>;
     /** Removes all pending project invites for `(organizationId, email)`. */
     deletePendingForOrganizationEmail(organizationId: string, email: string): Promise<void>;
   };
@@ -1065,6 +1065,12 @@ export interface Store {
     createdIn(userId: string, organizationId: string | null, limit: number): Promise<ProjectRecord[]>;
     /** An organization's active (non-deleted) projects, oldest first; at most `limit`. */
     inOrganization(organizationId: string, limit: number): Promise<ProjectRecord[]>;
+    /** All active projects and their grants for an admin's report, or only the member's visible workspace rows up to the limit. */
+    withMembership(
+      organizationId: string,
+      userId: string,
+      selection: "report" | { scope: ProjectScope; limit: number },
+    ): Promise<{ project: ProjectRecord; explicit: boolean }[]>;
     /** An organization's soft-deleted projects, newest deleted first; at most `limit`. */
     deletedInOrganization(organizationId: string, limit: number): Promise<ProjectRecord[]>;
     /** Soft-deleted projects a reviewer created in an organization (null: from before organizations), newest deleted first; at most `limit`. */
