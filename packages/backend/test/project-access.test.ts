@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { api, internal } from "../convex/_generated/api";
+import { convexStore } from "../convex/lib/store";
 import { reviewer, setup } from "./harness";
 import { mockResendFetch } from "./resend-harness";
 
@@ -159,4 +160,41 @@ test("Convex creator backfill never reinstates an explicitly revoked non-admin c
     expect(await t.mutation(internal.projects.backfillCreatorMemberships, {})).toEqual({ added: 0 });
     await denied();
   }
+});
+
+test("Convex admin project totals stay within a read budget as grants multiply", async () => {
+  const t = setup({ limits: { documentsRead: 100 } });
+  const admin = t.withIdentity(dana);
+  const seed = await admin.mutation(api.projects.create, { name: "Seed" });
+  const { organizationId, createdBy } = await t.run(async (ctx) => (await ctx.db.get(seed))!);
+  const org = organizationId!;
+  const users = await t.run(async (ctx) => {
+    const ids = [];
+    for (let i = 0; i < 12; i++) {
+      const name = `Member${i}`;
+      const userId = await ctx.db.insert("users", { name, tokenIdentifier: name, email: `member${i}@example.com`, imageUrl: null });
+      await ctx.db.insert("memberships", { organizationId: org, userId, role: "member", createdAt: i });
+      ids.push(userId);
+    }
+    return ids;
+  });
+  const projects = [];
+  for (let i = 0; i < 12; i++) {
+    projects.push(await t.run(async (ctx) => {
+      const projectId = await ctx.db.insert("projects", { organizationId: org, createdBy, name: `Project ${i}`, createdAt: i, tags: [] });
+      for (const userId of users) {
+        await convexStore(ctx).projectMemberships.insert({ organizationId: org, userId, projectId, addedBy: createdBy, createdAt: i });
+      }
+      return projectId;
+    }));
+  }
+  const count = async () => (await admin.query(api.organizations.get, { organizationId: org })).members.find((m) => m.userId === users[0])!.projectCount;
+  expect(await count()).toBe(12);
+  await admin.mutation(api.projects.removeMember, { projectId: projects[0]!, userId: users[0]! });
+  expect(await count()).toBe(11);
+  const other = projects[1]!;
+  await t.run(async (ctx) => ctx.db.patch(other, { deletedAt: Date.now() }));
+  expect(await count()).toBe(10);
+  await t.run(async (ctx) => ctx.db.patch(other, { deletedAt: undefined }));
+  expect(await count()).toBe(11);
 });

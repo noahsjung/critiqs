@@ -1223,3 +1223,22 @@ test("SQLite: upgrading a version 29 database defaults existing memberships and 
   expect((await store.transaction((s) => s.projectMemberships.find(proj, lee)))?.userId).toBe(lee);
   expect((await store.transaction((s) => s.projectInvites.findPending(proj, "sam@example.com")))?.email).toBe("sam@example.com");
 });
+
+test("SQLite: pre-upgrade readers cannot use the old access rules after migration", () => {
+  const db = new Database(":memory:");
+  const driver = bunDriver(db);
+  for (const migration of MIGRATIONS.slice(0, 29)) {
+    if (typeof migration === "string") driver.exec(migration);
+    else migration(driver);
+  }
+  driver.exec("PRAGMA user_version = 29");
+  const old = [
+    db.query("SELECT * FROM projects WHERE id = ?"),
+    db.query("SELECT * FROM memberships WHERE user_id = ?"),
+    db.query("SELECT * FROM invites WHERE email = ? AND accepted_at IS NULL"),
+  ];
+  for (const statement of old) expect(statement.all("old")).toEqual([]);
+  new SqliteStore(driver);
+  for (const statement of old) expect(() => statement.all("old")).toThrow(/no such table/);
+  db.close();
+});

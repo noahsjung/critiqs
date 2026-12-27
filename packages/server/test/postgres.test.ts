@@ -1764,6 +1764,21 @@ async function definePostgresTests(adminUrl: string) {
     }
   });
 
+  test("Postgres: pre-upgrade readers cannot use the old access rules after migration", async () => {
+    const schema = freshSchema();
+    const old = ["projects", "memberships", "invites"].map((name) => `SELECT * FROM "${schema}".${name} LIMIT 1`);
+    await shared.transaction(async (client) => {
+      await client.query(`CREATE SCHEMA "${schema}"`);
+      await client.query(`SET LOCAL search_path TO "${schema}", pg_temp`);
+      await client.query("CREATE TABLE critiqs_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+      for (const migration of MIGRATIONS.slice(0, 5)) await client.query(migration);
+      await client.query("INSERT INTO critiqs_meta (key, value) VALUES ('schema_version', '5')");
+      for (const statement of old) expect(await client.query(statement)).toEqual([]);
+    });
+    await PostgresStore.open(shared, { schema });
+    for (const statement of old) await expect(shared.query(statement)).rejects.toThrow(/does not exist/);
+  });
+
   test("Postgres: upgrading a version 5 database defaults existing memberships and invites to all projects, backfills creator rows, and creates project_memberships and project_invites", async () => {
     const schema = freshSchema();
     const dana = `u_${"1".repeat(32)}`;
