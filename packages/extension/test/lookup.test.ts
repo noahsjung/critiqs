@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { ProjectInfo, ProjectLookup } from "@critiqs/core";
 import { addToProject, Choices, choose, findProject, inSeveralOrganizations, type ProjectsApi, pageOrigin, siteName, StartKeys, startReviewing, waitingFor } from "../src/lookup.ts";
-import { fakeChrome } from "./fake-chrome.ts";
+import { fakeChrome, sharedLocks } from "./fake-chrome.ts";
 
 const project = (id: string, isOwner = true): ProjectInfo => ({ _id: id, name: `Project ${id}`, tags: [], createdAt: 1, reviewUrl: null, isOwner });
 
@@ -76,17 +76,6 @@ test("answers are remembered per person and origin, and a stale one is forgotten
   expect(await choices.get("dana", "http://localhost:5173")).toBeNull();
 });
 
-/** Web Locks as Chrome gives them: one holder at a time per name. */
-function sharedLocks() {
-  let queue: Promise<unknown> = Promise.resolve();
-  return {
-    request<T>(_: string, work: () => Promise<T>): Promise<T> {
-      const run = queue.then(work, work);
-      queue = run.catch(() => undefined);
-      return run;
-    },
-  };
-}
 const startKeys = (storage = fakeChrome().storage.local, origin = "https://acme.dev") => new StartKeys(storage, "https://signin.example", "dana", origin);
 
 test("Start reviewing this site creates a project named for the site, listing its origin", async () => {

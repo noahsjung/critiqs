@@ -1,21 +1,8 @@
 import { expect, test } from "bun:test";
 import { type PanelSignIn, PanelSignInError, type PanelTokens } from "@critiqs/core";
-import { ExtensionSession, endingKey, sessionKey, signedOutKey, type StoredSession } from "../src/session.ts";
-import { fakeChrome, settle } from "./fake-chrome.ts";
-
-const SIGN_IN = "https://signin.example";
-const KEY = sessionKey(SIGN_IN);
-const NOW = 1_800_000_000_000;
-
-const token = (name: string, serial: string) => `h.${btoa(JSON.stringify({ sub: "dana", name, email: "dana@example.com" })).replace(/=+$/, "")}.${serial}`;
-const stored = (changes: Partial<StoredSession> = {}): StoredSession => ({
-  accessToken: token("Dana", "a1"),
-  refreshToken: "r1",
-  expiresAt: NOW + 15 * 60_000,
-  sessionEndsAt: NOW + 30 * 86_400_000,
-  reviewer: { id: "dana", name: "Dana", email: "dana@example.com" },
-  ...changes,
-});
+import { ExtensionSession, endingKey, signedOutKey, type StoredSession } from "../src/session.ts";
+import { fakeChrome, settle, sharedLocks } from "./fake-chrome.ts";
+import { SESSION_KEY as KEY, SESSION_NOW as NOW, SESSION_SIGN_IN as SIGN_IN, sessionToken as token, storedExtensionSession as stored } from "./test-helpers.ts";
 
 function client(overrides: Partial<PanelSignIn> = {}) {
   const calls: string[] = [];
@@ -187,18 +174,6 @@ test("stored values of another shape count as signed out", async () => {
   const { session: value } = await session({ accessToken: "x" } as unknown as StoredSession);
   expect(value.getSnapshot().reviewer).toBeNull();
 });
-
-/** Web Locks as the extension's contexts share them: one holder at a time. */
-function sharedLocks() {
-  let queue: Promise<unknown> = Promise.resolve();
-  return {
-    request<T>(_: string, work: () => Promise<T>): Promise<T> {
-      const run = queue.then(work, work);
-      queue = run.catch(() => undefined);
-      return run;
-    },
-  };
-}
 
 test("signing out while a renewal is under way ends the renewed session too, instead of the renewal bringing it back", async () => {
   const chrome = fakeChrome();

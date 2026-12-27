@@ -1,19 +1,16 @@
 import { afterEach, expect, test } from "bun:test";
-import type { MessageSender, Tab } from "../src/chrome.ts";
+import type { Tab } from "../src/chrome.ts";
 import { PRESENT, SESSION_CHANGED, TOGGLE } from "../src/overlay-protocol.ts";
-import { sessionKey } from "../src/session.ts";
 import { AUTO_SITES, siteScriptId, sitePattern } from "../src/site-access.ts";
 import { startWorker } from "../src/worker.ts";
-import { accessToken, BACKEND, type FakeBackend, fakeBackend, SIGN_IN } from "./fake-backend.ts";
-import { type FakeChrome, fakeChrome, settle } from "./fake-chrome.ts";
+import { accessToken, BACKEND, type FakeBackend, fakeBackend } from "./fake-backend.ts";
+import { ask, type FakeChrome, fakeChrome, settle } from "./fake-chrome.ts";
+import { clickIcon, fromTab, signInWorker as signIn, startWorkerHarness, tabOf, TEST_ORIGIN as ORIGIN } from "./test-helpers.ts";
 
 // The worker: the icon's click adds Critiqs to the page or hides and shows it,
 // Critiqs comes back after a reload, a page Chrome protects gets the icon's
 // popup, and the worker answers only Critiqs's own content script in a tab's
 // top page.
-
-const ORIGIN = "https://acme-proto.vercel.app";
-const tabOf = (id: number, url = `${ORIGIN}/users/42`): Tab => ({ id, windowId: 1, active: true, lastAccessed: 1, url });
 
 let backend: FakeBackend | null = null;
 afterEach(() => {
@@ -22,41 +19,10 @@ afterEach(() => {
 });
 
 function setUp(tabs: Tab[] = [tabOf(7)]) {
-  backend = fakeBackend();
-  const chrome = fakeChrome();
-  const byId = new Map(tabs.map((tab) => [tab.id!, tab]));
-  chrome.behavior.tab = (tabId) => byId.get(tabId) ?? tabOf(tabId);
-  chrome.behavior.tabs = () => [...byId.values()];
-  startWorker(chrome, BACKEND);
-  return { chrome, tabs: byId };
-}
-
-const fromTab = (chrome: FakeChrome, tab: Tab, extra: Partial<MessageSender> = {}): MessageSender => ({ id: chrome.runtime.id, frameId: 0, tab, ...extra });
-
-async function ask(chrome: FakeChrome, message: unknown, sender: MessageSender): Promise<any> {
-  let answer: unknown;
-  let answered = false;
-  chrome.runtime.onMessage.fire(message, sender, (value) => {
-    answer = value;
-    answered = true;
-  });
-  for (let wait = 0; wait < 200 && !answered; wait++) await Bun.sleep(2);
-  return answered ? answer : "no answer";
-}
-
-async function clickIcon(chrome: FakeChrome, tab: Tab) {
-  chrome.action.onClicked.fire(tab);
-  await settle(10);
-}
-
-function signIn(chrome: FakeChrome) {
-  chrome.storage.local.items.set(sessionKey(SIGN_IN), {
-    accessToken: accessToken("Dana", 0),
-    refreshToken: `stored-refresh-${"s".repeat(40)}`,
-    expiresAt: Date.now() + 15 * 60_000,
-    sessionEndsAt: Date.now() + 86_400_000,
-    reviewer: { id: "user-dana", name: "Dana", email: "dana@example.com" },
-  });
+  backend?.restore();
+  const harness = startWorkerHarness(tabs);
+  backend = harness.backend;
+  return harness;
 }
 
 const injections = (chrome: FakeChrome) => chrome.calls.filter((call) => call.startsWith("scripting.executeScript"));

@@ -2,18 +2,17 @@ import { afterEach, expect, test } from "bun:test";
 import { panelSignIn } from "@critiqs/core";
 import type { MessageSender, Tab } from "../src/chrome.ts";
 import { SESSION_CHANGED } from "../src/overlay-protocol.ts";
+import { openKey, overlayRouter } from "../src/overlay-router.ts";
 import { ExtensionSession, sessionKey } from "../src/session.ts";
 import { showAutomatically } from "../src/site-access.ts";
-import { startWorker } from "../src/worker.ts";
+import { startWorker, tellsTabs } from "../src/worker.ts";
 import { accessToken, BACKEND, DEVELOPMENT_CODE, type FakeBackend, fakeBackend, project, SIGN_IN } from "./fake-backend.ts";
-import { type FakeChrome, fakeChrome, settle, signInFrame } from "./fake-chrome.ts";
+import { ask, fakeChrome, fakeEvent, fakePort, settle, signInFrame } from "./fake-chrome.ts";
+import { clickIcon, fromTab, signInWorker as signIn, startWorkerHarness, storedWorkerSession as storedSession, tabOf, TEST_ORIGIN as ORIGIN } from "./test-helpers.ts";
 
 // The worker as the only holder of the sign-in: what it answers Critiqs drawn
 // on a page (a content script), and to whom. Each test names the acceptance
 // case it proves.
-
-const ORIGIN = "https://acme-proto.vercel.app";
-const tabOf = (id: number, url = `${ORIGIN}/users/42`, extra: Partial<Tab> = {}): Tab => ({ id, windowId: 1, active: true, lastAccessed: 1, url, ...extra });
 
 let backend: FakeBackend | null = null;
 afterEach(() => {
@@ -23,47 +22,12 @@ afterEach(() => {
 
 /** Chrome with these tabs open, and a worker started in it. */
 function setUp(tabs: Tab[] = [tabOf(7)], options: { now?: () => number } = {}) {
-  backend = fakeBackend();
-  const chrome = fakeChrome();
-  const byId = new Map(tabs.map((tab) => [tab.id!, tab]));
-  chrome.behavior.tab = (tabId) => byId.get(tabId) ?? tabOf(tabId);
-  chrome.behavior.tabs = () => [...byId.values()];
-  startWorker(chrome, BACKEND, options);
-  return { chrome, backend, tabs: byId };
+  backend?.restore();
+  const harness = startWorkerHarness(tabs, options);
+  backend = harness.backend;
+  return harness;
 }
 
-/** The content script in a tab's top page, as Chrome describes the sender. */
-const fromTab = (chrome: FakeChrome, tab: Tab, extra: Partial<MessageSender> = {}): MessageSender => ({ id: chrome.runtime.id, frameId: 0, tab, ...extra });
-
-/** Sends one message to the worker as Chrome would, and waits for its answer. */
-async function ask(chrome: FakeChrome, message: unknown, sender: MessageSender): Promise<any> {
-  let answer: unknown;
-  let answered = false;
-  chrome.runtime.onMessage.fire(message, sender, (value) => {
-    answer = value;
-    answered = true;
-  });
-  for (let wait = 0; wait < 200 && !answered; wait++) await Bun.sleep(2);
-  return answered ? answer : "no answer";
-}
-
-/** The person clicks the icon on a tab: the worker adds Critiqs to it. */
-async function clickIcon(chrome: FakeChrome, tab: Tab) {
-  chrome.action.onClicked.fire(tab);
-  await settle(10);
-}
-
-const storedSession = (extra: Record<string, unknown> = {}) => ({
-  accessToken: accessToken("Dana", 0),
-  refreshToken: `stored-refresh-${"s".repeat(40)}`,
-  expiresAt: Date.now() + 15 * 60_000,
-  sessionEndsAt: Date.now() + 86_400_000,
-  reviewer: { id: "dana", name: "Dana", email: "dana@example.com" },
-  ...extra,
-});
-const signIn = (chrome: FakeChrome, extra: Record<string, unknown> = {}) => chrome.storage.local.items.set(sessionKey(SIGN_IN), storedSession(extra));
-
-// ---------------------------------------------------------------------------
 // 1. The storage lock
 
 test("case 1: the worker's first use of storage locks it to trusted contexts, and a restart locks it again", async () => {
@@ -100,7 +64,6 @@ test("case 1: no request is answered, and nothing is read, before the lock has t
   expect(answered).toBe(true);
 });
 
-// ---------------------------------------------------------------------------
 // 2. The session view
 
 test("case 2: critiqs:session answers the reviewer and no token; signed out it answers null", async () => {
@@ -119,7 +82,6 @@ test("case 2: critiqs:session answers the reviewer and no token; signed out it a
   expect(await ask(chrome, { type: "critiqs:session" }, fromTab(chrome, tabOf(7)))).toEqual({ signIn: { state: "ended" } });
 });
 
-// ---------------------------------------------------------------------------
 // 3. Access tokens, and to whom
 
 test("case 3: an access token goes to the top frame of a tab Critiqs was opened in, and force renews it", async () => {
@@ -203,7 +165,6 @@ test("case 3: a tab on a site the person allowed gets a token with no click", as
   expect(await ask(chrome, { type: "critiqs:token", force: false }, fromTab(chrome, tabOf(7)))).toMatchObject({ signIn: { state: "good" }, token: storedSession().accessToken });
 });
 
-// ---------------------------------------------------------------------------
 // 4. Signing in through a handle, from the sign-in frame
 
 test("case 4: email answers a handle and the development code, never the attempt key; the code signs in through the handle", async () => {
@@ -272,12 +233,11 @@ test("case 4: a handle outlives the worker stopping between the email and the co
   const frame = await signInFrame(chrome, tabOf(7));
   const sent = await ask(chrome, { type: "critiqs:sign-in/email", email: "dana@example.com" }, frame);
   // Chrome stops the idle worker while the person reads their email; the code, from the same frame, wakes a new one.
-  chrome.runtime.onMessage = (await import("./fake-chrome.ts")).fakeEvent();
+  chrome.runtime.onMessage = fakeEvent();
   startWorker(chrome, BACKEND);
   expect(await ask(chrome, { type: "critiqs:sign-in/code", handle: sent.handle, code: DEVELOPMENT_CODE }, frame)).toEqual({ status: "signed-in" });
 });
 
-// ---------------------------------------------------------------------------
 // 5. The project, from Chrome's own address for the tab
 
 test("case 5: the project lookup uses the tab's address from Chrome, whatever the message names", async () => {
@@ -333,7 +293,6 @@ test("case 5: signed out, or on an address no project lists, the lookup says so 
   expect(backend.calls).toEqual([]);
 });
 
-// ---------------------------------------------------------------------------
 // 6. Screenshots
 
 test("case 6: critiqs:capture answers a PNG of the sender's own tab, and nothing when another tab is in front", async () => {
@@ -352,7 +311,6 @@ test("case 6: critiqs:capture answers a PNG of the sender's own tab, and nothing
   expect(await ask(chrome, { type: "critiqs:capture" }, page)).toEqual({ image: null });
 });
 
-// ---------------------------------------------------------------------------
 // 7. Session changes reach every tab
 
 test("case 7: signing out and changing the name reach every tab with Critiqs open", async () => {
@@ -401,7 +359,6 @@ test("case 7: signing in, renaming or out elsewhere in the extension reaches eve
   expect(chrome.tabMessages.map(([tabId]) => tabId).sort()).toEqual([7, 9]);
 });
 
-// ---------------------------------------------------------------------------
 // The sender gate for the rest
 
 test("every request from a frame, another extension, or a tab Critiqs isn't open in is refused", async () => {
@@ -485,7 +442,6 @@ test("pages with no origin of their own, such as file:// pages, are told apart b
 test("the sign-in frame is told whether its card offers Not now: only the card asked for after the sign-in ended", async () => {
   const { chrome } = setUp();
   await clickIcon(chrome, tabOf(7));
-  const { fakePort } = await import("./fake-chrome.ts");
   for (const closable of [false, true]) {
     const card = await ask(chrome, { type: "critiqs:card", closable }, fromTab(chrome, tabOf(7)));
     const extension = `chrome-extension://${chrome.runtime.id}`;
@@ -496,7 +452,6 @@ test("the sign-in frame is told whether its card offers Not now: only the card a
   }
 });
 
-// ---------------------------------------------------------------------------
 // A sign-in that ends while a page stays open (tier-2 addendum, T9)
 
 test("T9: the session answer gives the session's end on this computer's clock; a renewal the service fails is can't tell, while past the end the sign-in has ended", async () => {
@@ -523,8 +478,7 @@ test("T9: the session answer gives the session's end on this computer's clock; a
   expect(await ask(chrome, { type: "critiqs:session" }, tab)).toEqual({ signIn: { state: "ended" } });
 });
 
-test("a new sign-in by the same reviewer is told to every tab, even before the ended session was cleared; a renewal isn't", async () => {
-  const { tellsTabs } = await import("../src/worker.ts");
+test("a new sign-in by the same reviewer is told to every tab, even before the ended session was cleared; a renewal isn't", () => {
   const key = sessionKey(SIGN_IN);
   const ended = storedSession({ sessionEndsAt: Date.now() - 1 });
   const again = storedSession({ refreshToken: `new-refresh-${"n".repeat(40)}`, sessionEndsAt: Date.now() + 90 * 86_400_000 });
@@ -538,7 +492,6 @@ test("a new sign-in by the same reviewer is told to every tab, even before the e
 });
 
 test("a token answer never carries a token beside anything but good, even if the session ended while it was fetched", async () => {
-  const { overlayRouter, openKey } = await import("../src/overlay-router.ts");
   const chrome = fakeChrome();
   chrome.behavior.tab = () => tabOf(7);
   await chrome.storage.session.set({ [openKey(7)]: { origin: ORIGIN } });
