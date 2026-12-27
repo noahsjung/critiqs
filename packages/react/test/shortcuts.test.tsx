@@ -153,9 +153,9 @@ test.each(["body", "button"])("typing as soon as the comment box opens with the 
   try {
     expect(composer(shadow) !== null).toBe(true);
     if (start === "button") expect(document.activeElement).toBe(button);
-    for (const key of "mOn cv") await pressLetter(shadow.activeElement ?? document.activeElement!, key);
+    for (const key of "move c") await pressLetter(shadow.activeElement ?? document.activeElement!, key);
     expect(pressed(shadow, "Comment mode")).toBe("true");
-    expect(fieldText(commentField(composer(shadow)!)!)).toBe("mOn cv");
+    expect(fieldText(commentField(composer(shadow)!)!)).toBe("move c");
   } finally {
     await act(async () => capture.resolve(null));
     await frames();
