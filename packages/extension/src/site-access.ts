@@ -104,14 +104,16 @@ export async function stopShowingAutomatically(chrome: Api, origin: string): Pro
  * still grants, and forgets the others (access removed in Chrome's own
  * settings). The worker calls it at each start, after closing storage.
  */
-export async function restoreSites(chrome: Api): Promise<void> {
+export async function restoreSites(chrome: Api): Promise<Set<string>> {
+  const restored = new Set<string>();
   const sites = await autoSites(chrome);
   const kept: string[] = [];
   for (const origin of sites) {
     if (!(await chrome.permissions.contains({ origins: [sitePattern(origin)] }).catch(() => false))) continue;
     kept.push(origin);
     const registered = await chrome.scripting.getRegisteredContentScripts({ ids: [siteScriptId(origin)] }).catch(() => []);
-    if (registered.length === 0) await register(chrome, origin).catch(() => undefined);
+    if (registered.length === 0) await register(chrome, origin).then(() => restored.add(origin), () => undefined);
   }
   if (kept.length !== sites.length) await chrome.storage.local.set({ [AUTO_SITES]: kept }).catch(() => undefined);
+  return restored;
 }

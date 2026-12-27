@@ -261,7 +261,7 @@ export function MentionInput({
     const root = field.current?.getRootNode();
     initialActive.current = root instanceof ShadowRoot ? root.activeElement : null;
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = field.current;
     if (element === null || !autoFocus || didAutoFocus.current) return;
     didAutoFocus.current = true;

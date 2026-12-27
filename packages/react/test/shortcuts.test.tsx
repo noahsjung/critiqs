@@ -156,6 +156,7 @@ test("typing as soon as the comment box opens writes the whole draft while the s
     expect(fieldText(commentField(composer(shadow)!)!)).toBe("On cvm");
   } finally {
     await act(async () => capture.resolve(null));
+    await frames();
   }
 });
 

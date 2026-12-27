@@ -212,7 +212,9 @@ test("a browser restart covers pages already loaded on an automatic site, after 
   chrome.storage.local.setAccessLevel = () => lock.promise;
   chrome.granted.add(sitePattern(ORIGIN));
   chrome.storage.local.items.set(AUTO_SITES, [ORIGIN]);
-  chrome.behavior.tabs = () => [tabOf(7), tabOf(8, "https://elsewhere.example/"), tabOf(9)];
+  chrome.behavior.tabs = () => [tabOf(7), tabOf(8, "https://elsewhere.example/"), tabOf(9), tabOf(10), tabOf(11)];
+  chrome.storage.session.items.set("hidden:10", true);
+  chrome.behavior.tab = (id) => id === 11 ? tabOf(id, "https://elsewhere.example/") : tabOf(id);
   chrome.behavior.tabReply = async (id) => ({ present: id === 9 });
   startWorker(chrome, BACKEND);
   chrome.runtime.onStartup.fire();
