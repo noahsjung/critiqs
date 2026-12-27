@@ -10,7 +10,9 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const deadlineModule = "../src/page-layer/deadlines.ts";
 beforeEach(async () => {
   const original = { ...(await import(deadlineModule)) };
-  onTestFinished(() => mock.module(deadlineModule, () => original));
+  onTestFinished(async () => {
+    await mock.module(deadlineModule, () => original);
+  });
   await mock.module(deadlineModule, () => ({ PAGE_ANSWER_MS: 30, PAGE_CAPTURE_MS: 30 }));
 });
 afterEach(unmountPanel);
