@@ -1,13 +1,20 @@
-import { afterEach, expect, mock, test } from "bun:test";
+import { afterEach, beforeEach, expect, mock, onTestFinished, test } from "bun:test";
 import { act } from "react";
+import { measured, saveCommentOnScriptedPage, unmountPanel } from "./scripted-page.tsx";
 
 // A frame that loads a page without Critiqs never answers, and no other page
 // layer takes over to cancel what was waiting: saving a comment gives up after
 // a deadline and says why, instead of staying "Saving…".
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-mock.module("../src/page-layer/deadlines.ts", () => ({ PAGE_ANSWER_MS: 30, PAGE_CAPTURE_MS: 30 }));
-const { measured, saveCommentOnScriptedPage, unmountPanel } = await import("./scripted-page.tsx");
+const deadlineModule = "../src/page-layer/deadlines.ts";
+beforeEach(async () => {
+  const original = { ...(await import(deadlineModule)) };
+  onTestFinished(async () => {
+    await mock.module(deadlineModule, () => original);
+  });
+  await mock.module(deadlineModule, () => ({ PAGE_ANSWER_MS: 30, PAGE_CAPTURE_MS: 30 }));
+});
 afterEach(unmountPanel);
 
 test("a page that never answers ends the save with an error the reviewer can act on", async () => {
