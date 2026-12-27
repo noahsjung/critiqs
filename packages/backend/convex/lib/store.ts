@@ -199,11 +199,18 @@ export function convexStore(ctx: QueryCtx | MutationCtx): Store {
           .query("projectMemberships")
           .withIndex("by_organization_user", (q) => q.eq("organizationId", organizationId as Id<"organizations">).eq("userId", userId as Id<"users">))
           .take(limit),
-      forOrganization: async (organizationId, limit) =>
-        await db
-          .query("projectMemberships")
-          .withIndex("by_organization_user", (q) => q.eq("organizationId", organizationId as Id<"organizations">))
-          .take(limit),
+      activeCounts: async (organizationId) => {
+        const org = organizationId as Id<"organizations">;
+        const active = new Set<Id<"projects">>();
+        for await (const project of db.query("projects").withIndex("by_organization_deleted", (q) => q.eq("organizationId", org).eq("deletedAt", undefined))) {
+          active.add(project._id);
+        }
+        const counts = new Map<string, number>();
+        for await (const grant of db.query("projectMemberships").withIndex("by_organization_user", (q) => q.eq("organizationId", org))) {
+          if (active.has(grant.projectId)) counts.set(grant.userId, (counts.get(grant.userId) ?? 0) + 1);
+        }
+        return counts;
+      },
       deleteForUserInOrganization: async (organizationId, userId) => {
         const rows = await db
           .query("projectMemberships")
@@ -353,16 +360,25 @@ export function convexStore(ctx: QueryCtx | MutationCtx): Store {
             .paginate(bounded(request)),
           (project) => project,
         ),
-      createdIn: async (userId, organizationId, limit) =>
-        await db
-          .query("projects")
-          .withIndex("by_creator_organization_deleted", (q) =>
-            q
-              .eq("createdBy", userId as Id<"users">)
-              .eq("organizationId", organizationId === null ? undefined : (organizationId as Id<"organizations">))
-              .eq("deletedAt", undefined),
-          )
-          .take(limit),
+      createdIn: async (userId, organizationId, { scope, deleted, limit }) => {
+        const creator = userId as Id<"users">;
+        const projects = db.query("projects").withIndex("by_creator_organization_deleted", (q) => {
+          const owned = q.eq("createdBy", creator).eq("organizationId", organizationId === null ? undefined : (organizationId as Id<"organizations">));
+          return deleted ? owned.gt("deletedAt", 0) : owned.eq("deletedAt", undefined);
+        }).order(deleted ? "desc" : "asc");
+        const result = [];
+        for await (const project of projects) {
+          if (scope === "specific" || (scope !== "admin" && project.reviewAccess === "invited")) {
+            const grant = await db.query("projectMemberships")
+              .withIndex("by_project_user", (q) => q.eq("projectId", project._id).eq("userId", creator))
+              .unique();
+            if (grant === null) continue;
+          }
+          result.push(project);
+          if (result.length === limit) break;
+        }
+        return result;
+      },
       inOrganization: async (organizationId, limit) =>
         await db
           .query("projects")
@@ -377,7 +393,6 @@ export function convexStore(ctx: QueryCtx | MutationCtx): Store {
           for await (const grant of grants) {
             const project = await db.get(grant.projectId);
             if (project === null || project.deletedAt !== undefined || project.organizationId !== organizationId) continue;
-            if (selection.creatorOnly && project.createdBy !== userId) continue;
             rows.push({ project, explicit: true });
             if (rows.length === selection.limit) break;
           }
@@ -385,12 +400,9 @@ export function convexStore(ctx: QueryCtx | MutationCtx): Store {
         }
         const granted = new Set<Id<"projects">>();
         for await (const grant of grants) granted.add(grant.projectId);
-        const org = organizationId as Id<"organizations">;
-        const active = selection !== "report" && selection.creatorOnly
-          ? db.query("projects").withIndex("by_creator_organization_deleted", (q) =>
-              q.eq("createdBy", userId as Id<"users">).eq("organizationId", org).eq("deletedAt", undefined),
-            )
-          : db.query("projects").withIndex("by_organization_deleted", (q) => q.eq("organizationId", org).eq("deletedAt", undefined));
+        const active = db.query("projects").withIndex("by_organization_deleted", (q) =>
+          q.eq("organizationId", organizationId as Id<"organizations">).eq("deletedAt", undefined),
+        );
         for await (const project of active) {
           const explicit = granted.has(project._id);
           if (selection !== "report" && project.reviewAccess === "invited" && !explicit) continue;
@@ -403,17 +415,6 @@ export function convexStore(ctx: QueryCtx | MutationCtx): Store {
         await db
           .query("projects")
           .withIndex("by_organization_deleted", (q) => q.eq("organizationId", organizationId as Id<"organizations">).gt("deletedAt", 0))
-          .order("desc")
-          .take(limit),
-      deletedCreatedIn: async (userId, organizationId, limit) =>
-        await db
-          .query("projects")
-          .withIndex("by_creator_organization_deleted", (q) =>
-            q
-              .eq("createdBy", userId as Id<"users">)
-              .eq("organizationId", organizationId === null ? undefined : (organizationId as Id<"organizations">))
-              .gt("deletedAt", 0),
-          )
           .order("desc")
           .take(limit),
       byThumbnailFile: async (fileId) =>

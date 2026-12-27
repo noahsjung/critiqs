@@ -42,6 +42,7 @@ import { planFor, requireRoom, usageDay, usageSummary, useQuota } from "./limits
 import { checkThreadMockup } from "./mockups.ts";
 import {
   acceptPendingInvites,
+  adoptProject,
   canOpenThreadPage,
   canReview,
   effectiveProjectScope,
@@ -385,9 +386,13 @@ export async function setReviewAccess(
   now = Date.now(),
 ): Promise<void> {
   const user = await requireUser(store, identity);
-  const project = await requireProject(store, user, args.projectId);
+  let project = await requireProject(store, user, args.projectId);
   await requireManager(store, project, user._id, "Only the project's owners can change who can review it.");
   if (!REVIEW_ACCESS.includes(args.reviewAccess)) fail("invalid", "Choose anyone who signs in, members of the organization, or invited people only.");
+  if (args.reviewAccess === "invited" && project.organizationId === undefined) {
+    await adoptProject(store, project._id, now);
+    project = (await store.projects.get(project._id)) ?? project;
+  }
   if (args.reviewAccess === "invited" && project.organizationId !== undefined) {
     // Only preserve access for a creator who currently belongs to the project team (never re-add a creator whom an admin already removed).
     if (

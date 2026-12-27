@@ -86,6 +86,16 @@ export async function projectOrganization(store: Store, project: ProjectRecord):
   return organization !== null ? { account: accountOf(organization), organization } : await homeOf(store, project.createdBy);
 }
 
+/** Before adoption a project inherits its creator's home, just as it does on a direct read. */
+export async function legacyProjects(store: Store, user: UserRecord, deleted: boolean, limit: number): Promise<ProjectRecord[]> {
+  const home = await storedHome(store, user);
+  if (home === null) return store.projects.createdIn(user._id, null, { scope: "admin", deleted, limit });
+  const member = await store.memberships.find(home._id, user._id);
+  if (member === null) return [];
+  const scope = member.role === "admin" ? "admin" : effectiveProjectScope(member);
+  return store.projects.createdIn(user._id, null, { scope, deleted, limit });
+}
+
 /** Effective project scope for an organization membership; admins always have `"all"`. */
 export function effectiveProjectScope(membership: Pick<MembershipRecord, "role" | "projectScope">): ProjectScope {
   return membership.role === "admin" ? "all" : (membership.projectScope ?? "all");
@@ -407,7 +417,6 @@ export const MAX_INVITE_EMAILS_PER_HOUR = 100;
 const MAX_ACCEPTED = 100;
 const MAX_ACCEPTED_PROJECT_INVITES = 100;
 const MAX_ORG_INVITE_PROJECTS = 100;
-const MAX_ORG_PROJECT_MEMBERSHIPS = 5_000;
 export const MAX_ORGANIZATION_NAME = 80;
 const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/;
 
@@ -450,19 +459,12 @@ export async function getOrganization(store: Store, identity: Identity | null, a
   if (user === null) fail("not-found", NOT_IN_IT);
   const { organization, membership } = await requireMembership(store, args.organizationId, user._id);
   const admin = membership.role === "admin";
-  const explicitCounts = new Map<string, number>();
+  const explicitCounts = admin ? await store.projectMemberships.activeCounts(organization._id) : new Map<string, number>();
   const projectCache = new Map<string, ProjectRecord | null>();
   const getProjectCached = async (projectId: string): Promise<ProjectRecord | null> => {
     if (!projectCache.has(projectId)) projectCache.set(projectId, await store.projects.get(projectId));
     return projectCache.get(projectId)!;
   };
-  if (admin) {
-    for (const row of await store.projectMemberships.forOrganization(organization._id, MAX_ORG_PROJECT_MEMBERSHIPS)) {
-      const project = await getProjectCached(row.projectId);
-      if (project === null || isProjectDeleted(project) || project.organizationId !== organization._id) continue;
-      explicitCounts.set(row.userId, (explicitCounts.get(row.userId) ?? 0) + 1);
-    }
-  }
   const members: OrganizationMember[] = [];
   for (const each of await store.memberships.forOrganization(organization._id, MAX_MEMBERS)) {
     const person = await store.users.get(each.userId);

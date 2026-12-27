@@ -9,7 +9,7 @@ import {
 import { fail } from "./errors.ts";
 import { releaseTotalUsage, usageKey, useTotalQuota } from "./limits.ts";
 import { currentReviewer, projectInfo, requireUser } from "./operations.ts";
-import { projectAccess, projectOrganization, projectQuota, projectRole, shorten } from "./organizations.ts";
+import { effectiveProjectScope, legacyProjects, projectAccess, projectOrganization, projectQuota, projectRole, shorten } from "./organizations.ts";
 import { MAX_MEMBERSHIPS_LISTED } from "./project-addresses.ts";
 import type { ServerStore } from "./server-store.ts";
 import { escapeHtml, type MailMessage, normalizeEmail } from "./signin.ts";
@@ -133,13 +133,13 @@ export async function listDeletedProjects(
     const rows =
       membership.role === "admin"
         ? await store.projects.deletedInOrganization(membership.organizationId, room())
-        : await store.projects.deletedCreatedIn(user._id, membership.organizationId, room());
+        : await store.projects.createdIn(user._id, membership.organizationId, { scope: effectiveProjectScope(membership), deleted: true, limit: room() });
     for (const project of rows) {
       if (isRestorable(project, now)) found.set(project._id, project);
     }
   }
   if (room() > 0) {
-    for (const project of await store.projects.deletedCreatedIn(user._id, null, room())) {
+    for (const project of await legacyProjects(store, user, true, room())) {
       if (isRestorable(project, now)) found.set(project._id, project);
     }
   }

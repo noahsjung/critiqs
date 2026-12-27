@@ -1007,8 +1007,8 @@ export interface Store {
     forProject(projectId: string): Promise<ProjectMembershipRecord[]>;
     /** Explicit project memberships for one user in one organization, oldest first; at most `limit`. */
     forUserInOrganization(userId: string, organizationId: string, limit: number): Promise<ProjectMembershipRecord[]>;
-    /** All explicit project memberships in an organization, oldest first; at most `limit`. */
-    forOrganization(organizationId: string, limit: number): Promise<ProjectMembershipRecord[]>;
+    /** Active projects explicitly granted to each member, without a display cutoff. */
+    activeCounts(organizationId: string): Promise<Map<string, number>>;
     /** Atomically removes every explicit project membership for `(organizationId, userId)`. */
     deleteForUserInOrganization(organizationId: string, userId: string): Promise<void>;
   };
@@ -1060,20 +1060,22 @@ export interface Store {
     patch(id: string, changes: ProjectChanges): Promise<void>;
     /** Active (non-deleted) projects a reviewer created, oldest first. */
     listByCreator(userId: string, request: PageRequest): Promise<PageResult<ProjectRecord>>;
-    /** Active (non-deleted) projects a reviewer created in an organization (null: from before organizations), oldest first; at most `limit`. */
-    createdIn(userId: string, organizationId: string | null, limit: number): Promise<ProjectRecord[]>;
+    /** Projects the creator still manages, before the limit. Null organization selects pre-organization projects. */
+    createdIn(
+      userId: string,
+      organizationId: string | null,
+      options: { scope: "admin" | ProjectScope; deleted: boolean; limit: number },
+    ): Promise<ProjectRecord[]>;
     /** An organization's active (non-deleted) projects, oldest first; at most `limit`. */
     inOrganization(organizationId: string, limit: number): Promise<ProjectRecord[]>;
-    /** All active projects and their grants for an admin's report, or visible workspace or creator-owned projects up to the limit. */
+    /** All active projects and their grants for an admin's report, or visible workspace projects up to the limit. */
     withMembership(
       organizationId: string,
       userId: string,
-      selection: "report" | { scope: ProjectScope; limit: number; creatorOnly?: boolean },
+      selection: "report" | { scope: ProjectScope; limit: number },
     ): Promise<{ project: ProjectRecord; explicit: boolean }[]>;
     /** An organization's soft-deleted projects, newest deleted first; at most `limit`. */
     deletedInOrganization(organizationId: string, limit: number): Promise<ProjectRecord[]>;
-    /** Soft-deleted projects a reviewer created in an organization (null: from before organizations), newest deleted first; at most `limit`. */
-    deletedCreatedIn(userId: string, organizationId: string | null, limit: number): Promise<ProjectRecord[]>;
     /** The project whose thumbnail is this stored file, if any. */
     byThumbnailFile(fileId: string): Promise<ProjectRecord | null>;
   };

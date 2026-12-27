@@ -681,13 +681,15 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
             [organizationId, userId, limit],
           )
         ).map(projectMembership),
-      forOrganization: async (organizationId, limit) =>
-        (
-          await sql.all<ProjectMembershipRow>(
-            "SELECT * FROM project_memberships WHERE organization_id = ? ORDER BY seq LIMIT ?",
-            [organizationId, limit],
-          )
-        ).map(projectMembership),
+      activeCounts: async (organizationId) => {
+        const rows = await sql.all<{ user_id: string; total: number | string }>(
+          `SELECT m.user_id, COUNT(*) AS total FROM project_memberships m
+           JOIN projects p ON p.id = m.project_id AND p.organization_id = m.organization_id
+           WHERE m.organization_id = ? AND p.deleted_at IS NULL GROUP BY m.user_id`,
+          [organizationId],
+        );
+        return new Map(rows.map((row) => [row.user_id, Number(row.total)]));
+      },
       deleteForUserInOrganization: async (organizationId, userId) =>
         sql.run("DELETE FROM project_memberships WHERE organization_id = ? AND user_id = ?", [organizationId, userId]),
     },
@@ -871,11 +873,21 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
         }),
       listByCreator: async (userId, request) =>
         page<ProjectRow, ProjectRecord>("SELECT * FROM projects WHERE created_by = ? AND deleted_at IS NULL", [userId], request, project),
-      createdIn: async (userId, organizationId, limit) =>
-        (organizationId === null
-          ? await sql.all<ProjectRow>("SELECT * FROM projects WHERE created_by = ? AND organization_id IS NULL AND deleted_at IS NULL ORDER BY seq LIMIT ?", [userId, limit])
-          : await sql.all<ProjectRow>("SELECT * FROM projects WHERE created_by = ? AND organization_id = ? AND deleted_at IS NULL ORDER BY seq LIMIT ?", [userId, organizationId, limit])
-        ).map(project),
+      createdIn: async (userId, organizationId, { scope, deleted, limit }) => {
+        const params: SqlParam[] = [userId];
+        let query = "SELECT p.* FROM projects p WHERE p.created_by = ?";
+        if (organizationId === null) query += " AND p.organization_id IS NULL";
+        else {
+          query += " AND p.organization_id = ?";
+          params.push(organizationId);
+        }
+        if (scope !== "admin") {
+          const explicit = "EXISTS (SELECT 1 FROM project_memberships m WHERE m.project_id = p.id AND m.user_id = p.created_by)";
+          query += scope === "specific" ? ` AND ${explicit}` : ` AND (p.review_access IS NULL OR p.review_access <> 'invited' OR ${explicit})`;
+        }
+        query += deleted ? " AND p.deleted_at IS NOT NULL ORDER BY p.deleted_at DESC, p.seq DESC LIMIT ?" : " AND p.deleted_at IS NULL ORDER BY p.seq LIMIT ?";
+        return (await sql.all<ProjectRow>(query, [...params, limit])).map(project);
+      },
       inOrganization: async (organizationId, limit) =>
         (await sql.all<ProjectRow>("SELECT * FROM projects WHERE organization_id = ? AND deleted_at IS NULL ORDER BY seq LIMIT ?", [organizationId, limit])).map(project),
       withMembership: async (organizationId, userId, selection) => {
@@ -884,10 +896,6 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
           LEFT JOIN project_memberships m ON m.project_id = p.id AND m.organization_id = p.organization_id AND m.user_id = ?
           WHERE p.organization_id = ? AND p.deleted_at IS NULL`;
         if (selection !== "report") {
-          if (selection.creatorOnly) {
-            query += " AND p.created_by = ?";
-            params.push(userId);
-          }
           query += selection.scope === "specific"
             ? " AND m.id IS NOT NULL ORDER BY m.seq LIMIT ?"
             : " AND (p.review_access IS NULL OR p.review_access <> 'invited' OR m.id IS NOT NULL) ORDER BY p.seq LIMIT ?";
@@ -898,11 +906,6 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
       },
       deletedInOrganization: async (organizationId, limit) =>
         (await sql.all<ProjectRow>("SELECT * FROM projects WHERE organization_id = ? AND deleted_at IS NOT NULL ORDER BY deleted_at DESC, seq DESC LIMIT ?", [organizationId, limit])).map(project),
-      deletedCreatedIn: async (userId, organizationId, limit) =>
-        (organizationId === null
-          ? await sql.all<ProjectRow>("SELECT * FROM projects WHERE created_by = ? AND organization_id IS NULL AND deleted_at IS NOT NULL ORDER BY deleted_at DESC, seq DESC LIMIT ?", [userId, limit])
-          : await sql.all<ProjectRow>("SELECT * FROM projects WHERE created_by = ? AND organization_id = ? AND deleted_at IS NOT NULL ORDER BY deleted_at DESC, seq DESC LIMIT ?", [userId, organizationId, limit])
-        ).map(project),
       byThumbnailFile: async (fileId) => {
         const row = await sql.get<ProjectRow>("SELECT * FROM projects WHERE thumbnail_file = ? LIMIT 1", [fileId]);
         return row === undefined ? null : project(row);

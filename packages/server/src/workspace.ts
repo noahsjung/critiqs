@@ -1,6 +1,6 @@
 import { isUnread, MAX_ACTIVITY_THREADS, MAX_WORKSPACE_PROJECTS, type ProjectActivity, type Workspace, type WorkspaceProject } from "@critiqs/core";
 import { currentReviewer, projectInfo, requireProject, visibleStatus } from "./operations.ts";
-import { effectiveProjectScope } from "./organizations.ts";
+import { effectiveProjectScope, legacyProjects } from "./organizations.ts";
 import { MAX_MEMBERSHIPS_LISTED } from "./project-addresses.ts";
 import type { Identity, ProjectRecord, Store } from "./store.ts";
 
@@ -40,7 +40,7 @@ export async function listWorkspace(store: Store, identity: Identity | null, opt
   }
   // Projects they created before organizations, until the backfill moves them into one.
   if (room() > 0) {
-    for (const project of await store.projects.createdIn(user._id, null, room())) found.set(project._id, project);
+    for (const project of await legacyProjects(store, user, false, room())) found.set(project._id, project);
   }
   if (found.size > MAX_WORKSPACE_PROJECTS) complete = false;
 
