@@ -199,6 +199,20 @@ export function defineSqlProjectPurgeTests(name: string, fresh: (plans?: Record<
           emailNumber: 0,
           attempts: [{ at: start, answer: "accepted" }],
         });
+        await s.projectMemberships.insert({
+          organizationId: orgId,
+          projectId,
+          userId: leeUser._id,
+          addedBy: danaUser._id,
+          createdAt: start,
+        });
+        await s.projectInvites.insert({
+          organizationId: orgId,
+          projectId,
+          email: `invite-${tokenWord}@example.com`,
+          invitedBy: danaUser._id,
+          createdAt: start,
+        });
       });
 
       return { thumbFile, cap1, cap2, payloadFile, openThreadId, deletedThreadId };
@@ -254,6 +268,8 @@ export function defineSqlProjectPurgeTests(name: string, fresh: (plans?: Record<
     for (const table of [
       "project_addresses",
       "opened_projects",
+      "project_memberships",
+      "project_invites",
       "project_creations",
       "threads",
       "participants",

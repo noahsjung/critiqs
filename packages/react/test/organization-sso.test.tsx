@@ -25,7 +25,7 @@ const asAdmin: OrganizationDetails = {
   name: "Acme",
   role: "admin",
   plan: "Free",
-  members: [{ userId: "dana", name: "Dana", imageUrl: null, email: "dana@example.com", role: "admin", you: true }],
+  members: [{ userId: "dana", name: "Dana", imageUrl: null, email: "dana@example.com", role: "admin", projectScope: "all", you: true }],
   invites: [],
 };
 const asMember: OrganizationDetails = {
@@ -33,7 +33,7 @@ const asMember: OrganizationDetails = {
   name: "Studio",
   role: "member",
   plan: "Plus",
-  members: [{ userId: "dana", name: "Dana", imageUrl: null, email: null, role: "member", you: true }],
+  members: [{ userId: "dana", name: "Dana", imageUrl: null, email: null, role: "member", projectScope: "all", you: true }],
   invites: [],
 };
 const settings = (overrides: Partial<OrganizationSsoSettings> = {}): OrganizationSsoState => ({

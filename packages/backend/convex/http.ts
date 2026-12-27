@@ -202,6 +202,7 @@ http.route({
         overageCap: true,
         reviewAccess: true,
         startupVisibility: true,
+        projectAccess: true,
         threadPages: true,
         ...(threadPageWebsite() === null ? {} : { website: threadPageWebsite() }),
         panelSignIn: true,

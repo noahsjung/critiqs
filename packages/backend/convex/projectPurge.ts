@@ -356,6 +356,12 @@ export const purgeDbBatch = internalMutation({
     await deleteDocs(await ctx.db.query("openedProjects").withIndex("by_project", (q) => q.eq("projectId", projectId)).take(remaining));
     if (remaining <= 0) return { status: "more", prefCursor: null };
 
+    await deleteDocs(await ctx.db.query("projectMemberships").withIndex("by_project", (q) => q.eq("projectId", projectId)).take(remaining));
+    if (remaining <= 0) return { status: "more", prefCursor: null };
+
+    await deleteDocs(await ctx.db.query("projectInvites").withIndex("by_project_email", (q) => q.eq("projectId", projectId)).take(remaining));
+    if (remaining <= 0) return { status: "more", prefCursor: null };
+
     await deleteDocs(await ctx.db.query("aiSettings").withIndex("by_project", (q) => q.eq("projectId", projectId)).take(remaining));
     if (remaining <= 0) return { status: "more", prefCursor: null };
 

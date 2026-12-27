@@ -1,6 +1,6 @@
 import { isUnread, MAX_ACTIVITY_THREADS, MAX_WORKSPACE_PROJECTS, type ProjectActivity, type Workspace, type WorkspaceProject } from "@critiqs/core";
 import { currentReviewer, projectInfo, requireProject, visibleStatus } from "./operations.ts";
-import { canReview } from "./organizations.ts";
+import { effectiveProjectScope, inProjectTeam, isProjectDeleted } from "./organizations.ts";
 import { MAX_MEMBERSHIPS_LISTED } from "./project-addresses.ts";
 import type { Identity, ProjectRecord, Store } from "./store.ts";
 
@@ -10,12 +10,12 @@ import type { Identity, ProjectRecord, Store } from "./store.ts";
 // link's key, never through here.
 
 /**
- * The signed-in person's projects, newest activity first: every project in
- * each organization they belong to, admin or member, and those they created
- * before organizations. Each is a project they may review (`canReview`), with
- * `isOwner` and `organization` as every other read reports them. Signed out,
- * or before their first change, it is empty. At most
- * `MAX_WORKSPACE_PROJECTS`; `complete` is false when there may be more.
+ * The signed-in person's projects, newest activity first: every project they are
+ * on the team for (`inProjectTeam`) across their organizations, and those they
+ * created before organizations. Uninvited `specific` members never see `"anyone"`
+ * org projects here, and query via `projectMemberships.forUserInOrganization` to
+ * avoid truncation. Signed out, or before their first change, it is empty. At
+ * most `MAX_WORKSPACE_PROJECTS`; `complete` is false when there may be more.
  * With `thumbnailUrl`, each project carries its thumbnail: that protected
  * address for its image (the backend's own capture route, given the
  * thumbnail's `thumbnailVersion`), when it was saved and where it came from,
@@ -32,7 +32,20 @@ export async function listWorkspace(store: Store, identity: Identity | null, opt
   let complete = memberships.length <= MAX_MEMBERSHIPS_LISTED;
   for (const membership of memberships.slice(0, MAX_MEMBERSHIPS_LISTED)) {
     if (room() <= 0) break;
-    for (const project of await store.projects.inOrganization(membership.organizationId, room())) found.set(project._id, project);
+    if (membership.role !== "admin" && effectiveProjectScope(membership) === "specific") {
+      // Query explicit project memberships directly so specific-scope members never scan unrelated org projects or hit MAX_WORKSPACE_PROJECTS truncation.
+      const explicit = await store.projectMemberships.forUserInOrganization(user._id, membership.organizationId, MAX_WORKSPACE_PROJECTS + 1);
+      if (explicit.length > MAX_WORKSPACE_PROJECTS) complete = false;
+      for (const row of explicit) {
+        if (room() <= 0) break;
+        const project = await store.projects.get(row.projectId);
+        if (project !== null && !isProjectDeleted(project) && project.organizationId === membership.organizationId) {
+          found.set(project._id, project);
+        }
+      }
+    } else {
+      for (const project of await store.projects.inOrganization(membership.organizationId, room())) found.set(project._id, project);
+    }
   }
   // Projects they created before organizations, until the backfill moves them into one.
   if (room() > 0) {
@@ -42,7 +55,7 @@ export async function listWorkspace(store: Store, identity: Identity | null, opt
 
   const listed = await Promise.all(
     [...found.values()].map(async (project) => {
-      if (!(await canReview(store, project, user._id))) return null;
+      if (!(await inProjectTeam(store, project, user._id))) return null;
       const [latest] = await store.threads.recent(project._id, 1);
       return { project, lastActivityAt: latest?.lastMessageAt ?? null };
     }),
