@@ -14,7 +14,7 @@ import {
 } from "@critiqs/core";
 import { fail } from "./errors.ts";
 import { currentReviewer, projectInfo, requireProject, requireUser } from "./operations.ts";
-import { adoptProject, canReview, inProjectTeam, projectAccess } from "./organizations.ts";
+import { adoptProject, canReview, effectiveProjectScope, inProjectTeam, projectAccess } from "./organizations.ts";
 import { siteForms } from "./site-key.ts";
 import { type SiteOptions, siteOrigin } from "./sites.ts";
 import type { Identity, ProjectAddressRecord, ProjectRecord, Store } from "./store.ts";
@@ -243,15 +243,13 @@ export async function listManageableProjects(store: Store, identity: Identity | 
   // Each read returns only projects the person manages: all of an organization's for its admins, and a member's own.
   for (const membership of memberships.slice(0, MAX_MEMBERSHIPS_LISTED)) {
     if (full()) break;
-    const projects =
-      membership.role === "admin"
-        ? await store.projects.inOrganization(membership.organizationId, MAX_MANAGEABLE_PROJECTS + 1)
-        : await store.projects.createdIn(user._id, membership.organizationId, MAX_MANAGEABLE_PROJECTS + 1);
-    for (const project of projects) {
-      if (membership.role === "admin" || (await projectAccess(store, project, user._id)) === "manage") {
-        found.set(project._id, project);
-      }
-    }
+    const limit = MAX_MANAGEABLE_PROJECTS + 1 - found.size;
+    const projects = membership.role === "admin"
+      ? await store.projects.inOrganization(membership.organizationId, limit)
+      : (await store.projects.withMembership(membership.organizationId, user._id, {
+          scope: effectiveProjectScope(membership), creatorOnly: true, limit,
+        })).map(({ project }) => project);
+    for (const project of projects) found.set(project._id, project);
   }
   // Projects they created before organizations, until the backfill moves them into one.
   if (!full()) {

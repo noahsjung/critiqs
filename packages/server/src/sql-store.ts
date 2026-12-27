@@ -649,7 +649,10 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
           .all<MembershipRow>("SELECT * FROM memberships WHERE organization_id = ? AND role = 'admin' ORDER BY seq LIMIT ?", [organizationId, limit]))
           .map(membership),
       forOrganization: async (organizationId, limit) =>
-        (await sql.all<MembershipRow>("SELECT * FROM memberships WHERE organization_id = ? ORDER BY seq LIMIT ?", [organizationId, limit])).map(membership),
+        (await sql.all<MembershipRow>(
+          "SELECT * FROM memberships WHERE organization_id = ? ORDER BY seq" + (limit === undefined ? "" : " LIMIT ?"),
+          limit === undefined ? [organizationId] : [organizationId, limit],
+        )).map(membership),
     },
     projectMemberships: {
       find: async (projectId, userId) => {
@@ -669,10 +672,8 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
         return stored?.id ?? id;
       },
       delete: async (id) => sql.run("DELETE FROM project_memberships WHERE id = ?", [id]),
-      forProject: async (projectId, limit) =>
-        (await sql.all<ProjectMembershipRow>("SELECT * FROM project_memberships WHERE project_id = ? ORDER BY seq LIMIT ?", [projectId, limit])).map(
-          projectMembership,
-        ),
+      forProject: async (projectId) =>
+        (await sql.all<ProjectMembershipRow>("SELECT * FROM project_memberships WHERE project_id = ?", [projectId])).map(projectMembership),
       forUserInOrganization: async (userId, organizationId, limit) =>
         (
           await sql.all<ProjectMembershipRow>(
@@ -722,7 +723,9 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
       pendingForOrganization: async (organizationId, limit) =>
         (
           await sql.all<ProjectInviteRow>(
-            "SELECT * FROM project_invites WHERE organization_id = ? AND accepted_at IS NULL ORDER BY seq LIMIT ?",
+            `SELECT i.* FROM project_invites i
+             JOIN projects p ON p.id = i.project_id AND p.organization_id = i.organization_id
+             WHERE i.organization_id = ? AND i.accepted_at IS NULL AND p.deleted_at IS NULL ORDER BY i.seq LIMIT ?`,
             [organizationId, limit],
           )
         ).map(projectInvite),
@@ -881,6 +884,10 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
           LEFT JOIN project_memberships m ON m.project_id = p.id AND m.organization_id = p.organization_id AND m.user_id = ?
           WHERE p.organization_id = ? AND p.deleted_at IS NULL`;
         if (selection !== "report") {
+          if (selection.creatorOnly) {
+            query += " AND p.created_by = ?";
+            params.push(userId);
+          }
           query += selection.scope === "specific"
             ? " AND m.id IS NOT NULL ORDER BY m.seq LIMIT ?"
             : " AND (p.review_access IS NULL OR p.review_access <> 'invited' OR m.id IS NOT NULL) ORDER BY p.seq LIMIT ?";

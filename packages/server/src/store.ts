@@ -976,8 +976,7 @@ export interface Store {
     get(id: string): Promise<UserRecord | null>;
     /**
      * The users with these IDs, by ID, leaving out any that don't exist. As for every read by a list of IDs, an ID given
-     * twice is read once, and the map has no useful order: take the order from the list. A search's authors and a batch of
-     * people to mention are the longest lists sent, up to 200; SQL stores split longer ones across statements.
+     * twice is read once, and the map has no useful order: take the order from the list. SQL stores split long lists across statements.
      */
     getMany(ids: string[]): Promise<Map<string, UserRecord>>;
     insert(user: New<UserRecord>): Promise<string>;
@@ -997,15 +996,15 @@ export interface Store {
     forUser(userId: string, limit: number): Promise<MembershipRecord[]>;
     /** An organization's admins, oldest first; at most `limit`. */
     admins(organizationId: string, limit: number): Promise<MembershipRecord[]>;
-    /** An organization's memberships, oldest first; at most `limit`. */
-    forOrganization(organizationId: string, limit: number): Promise<MembershipRecord[]>;
+    /** An organization's memberships, oldest first, optionally limited for display. */
+    forOrganization(organizationId: string, limit?: number): Promise<MembershipRecord[]>;
   };
   projectMemberships: {
     find(projectId: string, userId: string): Promise<ProjectMembershipRecord | null>;
     insert(membership: New<ProjectMembershipRecord>): Promise<string>;
     delete(id: string): Promise<void>;
-    /** A project's explicit members, oldest first; at most `limit`. */
-    forProject(projectId: string, limit: number): Promise<ProjectMembershipRecord[]>;
+    /** All explicit members of a project. */
+    forProject(projectId: string): Promise<ProjectMembershipRecord[]>;
     /** Explicit project memberships for one user in one organization, oldest first; at most `limit`. */
     forUserInOrganization(userId: string, organizationId: string, limit: number): Promise<ProjectMembershipRecord[]>;
     /** All explicit project memberships in an organization, oldest first; at most `limit`. */
@@ -1022,7 +1021,7 @@ export interface Store {
     delete(id: string): Promise<void>;
     /** Pending invites for a project, oldest first; at most `limit`. */
     pendingForProject(projectId: string, limit: number): Promise<ProjectInviteRecord[]>;
-    /** Pending project invites in an organization, oldest first; at most `limit`. */
+    /** Pending invites to active projects in an organization, oldest first; at most `limit`. */
     pendingForOrganization(organizationId: string, limit: number): Promise<ProjectInviteRecord[]>;
     /** Oldest pending invites for active projects still in the inviting organization. */
     activeForEmail(email: string, limit: number): Promise<ProjectInviteRecord[]>;
@@ -1065,11 +1064,11 @@ export interface Store {
     createdIn(userId: string, organizationId: string | null, limit: number): Promise<ProjectRecord[]>;
     /** An organization's active (non-deleted) projects, oldest first; at most `limit`. */
     inOrganization(organizationId: string, limit: number): Promise<ProjectRecord[]>;
-    /** All active projects and their grants for an admin's report, or only the member's visible workspace rows up to the limit. */
+    /** All active projects and their grants for an admin's report, or visible workspace or creator-owned projects up to the limit. */
     withMembership(
       organizationId: string,
       userId: string,
-      selection: "report" | { scope: ProjectScope; limit: number },
+      selection: "report" | { scope: ProjectScope; limit: number; creatorOnly?: boolean },
     ): Promise<{ project: ProjectRecord; explicit: boolean }[]>;
     /** An organization's soft-deleted projects, newest deleted first; at most `limit`. */
     deletedInOrganization(organizationId: string, limit: number): Promise<ProjectRecord[]>;
