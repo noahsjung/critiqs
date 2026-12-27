@@ -79,7 +79,7 @@ mock.module("modern-screenshot", () => ({
   },
 }));
 
-const { captureView } = await import("../src/capture.ts");
+const { captureView, colorAlpha } = await import("../src/capture.ts");
 const { markSuppliedCapture } = await import("../src/capture-supplied.ts");
 const { SIDEBAR_OPEN_ATTR, SIDEBAR_WIDTH_VAR } = await import("../src/ui/viewport-push.ts");
 
@@ -97,6 +97,7 @@ let lastCanvas: { width: number; height: number } | null = null;
 let drawImageCalls: number[][] = [];
 let strokeRectCalls: number[][] = [];
 let scaleCalls: number[][] = [];
+let painted: string[] = [];
 
 beforeEach(() => {
   copyElements = async () => {};
@@ -109,16 +110,21 @@ beforeEach(() => {
   drawImageCalls = [];
   strokeRectCalls = [];
   scaleCalls = [];
+  painted = [];
   HTMLImageElement.prototype.decode = () => (decodes ? Promise.resolve() : Promise.reject(new Error("EncodingError")));
   const drawing = {
+    fillStyle: "",
     clearRect() {},
     drawImage(_image: unknown, ...args: number[]) {
+      painted.push("page");
       drawImageCalls.push(args);
     },
     scale(x: number, y: number) {
       scaleCalls.push([x, y]);
     },
-    fillRect() {},
+    fillRect(x: number, y: number, w: number, h: number) {
+      painted.push(`${this.fillStyle} ${x},${y},${w},${h}`);
+    },
     strokeRect(x: number, y: number, w: number, h: number) {
       strokeRectCalls.push([x, y, w, h]);
     },
@@ -456,4 +462,230 @@ test("markSuppliedCapture also crops the pushed right-hand strip while keeping m
   expect(lastCanvas).toEqual({ width: 1840, height: 1600 });
   expect(scaleCalls).toEqual([[2, 2]]);
   expect(strokeRectCalls).toEqual([[300 - 20 - 2, 180 - 50 - 2, 84, 28]]);
+});
+
+const NONE = "rgba(0, 0, 0, 0)";
+
+async function withPageColors<T>(
+  colors: {
+    html?: string;
+    htmlImage?: string;
+    htmlContain?: string;
+    htmlContainerType?: string;
+    htmlContentVisibility?: string;
+    body?: string;
+    bodyContain?: string;
+    bodyContainerType?: string;
+    bodyContentVisibility?: string;
+    probe?: string;
+  },
+  run: () => Promise<T>,
+): Promise<T> {
+  const globals = globalThis as { getComputedStyle: typeof getComputedStyle };
+  const original = globals.getComputedStyle;
+  globals.getComputedStyle = ((element: Element, pseudo?: string | null) => {
+    const style = original.call(window, element, pseudo);
+    const key = element.localName === "critiqs-probe" ? "probe" : element.localName;
+    const color = colors[key as "html" | "body" | "probe"];
+    const contain = key === "html" ? colors.htmlContain : key === "body" ? colors.bodyContain : undefined;
+    const containerType = key === "html" ? colors.htmlContainerType : key === "body" ? colors.bodyContainerType : undefined;
+    const contentVisibility = key === "html" ? colors.htmlContentVisibility : key === "body" ? colors.bodyContentVisibility : undefined;
+    if (
+      color === undefined &&
+      contain === undefined &&
+      containerType === undefined &&
+      contentVisibility === undefined &&
+      !(key === "html" && colors.htmlImage !== undefined)
+    ) {
+      return style;
+    }
+    return new Proxy(style, {
+      get(target, name) {
+        if (name === "backgroundColor" && color !== undefined) return color;
+        if (name === "backgroundImage") return key === "html" && colors.htmlImage !== undefined ? colors.htmlImage : "none";
+        if (name === "contain" && contain !== undefined) return contain;
+        if (name === "containerType" && containerType !== undefined) return containerType;
+        if (name === "contentVisibility" && contentVisibility !== undefined) return contentVisibility;
+        const value = Reflect.get(target, name, target) as unknown;
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+  }) as typeof getComputedStyle;
+  try {
+    return await run();
+  } finally {
+    globals.getComputedStyle = original;
+  }
+}
+
+test("colorAlpha parses legacy, CSS Color 4 slash, transparent, and hex alpha notations", () => {
+  expect(colorAlpha("")).toBe(0);
+  expect(colorAlpha("transparent")).toBe(0);
+  expect(colorAlpha("rgba(0, 0, 0, 0)")).toBe(0);
+  expect(colorAlpha("rgba(0,0,0,0.0)")).toBe(0);
+  expect(colorAlpha("rgba(200, 0, 0, 0.5)")).toBe(0.5);
+  expect(colorAlpha("rgba(200, 0, 0, 1)")).toBe(1);
+  expect(colorAlpha("hsla(210, 80%, 50%, 0.4)")).toBe(0.4);
+  expect(colorAlpha("hsla(210, 80%, 50%, 0)")).toBe(0);
+  expect(colorAlpha("rgb(200 0 0 / 50%)")).toBe(0.5);
+  expect(colorAlpha("rgb(200 0 0 / 0%)")).toBe(0);
+  expect(colorAlpha("rgb(200 0 0 / 100%)")).toBe(1);
+  expect(colorAlpha("oklch(0.6 0.2 30 / 0.5)")).toBe(0.5);
+  expect(colorAlpha("color(display-p3 1 0 0 / none)")).toBe(0);
+  expect(colorAlpha("rgb(15, 23, 42)")).toBe(1);
+  expect(colorAlpha("#ffffff")).toBe(1);
+  expect(colorAlpha("#c000")).toBe(0);
+  expect(colorAlpha("#c00f")).toBe(1);
+  expect(colorAlpha("#c8000080")).toBeCloseTo(128 / 255);
+});
+
+test("short-page capture resolves viewport background and avoids double-painting translucent <html> or <body>", async () => {
+  const translucentRed = "rgba(200, 0, 0, 0.5)";
+  const translucentBlue = "hsla(210, 80%, 50%, 0.4)";
+  const translucentOklch = "oklch(0.6 0.2 30 / 0.5)";
+
+  const capture = async (colors: Parameters<typeof withPageColors>[0]) => {
+    painted = [];
+    const copy = document.createElement("html");
+    copy.style.backgroundColor = colors.html ?? NONE;
+    const body = copy.appendChild(document.createElement("body"));
+    body.style.backgroundColor = colors.body ?? NONE;
+    copyElements = async (options) => void (await options.onCloneNode?.(copy));
+    expect(await withPageColors(colors, () => captureView(document.createElement("critiqs-root"), null))).toMatchObject({ status: "captured" });
+    return {
+      behind: painted.slice(0, -1).map((entry) => entry.replace(/ [\d,]+$/, "")),
+      optionBg: (lastOptions as { backgroundColor?: string } | null)?.backgroundColor,
+      htmlBg: copy.style.backgroundColor,
+      bodyBg: body.style.backgroundColor,
+    };
+  };
+
+  // Opaque light body-only page.
+  expect(await capture({ html: NONE, body: "rgb(255, 255, 255)" })).toEqual({
+    behind: ["#ffffff", "rgb(255, 255, 255)"],
+    optionBg: "rgb(255, 255, 255)",
+    htmlBg: NONE,
+    bodyBg: "rgb(255, 255, 255)",
+  });
+
+  // Opaque dark body-only page: propagated behind whole viewport.
+  expect(await capture({ html: NONE, body: "rgb(15, 17, 21)" })).toEqual({
+    behind: ["#ffffff", "rgb(15, 17, 21)"],
+    optionBg: "rgb(15, 17, 21)",
+    htmlBg: NONE,
+    bodyBg: "rgb(15, 17, 21)",
+  });
+
+  // Opaque dark <html> with translucent <body>: <html> goes behind viewport, <body> keeps its own.
+  expect(await capture({ html: "rgb(15, 17, 21)", body: translucentRed })).toEqual({
+    behind: ["#ffffff", "rgb(15, 17, 21)"],
+    optionBg: "rgb(15, 17, 21)",
+    htmlBg: "rgb(15, 17, 21)",
+    bodyBg: translucentRed,
+  });
+
+  // Translucent <body> with transparent <html>: painted once behind viewport, cleared on cloned <body>.
+  expect(await capture({ html: NONE, body: translucentRed })).toEqual({
+    behind: ["#ffffff", translucentRed],
+    optionBg: "transparent",
+    htmlBg: NONE,
+    bodyBg: "transparent",
+  });
+
+  // Translucent <html> (rgba, hsla, oklch): painted once behind viewport, cleared on cloned <html> (NO double-paint!).
+  for (const color of [translucentRed, translucentBlue, translucentOklch]) {
+    const res = await capture({ html: color, body: NONE });
+    expect(res.behind).toEqual(["#ffffff", color]);
+    expect(res.optionBg).toBe("transparent");
+    expect(res.htmlBg).toBe("transparent");
+    expect(res.bodyBg).toBe(NONE);
+  }
+
+  // Translucent <html> AND translucent <body>: <html> cleared so it paints once behind, <body> keeps its own layer.
+  expect(await capture({ html: translucentRed, body: translucentBlue })).toEqual({
+    behind: ["#ffffff", translucentRed],
+    optionBg: "transparent",
+    htmlBg: "transparent",
+    bodyBg: translucentBlue,
+  });
+
+  // Dark browser color-scheme with transparent <html> and <body> paints browser Canvas color.
+  expect(await capture({ html: NONE, body: NONE, probe: "rgb(18, 18, 18)" })).toEqual({
+    behind: ["#ffffff", "rgb(18, 18, 18)"],
+    optionBg: "transparent",
+    htmlBg: NONE,
+    bodyBg: NONE,
+  });
+
+  // CSS containment (`contain !== none`, `container-type: size|inline-size`, `content-visibility: auto|hidden`)
+  // on <html> or <body> stops <body> background propagation, while normal/visible/scroll-state allow it.
+  for (const blocked of [
+    { bodyContain: "paint" },
+    { htmlContain: "layout" },
+    { bodyContain: "size" },
+    { bodyContain: "style" },
+    { bodyContain: "inline-size" },
+    { htmlContain: "size" },
+    { htmlContain: "style" },
+    { htmlContain: "inline-size" },
+    { bodyContainerType: "inline-size" },
+    { htmlContainerType: "size" },
+    { bodyContentVisibility: "auto" },
+    { htmlContentVisibility: "hidden" },
+  ]) {
+    expect(await capture({ html: NONE, body: "rgb(15, 17, 21)", ...blocked })).toEqual({
+      behind: ["#ffffff"],
+      optionBg: "transparent",
+      htmlBg: NONE,
+      bodyBg: "rgb(15, 17, 21)",
+    });
+  }
+  expect(await capture({ html: NONE, htmlContain: "layout", body: translucentRed })).toEqual({
+    behind: ["#ffffff"],
+    optionBg: "transparent",
+    htmlBg: NONE,
+    bodyBg: translucentRed,
+  });
+  // Negative controls: normal containment settings keep propagating <body> background.
+  for (const allowed of [
+    { htmlContain: "none", bodyContain: "none", htmlContainerType: "normal", bodyContainerType: "normal", htmlContentVisibility: "visible", bodyContentVisibility: "visible" },
+    { bodyContainerType: "scroll-state" },
+  ]) {
+    expect(await capture({ html: NONE, body: "rgb(15, 17, 21)", ...allowed })).toEqual({
+      behind: ["#ffffff", "rgb(15, 17, 21)"],
+      optionBg: "rgb(15, 17, 21)",
+      htmlBg: NONE,
+      bodyBg: "rgb(15, 17, 21)",
+    });
+  }
+
+  // Masked <body> or <html> keeps its cover instead of being reset to transparent.
+  document.body.setAttribute("data-critiqs-mask", "");
+  try {
+    expect((await capture({ html: NONE, body: translucentRed })).bodyBg).toBe(translucentRed);
+  } finally {
+    document.body.removeAttribute("data-critiqs-mask");
+  }
+  document.documentElement.setAttribute("data-critiqs-mask", "");
+  try {
+    expect((await capture({ html: translucentRed, body: NONE })).htmlBg).toBe(translucentRed);
+  } finally {
+    document.documentElement.removeAttribute("data-critiqs-mask");
+  }
+});
+
+test("capture removes its browser background probe even when reading styles throws", async () => {
+  const before = document.documentElement.innerHTML;
+  const globals = globalThis as { getComputedStyle: typeof getComputedStyle };
+  const original = globals.getComputedStyle;
+  globals.getComputedStyle = ((element: Element, pseudo?: string | null) => {
+    if (element.localName === "critiqs-probe") throw new Error("No styles.");
+    return original.call(window, element, pseudo);
+  }) as typeof getComputedStyle;
+  try {
+    expect(await captureView(document.createElement("critiqs-root"), null)).toEqual({ status: "failed", reason: "No styles." });
+  } finally {
+    globals.getComputedStyle = original;
+  }
+  expect(document.documentElement.innerHTML).toBe(before);
 });

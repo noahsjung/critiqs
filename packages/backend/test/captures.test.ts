@@ -63,3 +63,27 @@ test("a supplied screenshot cannot be replaced, so it is never freed for reuse",
     "already has an image",
   );
 });
+
+test("lossless WebP captures upload, attach, and download with image/webp content type", async () => {
+  const t = setup();
+  const dana = t.withIdentity(reviewer("Dana"));
+  const projectId = await dana.mutation(api.projects.create, { name: "WebP prototype", reviewAccess: "anyone" });
+  const webp = new Uint8Array([
+    0x52, 0x49, 0x46, 0x46, 0x12, 0x00, 0x00, 0x00,
+    0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x4c,
+    0x05, 0x00, 0x00, 0x00, 0x2f, 0x00, 0x00, 0x00, 0x00, 0x00,
+  ]);
+  const storageId = await upload(dana, projectId, webp, { type: "image/webp" });
+  const threadId = await dana.mutation(api.threads.create, {
+    projectId,
+    anchor,
+    body: "Lossless WebP capture",
+    tags: [],
+    capture: { status: "captured", storageId },
+  });
+
+  const response = await t.withIdentity(reviewer("Lee")).fetch(`/capture?threadId=${threadId}`);
+  expect(response.status).toBe(200);
+  expect(response.headers.get("Content-Type")).toBe("image/webp");
+  expect(new Uint8Array(await response.arrayBuffer())).toEqual(webp);
+});

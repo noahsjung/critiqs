@@ -1,5 +1,6 @@
 import type { Rect } from "@critiqs/core";
 import { createContext, destroyContext, domToForeignObjectSvg, type Context } from "modern-screenshot";
+import { encodeCapture } from "./capture-encode.ts";
 import { isCritiqsHostElement, MASK_ATTRIBUTE } from "./constants.ts";
 import { activeViewportPushWidth } from "./ui/viewport-push.ts";
 
@@ -79,10 +80,30 @@ async function renderViewport(exclude: Element, marker: Rect | null, deadline: n
     checkTime();
   };
 
+  // Behind the whole viewport the browser shows <html>'s background color, or
+  // <body>'s where <html> has neither a background image nor a visible
+  // background color and neither element blocks propagation via CSS containment
+  // (`contain`, `container-type`, or `content-visibility`; CSS Backgrounds
+  // Level 3 §2.11.2, CSS Containment Level 2 §3.1). That color is painted once
+  // on the canvas below, so a translucent color (0 < alpha < 1) must be cleared
+  // from the cloned element that supplied it to avoid double-painting.
+  const root = getComputedStyle(document.documentElement);
+  const bodyStyle = document.body === null ? null : getComputedStyle(document.body);
+  const fromBody =
+    bodyStyle !== null &&
+    root.backgroundImage === "none" &&
+    colorAlpha(root.backgroundColor) === 0 &&
+    !blocksBackgroundPropagation(root) &&
+    !blocksBackgroundPropagation(bodyStyle);
+  const background = (fromBody ? bodyStyle : root).backgroundColor;
+  const backgroundAlpha = colorAlpha(background);
+  const hasBackground = backgroundAlpha > 0;
+  const translucent = backgroundAlpha > 0 && backgroundAlpha < 1;
+
   const styleFrame = document.createElement("iframe");
   const context = await createContext(document.documentElement, {
     scale,
-    backgroundColor: getComputedStyle(document.body).backgroundColor || "#ffffff",
+    backgroundColor: backgroundAlpha < 1 ? "transparent" : background,
     filter: (node) => {
       if (node === exclude || node === styleFrame || isCritiqsHost(node) || isInsideMask(node)) return false;
       // The renderer replaces these source nodes without their attributes.
@@ -107,7 +128,17 @@ async function renderViewport(exclude: Element, marker: Rect | null, deadline: n
     timeout: PAGE_MEDIA_WAIT_MS,
     includeStyleProperties: standardProperties(),
     onCloneEachNode: pace,
-    onCloneNode: checkTime,
+    onCloneNode: (copy) => {
+      checkTime();
+      if (!translucent) return;
+      if (fromBody) {
+        if (document.body !== null && !document.body.hasAttribute(MASK_ATTRIBUTE)) {
+          (copy as Element).querySelector<HTMLElement>(":scope > body")?.style.setProperty("background-color", "transparent", "important");
+        }
+      } else if (!document.documentElement.hasAttribute(MASK_ATTRIBUTE)) {
+        (copy as HTMLElement).style.setProperty("background-color", "transparent", "important");
+      }
+    },
     onEmbedNode: checkTime,
     onCreateForeignObjectSvg: checkTime,
   });
@@ -143,8 +174,18 @@ async function renderViewport(exclude: Element, marker: Rect | null, deadline: n
   canvas.height = Math.round(innerHeight * scale);
   const drawing = canvas.getContext("2d");
   if (drawing === null) throw new Error("The browser could not create a drawing surface.");
+  // Paint what the browser shows behind the whole viewport so short pages keep
+  // their resolved background below their content and pages without a
+  // background keep the browser's Canvas color. White comes first in case the
+  // browser doesn't report a Canvas color.
+  const systemBackground = browserBackground();
+  const behind = ["#ffffff", ...(colorAlpha(systemBackground) > 0 ? [systemBackground] : []), ...(hasBackground ? [background] : [])];
   const drawPage = () => {
     drawing.clearRect(0, 0, canvas.width, canvas.height);
+    for (const color of behind) {
+      drawing.fillStyle = color;
+      drawing.fillRect(0, 0, canvas.width, canvas.height);
+    }
     drawing.drawImage(page, 0, 0, context.width * scale, context.height * scale);
   };
   drawPage();
@@ -163,9 +204,63 @@ async function renderViewport(exclude: Element, marker: Rect | null, deadline: n
     drawing.strokeRect(marker.x - scrollX - 2, marker.y - scrollY - 2, marker.width + 4, marker.height + 4);
   }
 
-  return await new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob((blob) => (blob === null ? reject(new Error("The capture could not be encoded.")) : resolve(blob)), "image/png");
-  });
+  const image = await encodeCapture(canvas, { deadline, maxBytes: MAX_CAPTURE_BYTES });
+  if (image === null) throw new Error("The capture could not be encoded.");
+  return image;
+}
+
+/**
+ * Extracts the alpha channel (0..1) of a CSS computed color string across
+ * legacy (`rgba`, `hsla`), CSS Color 4 slash (`rgb(... / a)`, `oklch(... / a)`,
+ * `color(... / a)`), `transparent`, and 4/8-digit hex notations.
+ */
+export function colorAlpha(color: string): number {
+  const s = color.trim().toLowerCase();
+  if (s === "" || s === "transparent") return 0;
+  const slash = /\/\s*(none|[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*(%?)\s*\)$/.exec(s);
+  if (slash !== null) return parseAlphaToken(slash[1]!, slash[2]!);
+  const comma = /^(?:rgba|hsla)\([^,]+,[^,]+,[^,]+,\s*(none|[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*(%?)\s*\)$/.exec(s);
+  if (comma !== null) return parseAlphaToken(comma[1]!, comma[2]!);
+  if (/^#[0-9a-f]{4}$/.test(s)) return parseInt(s[4]! + s[4]!, 16) / 255;
+  if (/^#[0-9a-f]{8}$/.test(s)) return parseInt(s.slice(7, 9), 16) / 255;
+  return 1;
+}
+
+function parseAlphaToken(value: string, percent: string): number {
+  if (value === "none") return 0;
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return 1;
+  const scaled = percent === "%" ? parsed / 100 : parsed;
+  return Math.min(1, Math.max(0, scaled));
+}
+
+/**
+ * Whether an element's CSS containment stops `<body>`'s background from
+ * propagating to the viewport canvas: any `contain` other than `none`,
+ * `container-type` with size/inline-size containment, or `content-visibility`
+ * other than `visible` (`auto` / `hidden`).
+ */
+function blocksBackgroundPropagation(style: CSSStyleDeclaration): boolean {
+  const contain = (style.contain ?? "").trim().toLowerCase();
+  if (contain !== "" && contain !== "none") return true;
+  const containerType = ((style as CSSStyleDeclaration & { containerType?: string }).containerType ?? "").trim().toLowerCase();
+  if (/\b(?:size|inline-size)\b/.test(containerType)) return true;
+  const contentVisibility = ((style as CSSStyleDeclaration & { contentVisibility?: string }).contentVisibility ?? "").trim().toLowerCase();
+  if (contentVisibility !== "" && contentVisibility !== "visible") return true;
+  return false;
+}
+
+/** The color the browser shows behind the page: white, or dark where the page's `color-scheme` is dark. */
+function browserBackground(): string {
+  const probe = document.createElement("critiqs-probe");
+  probe.style.setProperty("display", "none", "important");
+  probe.style.setProperty("background-color", "Canvas", "important");
+  try {
+    document.documentElement.appendChild(probe);
+    return getComputedStyle(probe).backgroundColor;
+  } finally {
+    probe.remove();
+  }
 }
 
 /** `HTMLMediaElement.HAVE_CURRENT_DATA`: the video has a frame to show. */
