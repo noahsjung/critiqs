@@ -138,6 +138,27 @@ test("the hide-all and side-panel shortcuts match backslash across layouts witho
   expect(panelKey({ key: "|", code: "Backslash", ctrlKey: true, shiftKey: true, isComposing: true })).toBe(false);
 });
 
+test("typing as soon as the comment box opens writes the whole draft while the screenshot is pending", async () => {
+  const { button } = prototypePage();
+  const capture = Promise.withResolvers<Blob | null>();
+  const { shadow } = await harness.mount({
+    backend: { ...backend, mockups: { list: [] } },
+    deployment: { mockups: true },
+    appProps: { supplyCapture: () => capture.promise },
+  });
+  await press(document.body, { key: "c" });
+  await act(async () => void button.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: 50, clientY: 90 })));
+  await frames();
+  try {
+    expect(composer(shadow) !== null).toBe(true);
+    for (const key of "On cvm") await pressLetter(shadow.activeElement ?? document.body, key);
+    expect(pressed(shadow, "Comment mode")).toBe("true");
+    expect(fieldText(commentField(composer(shadow)!)!)).toBe("On cvm");
+  } finally {
+    await act(async () => capture.resolve(null));
+  }
+});
+
 test("V returns to Browse mode and keeps a comment draft; C brings it back; Escape discards it", async () => {
   const { button } = prototypePage();
   const shadow = await mount();
