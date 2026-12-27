@@ -22,6 +22,7 @@ import { existsSync } from "node:fs";
 import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { chrome, run } from "./consumer-kit.ts";
 import { packageTarball } from "./package-tarball.ts";
 
 const scratch = await mkdtemp(join(tmpdir(), "critiqs-consumers-"));
@@ -32,13 +33,6 @@ const OTHER = "k12345678901234567890123456789012";
 const CLI = ["node", "node_modules/critiqs-react/bin/critiqs.mjs"];
 const SHARED_CLI = ["npx", "--no-install", "critiqs"];
 const timings: Record<string, number> = {};
-
-async function run(command: string[], cwd: string, env: Record<string, string | undefined> = process.env): Promise<string> {
-  const child = Bun.spawn(command, { cwd, env, stdout: "pipe", stderr: "pipe" });
-  const [stdout, stderr, status] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
-  if (status !== 0) throw new Error(`${command.join(" ")} failed (${status}) in ${cwd}:\n${stdout}\n${stderr}`);
-  return stdout;
-}
 
 async function timed<T>(name: string, work: () => Promise<T>): Promise<T> {
   const started = performance.now();
@@ -101,20 +95,6 @@ const NEXT_PAGES_FILES = {
   "pages/_app.jsx": `export default function App({ Component, pageProps }) {\n  return <Component {...pageProps} />;\n}\n`,
   "pages/index.jsx": `export default function Home() {\n  return <main>Prototype</main>;\n}\n`,
 };
-
-/** The browser to drive: CHROME_PATH, or a usual Chrome or Chromium location. */
-function chrome(): string {
-  const found = [
-    process.env.CHROME_PATH,
-    "/usr/bin/google-chrome",
-    "/usr/bin/google-chrome-stable",
-    "/usr/bin/chromium",
-    "/usr/bin/chromium-browser",
-    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-  ].find((path) => path !== undefined && path !== "" && existsSync(path));
-  if (found === undefined) throw new Error("The workspace check needs Chrome or Chromium: set CHROME_PATH to its executable.");
-  return found;
-}
 
 const viteApp = (name: string, base: string, config = "") => ({
   [`apps/${name}/package.json`]: JSON.stringify({ name: `@acme/${name}`, private: true, type: "module", dependencies: { critiqs: `file:${sharedTarball}`, "critiqs-react": `file:${tarball}`, react: "^19", "react-dom": "^19" }, devDependencies: { vite: "^8", "@vitejs/plugin-react": "^6" } }),
@@ -212,7 +192,7 @@ async function workspace() {
     });
     const origin = `http://127.0.0.1:${server.port}`;
     const { chromium } = await import(join(ws, "node_modules/playwright-core/index.mjs"));
-    const browser = await chromium.launch({ executablePath: chrome(), args: ["--no-sandbox"] });
+    const browser = await chromium.launch({ executablePath: chrome("workspace"), args: ["--no-sandbox"] });
     const evidence = process.env.CRITIQS_EVIDENCE_DIR;
     try {
       const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });

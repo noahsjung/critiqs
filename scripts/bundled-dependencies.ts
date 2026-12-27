@@ -22,6 +22,7 @@ import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { run } from "./consumer-kit.ts";
 import { npmTarballName } from "./publish.ts";
 import { releasePackages, workingTree, type ReleasePackage } from "./release.ts";
 import { RECORD } from "./shipped-changes.ts";
@@ -51,13 +52,6 @@ async function allSettledOrThrow<T>(tasks: Promise<T>[]): Promise<T[]> {
   const firstFailure = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
   if (firstFailure !== undefined) throw firstFailure.reason;
   return results.map((result) => (result as PromiseFulfilledResult<T>).value);
-}
-
-async function run(command: string[], cwd: string, env: Record<string, string | undefined> = process.env): Promise<string> {
-  const child = Bun.spawn(command, { cwd, env, stdout: "pipe", stderr: "pipe" });
-  const [stdout, stderr, status] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
-  if (status !== 0) throw new Error(`${command.join(" ")} failed (${status}) in ${cwd}:\n${stdout}\n${stderr}`);
-  return stdout;
 }
 
 /** The npm package that provides command `word` to a process in `cwd`: node_modules/.bin from there up to the root. */

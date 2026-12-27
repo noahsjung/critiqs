@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { FRAMEWORKS } from "../../critiqs/bin/frameworks/index.mjs";
 import type { Plan, Settings } from "../../critiqs/bin/frameworks/types.d.mts";
-import { chrome, expectToolbar, fakeBackend, PROJECT, packedDependencies, run, scratch, waitForServer } from "../../../scripts/consumer-kit.ts";
+import { expectToolbar, fakeBackend, launchChrome, PROJECT, packedDependencies, run, scratch, waitForServer } from "../../../scripts/consumer-kit.ts";
 
 const nuxt = FRAMEWORKS.find((adapter) => adapter.id === "nuxt")!;
 const dir = await scratch("nuxt");
@@ -160,13 +160,8 @@ for (const [form, source] of [
 }
 await Bun.write(config, listedByName);
 
-/** Chrome through Playwright, installed in its own folder as the consumer kit does. */
 async function launch() {
-  const tools = await scratch("browser");
-  await Bun.write(join(tools, "package.json"), JSON.stringify({ private: true }));
-  await run(["npm", "install", "--no-audit", "--no-fund", "--no-save", "playwright-core@1.57.0"], tools);
-  const { chromium } = await import(join(tools, "node_modules/playwright-core/index.mjs"));
-  return chromium.launch({ executablePath: chrome(), args: ["--no-sandbox"] });
+  return launchChrome(await scratch("browser"));
 }
 
 /** Opens `url`, waits for Critiqs's toolbar, follows the app's link to `path`, and counts Critiqs's roots on the new route. */

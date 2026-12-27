@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { chrome, expectToolbar, fakeBackend, PROJECT, packedDependencies, run, scratch } from "../../../scripts/consumer-kit.ts";
+import { expectToolbar, fakeBackend, launchChrome, PROJECT, packedDependencies, run, scratch } from "../../../scripts/consumer-kit.ts";
 import { FRAMEWORKS } from "../../critiqs/bin/frameworks/index.mjs";
 import type { Settings } from "../../critiqs/bin/frameworks/types.d.mts";
 
@@ -101,19 +101,11 @@ async function builtScripts(): Promise<string> {
   return (await Promise.all(names.map((name) => Bun.file(join(assets, name)).text()))).join("\n");
 }
 
-/** Playwright in its own folder with a package.json, as the consumer kit installs it. */
-async function browser() {
-  const tools = await scratch("browser");
-  process.once("exit", () => rmSync(tools, { recursive: true, force: true }));
-  await Bun.write(join(tools, "package.json"), JSON.stringify({ private: true }));
-  await run(["npm", "install", "--no-audit", "--no-fund", "--no-save", "playwright-core@1.57.0"], tools);
-  const { chromium } = await import(join(tools, "node_modules/playwright-core/index.mjs"));
-  return chromium.launch({ executablePath: chrome(), args: ["--no-sandbox"] });
-}
-
 const evidence = process.env.CRITIQS_EVIDENCE_DIR;
 const backend = fakeBackend();
-const chromium = await browser();
+const tools = await scratch("browser");
+process.once("exit", () => rmSync(tools, { recursive: true, force: true }));
+const chromium = await launchChrome(tools);
 try {
   // A written project ID, required, with a backend: the toolbar on the first page.
   const preview = await setUp({ projectId: { literal: PROJECT }, requireProjectId: true, backend: backend.url });

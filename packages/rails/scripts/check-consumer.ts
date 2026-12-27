@@ -39,9 +39,7 @@ const DASHBOARD = { screen: "dashboard", viewState: {} };
  * elements after each step and the contexts each page handed to <critiqs-app>.
  */
 function moveAround(url: string, pipeline: string) {
-  // Playwright's whole page: these steps also use addInitScript and waitForURL.
-  return inChrome(async (browserPage) => {
-    const page = browserPage as any;
+  return inChrome(async (page) => {
     const errors: string[] = [];
     let step = "load";
     page.on("pageerror", (error: Error) => {

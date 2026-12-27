@@ -7,10 +7,9 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { createServer } from "node:net";
 import { join } from "node:path";
 import { FRAMEWORKS } from "../../critiqs/bin/frameworks/index.mjs";
-import { expectToolbar, fakeBackend, PROJECT, run, scratch, waitForServer } from "../../../scripts/consumer-kit.ts";
+import { expectToolbar, fakeBackend, freePort, PROJECT, run, scratch, waitForServer } from "../../../scripts/consumer-kit.ts";
 import { packedFile } from "../../../scripts/package-tarball.ts";
 import { PACKAGE, release, venv } from "./tasks.ts";
 
@@ -54,14 +53,6 @@ console.log(plan.preview);
 await run([python, "manage.py", "check"], root);
 await run([python, "manage.py", "collectstatic", "--noinput"], root);
 assert.ok(existsSync(join(root, "staticfiles/critiqs/element.js")), "collectstatic didn't collect critiqs/element.js");
-
-async function freePort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as { port: number };
-  await new Promise((resolve) => server.close(resolve));
-  return port;
-}
 
 /** Serves the app with `env` (DEBUG is off; --insecure serves static files as a web server would) until `check` finishes. */
 async function serve<T>(env: Record<string, string | undefined>, check: (url: string) => Promise<T>): Promise<T> {
