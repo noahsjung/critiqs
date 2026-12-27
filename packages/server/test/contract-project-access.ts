@@ -156,6 +156,110 @@ export function defineProjectAccessContract(name: string, fresh: () => ContractB
     expect(view.projects).toHaveLength(501);
   });
 
+  test(`${name}: a project invitation respects an admin invitation past the first 100 and removal survives both syncs`, async () => {
+    const backend = fresh();
+    const { organizationId, seedProjectId, ids } = await setupOrg(backend);
+    const email = riley.email!;
+    const now = Date.now();
+    await backend.run(async (s) => {
+      for (let i = 0; i < 100; i++) {
+        const other = await s.organizations.insert({ name: `Other ${i}`, createdBy: ids.dana, createdAt: now });
+        await s.invites.insert({ organizationId: other, invitedBy: ids.dana, role: "member", email, createdAt: now });
+      }
+    });
+    await backend.run((s) => organizations.inviteMember(s, dana, { organizationId, email, role: "admin" }, now));
+    await backend.run((s) => organizations.inviteToProject(s, dana, { projectId: seedProjectId, email }, now));
+    await signIn(backend, riley);
+    const userId = await idOf(backend, riley);
+    const role = async () => (await backend.run((s) => s.memberships.find(organizationId, userId)))?.role ?? null;
+    const results = [await role()];
+    await backend.run((s) => organizations.removeMember(s, dana, { organizationId, userId }));
+    for (let i = 0; i < 2; i++) {
+      await signIn(backend, riley);
+      results.push(await role());
+    }
+    expect(results).toEqual(["admin", null, null]);
+  });
+
+  test(`${name}: organization removal cancels a leftover admin invitation for an existing member`, async () => {
+    const backend = fresh();
+    const { organizationId, ids } = await setupOrg(backend);
+    const inviteId = await backend.run((s) => s.invites.insert({ organizationId, invitedBy: ids.dana, email: pat.email!, role: "admin", createdAt: Date.now() }));
+    const mail = await backend.run((s) => organizations.claimInviteEmail(s, { inviteId }, Date.now()));
+    await backend.run((s) => organizations.removeMember(s, dana, { organizationId, userId: ids.pat }));
+    await signIn(backend, pat);
+    expect([mail === null, await backend.run((s) => s.memberships.find(organizationId, ids.pat))]).toEqual([true, null]);
+  });
+
+  test(`${name}: existing members beyond 500 appear in project access and cannot receive a misleading admin link`, async () => {
+    const backend = fresh();
+    const { organizationId } = await setupOrg(backend);
+    const now = Date.now();
+    const reviewUrl = "https://private.example/review";
+    const projectId = await backend.run((s) => ops.createProject(s, dana, { organizationId, name: "Vault", reviewAccess: "invited", reviewUrl }));
+    for (let start = 0; start < 505; start += 100) {
+      await backend.run(async (s) => {
+        for (let i = start; i < Math.min(start + 100, 505); i++) {
+          const { tokenIdentifier, email } = reviewer(`Peer${i}`);
+          const userId = await s.users.insert({ name: `Peer${i}`, tokenIdentifier, email, imageUrl: null });
+          await s.memberships.insert({ organizationId, userId, role: "member", projectScope: "specific", createdAt: now });
+        }
+      });
+    }
+    const peer = await backend.run(async (s) => {
+      const members = await s.memberships.forOrganization(organizationId, 509);
+      const people = await s.users.getMany(members.slice(500).map((m) => m.userId));
+      return [...people.values()].find((u) => u.name.startsWith("Peer"))!;
+    });
+    const who = reviewer(peer.name);
+    const userId = peer._id;
+    const email = peer.email!;
+    await backend.run((s) => organizations.addProjectMember(s, dana, { projectId, userId }));
+    const view = await backend.run((s) => organizations.getProjectAccess(s, dana, { projectId }));
+    await backend.run((s) => organizations.removeProjectMember(s, dana, { projectId, userId }));
+    const result = await backend.run((s) => organizations.inviteMember(s, dana, { organizationId, email, role: "admin" }, now));
+    const mail = result.status === "invited" ? await backend.run((s) => organizations.claimInviteEmail(s, { inviteId: result.inviteId, projectId }, now)) : null;
+    await signIn(backend, who);
+    const access = await outcome(backend.run((s) => ops.getProject(s, who, { projectId })));
+    expect([view.explicitMembers.some((m) => m.userId === userId), result.status, mail?.text.includes(reviewUrl) ?? false, access])
+      .toEqual([true, "member", false, `forbidden: ${organizations.INVITED_ONLY}`]);
+    expect(await backend.run((s) => organizations.inviteToProject(s, dana, { projectId, email }, now))).toEqual({ status: "added" });
+  });
+
+  test(`${name}: project picker filters revoked and other creators' projects before its limit`, async () => {
+    const backend = fresh();
+    const { organizationId, ids } = await setupOrg(backend);
+    await backend.run(async (s) => {
+      for (let i = 0; i < 201; i++) {
+        await s.projects.insert({ organizationId, name: `Removed ${i}`, createdBy: ids.lee, reviewAccess: "invited", tags: [], createdAt: i });
+        await s.projects.insert({ organizationId, name: `Other ${i}`, createdBy: ids.dana, reviewAccess: "organization", tags: [], createdAt: i });
+      }
+    });
+    const projectId = await backend.run((s) => s.projects.insert({ organizationId, name: "Kept", createdBy: ids.lee, reviewAccess: "organization", tags: [], createdAt: Date.now() }));
+    const picker = await backend.run((s) => addresses.listManageableProjects(s, lee));
+    expect([picker.projects.map((p) => p._id), picker.complete]).toEqual([[projectId], true]);
+  });
+
+  test(`${name}: deleted projects cannot hide active invitations in the organization list`, async () => {
+    const backend = fresh();
+    const { organizationId, seedProjectId, ids } = await setupOrg(backend);
+    const now = Date.now();
+    await backend.run(async (s) => {
+      for (let group = 0; group < 2; group++) {
+        const projectId = await s.projects.insert({
+          organizationId, name: `Deleted ${group}`, reviewAccess: "invited", createdBy: ids.dana, createdAt: now, tags: [],
+          deletedAt: now, deletedBy: ids.dana, purgeAfter: now + PROJECT_RESTORE_WINDOW_MS,
+        });
+        for (let i = 0; i < 100; i++) {
+          await s.projectInvites.insert({ organizationId, projectId, invitedBy: ids.dana, email: `peer${i}@example.com`, createdAt: now });
+        }
+      }
+    });
+    await backend.run((s) => organizations.inviteToProject(s, dana, { projectId: seedProjectId, email: riley.email! }, now));
+    const org = await backend.run((s) => organizations.getOrganization(s, dana, { organizationId }));
+    expect(org.projectInvites?.map((i) => i.email)).toEqual([riley.email!]);
+  });
+
   test(`${name}: full access truth table across Admin / all-Member / specific-Member / Outside × organization / invited / anyone`, async () => {
     const backend = fresh();
     const { organizationId, ids } = await setupOrg(backend);
