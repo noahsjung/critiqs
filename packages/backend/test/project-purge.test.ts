@@ -4,6 +4,7 @@ import { DEFAULT_PLANS, sha256Hex, usageKey, utcDay } from "@critiqs/server";
 import { pngFile } from "@critiqs/server/test-images";
 import { api, internal } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
+import { convexStore } from "../convex/lib/store";
 import { anchor, reviewer, setup, upload } from "./harness";
 
 const SECRET = "proxy-secret-for-tests-0123456789abcdefghij";
@@ -332,7 +333,7 @@ test("Convex purge: erases expired project completely across all tables and _sto
         kind: "mention",
       });
       await ctx.db.insert("openedProjects", { userId: leeUser._id, projectId, openedAt: start });
-      await ctx.db.insert("projectMemberships", { organizationId: orgId, projectId, userId: leeUser._id, addedBy: danaUser._id, createdAt: start });
+      await convexStore(ctx).projectMemberships.insert({ organizationId: orgId, projectId, userId: leeUser._id, addedBy: danaUser._id, createdAt: start });
       await ctx.db.insert("projectInvites", { organizationId: orgId, projectId, email: `invite-${slug}@example.com`, invitedBy: danaUser._id, createdAt: start });
       await ctx.db.insert("tagGroups", {
         projectId,
@@ -452,6 +453,7 @@ test("Convex purge: erases expired project completely across all tables and _sto
       "projectCreations",
       "openedProjects",
       "projectMemberships",
+      "projectGrantLists",
       "projectInvites",
       "aiSettings",
       "ticketSettings",

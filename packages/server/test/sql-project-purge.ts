@@ -264,7 +264,7 @@ export function defineSqlProjectPurgeTests(name: string, fresh: (plans?: Record<
     expect(result.batches).toBeGreaterThan(10);
 
     // Verify ZERO rows remain for expiredId across every project-scoped table.
-    expect(await h.count("SELECT count(*) AS count FROM projects WHERE id = ?", [expiredId])).toBe(0);
+    expect(await h.count("SELECT count(*) AS count FROM projects_with_access WHERE id = ?", [expiredId])).toBe(0);
     for (const table of [
       "project_addresses",
       "opened_projects",

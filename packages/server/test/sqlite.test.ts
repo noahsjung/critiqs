@@ -372,7 +372,7 @@ test("SQLite: upgrading a version 8 database gives people from before organizati
   const dana = reviewer("Dana");
   const organization = (await store.transaction((s) => operations.getProject(s, dana, { projectId: ids.two }))).organization;
   expect(organization).toEqual({ id: expect.stringMatching(/^o_/), name: "Dana's organization", role: "admin" });
-  expect(driver.all("SELECT organization_id FROM projects ORDER BY seq")).toEqual([{ organization_id: organization!.id }, { organization_id: organization!.id }]);
+  expect(driver.all("SELECT organization_id FROM projects_with_access ORDER BY seq")).toEqual([{ organization_id: organization!.id }, { organization_id: organization!.id }]);
   expect(driver.all("SELECT key, count FROM usage WHERE key LIKE ? ORDER BY key", [`projects:${organization!.id}:%`])).toEqual([
     { key: `projects:${organization!.id}:2026-11`, count: 2 },
     { key: `projects:${organization!.id}:total`, count: 2 },
@@ -408,19 +408,19 @@ test("SQLite: upgrading a version 13 database keeps every project open to anyone
   driver.run("INSERT INTO projects (id, name, tags, created_by, created_at, organization_id) VALUES (?, 'One', '[]', ?, 1, ?)", [ids.project, ids.dana, ids.organization]);
   const store = new SqliteStore(driver);
   expect(driver.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(SCHEMA_VERSION);
-  expect(driver.get<{ review_access: string }>("SELECT review_access FROM projects WHERE id = ?", [ids.project])?.review_access).toBe("anyone");
+  expect(driver.get<{ review_access: string }>("SELECT review_access FROM projects_with_access WHERE id = ?", [ids.project])?.review_access).toBe("anyone");
   const lee = reviewer("Lee");
   expect((await store.transaction((s) => operations.getProject(s, lee, { projectId: ids.project }))).reviewAccess).toBe("anyone");
   await store.transaction((s) => operations.setReviewAccess(s, reviewer("Dana"), { projectId: ids.project, reviewAccess: "organization" }));
-  expect(driver.get<{ review_access: string }>("SELECT review_access FROM projects WHERE id = ?", [ids.project])?.review_access).toBe("organization");
+  expect(driver.get<{ review_access: string }>("SELECT review_access FROM projects_with_access WHERE id = ?", [ids.project])?.review_access).toBe("organization");
   await expect(store.transaction((s) => operations.getProject(s, lee, { projectId: ids.project }))).rejects.toThrow("limited to members of its organization");
 
   // New projects created after the upgrade explicitly persist "organization" in SQLite.
   const created = await store.transaction((s) => operations.createProject(s, reviewer("Dana"), { name: "Fresh" }));
-  expect(driver.get<{ review_access: string }>("SELECT review_access FROM projects WHERE id = ?", [created])?.review_access).toBe("organization");
+  expect(driver.get<{ review_access: string }>("SELECT review_access FROM projects_with_access WHERE id = ?", [created])?.review_access).toBe("organization");
   await expect(store.transaction((s) => operations.getProject(s, lee, { projectId: created }))).rejects.toThrow("limited to members of its organization");
   const open = await store.transaction((s) => operations.createProject(s, reviewer("Dana"), { name: "Open", reviewAccess: "anyone" }));
-  expect(driver.get<{ review_access: string }>("SELECT review_access FROM projects WHERE id = ?", [open])?.review_access).toBe("anyone");
+  expect(driver.get<{ review_access: string }>("SELECT review_access FROM projects_with_access WHERE id = ?", [open])?.review_access).toBe("anyone");
   expect((await store.transaction((s) => operations.getProject(s, lee, { projectId: open }))).reviewAccess).toBe("anyone");
 });
 
@@ -544,7 +544,7 @@ test(`SQLite: upgrading a version ${BEFORE_NAME_LIMIT} database shortens project
   }
   new SqliteStore(driver);
   expect(driver.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(SCHEMA_VERSION);
-  const rows = driver.all<{ id: string; name: Uint8Array }>("SELECT id, CAST(name AS BLOB) AS name FROM projects");
+  const rows = driver.all<{ id: string; name: Uint8Array }>("SELECT id, CAST(name AS BLOB) AS name FROM projects_with_access");
   const stored = Object.fromEntries(rows.map((row) => [row.id, new TextDecoder().decode(row.name)]));
   expect(stored).toEqual(Object.fromEntries(Object.entries(names).map(([id, name]) => [id, shortenProjectName(name)])));
   expect(stored[`p_${"3".repeat(32)}`]).toBe("x".repeat(200));
@@ -567,7 +567,7 @@ test(`SQLite: upgrading a version ${BEFORE_NAME_LIMIT} database stored as UTF-16
     driver.run("INSERT INTO projects (id, name, tags, created_by, created_at) VALUES (?, ?, '[]', ?, 1)", [`p_${"2".repeat(32)}`, long, dana]);
     driver.run("INSERT INTO projects (id, name, tags, created_by, created_at) VALUES (?, ?, '[]', ?, 1)", [`p_${"3".repeat(32)}`, "Admin prototype", dana]);
     new SqliteStore(driver);
-    const names = driver.all<{ name: string }>("SELECT name FROM projects ORDER BY id").map((row) => row.name);
+    const names = driver.all<{ name: string }>("SELECT name FROM projects_with_access ORDER BY id").map((row) => row.name);
     expect([encoding, names]).toEqual([encoding, [shortenProjectName(long), "Admin prototype"]]);
   }
 });
@@ -593,7 +593,7 @@ test("SQLite: the name upgrade reads long names a few at a time", async () => {
   migrate(counting);
   expect(largest).toBeGreaterThan(0);
   expect(largest).toBeLessThanOrEqual(16);
-  const names = driver.all<{ name: string }>("SELECT name FROM projects").map((row) => row.name);
+  const names = driver.all<{ name: string }>("SELECT name FROM projects_with_access").map((row) => row.name);
   expect(names.every((name) => name.length <= 200)).toBe(true);
 });
 
@@ -695,7 +695,7 @@ test("SQLite: upgrading a version 18 database marks projects that already have t
   thread(`t_${"4".repeat(32)}`, "https://Acme-Proto.example:443/users/alex?x=1", 4_000, "deleted");
   new SqliteStore(driver);
   expect(driver.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(SCHEMA_VERSION);
-  const rows = driver.all<{ id: string; connected_at: number | null; connected_origin: string | null }>("SELECT id, connected_at, connected_origin FROM projects ORDER BY id");
+  const rows = driver.all<{ id: string; connected_at: number | null; connected_origin: string | null }>("SELECT id, connected_at, connected_origin FROM projects_with_access ORDER BY id");
   expect(rows).toEqual([
     { id: used, connected_at: 4_000, connected_origin: "https://acme-proto.example" },
     { id: unused, connected_at: null, connected_origin: null },
@@ -865,13 +865,13 @@ test("SQLite: listThreads reads a page's first messages, read states, and author
     const listed = await store.transaction((s) => operations.listThreads(s, dana, { projectId }, { numItems: 40, cursor: null }));
     return { authors: listed.page.map((thread) => thread.preview?.authorName), tables: statements.map((sql) => /FROM (\w+)/.exec(sql)![1]!) };
   };
-  expect(await list()).toEqual({ authors: [], tables: ["users", "projects", "threads"] });
+  expect(await list()).toEqual({ authors: [], tables: ["users", "projects_with_access", "threads"] });
   const create = (author: typeof dana) =>
     store.transaction((s) => operations.createThread(s, author, { projectId, anchor, body: "Hi", tags: [], capture: { status: "failed", failureReason: "x" } }));
   // Dana's own record is already read, so her threads need no author read.
   await create(dana);
   await create(dana);
-  const before = ["users", "projects", "threads", "threads", "read_states"];
+  const before = ["users", "projects_with_access", "threads", "threads", "read_states"];
   expect(await list()).toEqual({ authors: ["Dana", "Dana"], tables: before });
   for (let i = 0; i < 9; i++) await create(people[i % 3]!);
   expect(await list()).toEqual({ authors: ["Dana", "Dana", ...Array(3).fill(["Dana", "Lee", "Sam"]).flat()], tables: [...before, "users"] });

@@ -190,7 +190,7 @@ export const backfillCreatorMemberships = internalMutation({
         .withIndex("by_project_user", (q) => q.eq("projectId", project._id).eq("userId", project.createdBy))
         .unique();
       if (existing !== null) continue;
-      await ctx.db.insert("projectMemberships", {
+      await convexStore(ctx).projectMemberships.insert({
         organizationId: orgId,
         projectId: project._id,
         userId: project.createdBy,

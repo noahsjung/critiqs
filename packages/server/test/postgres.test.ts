@@ -248,7 +248,7 @@ test("Postgres: auto-bootstrap and first-user claim retry cleanly on serializati
         try {
           const result = await work({
             query: async <R>(text: string, params: unknown[] = []) => {
-              if (conflictOnce && text.includes("UPDATE projects SET created_by")) {
+              if (conflictOnce && text.includes("UPDATE projects_with_access SET created_by")) {
                 conflictOnce = false;
                 retries++;
                 throw Object.assign(new Error("could not serialize access due to concurrent update"), { code: "40001" });
@@ -296,7 +296,7 @@ test("Postgres: auto-bootstrap and first-user claim retry cleanly on serializati
       project: { id: bootstrapId, name: "Should Not Overwrite" },
     });
     try {
-      expect(sqlite.query<{ n: number }, []>("SELECT count(*) AS n FROM projects").get()!.n).toBe(1);
+      expect(sqlite.query<{ n: number }, []>("SELECT count(*) AS n FROM projects_with_access").get()!.n).toBe(1);
 
       const callAs = async (h: CritiqsHandler, who: string, op: string, args: unknown) => {
         const res = await h.fetch(
@@ -582,7 +582,7 @@ async function definePostgresTests(adminUrl: string) {
     await migrate(shared, schema);
     const version = async () => (await shared.query<{ value: string }>(`SELECT value FROM "${schema}".critiqs_meta WHERE key = 'schema_version'`))[0]!.value;
     expect(await version()).toBe(String(SCHEMA_VERSION));
-    expect((await shared.query<{ count: number }>(`SELECT count(*) AS count FROM pg_tables WHERE schemaname = $1 AND tablename = 'projects'`, [schema]))[0]!.count).toBe(1);
+    expect((await shared.query<{ count: number }>(`SELECT count(*) AS count FROM pg_tables WHERE schemaname = $1 AND tablename = 'projects_with_access'`, [schema]))[0]!.count).toBe(1);
     await shared.query(`UPDATE "${schema}".critiqs_meta SET value = $1 WHERE key = 'schema_version'`, [String(SCHEMA_VERSION + 1)]);
     await expect(migrate(shared, schema)).rejects.toThrow("upgrade Critiqs");
     await expect(new PostgresStore(shared, { schema }).transaction(async () => "never")).rejects.toThrow("upgrade Critiqs");
@@ -656,7 +656,7 @@ async function definePostgresTests(adminUrl: string) {
         throw new Error("Failed late");
       }),
     ).rejects.toThrow("Failed late");
-    for (const table of ["users", "projects", "threads", "messages", "organizations"]) {
+    for (const table of ["users", "projects_with_access", "threads", "messages", "organizations"]) {
       expect((await shared.query<{ count: number }>(`SELECT count(*) AS count FROM "${schema}".${table}`))[0]!.count).toBe(0);
     }
     expect((await store.transaction((s) => operations.listMyProjects(s, dana, page))).page).toEqual([]);

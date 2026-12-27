@@ -23,8 +23,8 @@ export const SCHEMA_VERSION = 30;
 export const BACKFILL_CREATOR_MEMBERSHIPS = `
   INSERT OR IGNORE INTO project_memberships (id, organization_id, project_id, user_id, added_by, created_at)
     SELECT 'M_' || lower(hex(randomblob(16))), p.organization_id, p.id, p.created_by, p.created_by, p.created_at
-    FROM projects p
-    JOIN memberships m ON m.organization_id = p.organization_id AND m.user_id = p.created_by
+    FROM projects_with_access p
+    JOIN memberships_with_scope m ON m.organization_id = p.organization_id AND m.user_id = p.created_by
     WHERE p.organization_id IS NOT NULL AND (SELECT user_version FROM pragma_user_version) < 30;
 `;
 
@@ -643,8 +643,14 @@ export const MIGRATIONS: Migration[] = [
   `,
   // 29 → 30: project-level access scopes, explicit project memberships, and project-scoped invitations.
   `
-  ALTER TABLE memberships ADD COLUMN project_scope TEXT NOT NULL DEFAULT 'all';
-  ALTER TABLE invites ADD COLUMN project_scope TEXT NOT NULL DEFAULT 'all';
+  -- Servers already running the previous schema never recheck its version.
+  -- Retire their table names so they cannot read a restricted project as open
+  -- or accept a scoped invitation as organization-wide access.
+  ALTER TABLE projects RENAME TO projects_with_access;
+  ALTER TABLE memberships RENAME TO memberships_with_scope;
+  ALTER TABLE invites RENAME TO invites_with_scope;
+  ALTER TABLE memberships_with_scope ADD COLUMN project_scope TEXT NOT NULL DEFAULT 'all';
+  ALTER TABLE invites_with_scope ADD COLUMN project_scope TEXT NOT NULL DEFAULT 'all';
   CREATE TABLE project_memberships (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
     id TEXT NOT NULL UNIQUE,

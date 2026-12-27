@@ -10,7 +10,7 @@ const dana = reviewer("Dana");
 const riley = reviewer("Riley");
 const capture = { status: "failed" as const, failureReason: "x" };
 /** What the check reads for a member of a project limited to its organization, in order. */
-const CHECK = ["users", "projects", "organizations", "memberships"];
+const CHECK = ["users", "projects_with_access", "organizations", "memberships_with_scope"];
 
 /** Every thread as the server read them before `listAllThreads`: a checked page at a time, in the transaction it is given. */
 export async function pagedThreads(store: Store, who: Identity | null, args: { projectId: string; order?: ThreadOrder }) {
@@ -59,7 +59,7 @@ export function defineSqlThreadListTests(name: string, open: () => Promise<{ sto
       const all = await store.transaction((s) => operations.listAllThreads(s, riley, { projectId }));
       const tables = statements.flatMap((sql) => /\bFROM (\w+)/.exec(sql)?.[1] ?? []);
       expect(tables.slice(0, CHECK.length + 1)).toEqual([...CHECK, "threads"]);
-      expect(tables.filter((table) => table === "projects" || table === "organizations" || table === "memberships")).toHaveLength(3);
+      expect(tables.filter((table) => table === "projects_with_access" || table === "organizations" || table === "memberships_with_scope")).toHaveLength(3);
       expect(statements.filter((sql) => sql.startsWith("SELECT * FROM threads WHERE project_id"))).toHaveLength(pages);
       // For each page: its threads, then their first messages, Riley's read states, and their authors, in one statement each.
       expect(statements.filter((sql) => /^SELECT/.test(sql))).toHaveLength(CHECK.length + pages * (total === 0 ? 1 : 4));

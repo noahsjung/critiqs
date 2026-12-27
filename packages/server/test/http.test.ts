@@ -404,8 +404,8 @@ test("lists every thread of a project after one access check a request, and refu
   const listed = await riley.api("threads", { projectId });
   expect(listed.body.value.map((thread: { preview: { body: string } }) => thread.preview.body)).toEqual(Array.from({ length: 205 }, (_, i) => `Thread ${i}`));
   expect(statements.filter((sql) => sql.startsWith("SELECT * FROM threads WHERE project_id"))).toHaveLength(2);
-  expect(statements.filter((sql) => sql.includes("FROM memberships"))).toHaveLength(1);
-  expect(statements.filter((sql) => sql.includes("FROM projects"))).toHaveLength(1);
+  expect(statements.filter((sql) => sql.includes("FROM memberships_with_scope"))).toHaveLength(1);
+  expect(statements.filter((sql) => sql.includes("FROM projects_with_access"))).toHaveLength(1);
   // The server pages by itself: a request can't start it from a cursor.
   expect((await riley.api("threads", { projectId, cursor: "1" })).status).toBe(400);
 
@@ -1558,7 +1558,7 @@ test("auto-bootstrap works with host-app identify sign-in and is idempotent acro
     project: { id: BOOTSTRAP_ID, name: "Should Not Overwrite", reviewAccess: "organization", reviewUrl: "https://other.example" },
   });
   handlers.push(restarted);
-  const projectCount = database.query<{ n: number }, []>("SELECT count(*) AS n FROM projects").get()!.n;
+  const projectCount = database.query<{ n: number }, []>("SELECT count(*) AS n FROM projects_with_access").get()!.n;
   expect(projectCount).toBe(1);
   const danaAfter = personBrowser(restarted, "dana");
   expect((await danaAfter.api("project", { projectId: BOOTSTRAP_ID })).body.value).toMatchObject({
@@ -1576,7 +1576,7 @@ test("auto-bootstrap works with host-app identify sign-in and is idempotent acro
     s.projects.patch(BOOTSTRAP_ID, { deletion: { deletedAt: Date.now() - 31 * 24 * 60 * 60_000, deletedBy: "u_actor", purgeAfter: Date.now() - 1000 } }),
   );
   await restarted.purgeExpiredProjects();
-  expect(database.query<{ n: number }, []>("SELECT count(*) AS n FROM projects").get()!.n).toBe(0);
+  expect(database.query<{ n: number }, []>("SELECT count(*) AS n FROM projects_with_access").get()!.n).toBe(0);
   restarted.close();
   const afterPurge = await createCritiqsHandler({
     database: bunDriver(database),
@@ -1585,7 +1585,7 @@ test("auto-bootstrap works with host-app identify sign-in and is idempotent acro
   });
   handlers.push(afterPurge);
   expect((await personBrowser(afterPurge, "lee").api("project", { projectId: BOOTSTRAP_ID })).status).toBe(404);
-  expect(database.query<{ n: number }, []>("SELECT count(*) AS n FROM projects").get()!.n).toBe(0);
+  expect(database.query<{ n: number }, []>("SELECT count(*) AS n FROM projects_with_access").get()!.n).toBe(0);
 });
 
 test("auto-bootstrap never resurrects a pre-existing project after it is deleted and hard-purged", async () => {
@@ -1609,7 +1609,7 @@ test("auto-bootstrap never resurrects a pre-existing project after it is deleted
     s.projects.patch(manualId, { deletion: { deletedAt: Date.now() - 31 * 24 * 60 * 60_000, deletedBy: "u_actor", purgeAfter: Date.now() - 1000 } }),
   );
   await adopted.purgeExpiredProjects();
-  expect(database.query<{ n: number }, []>("SELECT count(*) AS n FROM projects").get()!.n).toBe(0);
+  expect(database.query<{ n: number }, []>("SELECT count(*) AS n FROM projects_with_access").get()!.n).toBe(0);
   adopted.close();
 
   // 3. Restarting with `project: { id: manualId }` must NOT recreate it or let a stranger claim it.
@@ -1620,7 +1620,7 @@ test("auto-bootstrap never resurrects a pre-existing project after it is deleted
   });
   handlers.push(afterPurge);
   expect((await personBrowser(afterPurge, "lee").api("project", { projectId: manualId })).status).toBe(404);
-  expect(database.query<{ n: number }, []>("SELECT count(*) AS n FROM projects").get()!.n).toBe(0);
+  expect(database.query<{ n: number }, []>("SELECT count(*) AS n FROM projects_with_access").get()!.n).toBe(0);
 });
 
 test("auto-bootstrap handles concurrent first-user claim and repeated restarts safely on SQLite", async () => {
@@ -1648,7 +1648,7 @@ test("auto-bootstrap handles concurrent first-user claim and repeated restarts s
     handlers.push(restarted);
     const db = new Database(dbPath, { readonly: true });
     try {
-      expect(db.query<{ n: number }, []>("SELECT count(*) AS n FROM projects").get()!.n).toBe(1);
+      expect(db.query<{ n: number }, []>("SELECT count(*) AS n FROM projects_with_access").get()!.n).toBe(1);
     } finally {
       db.close();
     }

@@ -108,6 +108,7 @@ export default defineSchema({
 
   /** Explicit membership granting an organization member access to one project. */
   projectMemberships: defineTable({
+    grantListId: v.id("projectGrantLists"),
     organizationId: v.id("organizations"),
     projectId: v.id("projects"),
     userId: v.id("users"),
@@ -118,6 +119,15 @@ export default defineSchema({
     .index("by_project", ["projectId"])
     .index("by_organization_user", ["organizationId", "userId"])
     .index("by_user", ["userId"]),
+
+  /** Compact lists for admin counts. Only projectMemberships authorizes access. */
+  projectGrantLists: defineTable({
+    organizationId: v.id("organizations"),
+    projectId: v.id("projects"),
+    userIds: v.array(v.id("users")),
+  })
+    .index("by_project", ["projectId"])
+    .index("by_organization", ["organizationId"]),
 
   /** An emailed invitation granting access to one specific project. */
   projectInvites: defineTable({
