@@ -21,7 +21,7 @@ export interface Rendered {
   text: string;
 }
 
-const decode = (text: string) =>
+export const decode = (text: string) =>
   text
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")

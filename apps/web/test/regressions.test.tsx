@@ -13,11 +13,6 @@ const lee = fakeAuth('lee@acme.com', 'r2');
 const createChoice = /^I will/;
 const developerChoice = /^My developer will/;
 const callsOf = (backend: ReturnType<typeof fakeBackend>, name: string) => backend.calls.filter(call => call.name === name);
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const result = new Promise<T>(finish => { resolve = finish; });
-  return { result, resolve };
-}
 async function withLink(page: Element) {
   await type(labelled(page, 'Prototype link'), 'acme.vercel.app');
   await click(button(page, 'Continue'));
@@ -25,8 +20,8 @@ async function withLink(page: Element) {
 
 test('does not issue a create for a previous reviewer when their address check resolves', async () => {
   sessionStorage.clear();
-  const check = deferred<AddressCheck>();
-  const backend = fakeBackend({ checkAddress: () => check.result });
+  const check = Promise.withResolvers<AddressCheck>();
+  const backend = fakeBackend({ checkAddress: () => check.promise });
   const page = await render(<Onboarding />, { backend, auth: sam });
   await withLink(page);
   await click(button(page, createChoice));
@@ -39,12 +34,12 @@ test('does not issue a create for a previous reviewer when their address check r
 
 test('a create waiting on the check goes to the organization shown at the click, even if it left the list meanwhile', async () => {
   sessionStorage.clear();
-  const check = deferred<AddressCheck>();
+  const check = Promise.withResolvers<AddressCheck>();
   const organizations = [
     { id: 'o1', name: 'Acme', role: 'admin' as const, plan: 'Free' as const, home: true },
     { id: 'o2', name: 'Client work', role: 'member' as const, plan: 'Plus' as const, home: false },
   ];
-  const backend = fakeBackend({ organizations, checkAddress: () => check.result });
+  const backend = fakeBackend({ organizations, checkAddress: () => check.promise });
   const page = await render(<Onboarding />, { backend, auth: sam });
   await withLink(page);
   await click(button(page, createChoice));
@@ -58,10 +53,10 @@ test('a create waiting on the check goes to the organization shown at the click,
 
 test('old sends do not mark setup complete for another reviewer', async () => {
   sessionStorage.clear();
-  const send = deferred<Awaited<ReturnType<ReturnType<typeof fakeBackend>['sendDeveloperSetup']>>>();
+  const send = Promise.withResolvers<Awaited<ReturnType<ReturnType<typeof fakeBackend>['sendDeveloperSetup']>>>();
   const backend = fakeBackend({
     projectState: { status: 'ready', data: { _id: 'k57abcdefghijklmnop', name: 'My prototype', tags: [], createdAt: 0, reviewUrl: null, isOwner: true } },
-    sendDeveloperSetup: () => send.result,
+    sendDeveloperSetup: () => send.promise,
   });
   const page = await render(<Onboarding />, { backend, auth: sam });
   await click(button(page, "It's not online yet"));
@@ -181,9 +176,9 @@ test('when an earlier send is reported already sent, the form will not submit an
 
 const ACME = { id: 'o1', name: 'Acme', role: 'admin', plan: 'Free', home: true } satisfies OrganizationSummary;
 function pendingCheck() {
-  const check = deferred<AddressCheck>();
+  const check = Promise.withResolvers<AddressCheck>();
   // fakeBackend reads organizationsState on each render, so changing it here changes what the page sees.
-  const overrides: { checkAddress: () => Promise<AddressCheck>; organizationsState: QueryState<OrganizationSummary[]> } = { checkAddress: () => check.result, organizationsState: { status: 'ready', data: [ACME] } };
+  const overrides: { checkAddress: () => Promise<AddressCheck>; organizationsState: QueryState<OrganizationSummary[]> } = { checkAddress: () => check.promise, organizationsState: { status: 'ready', data: [ACME] } };
   const backend = fakeBackend(overrides);
   return { backend, check, setOrganizations: (state: QueryState<OrganizationSummary[]>) => void (overrides.organizationsState = state) };
 }
@@ -247,9 +242,9 @@ test('choosing again while the old check still runs creates once, for the new ch
 
 test('switching to the command and back while an email sends keeps its answer, invite included', async () => {
   sessionStorage.clear();
-  const send = deferred<Awaited<ReturnType<ReturnType<typeof fakeBackend>['sendDeveloperSetup']>>>();
+  const send = Promise.withResolvers<Awaited<ReturnType<ReturnType<typeof fakeBackend>['sendDeveloperSetup']>>>();
   const info: ProjectInfo = { _id: 'k57abcdefghijklmnop', name: 'My prototype', tags: [], createdAt: 0, reviewUrl: null, isOwner: true, organization: { id: 'o1', name: 'Acme', role: 'admin' } };
-  const backend = fakeBackend({ organizations: [ACME], project: info, sendDeveloperSetup: () => send.result });
+  const backend = fakeBackend({ organizations: [ACME], project: info, sendDeveloperSetup: () => send.promise });
   const page = await render(<Onboarding />, { backend, auth: sam });
   await click(button(page, "It's not online yet"));
   await click(button(page, developerChoice));
@@ -290,8 +285,8 @@ test('a send that fails while the command shows is still reported on return', as
 });
 
 test('a send still in flight stays in flight across a switch: no second request', async () => {
-  const send = deferred<never>();
-  const backend = fakeBackend({ organizations: [ACME], project: ADMIN_PROJECT, sendDeveloperSetup: () => send.result });
+  const send = Promise.withResolvers<never>();
+  const backend = fakeBackend({ organizations: [ACME], project: ADMIN_PROJECT, sendDeveloperSetup: () => send.promise });
   const page = await emailForm(backend);
   await click(button(page, 'Send email'));
   await there(page);

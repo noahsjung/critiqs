@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
-import * as update from "../../../scripts/update-public-suffixes.ts";
-import { compactRules } from "../../../scripts/update-public-suffixes.ts";
+import { compactRules, supplementNowListed } from "../../../scripts/update-public-suffixes.ts";
 import { isPublicSuffix } from "../src/public-suffix.ts";
 import { PUBLIC_SUFFIX_LIST_VERSION } from "../src/public-suffixes.ts";
 
@@ -24,5 +23,5 @@ test("shared hosts the list misses are kept in a supplement, which the update sc
   for (const host of ["glitch.me", "koyeb.app"]) expect([host, isPublicSuffix(host)]).toEqual([host, true]);
   expect([isPublicSuffix("acme.glitch.me"), isPublicSuffix("acme.koyeb.app")]).toEqual([false, false]);
   const list = "// VERSION: 2027-01-01_00-00-00_UTC\n// ===BEGIN PRIVATE DOMAINS===\nglitch.me\nvercel.app\n";
-  expect(update.supplementNowListed(list)).toEqual(["glitch.me"]);
+  expect(supplementNowListed(list)).toEqual(["glitch.me"]);
 });

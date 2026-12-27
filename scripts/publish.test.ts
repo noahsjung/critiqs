@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readdir, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { run as runCommand } from "./consumer-kit.ts";
 import { packageTarball, packedFile } from "./package-tarball.ts";
 import { artifactProblems, checksums, main, packageProblems, parseArtifact, type Effects } from "./publish.ts";
 import { releasePackages, workingTree, type Registry, type ReleasePackage } from "./release.ts";
@@ -302,13 +303,12 @@ const step = (job: any, name: string) => named(job, name).run as string;
 const sha256 = (path: string) => new Bun.CryptoHasher("sha256").update(readFileSync(path)).digest("hex");
 
 async function git(cwd: string, ...args: string[]): Promise<string> {
-  const child = Bun.spawn(["git", ...args], {
-    cwd, stdout: "pipe", stderr: "pipe",
-    env: { ...process.env, GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.com", GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.com" },
+  const output = await runCommand(["git", ...args], cwd, {
+    ...process.env,
+    GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.com",
+    GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.com",
   });
-  const [stdout, stderr, status] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
-  if (status !== 0) throw new Error(`git ${args.join(" ")} failed (${status}):\n${stderr}`);
-  return stdout.trim();
+  return output.trim();
 }
 
 /** A clone of a repository whose main records Critiqs `version`, as the build job checks it out. */

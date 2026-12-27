@@ -1,18 +1,19 @@
-import { beforeEach, expect, mock, test } from "bun:test";
+import { afterAll, beforeEach, expect, spyOn, test } from "bun:test";
+import * as critiqs from "critiqs";
 import type { CritiqsOptions, HostContext, RestoreRequest } from "critiqs";
-import { createApp, defineComponent, h, nextTick, reactive } from "vue";
+import { createApp, defineComponent, h, reactive } from "vue";
 import { createMemoryHistory, createRouter, RouterView } from "vue-router";
+import { settle } from "./settle.ts";
 
 // mountCritiqs stood in for, so the test sees every setting and pushed
 // context; the route helpers are the shared package's own (critiqs/router).
 let settings: CritiqsOptions = {};
 const pushed: HostContext[] = [];
-mock.module("critiqs", () => ({
-  mountCritiqs(options: CritiqsOptions) {
-    settings = options;
-    return { update: (next: CritiqsOptions) => (settings = next), setContext: (context: HostContext) => pushed.push(context), destroy() {} };
-  },
-}));
+const mount = spyOn(critiqs, "mountCritiqs").mockImplementation((options = {}) => {
+  settings = options;
+  return { update: (next: CritiqsOptions) => (settings = next), setContext: (context: HostContext) => pushed.push(context), destroy() {} };
+});
+afterAll(() => mount.mockRestore());
 const { Critiqs } = await import("../src/index.ts");
 const { routePattern } = await import("../src/router.ts");
 
@@ -21,10 +22,6 @@ beforeEach(() => {
   settings = {};
   pushed.length = 0;
 });
-const settle = async () => {
-  await nextTick();
-  await new Promise((resolve) => setTimeout(resolve, 0));
-};
 const request = (screen: string, viewState: Record<string, string> = {}, signal = new AbortController().signal): RestoreRequest => ({ threadId: "t1", screen, viewState, recordKey: null, scope: "record" as RestoreRequest["scope"], signal });
 
 /** An app with Vue Router, routes `/` and `/items/:id` (plus `extra`), and <Critiqs> in its root component. */

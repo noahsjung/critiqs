@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import type { ExportThread } from "../src/export.ts";
 import { aiTicketText, draftedMarkdown, draftedSections, type SectionAnswer, STANDARD_OUTLINE, TRACKERS, templateTicketText, ticketBody, ticketLinkComment, ticketOutline, ticketText } from "../src/tickets.ts";
 import { type WebAddress, webAddress } from "../src/web-address.ts";
+import { decode, render } from "./markdown-oracle.ts";
 
 const thread: ExportThread = {
   id: "t1",
@@ -70,10 +71,10 @@ test("attribution adds who created it from Critiqs and the thread's link; turned
 });
 
 /** Every link destination in the rendered Markdown, decoded as a browser would read the href. */
-function renderedLinks(markdown: string, options: { autolinks?: boolean } = {}): string[] {
-  const html = Bun.markdown.html(markdown, options);
-  const entities: Record<string, string> = { "&amp;": "&", "&quot;": '"', "&lt;": "<", "&gt;": ">", "&#39;": "'" };
-  return [...html.matchAll(/href="([^"]*)"/g)].map((match) => match[1]!.replace(/&(amp|quot|lt|gt|#39);/g, (entity) => entities[entity]!));
+const renderedLinks = (markdown: string) => linkTargets(Bun.markdown.html(markdown));
+
+function linkTargets(html: string): string[] {
+  return [...html.matchAll(/href="([^"]*)"/g)].map((match) => decode(match[1]!));
 }
 
 test("thread links render to exactly the review address, with attribution on or off", () => {
@@ -210,9 +211,6 @@ test("a template without headings gets the thread's summary and context before i
 
 const bugTemplate = "Intro for the team\n\n## Summary\n\nWhat happened?\n\n```\n## not a section\n```\n\n## Steps to reproduce\n\n1.\n\nExpected\n--------\n\n## Actual\n";
 
-/** Renders as a tracker may: bare addresses and emails linked too. */
-const html = (markdown: string) => Bun.markdown.html(markdown, { autolinks: true });
-
 function aiDraft(answers: SectionAnswer[], template: string | null = bugTemplate) {
   const outline = ticketOutline(template);
   return aiTicketText(draftedSections(outline, answers), outline, review);
@@ -299,10 +297,10 @@ for (const [name, text] of Object.entries(ATTEMPTS)) {
   test(`nothing Critiqs AI writes renders as Markdown, with ${name}: the only link is the thread's, and no image, HTML, code, or heading of its own`, () => {
     // In a section's text, in its list, and under a heading the template doesn't have.
     const body = aiDraft([answer("Summary", text, text.split("\n")), answer("Actual", text), answer(text, text)]);
-    const rendered = html(body);
-    expect([...rendered.matchAll(/<([a-z][a-z0-9]*)/g)].map((match) => match[1]).filter((tag) => !["h2", "p", "ul", "li", "a"].includes(tag!))).toEqual([]);
-    expect(renderedLinks(body, { autolinks: true })).toEqual([review]);
-    expect([...rendered.matchAll(/<h2>(.*?)<\/h2>/g)].map((match) => match[1])).toEqual(["Summary", "Steps to reproduce", "Expected", "Actual"]);
+    const { html, tags } = render(body);
+    expect(tags.filter((tag) => !["h2", "p", "ul", "li", "a"].includes(tag))).toEqual([]);
+    expect(linkTargets(html)).toEqual([review]);
+    expect([...html.matchAll(/<h2>(.*?)<\/h2>/g)].map((match) => match[1])).toEqual(["Summary", "Steps to reproduce", "Expected", "Actual"]);
   });
 }
 
@@ -318,7 +316,7 @@ test("Critiqs AI's text renders exactly as written, whatever characters it has",
     const paragraphs = section!.paragraphs.map((paragraph) => `<p>${escapeHtml(paragraph)}</p>\n`).join("");
     const list = section!.items.length === 0 ? "" : `<ul>\n${section!.items.map((item) => `<li>${escapeHtml(item)}</li>\n`).join("")}</ul>\n`;
     // Word joiners after the signs GitHub resolves show nothing, so they don't count.
-    expect(html(aiTicketText([section!], { keepEmpty: true }, review)).replace(/\u2060/g, "")).toBe(`<h2>A</h2>\n${paragraphs}${list}<p>Thread: <a href="${review}">open the thread</a></p>\n`);
+    expect(render(aiTicketText([section!], { keepEmpty: true }, review)).html.replace(/\u2060/g, "")).toBe(`<h2>A</h2>\n${paragraphs}${list}<p>Thread: <a href="${review}">open the thread</a></p>\n`);
   }
 });
 
@@ -328,7 +326,7 @@ test("Critiqs AI's text renders exactly as written, whatever characters it has",
 const capture = { url: webAddress("https://uploads.example/c.png")! };
 const footer = `\n## Capture\n\n![Capture](<${capture.url}>)\n\n---\n\nCreated from Critiqs by Dana: [open the thread](<${review}>)\n`;
 /** Rendered outside code: the HTML with every code block taken out. */
-const outsideCode = (markdown: string) => html(markdown).replace(/<pre>[\s\S]*?<\/pre>/g, "");
+const outsideCode = (markdown: string) => render(markdown).html.replace(/<pre>[\s\S]*?<\/pre>/g, "");
 
 test("a person's Markdown is sent exactly as they wrote it: a fenced command in a numbered step and an indented code block stay where they are", () => {
   const unchanged = [
@@ -345,7 +343,7 @@ test("a person's Markdown is sent exactly as they wrote it: a fenced command in 
     expect(outsideCode(full)).toContain(`<a href="${review}">open the thread</a>`);
   }
   const [step] = unchanged;
-  const rendered = html(ticketBody(step!, { capture, attribution: { name: "Dana" }, link: review }));
+  const rendered = render(ticketBody(step!, { capture, attribution: { name: "Dana" }, link: review })).html;
   expect(rendered).toContain('<li>\n<p>Open a terminal and run:</p>\n<pre><code class="language-sh">make test\n</code></pre>\n</li>');
   expect(rendered).toContain("<pre><code>def check():\n    return True\n</code></pre>");
 });

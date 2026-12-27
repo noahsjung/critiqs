@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { buildLookup, buildOrigin, buildPathProblem, checkBuildManifest, isBuildOrigin, manifestDigest, newBuildPublicId } from "../src/review-builds.ts";
+import { buildLookup, buildOrigin, buildPathProblem, checkBuildManifest, isBuildOrigin, manifestDigest, newBuildPublicId, sha256Hex } from "../src/review-builds.ts";
 import { parseReviewResolution } from "../src/review-links.ts";
 
 // Shared builds' rules: the path a frame asks for, the build's address in
@@ -46,7 +46,6 @@ test("a shared build's resolution is refused unless it names only a .build.inval
 
 test("the proxy keeps a build file's bytes only when they are the SHA-256 the backend named, and only an answer of a type builds hold", async () => {
   const { convexDirectory } = await import("../src/review-directory.ts");
-  const { sha256Hex } = await import("../src/review-builds.ts");
   const good = new TextEncoder().encode("console.log(1)");
   const sha = await sha256Hex(good);
   let body: Uint8Array = good;

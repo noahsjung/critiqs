@@ -2,11 +2,12 @@
 // package; the workspace's typecheck builds it first) and Astro's real body
 // swap, in one page whose tests run in order, as one visit to an Astro site
 // with <ClientRouter />.
-import { afterAll, expect, mock, spyOn, test } from "bun:test";
+import { afterAll, expect, onTestFinished, spyOn, test } from "bun:test";
 import { dirname } from "node:path";
 import * as critiqs from "critiqs";
 import type { CritiqsOptions, HostContext, RestoreRequest } from "critiqs";
 import { preserveDomBetweenTests } from "../../../scripts/dom-isolation-guard.ts";
+import { BACKEND, mockBackend, PROJECT, until } from "../../../scripts/test/host-app.ts";
 import type { RouteTable, Router } from "../src/client.ts";
 
 // These tests intentionally drive one continuous visit across <ClientRouter /> navigations.
@@ -15,26 +16,23 @@ preserveDomBetweenTests();
 // What the package tells Critiqs: the settings it mounts with and the context it pushes.
 let latest: CritiqsOptions = {};
 const pushed: HostContext[] = [];
-// Taken before mocking: the mock replaces the module's exports in place.
 const realMount = critiqs.mountCritiqs;
-mock.module("critiqs", () => ({
-  ...critiqs,
-  mountCritiqs(options: CritiqsOptions) {
-    latest = options;
-    const instance = realMount(options);
-    return {
-      ...instance,
-      update(next: CritiqsOptions) {
-        latest = next;
-        instance.update(next);
-      },
-      setContext(context: HostContext) {
-        pushed.push(context);
-        instance.setContext(context);
-      },
-    };
-  },
-}));
+const mount = spyOn(critiqs, "mountCritiqs").mockImplementation((options = {}) => {
+  latest = options;
+  const instance = realMount(options);
+  return {
+    ...instance,
+    update(next) {
+      latest = next;
+      instance.update(next);
+    },
+    setContext(context) {
+      pushed.push(context);
+      instance.setContext(context);
+    },
+  };
+});
+afterAll(() => mount.mockRestore());
 const { configureCritiqs, restoreRoute, startCritiqs } = await import("../src/client.ts");
 
 // Astro's own swap, as <ClientRouter /> runs it.
@@ -64,23 +62,8 @@ function astroRoutes(base: string, trailingSlash: RouteTable["trailingSlash"], r
   };
 }
 
-const BACKEND = "http://localhost:9999/critiqs";
-const PROJECT = "js71q5kzssedhq0rp6myv7zdf58gbb1t";
 const SETTINGS = { projectId: PROJECT, requireProjectId: true, backend: BACKEND };
-const realFetch = globalThis.fetch;
-
-/** A server in the host app that knows `PROJECT` and no reviewer. */
-globalThis.fetch = (async (input: string | URL | Request) => {
-  const url = String(input instanceof Request ? input.url : input);
-  if (url.endsWith("/critiqs/config")) return Response.json({ protocol: 5, transport: "http", signIn: "host", signInUrl: BACKEND });
-  if (url.includes("/critiqs/health")) return Response.json({ protocol: 5, signIn: "host", project: "found" });
-  if (url.endsWith("/me")) return Response.json({ reviewer: null });
-  if (url.endsWith("/changes")) return Response.json({ version: 1 });
-  return Response.json({ error: { code: "not-found", message: "Unknown request." } }, { status: 404 });
-}) as typeof fetch;
-afterAll(() => {
-  globalThis.fetch = realFetch;
-});
+mockBackend();
 
 /** What the integration writes for `src/pages/index.astro`, `items/[id].astro` and `docs/[...slug].astro`, in Astro's priority order. */
 const ROUTES: RouteTable = {
@@ -94,14 +77,6 @@ const ROUTES: RouteTable = {
 };
 
 const settle = (ms = 50) => new Promise((resolve) => setTimeout(resolve, ms));
-/** Waits until `ready()` holds, however long React takes to render Critiqs on a busy machine, and fails after 5 s. */
-async function until(ready: () => boolean) {
-  const deadline = Date.now() + 5000;
-  while (!ready()) {
-    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${ready}`);
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-}
 const hosts = () => [...document.querySelectorAll("critiqs-root")];
 const toolbar = () => hosts()[0]?.shadowRoot?.querySelector(".toolbar") ?? null;
 const lastPushed = () => pushed[pushed.length - 1];
@@ -226,11 +201,10 @@ test("restore declines screens this site can't show", async () => {
 
 test("without <ClientRouter />, restore loads the page", async () => {
   document.head.innerHTML = "";
-  const assign = spyOn(location, "assign").mockImplementation(() => {});
+  using assign = spyOn(location, "assign").mockImplementation(() => {});
   await restore("docs/:slug*", { "route.slug": "a/b" });
   expect(assign).toHaveBeenCalledWith("/docs/a/b");
   expect(navigations).toEqual(["/items/7"]);
-  assign.mockRestore();
 });
 
 test("a site under a base path reports routes within it and restores to it", async () => {
@@ -412,12 +386,12 @@ test("a navigation to a page without a body leaves Critiqs as it is", async () =
   const errors: unknown[] = [];
   const onError = (event: Event) => errors.push((event as ErrorEvent).error ?? event);
   window.addEventListener("error", onError);
+  onTestFinished(() => window.removeEventListener("error", onError));
   // An XML page, or one whose <body> a site's script removed before the swap.
   const newDocument = new DOMParser().parseFromString("<!doctype html><html><head></head><body></body></html>", "text/html");
   newDocument.body.remove();
   expect(newDocument.body).toBeNull();
   expect(() => document.dispatchEvent(Object.assign(new Event("astro:before-swap"), { newDocument }))).not.toThrow();
-  window.removeEventListener("error", onError);
   expect(errors).toEqual([]);
   document.dispatchEvent(new Event("astro:after-swap"));
   expect(hosts()).toHaveLength(1);

@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { DIFFS, REFUSED } from "./element-equality-guard.ts";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Glob } from "bun";
+import { domWorkspaces } from "./test/dom-workspaces.ts";
 
 const ROOT = join(import.meta.dir, "..");
 const GUARD = join(import.meta.dir, "element-equality-guard.ts");
@@ -12,27 +12,9 @@ const GUARD_IMPORT = 'import "../../../scripts/element-equality-guard.ts";';
 /** Finds workspaces under `root` that use Happy DOM without preloading `element-equality-guard.ts`. */
 async function workspacesMissingGuard(root: string): Promise<string[]> {
   const missing: string[] = [];
-  const workspaces = new Set<string>();
-  for (const pattern of ["packages/*/package.json", "apps/*/package.json", "examples/*/package.json"]) {
-    for await (const manifest of new Glob(pattern).scan(root)) {
-      workspaces.add(manifest.slice(0, -"/package.json".length));
-    }
-  }
-  for (const workspace of [...workspaces].sort()) {
-    const manifest = (await Bun.file(join(root, workspace, "package.json")).json()) as {
-      dependencies?: Record<string, string>;
-      devDependencies?: Record<string, string>;
-    };
-    const hasHappyDomDep =
-      "@happy-dom/global-registrator" in (manifest.dependencies ?? {}) ||
-      "@happy-dom/global-registrator" in (manifest.devDependencies ?? {});
-    const bunfigPath = join(root, workspace, "bunfig.toml");
-    const bunfigText = (await Bun.file(bunfigPath).exists()) ? await readFile(bunfigPath, "utf8") : "";
-    const preloads = [...bunfigText.matchAll(/"(\.\/[^"]+)"/g)].map((match) => match[1]!);
-    const sources = await Promise.all(preloads.map((path) => readFile(join(root, workspace, path), "utf8")));
-    const loadsDom = hasHappyDomDep || sources.some((source) => source.includes("GlobalRegistrator"));
+  for await (const { workspace, sources } of domWorkspaces(root)) {
     const loadsGuard = sources.some((source) => source.includes(GUARD_IMPORT));
-    if (loadsDom && !loadsGuard) {
+    if (!loadsGuard) {
       missing.push(
         `${workspace}: uses @happy-dom/global-registrator without preloading \`${GUARD_IMPORT}\` from its bunfig.toml test setup.`,
       );
