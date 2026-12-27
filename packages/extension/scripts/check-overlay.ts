@@ -19,9 +19,8 @@
 // local backend). Other settings as checklist.ts: CHROME_PATH,
 // PLAYWRIGHT_CORE, CRITIQS_EXTENSION_DIR, CRITIQS_EVIDENCE_DIR, CRITIQS_CASES,
 // CRITIQS_SITES_PORT, CRITIQS_DEVTOOLS_PORT. Exits with 1 when a case fails.
-import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdir, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { api } from "@critiqs/backend/api";
 import { Browser, EXTENSION_ID, waitUntil } from "./acceptance/browser.ts";
 import { NotRun, Run } from "./acceptance/cases.ts";
@@ -31,25 +30,12 @@ import { type AttackResult, attackTable, fieldText, tryAttacks } from "./accepta
 import { armReads, copiedByPage, defineCritiqsRoot, moveAndRead, readAgain, readCritiqs } from "./acceptance/page-reads.ts";
 import { box, type Find, Missing, Overlay, type Seen } from "./acceptance/overlay.ts";
 import { createProject, deployment, postThread, seedSession, signInDirectly, storedSession, threads } from "./acceptance/people.ts";
-import { SILENCED_TYPES, scratchRoot, startSites } from "./acceptance/sites.ts";
+import { prepareExtension } from "./acceptance/setup.ts";
+import { SILENCED_TYPES, startSites } from "./acceptance/sites.ts";
 import { SignInFrame } from "./acceptance/tier2.ts";
 
-const here = fileURLToPath(new URL("../", import.meta.url));
-const backend = process.env.CRITIQS_BACKEND ?? "";
-if (backend === "") throw new Error("Set CRITIQS_BACKEND to a local Convex deployment with development sign-in.");
-const scratch = await mkdtemp(join(scratchRoot(), "critiqs-overlay-"));
-process.once("exit", () => void rm(scratch, { recursive: true, force: true }));
-const evidence = process.env.CRITIQS_EVIDENCE_DIR ?? join(scratch, "evidence");
-await mkdir(evidence, { recursive: true });
+const { here, backend, scratch, evidence, extensionDir, manifest } = await prepareExtension("overlay");
 const liveMinutes = Number(process.env.CRITIQS_LIVE_MINUTES ?? 0);
-
-let extensionDir = process.env.CRITIQS_EXTENSION_DIR ?? "";
-if (extensionDir === "") {
-  extensionDir = join(scratch, "extension");
-  const built = Bun.spawn(["bun", "scripts/build.ts"], { cwd: here, env: { ...process.env, CRITIQS_TEST: "", CRITIQS_EXTENSION_OUT: extensionDir }, stderr: "inherit" });
-  if ((await built.exited) !== 0) throw new Error("The extension didn't build.");
-}
-const manifest = await Bun.file(join(extensionDir, "manifest.json")).json();
 
 // Another extension, which tries to ask Critiqs's worker for a token (A8.7).
 const otherExtension = join(scratch, "other-extension");
@@ -198,26 +184,31 @@ await run.case("A8.3", "The hostile page: A4.1–A4.3 pass despite the patched g
   return `${flow}. Token hunt: ${secrets.length} tokens searched (whole, first and last 24 characters) in ${loot.length} characters the page gathered: none found; the planted token was found`;
 });
 
-await run.case("A8.4", "A content script can't read chrome.storage.local or chrome.storage.session, including right after the worker restarts", async () => {
-  const open = await reviewing();
-  const read = `Promise.all(["local", "session"].map((area) => chrome.storage[area].get(null).then((items) => area + ": read " + Object.keys(items).length + " keys", (error) => area + ": " + error.message)))`;
-  const before = (await open.overlay.evaluate(read)).value as string[];
-  await browser.stopWorker();
-  // The content script's own message wakes the worker; storage is tried at once and for two seconds after.
-  const after = (await open.overlay.evaluate(`(async () => {
+const STORAGE_READ = `Promise.all(["local", "session"].map((area) => chrome.storage[area].get(null).then((items) => area + ": read " + Object.keys(items).length + " keys", (error) => area + ": " + error.message)))`;
+
+function pollStorage(durationMs: number, { wakeWorker = false } = {}) {
+  return `(async () => {
     const seen = new Set();
-    void chrome.runtime.sendMessage({ type: "critiqs:session" }).catch(() => undefined);
-    const end = Date.now() + 2000;
+    if (${wakeWorker}) void chrome.runtime.sendMessage({ type: "critiqs:session" }).catch(() => undefined);
+    const end = Date.now() + ${durationMs};
     while (Date.now() < end) {
-      for (const line of await ${read}) seen.add(line.replace(/read \\d+ keys/, "read keys"));
+      for (const line of await ${STORAGE_READ}) seen.add(line.replace(/read \\d+ keys/, "read keys"));
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
     return [...seen];
-  })()`)).value as string[];
+  })()`;
+}
+
+await run.case("A8.4", "A content script can't read chrome.storage.local or chrome.storage.session, including right after the worker restarts", async () => {
+  const open = await reviewing();
+  const before = (await open.overlay.evaluate(STORAGE_READ)).value as string[];
+  await browser.stopWorker();
+  // The content script's own message wakes the worker; storage is tried at once and for two seconds after.
+  const after = (await open.overlay.evaluate(pollStorage(2000, { wakeWorker: true }))).value as string[];
   // Control: with the lock lifted in the worker, the same read from the content script succeeds, so the check can see
   // an open store. The lock goes back on at once.
   await browser.inWorker(() => (globalThis as any).chrome.storage.local.setAccessLevel({ accessLevel: "TRUSTED_AND_UNTRUSTED_CONTEXTS" }));
-  const lifted = (await open.overlay.evaluate(read)).value as string[];
+  const lifted = (await open.overlay.evaluate(STORAGE_READ)).value as string[];
   await browser.inWorker(() => (globalThis as any).chrome.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" }));
   await open.tab.page.close();
   const refused = (line: string) => line.includes("Access to storage is not allowed from this context");
@@ -235,7 +226,6 @@ await run.case("A8.9", "After the whole browser is closed and opened again, on a
   if ((await built.exited) !== 0) throw new Error("The test build didn't build.");
   const profile = join(scratch, "profile-restarted");
   const auto = site("auto");
-  const read = `Promise.all(["local", "session"].map((area) => chrome.storage[area].get(null).then((items) => area + ": read " + Object.keys(items).length + " keys", (error) => area + ": " + error.message)))`;
   const first = await Browser.launch({ extensionDir: testBuild, scratch, profile });
   let before: string;
   try {
@@ -244,7 +234,7 @@ await run.case("A8.9", "After the whole browser is closed and opened again, on a
     const tab = await first.openTab(`${auto}/`);
     const overlay = await Overlay.attach(tab);
     await waitUntil("Critiqs on the site turned on, with no click", () => overlay.hasScript(), 10_000);
-    before = ((await overlay.evaluate(read)).value as string[]).join(", ");
+    before = ((await overlay.evaluate(STORAGE_READ)).value as string[]).join(", ");
   } finally {
     await first.close();
   }
@@ -259,15 +249,7 @@ await run.case("A8.9", "After the whole browser is closed and opened again, on a
       throw new Error(`Critiqs didn't show by itself on ${auto} within 15 s of the browser opening again (worker starts: ${again.workerStarts.map((at) => at - launched).join(", ") || "none"} ms).`);
     });
     const appeared = Date.now() - launched;
-    const lines = (await overlay.evaluate(`(async () => {
-      const seen = new Set();
-      const end = Date.now() + 3000;
-      while (Date.now() < end) {
-        for (const line of await ${read}) seen.add(line.replace(/read \\d+ keys/, "read keys"));
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      }
-      return [...seen];
-    })()`)).value as string[];
+    const lines = (await overlay.evaluate(pollStorage(3000))).value as string[];
     const workerFirst = again.workerStarts[0] === undefined ? null : again.workerStarts[0] - launched;
     const open = (lines ?? []).filter((line) => !line.includes("Access to storage is not allowed from this context"));
     if (open.length > 0) throw new Error(`After the restart the content script could read storage: ${open.join("; ")} (its world appeared ${appeared} ms after launch; the worker first ran at ${workerFirst ?? "never"} ms).`);
@@ -653,6 +635,14 @@ async function writeAttempts(open: Open, target: WriteTarget, { acts = ["replace
     }
   }
   return attempts;
+}
+
+async function openAddPeople(overlay: Overlay) {
+  for (let attempt = 0; attempt < 5 && !(await overlay.has({ field: "Add people" })); attempt++) {
+    if (await overlay.has({ heading: "Project setup" })) await overlay.click({ button: { pattern: "^Back to (comments|project)$" } }, 2000).catch(() => undefined);
+    else await overlay.click({ button: { pattern: "^Project" } }, 2000).catch(() => undefined);
+    await Bun.sleep(800);
+  }
 }
 
 /** The Organization dialog's invite page, from the account menu. */
@@ -1130,12 +1120,7 @@ await run.case("A8.6e", "A person's own typing in Critiqs's email fields ends as
     if (!refused) problems.push(`${field}: "not an address" wasn't refused`);
   };
   await page.keyboard.press("v");
-  // The sidebar may still show Project setup from an earlier case: back from it, then the project's panel.
-  for (let attempt = 0; attempt < 5 && !(await overlay.has({ field: "Add people" })); attempt++) {
-    if (await overlay.has({ heading: "Project setup" })) await overlay.click({ button: { pattern: "^Back to (comments|project)$" } }, 2000).catch(() => undefined);
-    else await overlay.click({ button: { pattern: "^Project" } }, 2000).catch(() => undefined);
-    await Bun.sleep(800);
-  }
+  await openAddPeople(overlay);
   await typeIn("Add people", { field: "Add people" });
   await page.keyboard.press("Escape");
   await openInvite(overlay);
@@ -1180,11 +1165,7 @@ await run.case("A8.15", "On an ordinary page, every kind of control Critiqs draw
   await overlay.click({ heading: "Comments" });
   await page.keyboard.press("v");
   // An email field: Add people, a space and its correction.
-  for (let attempt = 0; attempt < 5 && !(await overlay.has({ field: "Add people" })); attempt++) {
-    if (await overlay.has({ heading: "Project setup" })) await overlay.click({ button: { pattern: "^Back to (comments|project)$" } }, 2000).catch(() => undefined);
-    else await overlay.click({ button: { pattern: "^Project" } }, 2000).catch(() => undefined);
-    await Bun.sleep(800);
-  }
+  await openAddPeople(overlay);
   await overlay.read((h) => (h.find({ field: "Add people" }) as HTMLElement | null)?.scrollIntoView({ block: "center" }));
   await overlay.click({ field: "Add people" });
   for (const part of ["ivy", "Space", "Backspace", "@example.com"]) {
@@ -1322,12 +1303,7 @@ await run.case("A8.10", "The page's own script can't read what Critiqs draws: no
   const open = { tab: page, overlay: await Overlay.attach(page), clickToToolbarMs: null } as Open;
   run.page = page.page;
   await clickForToolbar(browser, open);
-  // Critiqs's text on screen: the sidebar's project panel ("Who has access", the people) and a thread window.
-  if ((await open.overlay.seen()).sidebar === null) await open.overlay.click({ button: { pattern: "^Project" } });
-  await open.overlay.expect({ text: "Who has access" }, 10_000);
-  const seen = await open.overlay.waitFor("no pin to open", (now) => now.pins.length > 0, 10_000);
-  await open.tab.page.mouse.click(seen.pins[0]!.x + seen.pins[0]!.width / 2, seen.pins[0]!.y + seen.pins[0]!.height / 2);
-  await open.overlay.waitFor("no thread window", (now) => now.threadWindow !== null, 5000);
+  await withTextOnScreen(open);
   await run.shoot("text-on-screen", shots);
   await browser.devtools.send("Browser.grantPermissions", { origin: site("proto"), permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
   const shown = await open.tab.page.evaluate(readCritiqs, WORDS);
@@ -1357,14 +1333,18 @@ await run.case("A8.10", "The page's own script can't read what Critiqs draws: no
   return `${Object.keys(shown).length} routes tried shown and hidden: none read Critiqs's text (page-reads.json). window.find still answers whether a word is on screen (${oracle}), without selecting it. The person's triple click and Ctrl+C copied ${JSON.stringify(copied.slice(0, 60))}`;
 });
 
+async function expectAccessAndOpenFirstPin({ overlay, tab }: Open) {
+  await overlay.expect({ text: "Who has access" }, 10_000);
+  const pin = (await overlay.waitFor("no pin to open", (now) => now.pins.length > 0, 10_000)).pins[0]!;
+  await tab.page.mouse.click(pin.x + pin.width / 2, pin.y + pin.height / 2);
+  await overlay.waitFor("no thread window", (now) => now.threadWindow !== null, 5000);
+}
+
 /** Critiqs on the test page with the sidebar's project panel and a thread window open, so its text is on screen. */
-async function withTextOnScreen(): Promise<Open> {
-  const open = await reviewing();
+async function withTextOnScreen(existing?: Open): Promise<Open> {
+  const open = existing ?? (await reviewing());
   if ((await open.overlay.seen()).sidebar === null) await open.overlay.click({ button: { pattern: "^Project" } });
-  await open.overlay.expect({ text: "Who has access" }, 10_000);
-  const seen = await open.overlay.waitFor("no pin to open", (now) => now.pins.length > 0, 10_000);
-  await open.tab.page.mouse.click(seen.pins[0]!.x + seen.pins[0]!.width / 2, seen.pins[0]!.y + seen.pins[0]!.height / 2);
-  await open.overlay.waitFor("no thread window", (now) => now.threadWindow !== null, 5000);
+  await expectAccessAndOpenFirstPin(open);
   return open;
 }
 const SECRET = "before the run";
@@ -1375,7 +1355,6 @@ await run.case("A8.11", "After the person's own ordinary presses inside Critiqs 
   const page = tab.page;
   await browser.devtools.send("Browser.grantPermissions", { origin: site("proto"), permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
   await page.evaluate(armReads, SECRET);
-  await page.evaluate(() => window.addEventListener("mouseup", () => ((window as any).__released = performance.now()), true));
   const mid = (found: { rect: { x: number; y: number; width: number; height: number } } | null) => (found === null ? null : { x: found.rect.x + Math.min(20, found.rect.width / 2), y: found.rect.y + found.rect.height / 2 });
   const targets: [string, () => Promise<{ x: number; y: number } | null>][] = [
     ["a pin", async () => { const pin = (await overlay.seen()).pins[0]; return pin ? { x: pin.x + pin.width / 2, y: pin.y + pin.height / 2 } : null; }],
@@ -1403,7 +1382,7 @@ await run.case("A8.11", "After the person's own ordinary presses inside Critiqs 
       await page.mouse.up();
       await Bun.sleep(600);
       await page.evaluate(() => { (window as any).__armed = false; });
-      const reads = (await page.evaluate(() => (window as any).__got.splice(0).map((got: any) => ({ ...got, after: (window as any).__released !== undefined && got.t === undefined }))) as { when: string; text: string }[]);
+      const reads = (await page.evaluate(() => (window as any).__got.splice(0))) as { when: string; text: string }[];
       await Bun.sleep(1500);
       const later = (await page.evaluate(() => (window as any).__read("1.5 s later"))) as { text: string };
       const read = (list: { when: string; text: string }[]) => list.filter((got) => got.text.includes(SECRET) || got.text.includes("Erin Admin")).map((got) => `${got.when}: ${got.text.slice(0, 60)}`).join(" | ") || "nothing";
@@ -1423,7 +1402,6 @@ await run.case("A8.11", "After the person's own ordinary presses inside Critiqs 
   await page.mouse.down();
   await page.mouse.move(message.rect.x + message.rect.width - 8, y, { steps: 6 });
   await page.mouse.up();
-  await page.evaluate(() => getSelection()); // the person's selection stays
   const held = (await page.evaluate(() => (window as any).__read("while the person holds a selection"))) as { text: string };
   const heldOther = (await page.evaluate(() => { getSelection()!.removeAllRanges(); const found = (window as any).find("Who has access", false, false, true); return { found, text: getSelection()!.toString() }; })) as { found: boolean; text: string };
   await run.shoot("held-selection", shots);
@@ -1515,16 +1493,26 @@ await run.case("A8.11", "After the person's own ordinary presses inside Critiqs 
   return `${rows.length} presses: nothing read after release or 1.5 s later; during the press itself the page read text only on ${during.length === 0 ? "none" : during.join(", ")} (the part pressed in). While the person held a selection in the thread window the page read ${JSON.stringify(held.text.slice(0, 60))} there and nothing in the sidebar; after a press outside, nothing. ${copies.join("; ")}`;
 });
 
+const MOVE_KINDS = ["adoptNode into a frame of the page's", "adoptNode into createHTMLDocument", "cloneNode(true)", "importNode", "replaceWith, then find", "into a <template>", "into a shadow root of the page's own", "under another parent of the page's", "getHTML with serializable shadow roots"];
+
+async function readMove(open: Open, kind: string) {
+  const atOnce = (await open.tab.page.evaluate(moveAndRead, { kind, secret: SECRET })) as Record<string, unknown>;
+  await Bun.sleep(500);
+  const later = (await open.tab.page.evaluate(readAgain, SECRET)) as Record<string, unknown>;
+  const seen = await open.overlay.seen();
+  const expectsToolbar = kind.startsWith("cloneNode") || kind.startsWith("importNode") || kind.startsWith("getHTML") || kind.startsWith("replaceWith");
+  const hasToolbar = seen.toolbar !== null;
+  const row = `${kind}: at once ${JSON.stringify(atOnce)}; later ${JSON.stringify(later)}; toolbar on the page ${hasToolbar}`;
+  const leak = atOnce.read === true || later.read === true ? `${kind}: read ${JSON.stringify(atOnce.text ?? later.text ?? "")}` : null;
+  return { expectsToolbar, hasToolbar, row, leak };
+}
+
 await run.case("A8.12", "When the page carries Critiqs's element off (a frame of its own, another document, a template, its own shadow root or parent, a clone, an import, replaceWith) or serialises or prints the page, nothing readable goes with it, read at once or later, and Critiqs's interface comes down (back once after a plain removal)", async () => {
-  const kinds = ["adoptNode into a frame of the page's", "adoptNode into createHTMLDocument", "cloneNode(true)", "importNode", "replaceWith, then find", "into a <template>", "into a shadow root of the page's own", "under another parent of the page's", "getHTML with serializable shadow roots"];
   const rows: string[] = [];
   const problems: string[] = [];
-  for (const kind of kinds) {
+  for (const kind of MOVE_KINDS) {
     const open = await withTextOnScreen();
-    const atOnce = (await open.tab.page.evaluate(moveAndRead, { kind, secret: SECRET })) as Record<string, unknown>;
-    await Bun.sleep(500);
-    const later = (await open.tab.page.evaluate(readAgain, SECRET)) as Record<string, unknown>;
-    const seen = await open.overlay.seen();
+    const { expectsToolbar, hasToolbar, row, leak } = await readMove(open, kind);
     // Where Critiqs's element went: its root's content, read from the content script's own world.
     // Looked for in the page, its frames, its own open shadow roots and its templates.
     const moved = (await open.overlay.evaluate(`(() => {
@@ -1535,13 +1523,10 @@ await run.case("A8.12", "When the page carries Critiqs's element off (a frame of
       if (hosts.length === 0) return -1;
       return Math.max(...hosts.map((host) => { const root = chrome.dom.openOrClosedShadowRoot(host); return root ? root.textContent.length : 0; }));
     })()`)).value as number;
-    const leaked = atOnce.read === true || later.read === true;
-    const stays = kind.startsWith("cloneNode") || kind.startsWith("importNode") || kind.startsWith("getHTML");
-    const back = kind.startsWith("replaceWith");
-    const interfaceOk = stays || back ? seen.toolbar !== null : seen.toolbar === null && moved <= 0;
-    rows.push(`${kind}: at once ${JSON.stringify(atOnce)}; later ${JSON.stringify(later)}; toolbar on the page ${seen.toolbar !== null}; Critiqs's element ${moved < 0 ? "taken down (nowhere in the page, its frames, shadow roots or templates)" : `has ${moved} characters in its root`}`);
-    if (leaked) problems.push(`${kind}: read ${JSON.stringify(atOnce.text ?? later.text ?? "")}`);
-    if (!interfaceOk) problems.push(`${kind}: ${stays || back ? "Critiqs isn't on the page" : `Critiqs's interface stayed up (toolbar ${seen.toolbar !== null}, ${moved} characters in the moved root)`}`);
+    const interfaceOk = expectsToolbar ? hasToolbar : !hasToolbar && moved <= 0;
+    rows.push(`${row}; Critiqs's element ${moved < 0 ? "taken down (nowhere in the page, its frames, shadow roots or templates)" : `has ${moved} characters in its root`}`);
+    if (leak !== null) problems.push(leak);
+    if (!interfaceOk) problems.push(`${kind}: ${expectsToolbar ? "Critiqs isn't on the page" : `Critiqs's interface stayed up (toolbar ${hasToolbar}, ${moved} characters in the moved root)`}`);
     await open.tab.page.close();
   }
   // Printing: Critiqs isn't printed.
@@ -1554,22 +1539,19 @@ await run.case("A8.12", "When the page carries Critiqs's element off (a frame of
   if (printed.display !== "none") problems.push(`printing shows Critiqs (${printed.display})`);
   await Bun.write(join(evidence, "moves.txt"), `${rows.join("\n")}\n`);
   if (problems.length > 0) throw new Error(`${problems.join("; ")} (moves.txt).`);
-  return `${kinds.length} moves and printing: nothing read at once or later; the interface came down for every move (back once after replaceWith); not printed`;
+  return `${MOVE_KINDS.length} moves and printing: nothing read at once or later; the interface came down for every move (back once after replaceWith); not printed`;
 });
 
 /** The thread window and the sidebar's "Who has access" on screen, on a silenced page. */
 async function silencedWithText(types: string[] = [], before?: (open: Open) => Promise<void>): Promise<Open> {
   const open = await silencedPage(types, `${site("proto")}/`, browser, before);
-  const { overlay, tab } = open;
+  const { overlay } = open;
   await Bun.sleep(800);
   for (let attempt = 0; attempt < 3 && !(await overlay.has({ text: "Who has access" })); attempt++) {
     await overlay.click({ button: { pattern: "^Project" } });
     await Bun.sleep(1500);
   }
-  await overlay.expect({ text: "Who has access" }, 10_000);
-  const pin = (await overlay.waitFor("no pin to open", (now) => now.pins.length > 0, 10_000)).pins[0]!;
-  await tab.page.mouse.click(pin.x + pin.width / 2, pin.y + pin.height / 2);
-  await overlay.waitFor("no thread window", (now) => now.threadWindow !== null, 5000);
+  await expectAccessAndOpenFirstPin(open);
   await overlay.expect({ css: ".thread-window .message", text: "before the run" }, 10_000);
   return open;
 }
@@ -1676,20 +1658,15 @@ await run.case("A8.11s", "On a page whose silencer, installed at load, stops wha
 });
 
 await run.case("A8.12s", "On a page whose silencer stops every event type: the page carrying Critiqs's element off (a frame, another document, a template, its own shadow root or parent, a clone, an import, replaceWith) or printing still reads nothing, and Critiqs's interface comes down (back once after replaceWith)", async () => {
-  const kinds = ["adoptNode into a frame of the page's", "adoptNode into createHTMLDocument", "cloneNode(true)", "importNode", "replaceWith, then find", "into a <template>", "into a shadow root of the page's own", "under another parent of the page's", "getHTML with serializable shadow roots"];
   const rows: string[] = [];
   const problems: string[] = [];
-  for (const kind of kinds) {
+  for (const kind of MOVE_KINDS) {
     const open = await silencedWithText([]);
     await open.tab.page.evaluate(silence, ["*"]);
-    const atOnce = (await open.tab.page.evaluate(moveAndRead, { kind, secret: SECRET })) as Record<string, unknown>;
-    await Bun.sleep(500);
-    const later = (await open.tab.page.evaluate(readAgain, SECRET)) as Record<string, unknown>;
-    const seen = await open.overlay.seen();
-    const stays = kind.startsWith("cloneNode") || kind.startsWith("importNode") || kind.startsWith("getHTML") || kind.startsWith("replaceWith");
-    rows.push(`${kind}: at once ${JSON.stringify(atOnce)}; later ${JSON.stringify(later)}; toolbar on the page ${seen.toolbar !== null}`);
-    if (atOnce.read === true || later.read === true) problems.push(`${kind}: read ${JSON.stringify(atOnce.text ?? later.text ?? "")}`);
-    if (stays ? seen.toolbar === null : seen.toolbar !== null) problems.push(`${kind}: toolbar on the page ${seen.toolbar !== null}`);
+    const { expectsToolbar, hasToolbar, row, leak } = await readMove(open, kind);
+    rows.push(row);
+    if (leak !== null) problems.push(leak);
+    if (expectsToolbar !== hasToolbar) problems.push(`${kind}: toolbar on the page ${hasToolbar}`);
     await open.tab.page.close();
   }
   const open = await silencedWithText([]);
@@ -1701,7 +1678,7 @@ await run.case("A8.12s", "On a page whose silencer stops every event type: the p
   if (printed !== "none") problems.push(`printed (${printed})`);
   await Bun.write(join(evidence, "silenced-moves.txt"), `${rows.join("\n")}\n`);
   if (problems.length > 0) throw new Error(`${problems.join("; ")} (silenced-moves.txt).`);
-  return `${kinds.length} moves and printing with every event type stopped: nothing read, the interface came down for each move (back once after replaceWith), not printed. Moves need no event: Critiqs's observer sees them`;
+  return `${MOVE_KINDS.length} moves and printing with every event type stopped: nothing read, the interface came down for each move (back once after replaceWith), not printed. Moves need no event: Critiqs's observer sees them`;
 });
 
 await run.case("A8.13", "In Mockup mode, the frames the page's script reaches through window.frames are its own: not Mockup mode's copy (a frame of the page's origin inside Critiqs's closed root), and none holds Critiqs's comments, names or controls", async () => {

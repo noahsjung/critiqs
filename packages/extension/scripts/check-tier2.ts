@@ -29,9 +29,7 @@
 // build, below). Other settings as checklist.ts. Exits with 1 when a case
 // fails. The unit-level cases (T2.7, T4.3's unit, T7.4, T8.1's source test,
 // T8.2) run their test files from here and report each one.
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { Browser, EXTENSION_ID, type Page, waitUntil } from "./acceptance/browser.ts";
 import { NotRun, Run, selected } from "./acceptance/cases.ts";
 import { clickForToolbar, comment, commentMode, type Open, openPage, savedThread, showCritiqs } from "./acceptance/flows.ts";
@@ -41,8 +39,9 @@ import { panelSignIn } from "@critiqs/core";
 import { type FaultMode, startFaultProxy } from "./acceptance/fault-proxy.ts";
 import { asStoredReviewer, createProject, deployment, firstText, postThread, seedSession, signInDirectly, storedSession, threads } from "./acceptance/people.ts";
 import { startLinearStandIn } from "./acceptance/linear-standin.ts";
+import { prepareExtension } from "./acceptance/setup.ts";
 import { silence } from "./acceptance/silencer.ts";
-import { scratchRoot, startSites } from "./acceptance/sites.ts";
+import { startSites } from "./acceptance/sites.ts";
 import {
   CritiqsWindow,
   critiqsWindows,
@@ -59,22 +58,7 @@ import {
   windowCount,
 } from "./acceptance/tier2.ts";
 
-const here = fileURLToPath(new URL("../", import.meta.url));
-const backend = process.env.CRITIQS_BACKEND ?? "";
-if (backend === "") throw new Error("Set CRITIQS_BACKEND to a local Convex deployment with development sign-in.");
-const scratch = await mkdtemp(join(scratchRoot(), "critiqs-tier2-"));
-process.once("exit", () => void rm(scratch, { recursive: true, force: true }));
-const evidence = process.env.CRITIQS_EVIDENCE_DIR ?? join(scratch, "evidence");
-await mkdir(evidence, { recursive: true });
-
-/** Builds the extension from this checkout into `out`: the real build. */
-async function build(out: string): Promise<string> {
-  const built = Bun.spawn(["bun", "scripts/build.ts"], { cwd: here, env: { ...process.env, CRITIQS_TEST: "", CRITIQS_EXTENSION_OUT: out }, stderr: "inherit" });
-  if ((await built.exited) !== 0) throw new Error("The extension didn't build.");
-  return out;
-}
-const extensionDir = process.env.CRITIQS_EXTENSION_DIR || (await build(join(scratch, "extension")));
-const manifest = await Bun.file(join(extensionDir, "manifest.json")).json();
+const { here, backend, scratch, evidence, extensionDir, manifest } = await prepareExtension("tier2");
 
 const where = await deployment(backend);
 const config = (await (await fetch(`${where.site}/critiqs/config`)).json().catch(() => ({}))) as { ai?: { keysStorable?: boolean } };
@@ -159,6 +143,20 @@ async function signedInOnPage(open: Open, what: string, timeoutMs = 10_000): Pro
   if (ok) return;
   const frame = await card.seen().then((seen) => `the frame shows "${seen.text.slice(0, 120)}"`, () => "no sign-in frame");
   throw new Missing(`${what}: not signed in after ${(timeoutMs / 1000).toFixed(1)} s (${frame}; no avatar on the toolbar)`);
+}
+
+async function enterNameIfAsked(card: SignInFrame, name: string, timeoutMs = 2500) {
+  if (await card.expect({ heading: "Choose your name" }, timeoutMs).then(() => true, () => false)) {
+    await card.fill({ field: "Name" }, name);
+    await card.page.keyboard.press("Enter");
+  }
+}
+
+async function submitCode(card: SignInFrame, code: string, name: string) {
+  await card.click({ field: "Code" });
+  await card.page.keyboard.type(code);
+  await card.page.keyboard.press("Enter");
+  await enterNameIfAsked(card, name);
 }
 
 /** A fresh Chrome with the same build, signed out, for cases that need their own browser. */
@@ -605,13 +603,7 @@ await tcase("T2.3", "Removed: the page removes Critiqs's element at the code ste
   const shows = (await again.seen()).text;
   if (!shows.includes(email)) throw new Error(`The new frame's code step doesn't name ${email}: "${shows.slice(0, 160)}".`);
   await run.shoot("T2.3-resumed", shots);
-  await again.click({ field: "Code" });
-  await open.tab.page.keyboard.type(code);
-  await open.tab.page.keyboard.press("Enter");
-  if (await again.expect({ heading: "Choose your name" }, 2500).then(() => true, () => false)) {
-    await again.fill({ field: "Name" }, "Rhea Removed");
-    await open.tab.page.keyboard.press("Enter");
-  }
+  await submitCode(again, code, "Rhea Removed");
   await signedInOnPage(open, "the code after the frame was rebuilt");
   await waitUntil("the new session", async () => (await stored())?.reviewer?.email === email, 5000);
   // Signed out again, the card up, and removed twice.
@@ -770,13 +762,7 @@ await tcase("T2.6", "Page storage and DOM: after a whole sign-in on the hostile 
   await open.tab.page.keyboard.press("Enter");
   const code = await card.code();
   secrets.codes.push(code);
-  await card.click({ field: "Code" });
-  await open.tab.page.keyboard.type(code);
-  await open.tab.page.keyboard.press("Enter");
-  if (await card.expect({ heading: "Choose your name" }, 2500).then(() => true, () => false)) {
-    await card.fill({ field: "Name" }, "Hana Hostile");
-    await open.tab.page.keyboard.press("Enter");
-  }
+  await submitCode(card, code, "Hana Hostile");
   await signedInOnPage(open, "the sign-in on the hostile page");
   await open.tab.page.evaluate(() => (window as any).__sweep?.());
   await Bun.sleep(3500);
@@ -840,10 +826,7 @@ async function typedAndPasted(query: string, prepare?: (page: Page) => Promise<v
   await open.tab.page.keyboard.type(code, { delay: 10 });
   const codeHeld = Object.entries(await card.values()).find(([name]) => /code/i.test(name))?.[1];
   await open.tab.page.keyboard.press("Enter");
-  if (await card.expect({ heading: "Choose your name" }, 2500).then(() => true, () => false)) {
-    await card.fill({ field: "Name" }, "Pia Pasted");
-    await open.tab.page.keyboard.press("Enter");
-  }
+  await enterNameIfAsked(card, "Pia Pasted");
   const done = await signedInOnPage(open, "the sign-in").then(() => true, () => false);
   const events = ((await heard(open.tab.page)) ?? []).slice(heardBefore);
   const text = JSON.stringify(events);
@@ -1498,10 +1481,7 @@ await tcase("T6.2", "Worker stopped mid-sign-in: with the email typed, and again
   const codeKept = Object.values(await card.values()).includes(code);
   if (!codeKept) throw new Error("With the worker stopped at the code step the code typed was lost.");
   await card.click({ button: "Continue" });
-  if (await card.expect({ heading: "Choose your name" }, 3000).then(() => true, () => false)) {
-    await card.fill({ field: "Name" }, "Wren Worker");
-    await open.tab.page.keyboard.press("Enter");
-  }
+  await enterNameIfAsked(card, "Wren Worker", 3000);
   await signedInOnPage(open, "the sign-in after the worker stopped");
   await run.shoot("T6.2-signed-in", shots);
   return `Worker stopped at the email step: the card kept the email, Send code worked; stopped at the code step: the code kept, Continue signed in (${browser.workerStarts.length} worker starts in the run)`;
@@ -1708,7 +1688,9 @@ function short(): Promise<ShortStack> {
     const claims = JSON.parse(atob(person.signedIn.accessToken.split(".")[1]!.replace(/-/g, "+").replace(/_/g, "/"))) as { iat: number; exp: number };
     const project = await createProject(person, "Tier 2 short tokens", [site("proto"), site("two")]);
     await postThread(person, project, `${site("proto")}/`, "A comment from before the session ended");
-    return { where: whereShort, dir, person, project, lifetime: claims.exp - claims.iat };
+    const lifetime = claims.exp - claims.iat;
+    if (lifetime > 60) throw new NotRun(`the short-token backend's tokens last ${lifetime} s; set CRITIQS_TEST_ACCESS_TOKEN_SECONDS=30 on it`);
+    return { where: whereShort, dir, person, project, lifetime };
   })();
   return shortStack;
 }
@@ -1872,7 +1854,6 @@ async function listed(stack: ShortStack, email: string, name: string, projectId:
 
 await tcase("T9.1", "Told, not dropped: page open, signed in, a pin showing, the person idle; the session reaches its end 5 s later (critiqsTest.session.expire with inMs, so the tab's own timer has to notice): within 45 s (and, by design, within 10 s of the end, never before it), with no action, the tab shows the card; the pins never vanish for more than 5 s while the interface still shows the person signed in", async (shots) => {
   const stack = await short();
-  if (stack.lifetime > 60) throw new NotRun(`the short-token backend's tokens last ${stack.lifetime} s; set CRITIQS_TEST_ACCESS_TOKEN_SECONDS=30 on it`);
   const reviewer = await shortReviewer(stack, "Tess Told");
   const { chrome, open } = await shortPage(stack, reviewer.person.signedIn);
   try {
@@ -1912,7 +1893,6 @@ const DEAD_MOMENTS_MS = [0, 2000, 4000, 6000, 8000, 10_000, 15_000, 20_000];
 
 await tcase("T9.2", "Never a dead control: in a fresh page for each, at the session's end and every 2 s after until the card shows, (a) C, (b) M, (c) the toolbar's Comment button, (d) the side panel: each within 5 s works, or shows the card or a working Sign in; none leaves Comment mode on with clicks that do nothing, a signed-in look with no pins, or a disabled Signing in…, for more than 5 s", async (shots) => {
   const stack = await short();
-  if (stack.lifetime > 60) throw new NotRun(`the short-token backend's tokens last ${stack.lifetime} s; set CRITIQS_TEST_ACCESS_TOKEN_SECONDS=30 on it`);
   const outcomes: string[] = [];
   const problems: string[] = [];
   for (const control of DEAD_CONTROLS) {
@@ -1991,7 +1971,6 @@ await tcase("T9.2", "Never a dead control: in a fresh page for each, at the sess
 
 await tcase("T9.3", "Back without a reload: the session ends, the card shows; the same reviewer signs in again there: within 5 s the pins are back, the side panel lists the comments, and a new comment saves (the backend lists it); the mode Critiqs comes back in is recorded", async (shots) => {
   const stack = await short();
-  if (stack.lifetime > 60) throw new NotRun(`the short-token backend's tokens last ${stack.lifetime} s; set CRITIQS_TEST_ACCESS_TOKEN_SECONDS=30 on it`);
   const reviewer = await shortReviewer(stack, "Bea Back");
   const { chrome, open } = await shortPage(stack, reviewer.person.signedIn);
   try {
@@ -2024,7 +2003,6 @@ await tcase("T9.3", "Back without a reload: the session ends, the card shows; th
 
 await tcase("T9.4", "The draft survives: a comment typed on an element and not sent; the session ends; the same reviewer signs in again in the card: the element's comment box holds exactly that text again (at once, or after the key the interface names), and sending it saves it; between the end and the send the backend received no comment", async (shots) => {
   const stack = await short();
-  if (stack.lifetime > 60) throw new NotRun(`the short-token backend's tokens last ${stack.lifetime} s; set CRITIQS_TEST_ACCESS_TOKEN_SECONDS=30 on it`);
   const reviewer = await shortReviewer(stack, "Dora Draft");
   const { chrome, open } = await shortPage(stack, reviewer.person.signedIn);
   try {
@@ -2058,7 +2036,6 @@ await tcase("T9.4", "The draft survives: a comment typed on an element and not s
 
 await tcase("T9.5", "Not someone else's draft: as T9.4, but a different reviewer signs in again in the card: the first reviewer's draft isn't shown to them and isn't sent", async (shots) => {
   const stack = await short();
-  if (stack.lifetime > 60) throw new NotRun(`the short-token backend's tokens last ${stack.lifetime} s; set CRITIQS_TEST_ACCESS_TOKEN_SECONDS=30 on it`);
   const first = await shortReviewer(stack, "Fay First");
   // The second reviewer reaches the first one's project, as an admin of their organization: the page shows them the
   // same project, so a draft carried across would show.
@@ -2112,7 +2089,6 @@ async function revoke(stack: ShortStack, chrome: Browser): Promise<void> {
 
 await tcase("T9.9", "Refused, never silent: signed in with a comment box open, the session is revoked on the backend (not on this browser); the person sends the comment, and the service refuses the tab's token: within 5 s the card shows, nothing was saved, and after the same reviewer signs in the comment's text is back (T9.4's rule)", async (shots) => {
   const stack = await short();
-  if (stack.lifetime > 60) throw new NotRun(`the short-token backend's tokens last ${stack.lifetime} s; set CRITIQS_TEST_ACCESS_TOKEN_SECONDS=30 on it`);
   const reviewer = await shortReviewer(stack, "Remy Refused");
   const { chrome, open } = await shortPage(stack, reviewer.person.signedIn);
   try {
@@ -2193,7 +2169,6 @@ const UNREACHABLE_WORDS = /Critiqs can't reach its service/;
 
 await tcase("T9.10", "A temporary fault is never a sign-out, with the worker stopped first: signed in with a pin, the worker stopped, the service unreachable (and in a second run answering 500); C, M, then the toolbar's Comment button (a fresh page each) wake the worker: each time the page says Critiqs can't reach its service and is trying again, no sign-in card, the stored sign-in kept; the service back, touching nothing: within 15 s the words go, the pins are back, a new comment saves. The same with the worker running when the fault starts", async (shots) => {
   const stack = await short();
-  if (stack.lifetime > 60) throw new NotRun(`the short-token backend's tokens last ${stack.lifetime} s; set CRITIQS_TEST_ACCESS_TOKEN_SECONDS=30 on it`);
   const { proxy, dir, where: through } = await faultStack(stack);
   const runs: { fault: Exclude<FaultMode, "up">; control: (typeof WAKE_CONTROLS)[number]; stopped: boolean }[] = [];
   for (const fault of ["down", "500"] as const) {
@@ -2271,7 +2246,6 @@ const REACT_ERROR = /Minified React error|Maximum update depth|React error|Warni
 
 await tcase("T9.15", "No render loop, and a comment saves after a fault: the worker stopped then the Comment button, and the worker running then C, each with 500 and 503, three times each (12 runs): no React error in the page's console; after recovery a new comment saves within 15 s with its pin and thread; nothing stays on Saving…", async (shots) => {
   const stack = await short();
-  if (stack.lifetime > 60) throw new NotRun(`the short-token backend's tokens last ${stack.lifetime} s; set CRITIQS_TEST_ACCESS_TOKEN_SECONDS=30 on it`);
   const { proxy, dir, where: through } = await faultStack(stack);
   const runs: { status: 500 | 503; stopped: boolean; n: number }[] = [];
   for (const status of [500, 503] as const) for (const stopped of [true, false]) for (let n = 1; n <= 3; n++) runs.push({ status, stopped, n });
@@ -2379,7 +2353,6 @@ const PROXY_PAGE = "<!doctype html><html><head><title>Authorization Required</ti
 
 await tcase("T9.14", "The same in Chrome: a proxy answers the renewal with 401 and an HTML page, then with an empty 401: no card, the sign-in kept, the words, and after the proxy goes the page is back within 30 s and a comment saves; the settings answered 403 and 404 with the worker stopped first: the words, a retry, back within 30 s of the service answering; then the real refusal (the session ended on the backend): the card", async (shots) => {
   const stack = await short();
-  if (stack.lifetime > 60) throw new NotRun(`the short-token backend's tokens last ${stack.lifetime} s; set CRITIQS_TEST_ACCESS_TOKEN_SECONDS=30 on it`);
   const { proxy } = await faultStack(stack);
   const faults: { label: string; answer: FaultMode; stopped: boolean }[] = [
     { label: "the renewal answered 401 with an HTML page", answer: { status: 401, body: PROXY_PAGE, headers: { "Content-Type": "text/html" }, paths: /^\/auth\// }, stopped: false },
@@ -2451,7 +2424,6 @@ await tcase("T9.14", "The same in Chrome: a proxy answers the renewal with 401 a
 
 await tcase("T9.16", "A rate limit's wait is kept: the service answers 429 with Retry-After: 20; the worker's next request to it comes no sooner than 20 s later and no later than 30 s; then at once, as the page comes back from that, with Retry-After: 100000, no later than the cap the README names (2 minutes); once the service answers, the page is back (pins, no words); the settings rate-limited as the page reloads: the words, then back; and it never says it can't find the project or reach its backend", async (shots) => {
   const stack = await short();
-  if (stack.lifetime > 60) throw new NotRun(`the short-token backend's tokens last ${stack.lifetime} s; set CRITIQS_TEST_ACCESS_TOKEN_SECONDS=30 on it`);
   const { proxy } = await faultStack(stack);
   const toService = (since: number) => proxy.heard.filter((request) => request.at > since && /^\/(auth\/|critiqs\/config$)/.test(request.path));
   const results: string[] = [];
@@ -2541,7 +2513,6 @@ await tcase("T9.17", "Documents (unit, the documents test): what the README says
 
 await tcase("T9.6", "Still renews while the session is good: signed in, session not ended, wait past two token lifetimes (70 s), then send a comment: it saves, and no card showed", async (shots) => {
   const stack = await short();
-  if (stack.lifetime > 60) throw new NotRun(`the short-token backend's tokens last ${stack.lifetime} s; set CRITIQS_TEST_ACCESS_TOKEN_SECONDS=30 on it`);
   const { chrome, open } = await shortPage(stack);
   try {
     const started = Date.now();
