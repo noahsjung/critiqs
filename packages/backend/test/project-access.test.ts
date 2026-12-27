@@ -193,9 +193,9 @@ test("Convex admin project totals stay within a read budget as grants multiply",
   await admin.mutation(api.projects.removeMember, { projectId: projects[0]!, userId: users[0]! });
   expect(await count()).toBe(11);
   const other = projects[1]!;
-  await t.run(async (ctx) => ctx.db.patch(other, { deletedAt: Date.now() }));
+  await admin.mutation(api.projects.remove, { projectId: other });
   expect(await count()).toBe(10);
-  await t.run(async (ctx) => ctx.db.patch(other, { deletedAt: undefined }));
+  await admin.mutation(api.projects.restore, { projectId: other });
   expect(await count()).toBe(11);
 });
 

@@ -648,11 +648,18 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
         (await sql
           .all<MembershipRow>("SELECT * FROM memberships_with_scope WHERE organization_id = ? AND role = 'admin' ORDER BY seq LIMIT ?", [organizationId, limit]))
           .map(membership),
-      forOrganization: async (organizationId, limit) =>
-        (await sql.all<MembershipRow>(
-          "SELECT * FROM memberships_with_scope WHERE organization_id = ? ORDER BY seq" + (limit === undefined ? "" : " LIMIT ?"),
+      forOrganization: async (organizationId, limit, includeProjectCounts) => {
+        const count = includeProjectCounts
+          ? `, (SELECT COUNT(*) FROM project_memberships m
+              JOIN projects_with_access p ON p.id = m.project_id AND p.organization_id = m.organization_id
+              WHERE m.organization_id = b.organization_id AND m.user_id = b.user_id AND p.deleted_at IS NULL) AS project_count`
+          : "";
+        const rows = await sql.all<MembershipRow & { project_count?: number | string }>(
+          `SELECT b.*${count} FROM memberships_with_scope b WHERE b.organization_id = ? ORDER BY b.seq` + (limit === undefined ? "" : " LIMIT ?"),
           limit === undefined ? [organizationId] : [organizationId, limit],
-        )).map(membership),
+        );
+        return rows.map((row) => row.project_count === undefined ? membership(row) : { ...membership(row), activeProjectCount: Number(row.project_count) });
+      },
     },
     projectMemberships: {
       find: async (projectId, userId) => {
@@ -681,15 +688,6 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
             [organizationId, userId, limit],
           )
         ).map(projectMembership),
-      activeCounts: async (organizationId) => {
-        const rows = await sql.all<{ user_id: string; total: number | string }>(
-          `SELECT m.user_id, COUNT(*) AS total FROM project_memberships m
-           JOIN projects_with_access p ON p.id = m.project_id AND p.organization_id = m.organization_id
-           WHERE m.organization_id = ? AND p.deleted_at IS NULL GROUP BY m.user_id`,
-          [organizationId],
-        );
-        return new Map(rows.map((row) => [row.user_id, Number(row.total)]));
-      },
       deleteForUserInOrganization: async (organizationId, userId) =>
         sql.run("DELETE FROM project_memberships WHERE organization_id = ? AND user_id = ?", [organizationId, userId]),
     },

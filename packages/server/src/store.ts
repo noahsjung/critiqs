@@ -997,7 +997,7 @@ export interface Store {
     /** An organization's admins, oldest first; at most `limit`. */
     admins(organizationId: string, limit: number): Promise<MembershipRecord[]>;
     /** An organization's memberships, oldest first, optionally limited for display. */
-    forOrganization(organizationId: string, limit?: number): Promise<MembershipRecord[]>;
+    forOrganization(organizationId: string, limit?: number, includeProjectCounts?: boolean): Promise<(MembershipRecord & { activeProjectCount?: number })[]>;
   };
   projectMemberships: {
     find(projectId: string, userId: string): Promise<ProjectMembershipRecord | null>;
@@ -1007,8 +1007,6 @@ export interface Store {
     forProject(projectId: string): Promise<ProjectMembershipRecord[]>;
     /** Explicit project memberships for one user in one organization, oldest first; at most `limit`. */
     forUserInOrganization(userId: string, organizationId: string, limit: number): Promise<ProjectMembershipRecord[]>;
-    /** Active projects explicitly granted to each member, without a display cutoff. */
-    activeCounts(organizationId: string): Promise<Map<string, number>>;
     /** Atomically removes every explicit project membership for `(organizationId, userId)`. */
     deleteForUserInOrganization(organizationId: string, userId: string): Promise<void>;
   };

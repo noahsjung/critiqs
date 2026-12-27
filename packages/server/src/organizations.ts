@@ -459,14 +459,13 @@ export async function getOrganization(store: Store, identity: Identity | null, a
   if (user === null) fail("not-found", NOT_IN_IT);
   const { organization, membership } = await requireMembership(store, args.organizationId, user._id);
   const admin = membership.role === "admin";
-  const explicitCounts = admin ? await store.projectMemberships.activeCounts(organization._id) : new Map<string, number>();
   const projectCache = new Map<string, ProjectRecord | null>();
   const getProjectCached = async (projectId: string): Promise<ProjectRecord | null> => {
     if (!projectCache.has(projectId)) projectCache.set(projectId, await store.projects.get(projectId));
     return projectCache.get(projectId)!;
   };
   const members: OrganizationMember[] = [];
-  for (const each of await store.memberships.forOrganization(organization._id, MAX_MEMBERS)) {
+  for (const each of await store.memberships.forOrganization(organization._id, MAX_MEMBERS, admin)) {
     const person = await store.users.get(each.userId);
     if (person === null) continue;
     const you = person._id === user._id;
@@ -477,7 +476,7 @@ export async function getOrganization(store: Store, identity: Identity | null, a
       email: admin ? person.email : null,
       role: each.role,
       ...(admin || you ? { projectScope: effectiveProjectScope(each) } : {}),
-      ...(admin ? { projectCount: explicitCounts.get(person._id) ?? 0 } : {}),
+      ...(admin ? { projectCount: each.activeProjectCount ?? 0 } : {}),
       you,
     });
   }

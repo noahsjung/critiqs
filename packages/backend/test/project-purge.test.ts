@@ -453,7 +453,6 @@ test("Convex purge: erases expired project completely across all tables and _sto
       "projectCreations",
       "openedProjects",
       "projectMemberships",
-      "projectGrantLists",
       "projectInvites",
       "aiSettings",
       "ticketSettings",

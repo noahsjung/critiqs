@@ -41,16 +41,21 @@ export function convexStore(ctx: QueryCtx | MutationCtx): Store {
     }
     return active;
   };
-  const removeProjectGrant = async (grant: Doc<"projectMemberships">) => {
+  // Update only the affected member. A sign-in, grant, removal or restore
+  // changes the count and the authoritative rows in the same transaction.
+  const adjustProjectCount = async (organizationId: Id<"organizations">, userId: Id<"users">, delta: 1 | -1) => {
+    const member = await db.query("memberships")
+      .withIndex("by_organization_user", (q) => q.eq("organizationId", organizationId).eq("userId", userId))
+      .unique();
+    if (member !== null) await writer().patch(member._id, { activeProjectCount: (member.activeProjectCount ?? 0) + delta });
+  };
+  const removeProjectGrant = async (grant: Doc<"projectMemberships">, leavingOrganization: boolean) => {
     const project = await db.get(grant.projectId);
     if (project?.createdBy === grant.userId && !project.creatorMembershipInitialized) {
       await writer().patch(project._id, { creatorMembershipInitialized: true });
     }
-    const list = await db.get(grant.grantListId);
-    if (list !== null) {
-      const userIds = list.userIds.filter((id) => id !== grant.userId);
-      if (userIds.length === 0) await writer().delete(list._id);
-      else await writer().patch(list._id, { userIds });
+    if (!leavingOrganization && project !== null && project.deletedAt === undefined) {
+      await adjustProjectCount(grant.organizationId, grant.userId, -1);
     }
     await writer().delete(grant._id);
   };
@@ -187,22 +192,15 @@ export function convexStore(ctx: QueryCtx | MutationCtx): Store {
         const organizationId = membership.organizationId as Id<"organizations">;
         const projectId = membership.projectId as Id<"projects">;
         const userId = membership.userId as Id<"users">;
-        // Pack grants in bounded groups so an admin page reads one document per group, not per grant.
-        const last = await db.query("projectGrantLists").withIndex("by_project", (q) => q.eq("projectId", projectId)).order("desc").first();
-        let grantListId: Id<"projectGrantLists">;
-        if (last === null || last.userIds.length >= 500) {
-          grantListId = await writer().insert("projectGrantLists", { organizationId, projectId, userIds: [userId] });
-        } else {
-          grantListId = last._id;
-          await writer().patch(grantListId, { userIds: [...last.userIds, userId] });
-        }
+        const project = await db.get(projectId);
+        if (project !== null && project.deletedAt === undefined) await adjustProjectCount(organizationId, userId, 1);
         return writer().insert("projectMemberships", {
-          ...membership, organizationId, projectId, userId, grantListId, addedBy: membership.addedBy as Id<"users">,
+          ...membership, organizationId, projectId, userId, addedBy: membership.addedBy as Id<"users">,
         });
       },
       delete: async (id) => {
         const grant = await db.get(id as Id<"projectMemberships">);
-        if (grant !== null) await removeProjectGrant(grant);
+        if (grant !== null) await removeProjectGrant(grant, false);
       },
       forProject: async (projectId) =>
         await db
@@ -214,25 +212,12 @@ export function convexStore(ctx: QueryCtx | MutationCtx): Store {
           .query("projectMemberships")
           .withIndex("by_organization_user", (q) => q.eq("organizationId", organizationId as Id<"organizations">).eq("userId", userId as Id<"users">))
           .take(limit),
-      activeCounts: async (organizationId) => {
-        const org = organizationId as Id<"organizations">;
-        const active = new Set<Id<"projects">>();
-        for await (const project of db.query("projects").withIndex("by_organization_deleted", (q) => q.eq("organizationId", org).eq("deletedAt", undefined))) {
-          active.add(project._id);
-        }
-        const counts = new Map<string, number>();
-        for await (const list of db.query("projectGrantLists").withIndex("by_organization", (q) => q.eq("organizationId", org))) {
-          if (!active.has(list.projectId)) continue;
-          for (const userId of list.userIds) counts.set(userId, (counts.get(userId) ?? 0) + 1);
-        }
-        return counts;
-      },
       deleteForUserInOrganization: async (organizationId, userId) => {
         const rows = await db
           .query("projectMemberships")
           .withIndex("by_organization_user", (q) => q.eq("organizationId", organizationId as Id<"organizations">).eq("userId", userId as Id<"users">))
           .collect();
-        for (const row of rows) await removeProjectGrant(row);
+        for (const row of rows) await removeProjectGrant(row, true);
       },
     },
     projectInvites: {
@@ -352,8 +337,17 @@ export function convexStore(ctx: QueryCtx | MutationCtx): Store {
           ...organizationRef("organizationId", organizationId),
           ...(deletedBy === undefined ? {} : { deletedBy: deletedBy as Id<"users"> }),
         }),
-      patch: async (id, { organizationId, connection, thumbnail, installs, deletion, ...changes }) =>
-        await writer().patch(id as Id<"projects">, {
+      patch: async (id, { organizationId, connection, thumbnail, installs, deletion, ...changes }) => {
+        const projectId = id as Id<"projects">;
+        if (deletion !== undefined) {
+          const project = await db.get(projectId);
+          const restoring = deletion === null;
+          if (project !== null && (project.deletedAt !== undefined) === restoring) {
+            const grants = db.query("projectMemberships").withIndex("by_project", (q) => q.eq("projectId", projectId));
+            for await (const grant of grants) await adjustProjectCount(grant.organizationId, grant.userId, restoring ? 1 : -1);
+          }
+        }
+        await writer().patch(projectId, {
           ...defined(changes),
           ...organizationRef("organizationId", organizationId),
           // Convex removes a field patched to undefined, which clears it.
@@ -367,7 +361,8 @@ export function convexStore(ctx: QueryCtx | MutationCtx): Store {
             : deletion === null
               ? { deletedAt: undefined, deletedBy: undefined, purgeAfter: undefined }
               : { deletedAt: deletion.deletedAt, deletedBy: deletion.deletedBy as Id<"users">, purgeAfter: deletion.purgeAfter }),
-        }),
+        });
+      },
       listByCreator: async (userId, request) =>
         page(
           await db
