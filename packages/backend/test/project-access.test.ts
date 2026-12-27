@@ -198,3 +198,40 @@ test("Convex admin project totals stay within a read budget as grants multiply",
   await t.run(async (ctx) => ctx.db.patch(other, { deletedAt: undefined }));
   expect(await count()).toBe(11);
 });
+
+test("Convex organization removal with 501 projects does not read the other grantees", async () => {
+  // A smaller read budget exercises crowded projects without seeding 250,500 rows in every run.
+  const t = setup({ limits: { bytesRead: 800 * 1024 } });
+  const admin = t.withIdentity(dana);
+  const member = t.withIdentity(lee);
+  const seed = await admin.mutation(api.projects.create, { name: "Seed" });
+  const { organizationId, createdBy } = await t.run(async (ctx) => (await ctx.db.get(seed))!);
+  const org = organizationId!;
+  await member.mutation(api.users.sync, {});
+  const users = await t.run(async (ctx) => {
+    const ids = [(await ctx.db.query("users").withIndex("by_token", (q) => q.eq("tokenIdentifier", lee.tokenIdentifier)).unique())!._id];
+    for (let i = 1; i < 20; i++) {
+      const name = `Other${i}`;
+      ids.push(await ctx.db.insert("users", { name, tokenIdentifier: name, email: `other${i}@example.com`, imageUrl: null }));
+    }
+    for (const userId of ids) await ctx.db.insert("memberships", { organizationId: org, userId, role: "member", projectScope: "specific", createdAt: 1 });
+    return ids;
+  });
+  const create = (i: number) => t.run(async (ctx) => {
+    const projectId = await ctx.db.insert("projects", {
+      organizationId: org, createdBy, name: `Vault ${i}`, reviewAccess: "invited", createdAt: i, tags: [],
+    });
+    const store = convexStore(ctx);
+    for (const userId of users) await store.projectMemberships.insert({ organizationId: org, projectId, userId, addedBy: createdBy, createdAt: i });
+    return projectId;
+  });
+  const projectId = await create(0);
+  for (let i = 1; i <= 500; i++) await create(i);
+  expect((await member.query(api.projects.get, { projectId })).name).toBe("Vault 0");
+  await admin.mutation(api.organizations.removeMember, { organizationId: org, userId: users[0]! });
+  await member.mutation(api.users.sync, {});
+  await expect(member.query(api.projects.get, { projectId })).rejects.toThrow("limited to people invited");
+  const people = (await admin.query(api.organizations.get, { organizationId: org })).members;
+  expect(people.some((person) => person.userId === users[0])).toBe(false);
+  expect(people.find((person) => person.userId === users[1])?.projectCount).toBe(501);
+}, 60_000);
