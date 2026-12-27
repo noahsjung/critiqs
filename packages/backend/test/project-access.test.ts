@@ -151,3 +151,22 @@ test("Convex projects:backfillCreatorMemberships idempotently backfills missing 
   );
   expect(rowsAfter).toHaveLength(1);
 });
+
+test("Convex creator backfill never reinstates an explicitly revoked non-admin creator", async () => {
+  const t = setup({ limits: true });
+  const admin = t.withIdentity(dana);
+  const creator = t.withIdentity(lee);
+  await admin.mutation(api.projects.create, { name: "Seed" });
+  const organizationId = (await admin.query(api.organizations.mine, {}))[0]!.id;
+  await admin.mutation(api.organizations.invite, { organizationId, email: "lee@example.com", role: "member" });
+  await creator.mutation(api.users.sync, {});
+  const projectId = await creator.mutation(api.projects.create, { name: "Vault", organizationId, reviewAccess: "invited" });
+  const userId = (await admin.query(api.organizations.get, { organizationId })).members.find((m) => m.email === "lee@example.com")!.userId;
+  expect((await creator.query(api.projects.get, { projectId })).isOwner).toBe(true);
+  await admin.mutation(api.projects.removeMember, { projectId, userId });
+  const access = () => creator.query(api.projects.get, { projectId }).then((project) => project.isOwner, () => false);
+  const results: unknown[] = [await access()];
+  for (let i = 0; i < 2; i++) results.push(await t.mutation(internal.projects.backfillCreatorMemberships, {}), await access());
+  expect(results).toEqual([false, { added: 0 }, false, { added: 0 }, false]);
+  await expect(creator.query(api.projects.get, { projectId })).rejects.toThrow("invited");
+});

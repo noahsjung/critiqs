@@ -5,7 +5,7 @@ import { createCritiqsHandler, type CritiqsHandler } from "../src/http/index.ts"
 import { CritiqsError } from "../src/errors.ts";
 import type { Plan } from "../src/limits.ts";
 import * as operations from "../src/operations.ts";
-import { ORGANIZATION_ONLY, removeMember } from "../src/organizations.ts";
+import { ORGANIZATION_ONLY, removeMember, removeProjectMember } from "../src/organizations.ts";
 import * as projectDeletion from "../src/project-deletion.ts";
 import {
   bunPgDriver,
@@ -19,7 +19,7 @@ import {
   SCHEMA_VERSION,
   searchQuery,
 } from "../src/postgres/index.ts";
-import { MIGRATIONS } from "../src/postgres/store.ts";
+import { BACKFILL_CREATOR_MEMBERSHIPS, MIGRATIONS } from "../src/postgres/store.ts";
 import { type PgPool, sqlState } from "../src/postgres/driver.ts";
 import type { MailMessage } from "../src/signin.ts";
 import { anchor, type ContractBackend, defineContract, reviewer } from "./contract.ts";
@@ -1799,6 +1799,19 @@ async function definePostgresTests(adminUrl: string) {
     expect((await store.transaction((s) => s.projectMemberships.find(proj, dana)))?.userId).toBe(dana);
     expect((await store.transaction((s) => s.projectMemberships.find(leeProj, lee)))?.userId).toBe(lee);
     expect(await store.transaction((s) => s.projectMemberships.find(formerProj, former))).toBeNull();
+
+    await store.transaction((s) => operations.setReviewAccess(s, reviewer("Dana"), { projectId: leeProj, reviewAccess: "invited" }));
+    await store.transaction((s) => removeProjectMember(s, reviewer("Dana"), { projectId: leeProj, userId: lee }));
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const added = await shared.transaction(async (client) => {
+        await client.query(`SET LOCAL search_path TO "${schema}", pg_temp`);
+        return client.query(`${BACKFILL_CREATOR_MEMBERSHIPS} RETURNING id`);
+      });
+      expect(added).toHaveLength(0);
+      expect(await store.transaction((s) => s.projectMemberships.find(leeProj, lee))).toBeNull();
+      await expect(store.transaction((s) => operations.getProject(s, reviewer("Lee"), { projectId: leeProj }))).rejects.toMatchObject({ code: "forbidden" });
+    }
+
     await store.transaction(async (s) => {
       await s.projects.patch(proj, { reviewAccess: "invited" });
       await s.projectMemberships.insert({ organizationId: org, projectId: proj, userId: lee, addedBy: dana, createdAt: 10 });

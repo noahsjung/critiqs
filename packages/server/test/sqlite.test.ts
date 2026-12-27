@@ -5,12 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openStore } from "../src/open-store.ts";
 import { bunDriver, migrate, SCHEMA_VERSION, SqliteStore } from "../src/sqlite/index.ts";
-import { MIGRATIONS } from "../src/sqlite/store.ts";
+import { BACKFILL_CREATOR_MEMBERSHIPS, MIGRATIONS } from "../src/sqlite/store.ts";
 import { shortenProjectName } from "@critiqs/core";
 import { reserveCredits, settleCredits } from "../src/ai/credits.ts";
 import * as operations from "../src/operations.ts";
 import { saveAboutYou } from "../src/onboarding.ts";
-import { listMyOrganizations } from "../src/organizations.ts";
+import { listMyOrganizations, removeProjectMember } from "../src/organizations.ts";
 import { listManageableProjects } from "../src/project-addresses.ts";
 import type { Plan } from "../src/limits.ts";
 import { anchor, type ContractBackend, defineContract, reviewer } from "./contract.ts";
@@ -1202,6 +1202,16 @@ test("SQLite: upgrading a version 29 database defaults existing memberships and 
   expect((await store.transaction((s) => s.projectMemberships.find(proj, dana)))?.userId).toBe(dana);
   expect((await store.transaction((s) => s.projectMemberships.find(leeProj, lee)))?.userId).toBe(lee);
   expect(await store.transaction((s) => s.projectMemberships.find(formerProj, former))).toBeNull();
+
+  await store.transaction((s) => operations.setReviewAccess(s, reviewer("Dana"), { projectId: leeProj, reviewAccess: "invited" }));
+  await store.transaction((s) => removeProjectMember(s, reviewer("Dana"), { projectId: leeProj, userId: lee }));
+  for (let attempt = 0; attempt < 2; attempt++) {
+    driver.exec(BACKFILL_CREATOR_MEMBERSHIPS);
+    expect(driver.get("SELECT changes() AS added")).toEqual({ added: 0 });
+    expect(await store.transaction((s) => s.projectMemberships.find(leeProj, lee))).toBeNull();
+    await expect(store.transaction((s) => operations.getProject(s, reviewer("Lee"), { projectId: leeProj }))).rejects.toMatchObject({ code: "forbidden" });
+  }
+
 
   // New tables and "invited" reviewAccess work after upgrade.
   await store.transaction(async (s) => {

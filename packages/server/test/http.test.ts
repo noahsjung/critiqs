@@ -1977,6 +1977,7 @@ test("only the answer to a change names the version it left, and a change whose 
   await change("markRead", { threadId, seenThrough: Date.now() });
   await change("setNotificationSettings", { projectId, replyEmails: false });
   await change("inviteMember", { organizationId: organization.id, email: "lee@example.com", role: "member" });
+  await change("inviteToProject", { projectId, email: "riley@example.com" });
   await change("savePersonalAiSettings", { enabled: false, mode: "own", provider: "openai", model: "gpt-test" });
 
   const before = await version();
@@ -2224,4 +2225,35 @@ test("self-hosted HTTP API exposes project-level access, member scope switching,
 
   expect((await dana.api("setMemberProjectScope", { organizationId: orgId, userId: leeId, projectScope: "all" })).status).toBe(200);
   expect((await lee.api("project", { projectId: projectB })).status).toBe(200);
+});
+
+test("HTTP organization email links an invite-only project only for a recipient with access", async () => {
+  const { handler, sent } = await server();
+  const dana = await signIn(handler, sent, "dana@example.com", "Dana");
+  const reviewUrl = "https://private.example/review";
+  const projectId = (await dana.api("createProject", { name: "Vault", reviewUrl, reviewAccess: "invited" })).body.value;
+  const organizationId = (await dana.api("project", { projectId })).body.value.organization.id;
+  for (const allowed of [true, false]) {
+    const response = await dana.api("inviteMember", {
+      organizationId, email: allowed ? "lee@example.com" : "riley@example.com", role: "member", projectId,
+      ...(allowed ? { projectScope: "specific", projectIds: [projectId] } : { projectScope: "all" }),
+    });
+    expect(response.body.value).toEqual({ status: "invited", email: "sent" });
+    const { text, html } = sent.at(-1)!;
+    expect([text.includes(reviewUrl), html!.includes(reviewUrl)]).toEqual([allowed, allowed]);
+  }
+});
+
+test("HTTP applies the invitation limit to distinct project IDs", async () => {
+  const { handler, sent } = await server();
+  const dana = await signIn(handler, sent, "dana@example.com", "Dana");
+  const projectId = (await dana.api("createProject", { name: "Vault", reviewAccess: "invited" })).body.value;
+  const organizationId = (await dana.api("project", { projectId })).body.value.organization.id;
+  const invite = (projectIds: unknown[]) => dana.api("inviteMember", {
+    organizationId, email: "lee@example.com", role: "member", projectScope: "specific", projectIds,
+  });
+  expect((await invite([1])).status).toBe(400);
+  expect((await invite(Array(101).fill(projectId))).status).toBe(200);
+  expect((await invite(Array.from({ length: 101 }, (_, i) => String(i)))).body.error?.message).toContain("at most 100 projects");
+  expect((await dana.api("projectAccess", { projectId })).body.value.pendingInvites).toHaveLength(1);
 });

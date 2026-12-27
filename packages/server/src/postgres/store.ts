@@ -15,6 +15,15 @@ import { type PgDriver, type PgQueryClient, serializableTransaction, sqlState } 
 /** Schema version this code writes. Each migration below moves one version forward. */
 export const SCHEMA_VERSION = 6;
 
+export const BACKFILL_CREATOR_MEMBERSHIPS = `
+  INSERT INTO project_memberships (id, organization_id, project_id, user_id, added_by, created_at)
+    SELECT 'M_' || pg_catalog.md5(p.id || ':' || p.created_by), p.organization_id, p.id, p.created_by, p.created_by, p.created_at
+    FROM projects p
+    JOIN memberships m ON m.organization_id = p.organization_id AND m.user_id = p.created_by
+    WHERE p.organization_id IS NOT NULL
+    ON CONFLICT (project_id, user_id) DO NOTHING
+`;
+
 /**
  * The tables match SQLite's at its version 30, so the shared store's queries
  * run unchanged: times and counts are `BIGINT` milliseconds, flags are 0 or
@@ -547,13 +556,7 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX project_invites_by_project_pending ON project_invites (project_id, accepted_at, seq);
   CREATE INDEX project_invites_by_organization_pending ON project_invites (organization_id, accepted_at, seq);
   CREATE INDEX project_invites_by_email_pending ON project_invites (email, accepted_at, seq);
-  -- Backfill explicit creator rows for existing projects whose creator is still a member of the project's organization.
-  INSERT INTO project_memberships (id, organization_id, project_id, user_id, added_by, created_at)
-    SELECT 'M_' || pg_catalog.md5(p.id || ':' || p.created_by), p.organization_id, p.id, p.created_by, p.created_by, p.created_at
-    FROM projects p
-    JOIN memberships m ON m.organization_id = p.organization_id AND m.user_id = p.created_by
-    WHERE p.organization_id IS NOT NULL
-    ON CONFLICT (project_id, user_id) DO NOTHING;
+  ${BACKFILL_CREATOR_MEMBERSHIPS};
   `,
 ];
 

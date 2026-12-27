@@ -60,6 +60,102 @@ export function defineProjectAccessContract(name: string, fresh: () => ContractB
     return { organizationId, seedProjectId, ids };
   }
 
+  for (const grant of ["by ID", "by email", "existing grant"] as const) {
+    test(`${name}: revocation survives two syncs after restore and direct access (${grant})`, async () => {
+      const backend = fresh();
+      const { organizationId, ids } = await setupOrg(backend);
+      const projectId = await backend.run((s) => ops.createProject(s, dana, { organizationId, name: "Vault", reviewAccess: "invited" }));
+      const now = Date.now();
+      const email = "riley@example.com";
+      await backend.run((s) => organizations.inviteToProject(s, dana, { projectId, email }, now));
+      await backend.run((s) => organizations.inviteMember(s, dana, { organizationId, email, role: "member", projectScope: "specific" }, now));
+      await backend.run((s) => deleteProject(s, dana, { projectId }, now));
+      await signIn(backend, riley);
+      const userId = await idOf(backend, riley);
+      await backend.run((s) => restoreProject(s, dana, { projectId }, now + 1));
+      if (grant === "by ID") {
+        await backend.run((s) => organizations.addProjectMember(s, dana, { projectId, userId }, now));
+      } else if (grant === "by email") {
+        await backend.run((s) => organizations.inviteToProject(s, dana, { projectId, email }, now));
+      } else {
+        // A grant made before the fix can coexist with a pending invite.
+        await backend.run((s) => s.projectMemberships.insert({ organizationId, projectId, userId, addedBy: ids.dana, createdAt: now }));
+      }
+      const access = () => outcome(backend.run((s) => ops.getProject(s, riley, { projectId })));
+      expect(await access()).toBe("allowed");
+      const pending = await backend.run((s) => s.projectInvites.findPending(projectId, email));
+      await backend.run((s) => organizations.removeProjectMember(s, dana, { projectId, userId }));
+      const results = [await access()];
+      for (let i = 0; i < 2; i++) {
+        await signIn(backend, riley);
+        results.push(await access());
+      }
+      expect(results).toEqual(Array(3).fill(`forbidden: ${organizations.INVITED_ONLY}`));
+      if (grant !== "existing grant") expect(pending).toBeNull();
+    });
+  }
+
+  test(`${name}: organization email links an invite-only project only for a recipient with access`, async () => {
+    const backend = fresh();
+    const { organizationId } = await setupOrg(backend);
+    const reviewUrl = "https://private.example/review";
+    const projectId = await backend.run((s) => ops.createProject(s, dana, { organizationId, name: "Vault", reviewAccess: "invited", reviewUrl }));
+    for (const [who, allowed] of [[sam, true], [riley, false]] as const) {
+      const result = await backend.run((s) => organizations.inviteMember(s, dana, {
+        organizationId, email: who.email!, role: "member",
+        ...(allowed ? { projectScope: "specific", projectIds: [projectId] } : { projectScope: "all" }),
+      }, Date.now()));
+      if (result.status !== "invited") throw new Error(result.status);
+      const mail = await backend.run((s) => organizations.claimInviteEmail(s, { inviteId: result.inviteId, projectId }, Date.now()));
+      await signIn(backend, who);
+      expect(await outcome(backend.run((s) => ops.getProject(s, who, { projectId })))).toBe(allowed ? "allowed" : `forbidden: ${organizations.INVITED_ONLY}`);
+      expect([mail!.text.includes(reviewUrl), mail!.html!.includes(reviewUrl)]).toEqual([allowed, allowed]);
+    }
+  });
+
+  test(`${name}: 100 deleted projects cannot block a later active invitation`, async () => {
+    const backend = fresh();
+    const { organizationId, ids } = await setupOrg(backend);
+    const now = Date.now();
+    const email = "riley@example.com";
+    await backend.run(async (s) => {
+      for (let i = 0; i < 100; i++) {
+        const projectId = await s.projects.insert({
+          organizationId, name: `Deleted ${i}`, reviewAccess: "invited", createdBy: ids.dana, createdAt: now, tags: [],
+          deletedAt: now, deletedBy: ids.dana, purgeAfter: now + PROJECT_RESTORE_WINDOW_MS,
+        });
+        await s.projectInvites.insert({ organizationId, projectId, invitedBy: ids.dana, email, createdAt: now });
+      }
+    });
+    const projectId = await backend.run((s) => ops.createProject(s, dana, { organizationId, name: "Active", reviewAccess: "invited" }));
+    await backend.run((s) => organizations.inviteToProject(s, dana, { projectId, email }, now));
+    await signIn(backend, riley);
+    await signIn(backend, riley);
+    expect(await outcome(backend.run((s) => ops.getProject(s, riley, { projectId })))).toBe("allowed");
+  });
+
+  test(`${name}: admin sees effective membership beyond 500 grants in reverse project order`, async () => {
+    const backend = fresh();
+    const { organizationId, seedProjectId, ids } = await setupOrg(backend);
+    const userId = ids.pat;
+    const reversed = await backend.run(async (s) => {
+      const projects = [seedProjectId];
+      for (let i = 1; i <= 500; i++) {
+        projects.push(await s.projects.insert({ organizationId, name: `Vault ${i}`, tags: [], reviewAccess: "invited", createdBy: ids.dana, createdAt: i }));
+      }
+      return projects.reverse();
+    });
+    await backend.run(async (s) => {
+      for (const projectId of reversed) await s.projectMemberships.insert({ organizationId, projectId, userId, addedBy: ids.dana, createdAt: Date.now() });
+    });
+    const view = await backend.run((s) => organizations.getMemberProjects(s, dana, { organizationId, userId }));
+    for (const projectId of [seedProjectId, reversed[0]!]) {
+      expect(await outcome(backend.run((s) => ops.getProject(s, pat, { projectId })))).toBe("allowed");
+      expect(view.projects.find((p) => p.projectId === projectId)).toMatchObject({ explicit: true, hasAccess: true, reason: "invited" });
+    }
+    expect(view.projects).toHaveLength(501);
+  });
+
   test(`${name}: full access truth table across Admin / all-Member / specific-Member / Outside × organization / invited / anyone`, async () => {
     const backend = fresh();
     const { organizationId, ids } = await setupOrg(backend);
