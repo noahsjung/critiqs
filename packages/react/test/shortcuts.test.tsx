@@ -138,7 +138,7 @@ test("the hide-all and side-panel shortcuts match backslash across layouts witho
   expect(panelKey({ key: "|", code: "Backslash", ctrlKey: true, shiftKey: true, isComposing: true })).toBe(false);
 });
 
-test("typing as soon as the comment box opens writes the whole draft while the screenshot is pending", async () => {
+test.each(["body", "button"])("typing as soon as the comment box opens with the %s focused writes the whole draft during capture", async (start) => {
   const { button } = prototypePage();
   const capture = Promise.withResolvers<Blob | null>();
   const { shadow } = await harness.mount({
@@ -147,13 +147,15 @@ test("typing as soon as the comment box opens writes the whole draft while the s
     appProps: { supplyCapture: () => capture.promise },
   });
   await press(document.body, { key: "c" });
+  if (start === "button") button.focus();
   await act(async () => void button.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: 50, clientY: 90 })));
   await frames();
   try {
     expect(composer(shadow) !== null).toBe(true);
-    for (const key of "On cvm") await pressLetter(shadow.activeElement ?? document.body, key);
+    if (start === "button") expect(document.activeElement).toBe(button);
+    for (const key of "mOn cv") await pressLetter(shadow.activeElement ?? document.activeElement!, key);
     expect(pressed(shadow, "Comment mode")).toBe("true");
-    expect(fieldText(commentField(composer(shadow)!)!)).toBe("On cvm");
+    expect(fieldText(commentField(composer(shadow)!)!)).toBe("mOn cv");
   } finally {
     await act(async () => capture.resolve(null));
     await frames();
