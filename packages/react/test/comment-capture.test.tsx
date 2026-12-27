@@ -1,12 +1,14 @@
-import { afterEach, expect, mock, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { NewThread, Rect } from "@critiqs/core";
+import { App } from "../src/App.tsx";
 import type { CaptureResult } from "../src/capture.ts";
 import { Session } from "../src/session.ts";
 import { TransportContext } from "../src/transport.ts";
 import { commentField, typeInto } from "./comment-field.ts";
 import { type FakeBackend, fakeTransport } from "./fake-transport.tsx";
+import { mockModule, restoreAfterTest } from "./test-overrides.ts";
 
 // Pick-time capture: screenshot capture starts when the reviewer picks an
 // element (before Composer focuses and risks closing a host popover), reuses
@@ -20,13 +22,12 @@ let captureImpl: (exclude: Element, marker: Rect | null) => Promise<CaptureResul
 });
 const captureLog: { marker: Rect | null }[] = [];
 
-mock.module("../src/capture.ts", () => ({
+mockModule("../src/capture.ts", {
   captureView: async (exclude: Element, marker: Rect | null): Promise<CaptureResult> => {
     captureLog.push({ marker });
     return await captureImpl(exclude, marker);
   },
-}));
-const { App } = await import("../src/App.tsx");
+});
 
 const originalUrl = window.location.href;
 const SIGN_IN = "https://auth.example";
@@ -75,6 +76,7 @@ async function mountFixture(view: { tab: string; popover?: string | null }, opti
   page.append(button, second);
   document.body.append(page);
   let underPointer: Element = button;
+  restoreAfterTest(document, "elementFromPoint");
   document.elementFromPoint = () => underPointer;
 
   (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL("https://prototype.example/pilot");

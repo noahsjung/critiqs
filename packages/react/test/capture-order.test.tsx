@@ -1,26 +1,27 @@
 // Two captures at once, a comment's and the project's thumbnail, each with a screenshot supplied from outside the
 // page (the extension's): the page layer checks a screenshot against the view it kept when the pins were hidden,
 // so the second must not start until the first is done. Adapted from an independent reviewer's reproduction.
-import { expect, mock, test } from "bun:test";
+import { expect, onTestFinished, test } from "bun:test";
 import type { NewThread } from "@critiqs/core";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
+import { App } from "../src/App.tsx";
 import { attachHost } from "../src/host-element.ts";
 import { Session } from "../src/session.ts";
 import { TransportContext } from "../src/transport.ts";
 import { commentField, typeInto } from "./comment-field.ts";
 import { fakeTransport } from "./fake-transport.tsx";
 import { withNavigationApi } from "./navigation-api.ts";
+import { mockModule, restoreAfterTest } from "./test-overrides.ts";
 
 /** Runs before the page layer's own capture of a thumbnail (no marker) answers, so a test can hold it there. */
 let beforeDOMThumbnail: () => Promise<void> = async () => {};
-mock.module("../src/capture.ts", () => ({
+mockModule("../src/capture.ts", {
   captureView: async (_host: HTMLElement, marker: object | null) => {
     if (marker === null) await beforeDOMThumbnail();
     return { status: "captured", image: new Blob([marker === null ? "DOM thumbnail" : "DOM comment"], { type: "image/png" }) };
   },
-}));
-const { App } = await import("../src/App.tsx");
+});
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 const pause = (ms: number) => act(async () => void (await Bun.sleep(ms)));
@@ -37,6 +38,8 @@ async function fixture({ thumbnail }: { thumbnail: boolean }) {
   const site = "https://shop.example";
   const signIn = "https://auth.example";
   browser.setURL(site + "/home");
+  const size = { width: window.innerWidth, height: window.innerHeight };
+  onTestFinished(() => browser.setWindowSize(size));
   browser.setWindowSize({ width: 1280, height: 800 });
   const token = btoa(JSON.stringify({ sub: "dana", name: "Dana", email: "dana@example.com" }));
   localStorage.setItem("critiqs:session:" + signIn, JSON.stringify({ accessToken: "header." + token + ".signature", refreshToken: "fixture", expiresAt: Date.now() + 900_000 }));
@@ -50,6 +53,7 @@ async function fixture({ thumbnail }: { thumbnail: boolean }) {
   target.getBoundingClientRect = () => new DOMRect(40, targetY - window.scrollY, 120, 30);
   target.getClientRects = () => [target.getBoundingClientRect()] as unknown as DOMRectList;
   target.checkVisibility = () => true;
+  restoreAfterTest(document, "elementFromPoint");
   document.elementFromPoint = () => target;
 
   const { host, shadow, container } = attachHost(document.body, { mode: "closed", plain: true });
@@ -61,6 +65,9 @@ async function fixture({ thumbnail }: { thumbnail: boolean }) {
   const threads: NewThread[] = [];
   const savedThumbnails: string[] = [];
   let drawn = "";
+  restoreAfterTest(globalThis, "createImageBitmap");
+  restoreAfterTest(HTMLCanvasElement.prototype, "getContext");
+  restoreAfterTest(HTMLCanvasElement.prototype, "toBlob");
   Object.assign(globalThis, {
     createImageBitmap: async (image: Blob) => ({ width: 1280, height: 800, source: await image.text(), close() {} }),
   });

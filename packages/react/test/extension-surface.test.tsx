@@ -1,8 +1,10 @@
-import { afterEach, beforeEach, expect, mock, test } from "bun:test";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { attachHost, Connect } from "../src/connect.tsx";
 import type { Reviewer, TokenSession } from "../src/session.ts";
 import { fakeTransport } from "./fake-transport.tsx";
+import { mockModule } from "./test-overrides.ts";
 
 // The browser extension draws the panel in the reviewed page itself. There it
 // isn't an install: the project's onboarding must never hear Connected from
@@ -13,20 +15,17 @@ import { fakeTransport } from "./fake-transport.tsx";
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 const surfaces: unknown[] = [];
-const convexReact = await import("convex/react");
-mock.module("convex/react", () => ({
-  ...convexReact,
+mockModule("convex/react", {
   ConvexReactClient: class {
     close() {}
   },
-}));
-mock.module("../src/convex/transport.tsx", () => ({
+});
+mockModule("../src/convex/transport.tsx", {
   convexTransport: (_client: unknown, _deployment: unknown, _session: unknown, surface?: unknown) => {
     surfaces.push(surface);
     return fakeTransport({ project: { _id: "project", name: "Pilot", tags: [], createdAt: 1, reviewUrl: null, isOwner: true }, threads: [] });
   },
-}));
-const { attachHost, Connect } = await import("../src/connect.tsx");
+});
 
 const originalUrl = window.location.href;
 const realFetch = globalThis.fetch;

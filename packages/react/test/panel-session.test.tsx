@@ -1,9 +1,12 @@
-import { afterEach, beforeEach, expect, mock, test } from "bun:test";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { Connect } from "../src/connect.tsx";
+import { PageLink } from "../src/page-layer/link.ts";
 import type { Reviewer, TokenSession } from "../src/session.ts";
 import { fakeTransport } from "./fake-transport.tsx";
 import { pageState, scriptedPage } from "./scripted-page.tsx";
+import { mockModule } from "./test-overrides.ts";
 
 // A panel that keeps its own sign-in, as the browser extension's side panel
 // does: it signs in without a popup and stores the session in the extension.
@@ -14,24 +17,20 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 const givenToConvex: unknown[] = [];
 const clientOptions: unknown[] = [];
-const convexReact = await import("convex/react");
-mock.module("convex/react", () => ({
-  ...convexReact,
+mockModule("convex/react", {
   ConvexReactClient: class {
     constructor(_url: string, options?: unknown) {
       clientOptions.push(options);
     }
     close() {}
   },
-}));
-mock.module("../src/convex/transport.tsx", () => ({
+});
+mockModule("../src/convex/transport.tsx", {
   convexTransport: (_client: unknown, _deployment: unknown, session: unknown) => {
     givenToConvex.push(session);
     return fakeTransport({ project: { _id: "project", name: "Pilot", tags: [], createdAt: 1, reviewUrl: null, isOwner: true }, threads: [] });
   },
-}));
-const { Connect } = await import("../src/connect.tsx");
-const { PageLink } = await import("../src/page-layer/link.ts");
+});
 
 const realFetch = globalThis.fetch;
 let root: Root | null = null;
