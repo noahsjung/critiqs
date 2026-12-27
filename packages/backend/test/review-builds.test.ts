@@ -33,7 +33,6 @@ async function manifestOf(files: Record<string, string>) {
   return await Promise.all(Object.entries(files).map(async ([path, text]) => ({ path, size: encoder.encode(text).byteLength, sha256: await sha256Hex(encoder.encode(text)) })));
 }
 
-/** What an attempt came to: its value, or its refusal's message. */
 const fixture = (reviewAccess: "anyone" | "organization" = "anyone") => setupReviewTeam({ reviewAccess });
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 
