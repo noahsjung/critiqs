@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { type PanelSignIn, PanelSignInError, type PanelTokens } from "@critiqs/core";
-import { ExtensionSession, endingKey, sessionKey, type StoredSession } from "../src/session.ts";
-import { type FakeChrome, fakeChrome, settle } from "./fake-chrome.ts";
+import { ExtensionSession, endingKey, type StoredSession } from "../src/session.ts";
+import { type FakeChrome, fakeChrome, settle, sharedLocks } from "./fake-chrome.ts";
+import { SESSION_KEY as KEY, SESSION_NOW as NOW, SESSION_SIGN_IN as SIGN_IN, sessionToken as token, storedExtensionSession } from "./test-helpers.ts";
 
 // Every renewal replaces the refresh token. These tests keep the reviewer
 // signed in when a renewal's answer never arrives (the side panel closed, the
@@ -11,20 +12,8 @@ import { type FakeChrome, fakeChrome, settle } from "./fake-chrome.ts";
 // repeats that renewal, and any other use of a replaced token ends the
 // session as stolen.
 
-const SIGN_IN = "https://signin.example";
-const KEY = sessionKey(SIGN_IN);
-const NOW = 1_800_000_000_000;
 const CHOSEN = /^[A-Za-z0-9_-]{43}$/;
-
-const token = (name: string, serial: string) => `h.${btoa(JSON.stringify({ sub: "dana", name, email: "dana@example.com" })).replace(/=+$/, "")}.${serial}`;
-const stored = (changes: Partial<StoredSession> = {}): StoredSession => ({
-  accessToken: token("Dana", "a1"),
-  refreshToken: "r1",
-  expiresAt: NOW,
-  sessionEndsAt: NOW + 30 * 86_400_000,
-  reviewer: { id: "dana", name: "Dana", email: "dana@example.com" },
-  ...changes,
-});
+const stored = (changes: Partial<StoredSession> = {}): StoredSession => storedExtensionSession({ expiresAt: NOW, ...changes });
 
 /**
  * The sign-in service: one session, its current refresh token, and the
@@ -90,18 +79,6 @@ function service({ older = false } = {}) {
     },
     set afterCommit(run: typeof afterCommit) {
       afterCommit = run;
-    },
-  };
-}
-
-/** A Web Lock shared by every part of the extension, as `navigator.locks` is across one extension's pages and its worker. */
-function sharedLocks() {
-  let queue: Promise<unknown> = Promise.resolve();
-  return {
-    request<T>(_: string, work: () => Promise<T>): Promise<T> {
-      const run = queue.then(work, work);
-      queue = run.catch(() => undefined);
-      return run;
     },
   };
 }

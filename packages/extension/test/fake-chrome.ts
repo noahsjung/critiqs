@@ -191,6 +191,30 @@ export const settle = async (rounds = 5) => {
   for (let round = 0; round < rounds; round++) await new Promise((resolve) => setTimeout(resolve, 0));
 };
 
+/** Sends one message to the worker as Chrome would, and waits for its answer. */
+export async function ask(chrome: FakeChrome, message: unknown, sender: MessageSender, maxWaits = 200): Promise<any> {
+  let answer: unknown;
+  let answered = false;
+  chrome.runtime.onMessage.fire(message, sender, (value) => {
+    answer = value;
+    answered = true;
+  });
+  for (let wait = 0; wait < maxWaits && !answered; wait++) await Bun.sleep(2);
+  return answered ? answer : "no answer";
+}
+
+/** A Web Lock stand-in shared by every part of the extension: one holder at a time per instance. */
+export function sharedLocks() {
+  let queue: Promise<unknown> = Promise.resolve();
+  return {
+    request<T>(_: string, work: () => Promise<T>): Promise<T> {
+      const run = queue.then(work, work);
+      queue = run.catch(() => undefined);
+      return run;
+    },
+  };
+}
+
 /** A port as Chrome hands it to the worker's onConnect: the worker's side of it, recording what the worker does. */
 export interface FakePort extends Port {
   sender: MessageSender;

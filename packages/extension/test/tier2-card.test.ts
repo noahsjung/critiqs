@@ -12,7 +12,7 @@ import { afterEach, expect, test } from "bun:test";
 import type { MessageSender, Tab } from "../src/chrome.ts";
 import { startWorker } from "../src/worker.ts";
 import { BACKEND, type FakeBackend, fakeBackend } from "./fake-backend.ts";
-import { type FakeChrome, fakeChrome, fakeEvent, settle } from "./fake-chrome.ts";
+import { ask, type FakeChrome, fakeChrome, type FakePort, fakePort, settle } from "./fake-chrome.ts";
 
 const ORIGIN = "https://acme-proto.vercel.app";
 const ID = "pfdpnmmiemejphfghkalofichdcoandg";
@@ -25,39 +25,10 @@ afterEach(() => {
   backend = null;
 });
 
-/** A port as Chrome hands it to the worker's onConnect: the worker's side of it, recording what it does. */
-interface FakePort {
-  name: string;
-  sender: MessageSender;
-  posted: unknown[];
-  disconnected: boolean;
-  postMessage(message: unknown): void;
-  disconnect(): void;
-  onMessage: ReturnType<typeof fakeEvent<(message: unknown) => void>>;
-  onDisconnect: ReturnType<typeof fakeEvent<(port: FakePort) => void>>;
-}
-
-function fakePort(name: string, sender: MessageSender): FakePort {
-  const port: FakePort = {
-    name,
-    sender,
-    posted: [],
-    disconnected: false,
-    postMessage: (message) => void port.posted.push(JSON.parse(JSON.stringify(message))),
-    disconnect: () => void (port.disconnected = true),
-    onMessage: fakeEvent(),
-    onDisconnect: fakeEvent(),
-  };
-  return port;
-}
-
-type WithPorts = FakeChrome & { runtime: FakeChrome["runtime"] & { onConnect: ReturnType<typeof fakeEvent<(port: FakePort) => void>> } };
-
 /** A worker with the tabs Critiqs is open in (the icon clicked in each). `from` copies another fake's storage, as a restarted worker finds it. */
 async function setUp(tabs: Tab[] = [tabOf(7), tabOf(8)], from?: FakeChrome) {
   backend ??= fakeBackend();
-  const chrome = fakeChrome() as WithPorts;
-  chrome.runtime.onConnect = fakeEvent();
+  const chrome = fakeChrome();
   const byId = new Map(tabs.map((tab) => [tab.id!, tab]));
   chrome.behavior.tab = (tabId) => byId.get(tabId) ?? tabOf(tabId);
   chrome.behavior.tabs = () => [...byId.values()];
@@ -79,25 +50,14 @@ const page = (chrome: FakeChrome, tab: Tab): MessageSender => ({ id: chrome.runt
 const frame = (chrome: FakeChrome, tab: Tab, nonce: string, extra: Record<string, unknown> = {}): MessageSender =>
   ({ id: chrome.runtime.id, frameId: 4, tab, url: `${EXTENSION}/signin.html#${nonce}`, origin: EXTENSION, documentId: "frame-document-1", documentLifecycle: "active", ...extra }) as MessageSender;
 
-async function ask(chrome: FakeChrome, message: unknown, sender: MessageSender): Promise<any> {
-  let answer: unknown = "no answer";
-  let answered = false;
-  chrome.runtime.onMessage.fire(message, sender, (value) => {
-    answer = value;
-    answered = true;
-  });
-  for (let wait = 0; wait < 200 && !answered; wait++) await Bun.sleep(2);
-  return answer;
-}
-
 /** The content script's `critiqs:card`: the frame's one-time address in this tab. */
-async function card(chrome: WithPorts, tab: Tab): Promise<{ url: string; nonce: string }> {
+async function card(chrome: FakeChrome, tab: Tab): Promise<{ url: string; nonce: string }> {
   const answer = await ask(chrome, { type: "critiqs:card" }, page(chrome, tab));
   expect(typeof answer?.url === "string" && typeof answer?.nonce === "string" ? "an address and a nonce" : `critiqs:card answered ${JSON.stringify(answer)}`).toBe("an address and a nonce");
   return answer;
 }
 
-async function connect(chrome: WithPorts, name: string, sender: MessageSender): Promise<FakePort> {
+async function connect(chrome: FakeChrome, name: string, sender: MessageSender): Promise<FakePort> {
   const port = fakePort(name, sender);
   chrome.runtime.onConnect.fire(port);
   await settle(20);
@@ -105,7 +65,7 @@ async function connect(chrome: WithPorts, name: string, sender: MessageSender): 
 }
 
 /** A card with its frame paired: the card's port from the page, the frame's from its document. */
-async function paired(chrome: WithPorts, tab: Tab, extra: Record<string, unknown> = {}) {
+async function paired(chrome: FakeChrome, tab: Tab, extra: Record<string, unknown> = {}) {
   const { url, nonce } = await card(chrome, tab);
   const cardPort = await connect(chrome, `critiqs:card:${nonce}`, page(chrome, tab));
   const framePort = await connect(chrome, `critiqs:frame:${nonce}`, frame(chrome, tab, nonce, extra));
@@ -126,9 +86,8 @@ test("T2.7 critiqs:card gives the frame's one-time address in this tab: signin.h
 
 test("T2.7 the frame's port is accepted from the extension's signin.html in the nonce's tab, and its requests answered", async () => {
   const chrome = await setUp();
-  const { framePort, cardPort } = await paired(chrome, tabOf(7));
+  const { nonce, framePort, cardPort } = await paired(chrome, tabOf(7));
   expect({ frame: framePort.disconnected, card: cardPort.disconnected }).toEqual({ frame: false, card: false });
-  const { nonce } = { nonce: framePort.name.split(":")[2]! };
   const answer = await ask(chrome, { type: "critiqs:sign-in/email", email: "dana@example.com" }, frame(chrome, tabOf(7), nonce));
   expect(typeof answer?.handle).toBe("string");
   expect(answer.email).toBe("dana@example.com");

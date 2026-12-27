@@ -14,7 +14,7 @@ import type { MessageSender, Tab } from "../src/chrome.ts";
 import { sessionKey } from "../src/session.ts";
 import { startWorker } from "../src/worker.ts";
 import { accessToken, BACKEND, type FakeBackend, fakeBackend, SIGN_IN } from "./fake-backend.ts";
-import { type FakeChrome, fakeChrome, fakeEvent, settle } from "./fake-chrome.ts";
+import { ask, type FakeChrome, fakeChrome, fakeEvent, settle } from "./fake-chrome.ts";
 
 const ORIGIN = "https://acme-proto.vercel.app";
 const ID = "pfdpnmmiemejphfghkalofichdcoandg";
@@ -42,11 +42,9 @@ type WithWindows = FakeChrome & {
   windows: {
     created: FakeWindow[];
     updates: [number, Record<string, unknown>][];
-    removed: number[];
     failCreate: boolean;
     create(options: Omit<FakeWindow, "id">): Promise<FakeWindow>;
     get(windowId: number): Promise<FakeWindow>;
-    getAll(): Promise<FakeWindow[]>;
     update(windowId: number, change: Record<string, unknown>): Promise<FakeWindow>;
     remove(windowId: number): Promise<void>;
     onRemoved: ReturnType<typeof fakeEvent<(windowId: number) => void>>;
@@ -62,7 +60,6 @@ async function setUp() {
   chrome.windows = {
     created: [],
     updates: [],
-    removed: [],
     failCreate: false,
     async create(options) {
       if (chrome.windows.failCreate) throw new Error("Refused by policy.");
@@ -72,7 +69,6 @@ async function setUp() {
       return made;
     },
     get: async (windowId) => open.get(windowId) ?? Promise.reject(new Error(`No window with id: ${windowId}.`)),
-    getAll: async () => [...open.values()],
     async update(windowId, change) {
       chrome.windows.updates.push([windowId, change]);
       const found = open.get(windowId);
@@ -80,7 +76,6 @@ async function setUp() {
       return Object.assign(found, change);
     },
     async remove(windowId) {
-      chrome.windows.removed.push(windowId);
       open.delete(windowId);
       chrome.windows.onRemoved.fire(windowId);
     },
@@ -108,17 +103,6 @@ const page = (chrome: FakeChrome, tab: Tab): MessageSender => ({ id: chrome.runt
 /** secrets.html in a window: the one the worker opened, or any other (an ordinary tab the person opened it in). */
 const inWindow = (chrome: FakeChrome, windowId: number, tabId = 900): MessageSender =>
   ({ id: chrome.runtime.id, frameId: 0, tab: { id: tabId, windowId, active: true, lastAccessed: 1, url: `${EXTENSION}/secrets.html` }, url: `${EXTENSION}/secrets.html`, origin: EXTENSION }) as MessageSender;
-
-async function ask(chrome: FakeChrome, message: unknown, sender: MessageSender): Promise<any> {
-  let answer: unknown = "no answer";
-  let answered = false;
-  chrome.runtime.onMessage.fire(message, sender, (value) => {
-    answer = value;
-    answered = true;
-  });
-  for (let wait = 0; wait < 200 && !answered; wait++) await Bun.sleep(2);
-  return answer;
-}
 
 const refused = (answer: unknown) => typeof answer === "object" && answer !== null && "refused" in answer;
 const opened = (answer: unknown) => typeof answer === "object" && answer !== null && (answer as { opened?: unknown }).opened === true;

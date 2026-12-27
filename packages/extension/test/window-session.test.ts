@@ -4,7 +4,7 @@ import { sessionKey } from "../src/session.ts";
 import { WINDOW_SIGNED_OUT } from "../src/window-protocol.ts";
 import { startWorker } from "../src/worker.ts";
 import { accessToken, BACKEND, type FakeBackend, fakeBackend, SIGN_IN } from "./fake-backend.ts";
-import { type FakeChrome, fakeChrome, fakeEvent, settle } from "./fake-chrome.ts";
+import { ask, fakeChrome, fakeEvent, settle } from "./fake-chrome.ts";
 
 // The Critiqs window works for the reviewer it opened with: after a sign-out,
 // or another reviewer's sign-in, it gets no token and says why.
@@ -26,19 +26,11 @@ const stored = (id: string, email: string) => ({
   reviewer: { id, name: id, email },
 });
 
-async function ask(chrome: FakeChrome, message: unknown, sender: MessageSender): Promise<any> {
-  let answer: unknown = "no answer";
-  chrome.runtime.onMessage.fire(message, sender, (value) => void (answer = value));
-  for (let wait = 0; wait < 200 && answer === "no answer"; wait++) await Bun.sleep(2);
-  return answer;
-}
-
 test("a sign-out or another reviewer's sign-in after the window opened: the window gets no token and is told why", async () => {
   backend = fakeBackend();
   const chrome = fakeChrome();
-  const opened: { id: number }[] = [];
   (chrome as unknown as { windows: unknown }).windows = {
-    create: async () => (opened.push({ id: 101 }), { id: 101 }),
+    create: async () => ({ id: 101 }),
     get: async () => ({ id: 1, left: 0, top: 0, width: 1280, height: 800 }),
     update: async () => ({}),
     remove: async () => undefined,
