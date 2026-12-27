@@ -4,7 +4,7 @@ import * as notify from "../src/notify.ts";
 import * as ops from "../src/operations.ts";
 import * as organizations from "../src/organizations.ts";
 import * as addresses from "../src/project-addresses.ts";
-import { deleteProject, restoreProject } from "../src/project-deletion.ts";
+import { deleteProject, listDeletedProjects, restoreProject } from "../src/project-deletion.ts";
 import { listProjectSites } from "../src/sites.ts";
 import type { Identity } from "../src/store.ts";
 import { listWorkspace } from "../src/workspace.ts";
@@ -259,6 +259,80 @@ export function defineProjectAccessContract(name: string, fresh: () => ContractB
     const org = await backend.run((s) => organizations.getOrganization(s, dana, { organizationId }));
     expect(org.projectInvites?.map((i) => i.email)).toEqual([riley.email!]);
   });
+
+  test(`${name}: a restricted creator cannot see legacy project addresses in workspace or owner lists`, async () => {
+    const backend = fresh();
+    const { organizationId, ids } = await setupOrg(backend);
+    const projectId = await backend.run(async (s) => {
+      await s.users.patch(ids.pat, { homeOrganizationId: organizationId });
+      return s.projects.insert({ createdBy: ids.pat, name: "Legacy", reviewUrl: "https://private.example/legacy", reviewAccess: "organization", tags: [], createdAt: 1 });
+    });
+    expect(await outcome(backend.run((s) => ops.getProject(s, pat, { projectId })))).toStartWith("forbidden:");
+    expect(await backend.run((s) => listWorkspace(s, pat))).toEqual({ projects: [], complete: true });
+    expect(await backend.run((s) => addresses.listManageableProjects(s, pat))).toEqual({ projects: [], complete: true });
+  });
+
+  test(`${name}: switching a legacy project to invited preserves its current non-admin creator`, async () => {
+    const backend = fresh();
+    const { organizationId, ids } = await setupOrg(backend);
+    const projectId = await backend.run(async (s) => {
+      await s.users.patch(ids.lee, { homeOrganizationId: organizationId });
+      return s.projects.insert({ createdBy: ids.lee, name: "Legacy", reviewAccess: "organization", tags: [], createdAt: 1 });
+    });
+    await backend.run((s) => ops.setReviewAccess(s, lee, { projectId, reviewAccess: "invited" }));
+    expect((await backend.run((s) => ops.getProject(s, lee, { projectId }))).isOwner).toBe(true);
+    expect(await backend.run((s) => s.projectMemberships.find(projectId, ids.lee))).toMatchObject({ organizationId });
+    await backend.run((s) => organizations.removeProjectMember(s, dana, { projectId, userId: ids.lee }));
+    expect(await outcome(backend.run((s) => ops.getProject(s, lee, { projectId })))).toStartWith("forbidden:");
+  });
+
+  test(`${name}: restore list filters 201 newer revoked projects before the limit`, async () => {
+    const backend = fresh();
+    const { organizationId, ids } = await setupOrg(backend);
+    const now = Date.now();
+    const projectId = await backend.run(async (s) => {
+      const deleted = { organizationId, createdBy: ids.lee, deletedBy: ids.dana, reviewAccess: "invited" as const, tags: [], createdAt: 1 };
+      const kept = await s.projects.insert({ ...deleted, name: "Kept", deletedAt: now - 500, purgeAfter: now - 500 + PROJECT_RESTORE_WINDOW_MS });
+      await s.projectMemberships.insert({ organizationId, userId: ids.lee, projectId: kept, addedBy: ids.dana, createdAt: 2 });
+      for (let i = 0; i < 201; i++) {
+        await s.projects.insert({ ...deleted, name: `Removed ${i}`, deletedAt: now - i, purgeAfter: now - i + PROJECT_RESTORE_WINDOW_MS });
+      }
+      return kept;
+    });
+    const list = await backend.run((s) => listDeletedProjects(s, lee, now));
+    expect((await backend.run((s) => restoreProject(s, lee, { projectId }, now))).isOwner).toBe(true);
+    expect([list.projects.map((p) => p._id), list.complete]).toEqual([[projectId], true]);
+  });
+
+  test(`${name}: organization counts a member's active projects beyond 5000 grants`, async () => {
+    const backend = fresh();
+    const { organizationId, ids } = await setupOrg(backend);
+    const members = await backend.run(async (s) => {
+      for (let i = 0; i < 52; i++) {
+        const name = `Peer${i}`;
+        const { tokenIdentifier, email } = reviewer(name);
+        const userId = await s.users.insert({ name, tokenIdentifier, email, imageUrl: null });
+        await s.memberships.insert({ organizationId, userId, role: "member", createdAt: 1 });
+      }
+      return s.memberships.forOrganization(organizationId, 56);
+    });
+    const target = members.slice(51).find((m) => m.role === "member")!;
+    const projects = await backend.run(async (s) => {
+      const result = [];
+      for (let i = 0; i < 100; i++) {
+        result.push(await s.projects.insert({ organizationId, name: `Vault ${i}`, createdBy: ids.dana, tags: [], createdAt: i }));
+      }
+      return result;
+    });
+    for (const { userId } of members.slice(0, 51)) {
+      await backend.run(async (s) => {
+        for (const projectId of projects) await s.projectMemberships.insert({ organizationId, userId, projectId, addedBy: ids.dana, createdAt: 2 });
+      });
+    }
+    await backend.run((s) => organizations.addProjectMember(s, dana, { projectId: projects[0]!, userId: target.userId }));
+    const org = await backend.run((s) => organizations.getOrganization(s, dana, { organizationId }));
+    expect(org.members.find((m) => m.userId === target.userId)?.projectCount).toBe(1);
+  }, 60_000);
 
   test(`${name}: full access truth table across Admin / all-Member / specific-Member / Outside × organization / invited / anyone`, async () => {
     const backend = fresh();
