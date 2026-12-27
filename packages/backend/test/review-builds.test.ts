@@ -3,7 +3,8 @@ import { BUILD_LIMITS, sha256Hex } from "@critiqs/server/review-builds";
 import { frameHostHash } from "@critiqs/server/review-links";
 import { api, internal } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
-import { reviewer, setup } from "./harness";
+import { reviewer } from "./harness";
+import { applyTestEnv, openLease, outcomeMessage as outcome, REVIEW_PROXY_ENV, REVIEW_PROXY_SECRET as SECRET, setupReviewTeam } from "./review-harness";
 
 // Shared builds on Convex: who may upload one, what an upload must be, and
 // that a shared build is served only through a lease the project's review
@@ -11,26 +12,13 @@ import { reviewer, setup } from "./harness";
 // is `/internal/review/v1/build-file` and `build-blob`, called here as the
 // proxy calls them.
 
-const SECRET = "proxy-secret-for-tests-0123456789abcdefghij";
-const ENV: Record<string, string> = {
-  CRITIQS_REVIEW_PROXY_URL: "http://review.localhost:5260",
-  CRITIQS_PROXY_SECRET: SECRET,
-  CRITIQS_WEB_URL: "https://critiqs.example",
-  CONVEX_SITE_URL: "https://test.convex.site",
-  CRITIQS_AUTH_ISSUER: "https://test.convex.site",
-};
-const saved = new Map<string, string | undefined>();
+let restoreEnv: () => void;
 beforeEach(() => {
-  for (const name of [...Object.keys(ENV), "CRITIQS_WEB_RISK_API_KEY"]) saved.set(name, process.env[name]);
-  Object.assign(process.env, ENV);
-  delete process.env.CRITIQS_WEB_RISK_API_KEY;
+  restoreEnv = applyTestEnv(REVIEW_PROXY_ENV, ["CRITIQS_WEB_RISK_API_KEY"]);
 });
 afterEach(() => {
   setSystemTime();
-  for (const [name, value] of saved) {
-    if (value === undefined) delete process.env[name];
-    else process.env[name] = value;
-  }
+  restoreEnv();
 });
 
 const encoder = new TextEncoder();
@@ -46,28 +34,7 @@ async function manifestOf(files: Record<string, string>) {
 }
 
 /** What an attempt came to: its value, or its refusal's message. */
-async function outcome<T>(work: Promise<T>): Promise<T | string> {
-  try {
-    return await work;
-  } catch (error) {
-    const data = (error as { data?: { message?: string } }).data;
-    return data?.message ?? (error as Error).message;
-  }
-}
-
-/** Dana owns "Pilot"; Riley is a member of her organization but not an owner; Lee is outside it. */
-async function fixture(reviewAccess: "anyone" | "organization" = "anyone") {
-  const t = setup();
-  const dana = t.withIdentity(reviewer("Dana"));
-  const riley = t.withIdentity(reviewer("Riley"));
-  const lee = t.withIdentity(reviewer("Lee"));
-  const projectId = await dana.mutation(api.projects.create, { name: "Pilot", reviewAccess });
-  const [organization] = await dana.query(api.organizations.mine, {});
-  await dana.mutation(api.organizations.invite, { organizationId: organization!.id, email: "riley@example.com", role: "member" });
-  await riley.mutation(api.users.sync, {});
-  await lee.mutation(api.users.sync, {});
-  return { t, dana, riley, lee, projectId };
-}
+const fixture = (reviewAccess: "anyone" | "organization" = "anyone") => setupReviewTeam({ reviewAccess });
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 
 /** Posts a file to an upload address as `critiqs share` does. */
@@ -87,8 +54,6 @@ async function share(f: Fixture, files: Record<string, string> = SITE, options: 
   return { ...published, key: published.url.split("/r/")[1]! };
 }
 
-const labelOf = (origin: string) => new URL(origin).hostname.split(".")[0]!;
-
 async function internalPost(t: Fixture["t"], path: string, body: unknown, secret: string | null = SECRET) {
   return await t.fetch(path, { method: "POST", headers: { "Content-Type": "application/json", ...(secret === null ? {} : { Authorization: `Bearer ${secret}` }) }, body: JSON.stringify(body) });
 }
@@ -101,12 +66,6 @@ async function served(t: Fixture["t"], label: string, path: string) {
   const answer = (await file.json()) as { status: number; sha256: string; contentType: string };
   const blob = await internalPost(t, "/internal/review/v1/build-blob", { hostHash, sha256: answer.sha256 });
   return { status: answer.status, type: answer.contentType, body: blob.status === 200 ? await blob.text() : null };
-}
-
-async function openLease(who: Fixture["t"] | Fixture["dana"], key: string) {
-  const opened = await who.mutation(api.reviewLinks.open, { key });
-  if (opened.kind !== "ready") throw new Error(`Expected a ready link, got ${opened.kind}`);
-  return { ...opened, label: labelOf(opened.entry.origin) };
 }
 
 test("/critiqs/config reports shared builds wherever the review proxy is set up, with or without a reputation provider", async () => {
@@ -307,9 +266,6 @@ test("a project has at most five shared builds at once, and a person starts at m
   for (let n = BUILD_LIMITS.readyPerProject; n < BUILD_LIMITS.beginsPerPersonPerDay; n++) await f.dana.mutation(api.reviewBuilds.begin, { projectId: second, files: await manifestOf({ "index.html": `${n}` }), spa: false });
   expect(await outcome(f.dana.mutation(api.reviewBuilds.begin, { projectId: second, files: await manifestOf({ "index.html": "eleventh" }), spa: false }))).toBe("You can share 10 builds a day. Try again tomorrow.");
 });
-
-// ---------------------------------------------------------------------------
-// Round 3: the protections the review found untested, and the open-tab and expiry gaps
 
 const userIdOf = async (f: Fixture, email: string) => await f.t.run(async (ctx) => (await ctx.db.query("users").collect()).find((user) => user.email === email)!._id);
 

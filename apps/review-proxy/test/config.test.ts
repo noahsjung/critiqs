@@ -2,13 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { ConfigError, DEFAULT_LIMITS, parseProxyConfig, proxyPolicy, siteOf } from "../src/config.ts";
 import { cachedReputation, fixtureReputation, noReputation, webRiskProvider, WEB_RISK_ENDPOINT } from "../src/reputation.ts";
 import { keyedSlots, slots, windowCounter } from "../src/limits.ts";
-
-const LOCAL = {
-  CRITIQS_PROXY_DOMAIN: "http://review.localhost:5120",
-  CRITIQS_WEB_ORIGINS: "http://web.localhost:5110",
-  CRITIQS_PROXY_BACKEND: "http://convex.localhost:5111",
-  CRITIQS_PROXY_SECRET: "a-test-secret-that-is-long-enough-to-pass",
-};
+import { LOCAL } from "./proxy-fixtures.ts";
 
 describe("parseProxyConfig", () => {
   test("a local stack", () => {

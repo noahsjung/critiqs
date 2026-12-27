@@ -1,7 +1,9 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { decryptToken, trackerTokenBinding } from "@critiqs/server";
+import type { FunctionArgs } from "convex/server";
 import { api, internal } from "../convex/_generated/api";
 import { reviewer, setup } from "./harness";
+import { applyTestEnv } from "./review-harness";
 
 // Your trackers on Convex: connecting Linear with a pasted API key or through
 // Linear's sign-in, against a local stand-in for Linear's API and sign-in;
@@ -10,8 +12,7 @@ import { reviewer, setup } from "./harness";
 
 const KEY = "operator-encryption-key-".padEnd(48, "x");
 const SITE = "https://backend.example";
-const ENV = ["CRITIQS_AI_ENCRYPTION_KEY", "CRITIQS_LINEAR_CLIENT_ID", "CRITIQS_LINEAR_CLIENT_SECRET", "CRITIQS_LINEAR_API_URL", "CRITIQS_LINEAR_APP_URL", "CONVEX_SITE_URL", "CRITIQS_AUTH_ISSUER"];
-const saved = Object.fromEntries(ENV.map((name) => [name, process.env[name]]));
+let restoreEnv: () => void;
 
 /** What Linear's token endpoint answers next, in order; with none left it refuses. */
 const tokenReplies: { status?: number; body: unknown }[] = [];
@@ -48,19 +49,16 @@ beforeAll(() => {
 afterAll(() => linear.stop(true));
 
 beforeEach(() => {
-  process.env.CONVEX_SITE_URL = SITE;
-  process.env.CRITIQS_AUTH_ISSUER = "https://auth.example";
-  process.env.CRITIQS_AI_ENCRYPTION_KEY = KEY;
-  process.env.CRITIQS_LINEAR_API_URL = `http://127.0.0.1:${linear.port}`;
-  process.env.CRITIQS_LINEAR_APP_URL = "https://linear.example";
-  delete process.env.CRITIQS_LINEAR_CLIENT_ID;
-  delete process.env.CRITIQS_LINEAR_CLIENT_SECRET;
+  restoreEnv = applyTestEnv({
+    CONVEX_SITE_URL: SITE,
+    CRITIQS_AUTH_ISSUER: "https://auth.example",
+    CRITIQS_AI_ENCRYPTION_KEY: KEY,
+    CRITIQS_LINEAR_API_URL: `http://127.0.0.1:${linear.port}`,
+    CRITIQS_LINEAR_APP_URL: "https://linear.example",
+  }, ["CRITIQS_LINEAR_CLIENT_ID", "CRITIQS_LINEAR_CLIENT_SECRET"]);
 });
 afterEach(() => {
-  for (const name of ENV) {
-    if (saved[name] === undefined) delete process.env[name];
-    else process.env[name] = saved[name];
-  }
+  restoreEnv();
   tokenReplies.length = 0;
   sent.length = 0;
   linearEmail = "dana@example.com";
@@ -369,6 +367,24 @@ test("disconnecting a Linear sign-in removes it, revokes its tokens at Linear, a
   expect(await f.dana.action(api.trackers.disconnect, { tracker: "linear" })).toBe("none");
 });
 
+async function pending(t: ReturnType<typeof setup>) {
+  const jobs = await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect());
+  return jobs
+    .filter((job) => job.state.kind === "pending" && job.name.includes("endAccount"))
+    .map((job) => ({
+      delay: Math.round((job.scheduledTime - job._creationTime) / 60_000),
+      args: job.args[0] as FunctionArgs<typeof internal.trackers.endAccount>,
+    }));
+}
+
+async function cancelPending(t: ReturnType<typeof setup>) {
+  await t.run(async (ctx) => {
+    for (const job of await ctx.db.system.query("_scheduled_functions").collect()) {
+      if (job.state.kind === "pending") await ctx.scheduler.cancel(job._id);
+    }
+  });
+}
+
 test("when Linear turns the revocation down, disconnecting says Critiqs couldn't end its access, and tries again in the background for a while", async () => {
   withSignIn();
   const f = people();
@@ -383,19 +399,12 @@ test("when Linear turns the revocation down, disconnecting says Critiqs couldn't
   const tries = () => sent.filter((request) => request.path === "/oauth/revoke" && request.form.token_type_hint === "refresh_token").length;
   expect(tries()).toBe(1);
   // Tried again a minute later, then ten minutes and an hour after each failed try, then left to the person, who was told how to end it.
-  const pending = async () =>
-    (await f.t.run(async (ctx) => (await ctx.db.system.query("_scheduled_functions").collect()).filter((job) => job.state.kind === "pending" && job.name.includes("endAccount")))).map((job) => ({
-      delay: Math.round((job.scheduledTime - job._creationTime) / 60_000),
-      args: job.args[0] as { account: unknown; attempt: number },
-    }));
   const delays: number[] = [];
-  for (let next = await pending(); next.length > 0; next = await pending()) {
+  for (let next = await pending(f.t); next.length > 0; next = await pending(f.t)) {
     expect(next).toHaveLength(1);
     delays.push(next[0]!.delay);
-    await f.t.run(async (ctx) => {
-      for (const job of await ctx.db.system.query("_scheduled_functions").collect()) if (job.state.kind === "pending") await ctx.scheduler.cancel(job._id);
-    });
-    await f.t.action(internal.trackers.endAccount, next[0]!.args as never);
+    await cancelPending(f.t);
+    await f.t.action(internal.trackers.endAccount, next[0]!.args);
   }
   expect(delays).toEqual([1, 10, 60]);
   expect(tries()).toBe(4);
@@ -404,11 +413,7 @@ test("when Linear turns the revocation down, disconnecting says Critiqs couldn't
 test("a disconnect that dies after removing the account still has its retry scheduled, from the same step; one that ends the sign-in leaves none", async () => {
   withSignIn();
   const f = people();
-  const pendingRetries = async () =>
-    (await f.t.run(async (ctx) => (await ctx.db.system.query("_scheduled_functions").collect()).filter((job) => job.state.kind === "pending" && job.name.includes("endAccount")))).map((job) => ({
-      delay: Math.round((job.scheduledTime - job._creationTime) / 60_000),
-      attempt: (job.args[0] as { attempt: number }).attempt,
-    }));
+  const pendingRetries = async () => (await pending(f.t)).map(({ delay, args }) => ({ delay, attempt: args.attempt }));
   let { state, cookie } = await openSignIn(f);
   tokenReplies.push({ body: { access_token: "access-1", expires_in: 86_399, refresh_token: "refresh-1" } });
   await callback(f, { code: "code-1", state }, cookie);
@@ -416,9 +421,7 @@ test("a disconnect that dies after removing the account still has its retry sche
   await f.dana.mutation(internal.trackers.removeAccount, { tracker: "linear" });
   expect(await f.t.run((ctx) => ctx.db.query("trackerAccounts").collect())).toEqual([]);
   expect(await pendingRetries()).toEqual([{ delay: 1, attempt: 1 }]);
-  await f.t.run(async (ctx) => {
-    for (const job of await ctx.db.system.query("_scheduled_functions").collect()) if (job.state.kind === "pending") await ctx.scheduler.cancel(job._id);
-  });
+  await cancelPending(f.t);
   // A whole disconnect that ends the sign-in at Linear leaves no retry.
   ({ state, cookie } = await openSignIn(f));
   tokenReplies.push({ body: { access_token: "access-2", expires_in: 86_399, refresh_token: "refresh-2" } });

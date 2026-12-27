@@ -1,100 +1,42 @@
 import assert from "node:assert/strict";
-import { afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { makeFunctionReference } from "convex/server";
+import { beforeEach, describe, expect, test } from "bun:test";
 import { api, internal } from "../convex/_generated/api";
-import type { Id } from "../convex/_generated/dataModel";
 import { redirectPage } from "../convex/lib/pages";
 import { hashSecret } from "../convex/lib/tokens";
 import { emailDomain, normalizeDomain } from "../convex/lib/workos";
 import { anchor, reviewer, setup } from "./harness";
+import {
+  ISSUER, PROTOTYPE, PANEL, CLIENT_STATE, EMAIL,
+  API_BASE, API_KEY, CLIENT_ID, WORKOS_ORG, AUTHORIZATION_CODE,
+  WORKOS_TOKEN, RESEND, useWorkos, tokenResponse, type SsoSettings,
+  organization, configure, form, postJson, field,
+  browserAttempt, type Browser, enterEmail, continuation, authorize as authorizeResponse,
+  delivery, readTokens, verifiedClaims, readCode,
+} from "./workos-harness";
 
-const ISSUER = "https://critiqs-auth.example";
-const PROTOTYPE = "https://proto.example";
-const PANEL = "https://critiqs.example";
-const CLIENT_STATE = "prototype-state";
-const EMAIL = "alice@acme.com";
-const API_BASE = "https://workos.example";
 const DEFAULT_API_BASE = "https://api.workos.com";
-const API_KEY = "sk_test_critiqs";
-const CLIENT_ID = "client_critiqs";
-const WORKOS_ORG = "org_acme";
 const CONNECTION = "conn_okta_acme";
 const PORTAL_LINK = "https://portal.workos.example/setup/acme";
-const AUTHORIZATION_CODE = "workos-authorization-code";
-const WORKOS_TOKEN = "workos-access-token";
-const RESEND = "https://api.resend.com/emails";
 
 type Deployment = ReturnType<typeof setup>;
-type Organization = { organizationId: Id<"organizations"> };
-type SsoSettings = {
-  domains: string[];
-  workosOrganizationId: string;
-  workosConnectionId?: string;
-  enabled: boolean;
-  enforced?: boolean;
-};
-
-// Use Convex references by name until codegen knows about sso.ts.
-const configureSso = makeFunctionReference<"mutation", Organization & SsoSettings, unknown>("sso:configure");
-const removeSso = makeFunctionReference<"mutation", Organization, unknown>("sso:remove");
-const getSso = makeFunctionReference<"query", Organization, unknown>("sso:get");
-const setEnabled = makeFunctionReference<"mutation", Organization & Partial<Pick<SsoSettings, "enabled" | "enforced">>, unknown>("sso:setEnabled");
-const portalLink = makeFunctionReference<"action", Organization & { intent?: "sso" | "dsync"; returnUrl?: string }, unknown>("sso:portalLink");
+const { remove: removeSso } = internal.sso;
+const { get: getSso, setEnabled, portalLink } = api.sso;
 
 const owner = reviewer("Owner");
 const member = reviewer("Member");
 const outsider = reviewer("Outsider");
 
-let signingKey: string;
 let profile: Record<string, unknown>;
 let exchange: () => Response | Promise<Response>;
-let outbound: Request[];
-let realFetch: typeof fetch | undefined;
-let previousEnv: Record<string, string | undefined>;
-
-function interceptFetch() {
-  const original = globalThis.fetch;
-  const standIn = async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
-    const request = new Request(input, init);
-    outbound.push(request);
-    if (request.url === RESEND) return Response.json({ id: "email_1" });
-    const url = new URL(request.url);
-    if (url.origin === API_BASE || url.origin === DEFAULT_API_BASE) {
-      if (url.pathname === "/sso/token") return await exchange();
-      if (url.pathname === "/portal/generate_link") return Response.json({ link: PORTAL_LINK });
-    }
-    throw new Error(`Unexpected outbound request: ${request.method} ${url.origin}${url.pathname}`);
-  };
-  globalThis.fetch = Object.assign(standIn, { preconnect: original.preconnect }) as typeof fetch;
-  return original;
-}
-
-function workosTokenResponse() {
-  return Response.json({ profile, access_token: WORKOS_TOKEN, token_type: "Bearer", expires_in: 300 });
-}
-
-function workosCalls() {
-  return outbound.filter((request) => request.url !== RESEND);
-}
-
-beforeAll(async () => {
-  const { privateKey } = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign"]);
-  signingKey = JSON.stringify(await crypto.subtle.exportKey("jwk", privateKey));
+const workosTokenResponse = () => tokenResponse(profile);
+const { outbound, workosCalls } = useWorkos((url) => {
+  if (url.origin === API_BASE || url.origin === DEFAULT_API_BASE) {
+    if (url.pathname === "/sso/token") return exchange();
+    if (url.pathname === "/portal/generate_link") return Response.json({ link: PORTAL_LINK });
+  }
 });
 
 beforeEach(() => {
-  const settings = {
-    WORKOS_API_KEY: API_KEY,
-    WORKOS_CLIENT_ID: CLIENT_ID,
-    WORKOS_API_BASE: API_BASE,
-    CRITIQS_AUTH_ISSUER: ISSUER,
-    CRITIQS_AUTH_PRIVATE_KEY: signingKey,
-    CRITIQS_WEB_ORIGINS: PANEL,
-    RESEND_API_KEY: "re_test_critiqs",
-    CRITIQS_EMAIL_FROM: "Critiqs <sign-in@critiqs.example>",
-  };
-  previousEnv = Object.fromEntries(Object.keys(settings).map((key) => [key, process.env[key]]));
-  Object.assign(process.env, settings);
   profile = {
     object: "profile",
     id: "prof_alice",
@@ -107,116 +49,22 @@ beforeEach(() => {
     connection_type: "OktaSAML",
   };
   exchange = workosTokenResponse;
-  outbound = [];
-  realFetch = interceptFetch();
 });
 
-afterEach(() => {
-  if (realFetch !== undefined) {
-    globalThis.fetch = realFetch;
-    realFetch = undefined;
-  }
-  for (const [name, value] of Object.entries(previousEnv)) {
-    if (value === undefined) delete process.env[name];
-    else process.env[name] = value;
-  }
-});
-
-async function organization(t: Deployment, admin = owner, name = "Acme") {
-  const organizationId = await t.run(async ({ db }) => {
-    const { tokenIdentifier, name: adminName, email } = admin;
-    const userId = await db.insert("users", { tokenIdentifier, name: adminName, email, imageUrl: null });
-    const organizationId = await db.insert("organizations", { name, createdBy: userId, createdAt: Date.now() });
-    await db.insert("memberships", { organizationId, userId, role: "admin", createdAt: Date.now() });
-    return organizationId;
-  });
-  return { organizationId };
-}
-
-function configure(t: Deployment, org: Organization, settings: Partial<SsoSettings> = {}) {
-  return t.mutation(configureSso, {
-    ...org,
-    domains: ["acme.com"],
-    workosOrganizationId: WORKOS_ORG,
-    enabled: true,
-    ...settings,
-  });
-}
-
-async function enterprise(settings: Partial<SsoSettings> = {}) {
+async function enterprise(settings: SsoSettings = {}) {
   const t = setup();
   const org = await organization(t);
   await configure(t, org, settings);
   return { t, org, admin: t.withIdentity(owner) };
 }
 
-function form(t: Deployment, path: string, fields: Record<string, string>, cookie = "") {
-  return t.fetch(path, { method: "POST", headers: { Cookie: cookie }, body: new URLSearchParams(fields).toString() });
-}
-
-function postJson(t: Deployment, path: string, body: object, origin = PANEL) {
-  return t.fetch(path, { method: "POST", headers: { Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify(body) });
-}
-
-function field(page: string, name: "attempt" | "consent") {
-  const value = new RegExp(`name="${name}" value="([^"]+)"`).exec(page)?.[1];
-  assert.ok(value, `Expected the ${name} form field`);
-  return value;
-}
-
-async function browserAttempt(response: Response) {
-  expect(response.status).toBe(200);
-  const cookie = response.headers.get("Set-Cookie")?.split(";")[0] ?? "";
-  assert.ok(cookie.startsWith("critiqs_sign_in="), "Expected the sign-in cookie");
-  return { key: field(await response.text(), "attempt"), cookie };
-}
-
-type Browser = Awaited<ReturnType<typeof browserAttempt>>;
-
 async function popup(t: Deployment) {
   const params = new URLSearchParams({ origin: PROTOTYPE, state: CLIENT_STATE });
   return browserAttempt(await t.fetch(`/auth/start?${params}`));
 }
 
-function enterEmail(t: Deployment, browser: Browser, email = EMAIL) {
-  return form(t, "/auth/email", { attempt: browser.key, email }, browser.cookie);
-}
-
-function unescapeHtml(text: string) {
-  return text.replace(/&#(\d+);/g, (_, code: string) => String.fromCharCode(Number(code)));
-}
-
-/**
- * The address a same-origin continuation page sends the window on to. Not a
- * redirect: browsers apply `form-action 'self'` to each hop of a form's redirects.
- */
-async function continuation(response: Response) {
-  expect(response.status).toBe(200);
-  expect(response.headers.get("Location")).toBeNull();
-  expect(response.headers.get("Content-Type")).toContain("text/html");
-  expect(response.headers.get("Cache-Control")).toBe("no-store");
-  expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");
-  const policy = (response.headers.get("Content-Security-Policy") ?? "").split(";").map((directive) => directive.trim());
-  expect(policy).toEqual(expect.arrayContaining(["default-src 'none'", "script-src 'none'", "form-action 'self'", "frame-ancestors 'none'"]));
-  const page = await response.text();
-  expect(page).not.toMatch(/<script/i);
-  expect(page).toContain("Continuing to your organization&#39;s sign-in");
-  const refresh = /<meta http-equiv="refresh" content="0;url=([^"]+)">/.exec(page)?.[1];
-  const link = /<a class="button primary" href="([^"]+)">Continue<\/a>/.exec(page)?.[1];
-  assert.ok(refresh, "Expected a meta refresh");
-  assert.ok(link, "Expected a fallback link");
-  expect(link).toBe(refresh);
-  // Escaped for an attribute: no bare ampersand, quote or angle bracket.
-  expect(refresh).not.toMatch(/&(?!#\d+;)|[<>"']/);
-  return unescapeHtml(refresh);
-}
-
 async function authorize(t: Deployment, browser: Browser, email = EMAIL) {
-  const location = await continuation(await enterEmail(t, browser, email));
-  const url = new URL(location);
-  const state = url.searchParams.get("state");
-  assert.ok(state, "Expected an OAuth state");
-  return { url, state };
+  return authorizeResponse(await enterEmail(t, browser, email));
 }
 
 async function beginSso(t: Deployment, email = EMAIL) {
@@ -234,39 +82,11 @@ function decide(t: Deployment, browser: Browser, page: string, decision = "allow
   return form(t, path, { attempt: browser.key, consent: field(page, "consent"), decision }, browser.cookie);
 }
 
-function delivery(page: string) {
-  const json = /const \{ message, origin \} = (.*);/.exec(page)?.[1];
-  assert.ok(json, "Expected the popup's sign-in message");
-  return JSON.parse(json);
-}
-
 function popupTokens(page: string) {
   const { origin, message } = delivery(page);
   expect(origin).toBe(PROTOTYPE);
   expect(message).toMatchObject({ type: "critiqs:sign-in", state: CLIENT_STATE, expiresAt: expect.any(Number) });
   return readTokens(message);
-}
-
-function readTokens(body: { accessToken?: unknown; refreshToken?: unknown }) {
-  const { accessToken, refreshToken } = body;
-  assert.ok(typeof accessToken === "string" && accessToken.length > 0, "Expected a Critiqs access token");
-  assert.ok(typeof refreshToken === "string" && refreshToken.length > 0, "Expected a Critiqs refresh token");
-  return { accessToken, refreshToken };
-}
-
-async function verifiedClaims(t: Deployment, token: string) {
-  const [header, payload, signature, extra] = token.split(".");
-  assert.ok(header && payload && signature && extra === undefined, "Expected a signed JWT");
-  const { keys } = await (await t.fetch("/.well-known/jwks.json")).json();
-  expect(JSON.parse(Buffer.from(header, "base64url").toString())).toMatchObject({ alg: "ES256", kid: keys[0].kid });
-  const key = await crypto.subtle.importKey("jwk", keys[0], { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
-  expect(await crypto.subtle.verify(
-    { name: "ECDSA", hash: "SHA-256" }, key, Buffer.from(signature, "base64url"), new TextEncoder().encode(`${header}.${payload}`),
-  )).toBe(true);
-  const claims = JSON.parse(Buffer.from(payload, "base64url").toString());
-  // A copy: Bun's toMatchObject writes asymmetric matchers into the object it checks, which would replace `sub`.
-  expect({ ...claims }).toMatchObject({ iss: new URL(ISSUER).origin, aud: "critiqs", email_verified: true, sub: expect.any(String) });
-  return claims;
 }
 
 function attempts(t: Deployment) {
@@ -307,11 +127,7 @@ async function emailedCode(mailCount = 1) {
   expect(sent).toHaveLength(mailCount);
   const last = sent.at(-1);
   assert.ok(last);
-  const { to, subject } = await last.json();
-  assert.ok(typeof subject === "string");
-  const code = /^(\d{6}) is your Critiqs sign-in code/.exec(subject)?.[1];
-  assert.ok(code, "Expected a six-digit code in the sign-in email");
-  return { code, to };
+  return readCode(last);
 }
 
 describe("WorkOS deployment settings", () => {
@@ -534,24 +350,16 @@ describe("Choosing a sign-in method", () => {
     const browser = await popup(t);
     const { url, state } = await authorize(t, browser, " Alice@ACME.com ");
     expect(url.origin + url.pathname).toBe(`${API_BASE}/sso/authorize`);
-    expect(Object.fromEntries(url.searchParams)).toMatchObject({
-      client_id: CLIENT_ID,
-      redirect_uri: `${ISSUER}/auth/sso/callback`,
-      response_type: "code",
-      [selector]: connection ?? WORKOS_ORG,
-    });
-    expect(url.searchParams.has(selector === "organization" ? "connection" : "organization")).toBe(false);
-    const expected = new URL("/sso/authorize", API_BASE);
-    for (const [name, value] of Object.entries({
+    const expected = {
       client_id: CLIENT_ID,
       redirect_uri: `${ISSUER}/auth/sso/callback`,
       response_type: "code",
       state,
       [selector]: connection ?? WORKOS_ORG,
-    })) {
-      expected.searchParams.set(name, value);
-    }
-    expect(url.href).toBe(expected.href);
+    };
+    expect(Object.fromEntries(url.searchParams)).toEqual(expected);
+    expect(url.searchParams.has(selector === "organization" ? "connection" : "organization")).toBe(false);
+    expect(url.href).toBe(`${API_BASE}/sso/authorize?${new URLSearchParams(expected)}`);
     expect(decodeURIComponent(url.href)).not.toContain(browser.key);
     expect(decodeURIComponent(url.href)).not.toContain(browser.cookie.split("=")[1]!);
     expect(decodeURIComponent(url.href).toLowerCase()).not.toContain(EMAIL);
@@ -713,9 +521,6 @@ describe("Completing WorkOS sign-in", () => {
     expect(await (await poll()).json()).toMatchObject({ error: "authorization_pending" });
     const approval = await decide(t, browser, page, "approve", "/auth/device/decision");
     expect(await approval.text()).toContain(keepSignedIn ? "Access approved" : "Setup approved");
-    await t.run(async ({ db }) => {
-      for (const grant of await db.query("deviceGrants").collect()) await db.patch(grant._id, { lastPolledAt: 0 });
-    });
     const redeemed = await poll();
     expect(redeemed.status).toBe(200);
     const tokens = await redeemed.json();
@@ -1114,9 +919,6 @@ describe("SSO turned off or the domain released after the identity provider veri
     await configure(t, org, { domains: ["acme.com", "eu.acme.com"], enforced: true });
     const approval = await decide(t, device.browser, device.page, "approve", "/auth/device/decision");
     expect(await approval.text()).toContain("Access approved");
-    await t.run(async ({ db }) => {
-      for (const grant of await db.query("deviceGrants").collect()) await db.patch(grant._id, { lastPolledAt: 0 });
-    });
     const redeemed = await device.poll();
     expect(redeemed.status).toBe(200);
     expect(await verifiedClaims(t, (await redeemed.json()).accessToken)).toMatchObject({ email: EMAIL, origin: ISSUER });

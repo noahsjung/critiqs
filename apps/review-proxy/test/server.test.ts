@@ -6,6 +6,7 @@ import { createEgress } from "../src/egress.ts";
 import { cachedReputation, fixtureReputation } from "../src/reputation.ts";
 import { createReviewProxy } from "../src/server.ts";
 import { close, listen, PUBLIC_A, PUBLIC_B, PUBLIC_C, recordingServer, testWeb, v4 } from "./fixtures.ts";
+import { type Ask, frameRequest, LOCAL } from "./proxy-fixtures.ts";
 
 // The proxy's HTTP handler end to end, against local upstream sites through
 // the real pinned connector: AT-7 (on the wire), AT-9 to AT-12 and AT-20.
@@ -14,12 +15,7 @@ const LABEL = `v-${"a".repeat(26)}`;
 const OTHER = `v-${"b".repeat(26)}`;
 const HOST = `${LABEL}.review.localhost:5120`;
 
-const baseConfig = parseProxyConfig({
-  CRITIQS_PROXY_DOMAIN: "http://review.localhost:5120",
-  CRITIQS_WEB_ORIGINS: "http://web.localhost:5110",
-  CRITIQS_PROXY_BACKEND: "http://convex.localhost:5111",
-  CRITIQS_PROXY_SECRET: "a-test-secret-that-is-long-enough-to-pass",
-});
+const baseConfig = parseProxyConfig(LOCAL);
 
 const BIG = "x".repeat(3 * 1024 * 1024);
 const primary = recordingServer((request, response) => {
@@ -127,13 +123,9 @@ function setup(options: { config?: ProxyConfig; unsafe?: string[]; now?: () => n
   return { proxy, web, directory };
 }
 
-const ask = (proxy: ReturnType<typeof setup>["proxy"], path: string, init: RequestInit & { host?: string; dest?: string | null } = {}) => {
-  const headers = new Headers(init.headers);
-  if (init.dest !== null) headers.set("sec-fetch-dest", init.dest ?? "iframe");
-  // The Host header is what the proxy reads, as behind an ingress.
-  headers.set("host", init.host ?? HOST);
-  return proxy.fetch(new Request(`http://${HOST}${path}`, { ...init, headers }));
-};
+// Behind an ingress the Host header can differ from the request URL.
+const ask = (proxy: ReturnType<typeof setup>["proxy"], path: string, init: Omit<Ask, "client"> = {}) =>
+  proxy.fetch(frameRequest(HOST, path, init));
 
 describe("pages through the proxy", () => {
   test("a page is rewritten, with the scripts, the frame policy and none of the upstream's cookies", async () => {

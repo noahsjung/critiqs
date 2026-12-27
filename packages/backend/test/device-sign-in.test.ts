@@ -1,27 +1,12 @@
-import { afterEach, beforeAll, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { DEVICE_BEGIN_LIMIT, DEVICE_BEGIN_PER_GRANT_LIMIT, DEVICE_MISS_LIMIT } from "../convex/deviceSignIn";
 import { setup } from "./harness";
+import { local, LOCAL, useSignIn } from "./sign-in-harness";
 
 // Approving setup from another device: the command line polls with a secret
 // while a person signs in and approves in a browser elsewhere.
 
-const LOCAL = "http://127.0.0.1:3211";
-
-beforeAll(async () => {
-  const { privateKey } = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign"]);
-  process.env.CRITIQS_AUTH_PRIVATE_KEY = JSON.stringify(await crypto.subtle.exportKey("jwk", privateKey));
-});
-
-afterEach(() => {
-  delete process.env.CRITIQS_DEV_SIGN_IN;
-  delete process.env.CRITIQS_AUTH_ISSUER;
-});
-
-function local() {
-  process.env.CRITIQS_AUTH_ISSUER = LOCAL;
-  process.env.CRITIQS_DEV_SIGN_IN = "enabled";
-  return setup();
-}
+useSignIn();
 
 type Test = ReturnType<typeof setup>;
 
@@ -59,22 +44,25 @@ const decide = (t: Test, approval: { attempt: string; consent: string; cookie: s
 
 test("the sign-in service declares remote approval, and starts grants with no secret in any address", async () => {
   const t = local();
-  expect((await (await t.fetch("/critiqs/config")).json()).deviceSignIn).toBe(true);
+  const response = await t.fetch("/critiqs/config");
+  expect(response.status).toBe(200);
+  const config = await response.json();
+  expect(config.deviceSignIn).toBe(true);
   // Older components ignore what they don't know; newer ones offer Your AI only where this is set.
-  expect((await (await t.fetch("/critiqs/config")).json()).personalAi).toBe(true);
-  expect((await (await t.fetch("/critiqs/config")).json()).modelLists).toBe(true);
-  expect((await (await t.fetch("/critiqs/config")).json()).overageCap).toBe(true);
-  expect((await (await t.fetch("/critiqs/config")).json()).addressCheck).toBe(true);
-  expect((await (await t.fetch("/critiqs/config")).json()).threadPages).toBe(true);
-  expect((await (await t.fetch("/critiqs/config")).json()).reviewAccess).toBe(true);
-  expect((await (await t.fetch("/critiqs/config")).json()).addressLists).toBe(true);
-  expect((await (await t.fetch("/critiqs/config")).json()).addressEdits).toBe(true);
-  expect((await (await t.fetch("/critiqs/config")).json()).createKeys).toBe(true);
-  expect((await (await t.fetch("/critiqs/config")).json()).presetTags).toBe(true);
-  expect((await (await t.fetch("/critiqs/config")).json()).connections).toBe(true);
-  expect((await (await t.fetch("/critiqs/config")).json()).developerResends).toBe(true);
-  expect((await (await t.fetch("/critiqs/config")).json()).workspace).toBe(true);
-  expect((await (await t.fetch("/critiqs/config")).json()).sites).toBe(true);
+  expect(config.personalAi).toBe(true);
+  expect(config.modelLists).toBe(true);
+  expect(config.overageCap).toBe(true);
+  expect(config.addressCheck).toBe(true);
+  expect(config.threadPages).toBe(true);
+  expect(config.reviewAccess).toBe(true);
+  expect(config.addressLists).toBe(true);
+  expect(config.addressEdits).toBe(true);
+  expect(config.createKeys).toBe(true);
+  expect(config.presetTags).toBe(true);
+  expect(config.connections).toBe(true);
+  expect(config.developerResends).toBe(true);
+  expect(config.workspace).toBe(true);
+  expect(config.sites).toBe(true);
   const { status, body } = await startDevice(t);
   expect(status).toBe(200);
   expect(body.userCode).toMatch(/^[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4}$/);

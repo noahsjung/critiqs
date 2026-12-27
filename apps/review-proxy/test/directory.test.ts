@@ -2,17 +2,13 @@ import { describe, expect, test } from "bun:test";
 import { frameHostHash } from "@critiqs/server/review-links";
 import { ConfigError, parseProxyConfig } from "../src/config.ts";
 import { directoryFor } from "../src/directory.ts";
+import { LOCAL } from "./proxy-fixtures.ts";
 
 // The serve entry's directory: the backend's, asked with the proxy secret,
 // unless a `.localhost` stack names test leases.
 
 const LABEL = `v-${"c".repeat(26)}`;
-const env = {
-  CRITIQS_PROXY_DOMAIN: "http://review.localhost:5120",
-  CRITIQS_WEB_ORIGINS: "http://web.localhost:5110",
-  CRITIQS_PROXY_BACKEND: "http://127.0.0.1:5111",
-  CRITIQS_PROXY_SECRET: "a-test-secret-that-is-long-enough-to-pass",
-};
+const env = { ...LOCAL, CRITIQS_PROXY_BACKEND: "http://127.0.0.1:5111" };
 
 describe("the serve entry's directory", () => {
   test("asks the backend's resolve route with the secret and the host's hash, never the label", async () => {

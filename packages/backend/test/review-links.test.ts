@@ -5,7 +5,7 @@ import type { Id } from "../convex/_generated/dataModel";
 import { reviewer } from "./harness";
 import {
   applyTestEnv,
-  frameLabelOf,
+  openLease as lease,
   outcomeMessage,
   resolveFrameHost,
   REVIEW_PROXY_ENV,
@@ -19,7 +19,7 @@ import {
 
 const SECRET = REVIEW_PROXY_SECRET;
 const ENV = REVIEW_PROXY_ENV;
-const CLEARED = ["CRITIQS_WEB_RISK_API_KEY", "CRITIQS_REVIEW_TEST_UNSAFE_HOSTS"];
+const CLEARED = ["CRITIQS_PROXY_SECRET_PREVIOUS", "CRITIQS_WEB_RISK_API_KEY", "CRITIQS_REVIEW_TEST_UNSAFE_HOSTS"];
 let restoreEnv: (() => void) | null = null;
 
 beforeEach(() => {
@@ -52,15 +52,7 @@ async function fixture(reviewAccess: "anyone" | "organization" = "anyone") {
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 type Client = Fixture["dana"] | Fixture["t"];
 
-const labelOf = frameLabelOf;
 const resolve = resolveFrameHost;
-
-/** Opens a link and returns its lease, failing the test if it isn't ready. */
-async function lease(who: Client, key: string) {
-  const opened = await who.mutation(api.reviewLinks.open, { key });
-  if (opened.kind !== "ready") throw new Error(`Expected a ready link, got ${opened.kind}`);
-  return { ...opened, label: labelOf(opened.entry.origin) };
-}
 
 const NOT_FOUND = { status: 404, body: "Not found", cache: "no-store" };
 
@@ -651,9 +643,6 @@ test("N7: an owner replaces a link's key by removing the link and creating it ag
   expect(await resolve(f.t, opened.label)).toEqual(NOT_FOUND);
   expect((await lease(f.anonymous, second.key)).kind).toBe("ready");
 });
-
-// ---------------------------------------------------------------------------
-// Round 3
 
 test("someone signed in whom the deployment has never seen gets the owners-only sentence from list and copy, not a server error", async () => {
   const f = await fixture();

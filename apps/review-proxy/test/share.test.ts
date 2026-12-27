@@ -7,6 +7,7 @@ import { memoryDirectory } from "../src/directory.ts";
 import type { Egress } from "../src/egress.ts";
 import { createReviewProxy } from "../src/server.ts";
 import { assetPath, leavePath } from "../src/urls.ts";
+import { type Ask, frameRequest, LOCAL } from "./proxy-fixtures.ts";
 
 // A shared build through the proxy (`critiqs share`): its frame host passes
 // every check a live link's does, then serves the build's own files from the
@@ -16,12 +17,7 @@ import { assetPath, leavePath } from "../src/urls.ts";
 const LABEL = `v-${"c".repeat(26)}`;
 const HOST = `${LABEL}.review.localhost:5120`;
 const ORIGIN = `https://b${"q".repeat(20)}.build.invalid`;
-const config = parseProxyConfig({
-  CRITIQS_PROXY_DOMAIN: "http://review.localhost:5120",
-  CRITIQS_WEB_ORIGINS: "http://web.localhost:5110",
-  CRITIQS_PROXY_BACKEND: "http://convex.localhost:5111",
-  CRITIQS_PROXY_SECRET: "a-test-secret-that-is-long-enough-to-pass",
-});
+const config = parseProxyConfig(LOCAL);
 
 const INDEX = `<!doctype html><html><head><title>Acme build</title><link rel="stylesheet" href="/assets/app.css"><meta http-equiv="Content-Security-Policy" content="default-src *"></head>
 <body><h1>Built</h1><img src="https://cdn.example.net/logo.png"><a href="https://elsewhere.example.net/x">out</a><script src="/assets/app.js"></script></body></html>`;
@@ -54,13 +50,8 @@ function setup(build: { spa?: boolean; files?: Record<string, string | Uint8Arra
   return { proxy, directory, egress };
 }
 
-const ask = (proxy: ReturnType<typeof setup>["proxy"], path: string, init: RequestInit & { dest?: string | null; host?: string; client?: string } = {}) => {
-  const headers = new Headers(init.headers);
-  if (init.dest !== null) headers.set("sec-fetch-dest", init.dest ?? "iframe");
-  const host = init.host ?? HOST;
-  headers.set("host", host);
-  return proxy.fetch(new Request(`http://${host}${path}`, { ...init, headers }), { client: init.client ?? "" });
-};
+const ask = (proxy: ReturnType<typeof setup>["proxy"], path: string, init: Ask = {}) =>
+  proxy.fetch(frameRequest(init.host ?? HOST, path, init), { client: init.client ?? "" });
 
 describe("a shared build through the proxy", () => {
   test("its pages get the page layer first in <head> and nothing else changes; the frame's policy still holds", async () => {
@@ -301,22 +292,12 @@ describe("a shared build within the proxy's limits", () => {
 });
 
 describe("buildSource cache accounting and in-flight coalescing", () => {
-  const deferred = <T,>() => {
-    let resolve!: (value: T) => void;
-    let reject!: (error: unknown) => void;
-    const promise = new Promise<T>((res, rej) => {
-      resolve = res;
-      reject = rej;
-    });
-    return { promise, resolve, reject };
-  };
-
   test("concurrent misses on the same host and SHA-256 coalesce to one blob read after each manifest check", async () => {
     const body = new Uint8Array(32).fill(7);
     const sha = "a".repeat(64);
     let fileChecks = 0;
     let blobReads = 0;
-    const gate = deferred<Uint8Array<ArrayBuffer> | null>();
+    const gate = Promise.withResolvers<Uint8Array<ArrayBuffer> | null>();
     const source = buildSource({
       async buildFile(label, path) {
         fileChecks++;
@@ -350,7 +331,7 @@ describe("buildSource cache accounting and in-flight coalescing", () => {
     const shaB = "b".repeat(64);
     const bodyA = new Uint8Array(60).fill(1);
     const bodyB = new Uint8Array(40).fill(2);
-    const gates = [deferred<Uint8Array<ArrayBuffer> | null>(), deferred<Uint8Array<ArrayBuffer> | null>()];
+    const gates = [Promise.withResolvers<Uint8Array<ArrayBuffer> | null>(), Promise.withResolvers<Uint8Array<ArrayBuffer> | null>()];
     let blobReadsA = 0;
     let blobReadsB = 0;
     const source = buildSource(
@@ -390,7 +371,7 @@ describe("buildSource cache accounting and in-flight coalescing", () => {
   test("aborting one coalesced caller does not abort or fail other concurrent waiters, and failures are not cached", async () => {
     const sha = "c".repeat(64);
     const body = new Uint8Array(16).fill(9);
-    const gate = deferred<Uint8Array<ArrayBuffer> | null>();
+    const gate = Promise.withResolvers<Uint8Array<ArrayBuffer> | null>();
     let sharedSignal: AbortSignal | undefined;
     let blobReads = 0;
     const source = buildSource({

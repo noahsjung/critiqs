@@ -69,6 +69,14 @@ export function frameLabelOf(originOrLabel: string): string {
   return originOrLabel.includes("://") ? new URL(originOrLabel).hostname.split(".")[0]! : originOrLabel;
 }
 
+type Deployment = ReturnType<typeof setup>;
+
+export async function openLease(who: Deployment | ReturnType<Deployment["withIdentity"]>, key: string) {
+  const opened = await who.mutation(api.reviewLinks.open, { key });
+  if (opened.kind !== "ready") throw new Error(`Expected a ready link, got ${opened.kind}`);
+  return { ...opened, label: new URL(opened.entry.origin).hostname.split(".")[0]! };
+}
+
 /** Asks the backend what a frame host stands for, as the review proxy does. */
 export async function resolveFrameHost(
   t: ReturnType<typeof setup>,
