@@ -81,7 +81,7 @@ export function ThreadWindow({
     }),
     [anchor, shadow, sidebarOpen],
   );
-  const layout = useFrameValue(read, true, sameLayout);
+  const layout = useFrameValue(read, true, sameLayout, undefined, anchor);
 
   // The window's own height decides where it fits; measure it as content changes.
   useEffect(() => {

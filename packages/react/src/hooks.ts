@@ -7,6 +7,7 @@ export function useFrameValue<T>(
   active: boolean,
   equal: (a: T, b: T) => boolean,
   inactiveInitial?: T,
+  refreshKey?: unknown,
 ): T {
   const [value, setValue] = useState<T>(() => (!active && inactiveInitial !== undefined ? inactiveInitial : read()));
   const readRef = useRef(read);
@@ -21,7 +22,7 @@ export function useFrameValue<T>(
     };
     tick();
     return () => cancelAnimationFrame(frame);
-  }, [active, equal]);
+  }, [active, equal, refreshKey]);
   return value;
 }
 
