@@ -1,12 +1,8 @@
 import { beforeEach, expect, spyOn, test } from "bun:test";
 import { Session } from "../src/session.ts";
+import { token } from "./session-token.ts";
 
 const SIGN_IN = "https://auth.example";
-
-function token(claims: Record<string, unknown>) {
-  const encode = (value: object) => btoa(JSON.stringify(value)).replace(/=+$/, "");
-  return `${encode({ alg: "ES256" })}.${encode(claims)}.signature`;
-}
 
 /** A request body without the replacement token the session chose, which is random. */
 function chosen(body: unknown) {
@@ -243,14 +239,12 @@ test("a rename waits for a refresh already under way and uses the token it deliv
 
 test("a rename waiting for a lock claimed on a token another tab has since rotated claims the current token", async () => {
   store({ accessToken: token({ name: "Dana" }), refreshToken: "r1", expiresAt: Date.now() + 10 * 60_000 });
-  const claims: string[] = [];
   let rotated = false;
   // Locks keyed per token, as without Web Locks; another tab rotates while this one waits.
   Object.defineProperty(navigator, "locks", {
     configurable: true,
     value: {
       request: async (_name: string, callback: () => Promise<unknown>) => {
-        claims.push(JSON.parse(localStorage.getItem(`critiqs:session:${SIGN_IN}`)!).refreshToken);
         if (!rotated) {
           rotated = true;
           store({ accessToken: token({ name: "Dana" }), refreshToken: "r2", expiresAt: Date.now() + 10 * 60_000 });
@@ -400,9 +394,7 @@ test("a refresh another tab already finished with the same replacement is kept, 
 
 test("without Web Locks, a claim left by a closed page doesn't stop the page from finishing the saved refresh", async () => {
   const { IDBFactory } = await import("fake-indexeddb");
-  const originalIndexedDb = globalThis.indexedDB;
-  Object.defineProperty(globalThis, "indexedDB", { configurable: true, value: new IDBFactory() });
-  Object.defineProperty(navigator, "locks", { configurable: true, value: undefined });
+  const database = new IDBFactory();
   const key = `critiqs:session:${SIGN_IN}`;
   // The closed page saved its chosen token, sent the refresh, and never released its claim.
   store({ accessToken: token({ sub: "dana", name: "Dana" }), refreshToken: "r1", expiresAt: 0 });
@@ -412,13 +404,12 @@ test("without Web Locks, a claim left by a closed page doesn't stop the page fro
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("r1"));
   const claim = `${key}:${Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
   await new Promise<void>((resolve, reject) => {
-    const open = indexedDB.open("critiqs-session-locks", 1);
-    open.onupgradeneeded = () => open.result.createObjectStore("leases");
+    const open = database.open("critiqs-session-locks", 1);
+    open.onupgradeneeded = () => open.result.createObjectStore("leases").put({ owner: "closed-page" }, claim);
+    open.onerror = () => reject(open.error);
     open.onsuccess = () => {
-      const tx = open.result.transaction("leases", "readwrite");
-      tx.objectStore("leases").put({ owner: "closed-page" }, claim);
-      tx.oncomplete = () => { open.result.close(); resolve(); };
-      tx.onerror = () => reject(tx.error);
+      open.result.close();
+      resolve();
     };
   });
   const sent: unknown[] = [];
@@ -428,12 +419,18 @@ test("without Web Locks, a claim left by a closed page doesn't stop the page fro
     return Response.json({ accessToken: token({ sub: "dana", name: "Dana" }), refreshToken: body.nextRefreshToken, expiresAt: Date.now() + 900_000 });
   });
   let now = Date.now();
+  const originalIndexedDb = Object.getOwnPropertyDescriptor(globalThis, "indexedDB");
+  const originalLocks = navigator.locks;
   const clock = spyOn(Date, "now").mockImplementation(() => (now += 5_000));
   try {
+    Object.defineProperty(globalThis, "indexedDB", { configurable: true, value: database });
+    Object.defineProperty(navigator, "locks", { configurable: true, value: undefined });
     expect(await session.fetchAccessToken({ forceRefreshToken: true })).toBeString();
   } finally {
     clock.mockRestore();
-    Object.defineProperty(globalThis, "indexedDB", { configurable: true, value: originalIndexedDb });
+    Object.defineProperty(navigator, "locks", { configurable: true, value: originalLocks });
+    if (originalIndexedDb) Object.defineProperty(globalThis, "indexedDB", originalIndexedDb);
+    else Reflect.deleteProperty(globalThis, "indexedDB");
   }
   expect(sent).toEqual([{ refreshToken: "r1", nextRefreshToken: chosenToken }]);
   expect(JSON.parse(localStorage.getItem(key)!).refreshToken).toBe(chosenToken);

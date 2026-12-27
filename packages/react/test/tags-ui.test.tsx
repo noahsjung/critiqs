@@ -8,6 +8,7 @@ import { SearchResults } from "../src/ui/Search.tsx";
 import { TagsAiDialog } from "../src/ui/TagsAiDialog.tsx";
 import { FilterButton } from "../src/ui/ThreadList.tsx";
 import { readText, selectIn, selectionIn, showText } from "../src/ui/tag-text.ts";
+import { setFieldValue } from "./app-harness.tsx";
 import { commentField, fieldText, placeCaret, typeInto } from "./comment-field.ts";
 import { type FakeBackend, fakeTransport } from "./fake-transport.tsx";
 
@@ -373,10 +374,7 @@ test("the owner's AI settings send a new key once and show only its hint", async
   const key = host.querySelector<HTMLInputElement>('input[type="password"]')!;
   expect(key.value).toBe("");
   expect(key.placeholder).toBe("Saved key ending in 1234");
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(key, "sk-new-9876");
-    key.dispatchEvent(new Event("input", { bubbles: true }));
-  });
+  await setFieldValue(key, "sk-new-9876");
   await act(async () => buttonIn(host, "Save key").click());
   await settled();
   expect(calls.filter((call) => call.name === "saveAiSettings").map((call) => call.args)).toEqual([
@@ -438,12 +436,6 @@ test("the owner adds, renames, moves, and removes preset tags; each change sends
   let host = await draw();
   const presets = () => Array.from(host.querySelectorAll(".preset-list .tag-chip")).map((chip) => chip.textContent);
   const input = (label: string) => host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
-  const type = async (field: HTMLInputElement, text: string) => {
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, text);
-      field.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-  };
   const menuItem = (text: string) => Array.from(host.querySelectorAll<HTMLButtonElement>(".menu button")).find((entry) => entry.textContent === text);
   const change = async (label: string, item: string) => {
     await act(async () => host.querySelector<HTMLButtonElement>(`button[aria-label="Change preset ${label}"]`)!.click());
@@ -455,12 +447,12 @@ test("the owner adds, renames, moves, and removes preset tags; each change sends
   expect(host.textContent).toContain("leaves the threads that already have it as they are");
 
   // Refused here first, with the backend's rules: a tag that can't be a hashtag, or one already there.
-  await type(input("New preset tag"), "Design/UX");
+  await setFieldValue(input("New preset tag"), "Design/UX");
   expect(host.textContent).toContain("starting with a letter");
   expect(buttonIn(host, "Add preset").disabled).toBe(true);
-  await type(input("New preset tag"), "bug");
+  await setFieldValue(input("New preset tag"), "bug");
   expect(host.textContent).toContain("“Bug” is already a preset.");
-  await type(input("New preset tag"), "Accessibility");
+  await setFieldValue(input("New preset tag"), "Accessibility");
   await act(async () => buttonIn(host, "Add preset").click());
   await settled();
   expect(calls.at(-1)).toEqual({ name: "setPresetTags", args: { projectId: "project", tags: ["Bug", "UX copy change", "User feedback", "Accessibility"], previous: ["Bug", "UX copy change", "User feedback"] } });
@@ -477,7 +469,7 @@ test("the owner adds, renames, moves, and removes preset tags; each change sends
   expect(presets()).toEqual(["#Bug", "#User-feedback", "#UX-copy-change", "#Accessibility"]);
 
   await change("Bug", "Rename");
-  await type(input("New name for Bug"), "Defect");
+  await setFieldValue(input("New name for Bug"), "Defect");
   await act(async () => buttonIn(host, "Save").click());
   await settled();
   expect(calls.at(-1)).toEqual({ name: "setPresetTags", args: { projectId: "project", tags: ["Defect", "User feedback", "UX copy change", "Accessibility"], previous: ["Bug", "User feedback", "UX copy change", "Accessibility"] } });
@@ -563,10 +555,7 @@ test("rename, move, and remove act on the preset chosen, even when the list chan
   await elsewhere(["Bug", "Defect", "Design change request"]);
   const field = host.querySelector<HTMLInputElement>(".preset-list input.field")!;
   expect(field.getAttribute("aria-label")).toBe("New name for Design change request");
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "Renamed first");
-    field.dispatchEvent(new Event("input", { bubbles: true }));
-  });
+  await setFieldValue(field, "Renamed first");
   await act(async () => buttonIn(host, "Save").click());
   await settled();
   expect(calls.at(-1)).toEqual({ name: "setPresetTags", args: { projectId: "project", tags: ["Bug", "Defect", "Renamed first"], previous: ["Bug", "Defect", "Design change request"] } });
