@@ -59,6 +59,10 @@ function network(
       if (path === "projects:get") return Response.json({ status: "success", value: { name: "Pilot", reviewUrl: null } });
       if (path === "threads:list") return Response.json({ status: "success", value: { page: [], isDone: true, continueCursor: "" } });
     }
+    if (pathname === "/api/mutation") {
+      const { path } = JSON.parse(String(init.body));
+      if (path === "users:sync") return Response.json({ status: "success", value: "Dana" });
+    }
     if (pathname === "/auth/refresh") return Response.json({ accessToken: token({ sub: "dana" }), refreshToken: "r2", expiresAt: Date.now() + 900_000 });
     if (pathname === "/auth/sign-out") return new Response(null, { status: 204 });
     if (pathname === "/auth/device/start") {
@@ -498,6 +502,8 @@ test("the MCP tools refuse a backend the sign-in wasn't approved for as a tool e
   const tools = createTools({ cwd: config, env, fetchFn, open: () => {}, sleep: () => new Promise(() => {}) });
   try {
     for (const [name, args] of [
+      ["critiqs_projects", { backend: mirror }],
+      ["critiqs_project", { projectId: "p1", backend: mirror }],
       ["critiqs_comments", { projectId: "p1", backend: mirror }],
       ["critiqs_thread", { thread: "t1", backend: mirror }],
       ["critiqs_reply", { thread: "t1", body: "Fixed", backend: mirror }],

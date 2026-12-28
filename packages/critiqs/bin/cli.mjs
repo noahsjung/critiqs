@@ -78,9 +78,10 @@ Options for doctor:
 Options for sign-in and sign-out:
   --remote, --browser         Approve with a code from any device; --browser also opens the page here
   --backend <url>             A backend other than Critiqs Cloud
-Sign-in lasts until sign-out, 30 days without use, or 90 days. Agents read
-feedback with the MCP server's critiqs_comments, critiqs_thread, and
-critiqs_screenshot tools, and mockups with critiqs_mockups and critiqs_mockup.`;
+Sign-in lasts until sign-out, 30 days without use, or 90 days. Agents discover
+projects with critiqs_projects and critiqs_project, read feedback with
+critiqs_comments, critiqs_thread, and critiqs_screenshot, and read mockups with
+critiqs_mockups and critiqs_mockup.`;
 
 /** Parses the command line; returns options or an error message. */
 export function parseCommand(argv) {
