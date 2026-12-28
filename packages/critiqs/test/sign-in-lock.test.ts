@@ -1,9 +1,9 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { execFile } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { folder } from "./cli-files.ts";
 
 // The lock beside the sign-in file keeps two processes from spending the same
 // refresh token. These run real processes under Node, which can stand in for
@@ -11,14 +11,6 @@ import { promisify } from "node:util";
 
 const AGENT = resolve(import.meta.dir, "../bin/agent.mjs");
 const run = promisify(execFile);
-
-const folders: string[] = [];
-afterEach(() => folders.splice(0).forEach((folder) => rmSync(folder, { recursive: true, force: true })));
-const folder = () => {
-  const made = mkdtempSync(join(tmpdir(), "critiqs-sign-in-lock-"));
-  folders.push(made);
-  return made;
-};
 
 /** A process that renews one expired sign-in, with an abandoned lock beside it, reporting what happened. */
 const PRELUDE = `

@@ -1,26 +1,15 @@
-// An adapter whose convention writes Vite's .env.local without listing the
-// files Vite loads (as the Vue and Svelte adapters do) still gets every one of
-// them, in Vite's order: setup writes the file whose value Vite uses, reads
-// the value Vite uses, and stops at a file it can't read. The fake adapters
-// mirror the real ones on their framework branches.
-import { afterEach, expect, mock, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { beforeEach, expect, test } from "bun:test";
+import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { chooseWiring, envTargetOf, readLocalValue } from "../bin/app.mjs";
 import type { EnvConvention, FrameworkAdapter, Plan, Settings, Usage } from "../bin/frameworks/types.d.mts";
+import { depends, read, tree } from "./cli-files.ts";
+import { init, useFrameworks } from "./cli-fixtures.ts";
 
 const OLD = "js71q5kzssedhq0rp6myv7zdf58gbb1t";
 const NEW = "k57a2b3c4d5e6f7g8h9j0k1m2n3p4q5r";
 const APP = "src/App.vue";
 
-const depends = (root: string, name: string) => {
-  try {
-    const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-    return name in { ...manifest.dependencies, ...manifest.devDependencies };
-  } catch {
-    return false;
-  }
-};
 const expressionOf = (settings: Settings) => ("env" in settings.projectId ? settings.projectId.env.expression : JSON.stringify(settings.projectId.literal));
 
 /** An adapter that reads and writes `<Critiqs :project-id="…" require-project-id />` from `pkg` in src/App.vue. */
@@ -75,48 +64,23 @@ const nuxt = componentAdapter(
   "$config.public.",
 );
 
-const FRAMEWORKS = [nuxt, vue];
-mock.module("../bin/frameworks/index.mjs", () => ({
-  FRAMEWORKS,
-  detectApp: (root: string) => FRAMEWORKS.find((adapter) => adapter.detect(root)) ?? null,
-}));
-const { runInit } = await import("../bin/init.mjs");
-const { chooseWiring, envTargetOf, readLocalValue } = await import("../bin/app.mjs");
-
-const folders: string[] = [];
-afterEach(() => {
-  for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
-});
+beforeEach(() => useFrameworks(nuxt, vue));
 
 const APP_SOURCE = `<script setup>\nimport HelloWorld from "./components/HelloWorld.vue";\n</script>\n\n<template>\n  <HelloWorld msg="You did it!" />\n</template>\n`;
 /** A Vue app as `npm create vue` makes it, with these .env files; `.git` makes it a repository root. */
 function vueApp(files: Record<string, string> = {}) {
-  const root = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "critiqs-vite-env-"));
-  folders.push(root);
-  mkdirSync(join(root, ".git"));
-  const all = {
+  return tree({
     "package.json": JSON.stringify({ name: "shop", private: true, type: "module", dependencies: { vue: "^3.6.0" }, devDependencies: { vite: "^8.0.0", "@vitejs/plugin-vue": "^6.0.0" } }),
     ".gitignore": "node_modules\ndist\n*.local\n",
     [APP]: APP_SOURCE,
     ...files,
-  };
-  for (const [path, text] of Object.entries(all)) {
-    mkdirSync(dirname(join(root, path)), { recursive: true });
-    writeFileSync(join(root, path), text);
-  }
-  return root;
+  });
 }
-const read = (root: string, path: string) => readFileSync(join(root, path), "utf8");
 /** The app's wiring, which reads its project ID from a variable. */
 const envWiring = (root: string) => {
   const wiring = chooseWiring(root);
   if (wiring.mode !== "env") throw new Error("expected an environment-backed wiring");
   return wiring;
-};
-const init = (root: string, ...args: string[]) => {
-  const lines: string[] = [];
-  const code = runInit(["init", ...args], { cwd: root, print: (line) => void lines.push(line), env: {} });
-  return { code, output: lines.join("\n") };
 };
 
 test("Vite's files are the ones setup reads, in Vite's order, for a convention that names only .env.local", () => {

@@ -1,10 +1,10 @@
-import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { expect, test } from "bun:test";
+import { mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { accessTokenFor, signOutComputer } from "../bin/agent.mjs";
 import { runCli } from "../bin/cli.mjs";
 import { createTools } from "../bin/mcp.mjs";
+import { folder } from "./cli-files.ts";
 
 // Renewing and ending this computer's sign-in while another Critiqs process
 // does the same, against a stand-in sign-in service that follows the
@@ -16,14 +16,6 @@ import { createTools } from "../bin/mcp.mjs";
 const TEAM = "https://team.convex.cloud";
 const SITE = "https://team.convex.site";
 const MINUTE = 60_000;
-
-const folders: string[] = [];
-afterEach(() => folders.splice(0).forEach((folder) => rmSync(folder, { recursive: true, force: true })));
-const folder = () => {
-  const made = mkdtempSync(join(tmpdir(), "critiqs-sign-in-races-"));
-  folders.push(made);
-  return made;
-};
 
 const token = (claims: Record<string, unknown>) => `e30.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.sig`;
 
@@ -156,7 +148,6 @@ test("a sign-out that crosses another process finishing a lost renewal ends the 
   // A renewal whose answer was lost left its replacement saved; the service never got it.
   save(config, { refreshToken: "r1", nextRefreshToken: "n1" });
   let crossed = false;
-  const signingOut = service.fetchWith(async () => {});
   const crossing = (async (url: string, init?: RequestInit) => {
     if (!crossed && url.endsWith("/auth/sign-out")) {
       crossed = true;
@@ -165,7 +156,7 @@ test("a sign-out that crosses another process finishing a lost renewal ends the 
       await accessTokenFor(SITE, { backendUrl: TEAM, env, fetchFn: service.fetchFn, now: service.now });
       expect(read(config).services[SITE]).toMatchObject({ refreshToken: "n1" });
     }
-    return signingOut(url, init);
+    return service.fetchFn(url, init);
   }) as unknown as typeof fetch;
   const printed: string[] = [];
   expect(await runCli(["sign-out", "--backend", TEAM], { print: (line) => void printed.push(line), env, fetchFn: crossing })).toBe(0);
@@ -182,7 +173,6 @@ test("a sign-out that crosses two renewals by another process says the sign-in m
   const session = service.open("r1");
   save(config, { refreshToken: "r1", nextRefreshToken: "n1" });
   let crossed = false;
-  const signingOut = service.fetchWith(async () => {});
   const crossing = (async (url: string, init?: RequestInit) => {
     if (!crossed && url.endsWith("/auth/sign-out")) {
       crossed = true;
@@ -192,7 +182,7 @@ test("a sign-out that crosses two renewals by another process says the sign-in m
       service.pass(15 * MINUTE);
       await accessTokenFor(SITE, { backendUrl: TEAM, env, fetchFn: service.fetchFn, now: service.now });
     }
-    return signingOut(url, init);
+    return service.fetchFn(url, init);
   }) as unknown as typeof fetch;
   const printed: string[] = [];
   const signOut = (fetchFn: typeof fetch) => runCli(["sign-out", "--backend", TEAM], { print: (line) => void printed.push(line), env, fetchFn });
