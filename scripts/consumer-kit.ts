@@ -7,6 +7,7 @@
 // files instead of packing or building their own.
 import { existsSync, rmSync } from "node:fs";
 import { mkdir, mkdtemp } from "node:fs/promises";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -56,7 +57,7 @@ export async function packedDependencies(dest: string, packages: Record<string, 
 }
 
 /** The browser to drive: CHROME_PATH, or a usual Chrome or Chromium location. */
-export function chrome(): string {
+export function chrome(check: "consumer" | "workspace" = "consumer"): string {
   const found = [
     process.env.CHROME_PATH,
     "/usr/bin/google-chrome",
@@ -65,8 +66,23 @@ export function chrome(): string {
     "/usr/bin/chromium-browser",
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   ].find((path) => path !== undefined && path !== "" && existsSync(path));
-  if (found === undefined) throw new Error("The consumer checks need Chrome or Chromium: set CHROME_PATH to its executable.");
+  if (found === undefined) {
+    const subject = check === "workspace" ? "The workspace check needs" : "The consumer checks need";
+    throw new Error(`${subject} Chrome or Chromium: set CHROME_PATH to its executable.`);
+  }
   return found;
+}
+
+async function installPlaywright(tools: string) {
+  // Its own package.json, or npm installs into the nearest parent folder with node_modules.
+  await Bun.write(join(tools, "package.json"), JSON.stringify({ private: true }));
+  await run(["npm", "install", "--no-audit", "--no-fund", "--no-save", "playwright-core@1.57.0"], tools);
+}
+
+export async function launchChrome(tools: string) {
+  await installPlaywright(tools);
+  const { chromium } = await import(join(tools, "node_modules/playwright-core/index.mjs"));
+  return chromium.launch({ executablePath: chrome(), args: ["--no-sandbox"] });
 }
 
 let playwrightTools: Promise<string> | null = null;
@@ -75,9 +91,7 @@ let playwrightTools: Promise<string> | null = null;
 export async function playwright() {
   playwrightTools ??= (async () => {
     const tools = await scratch("browser");
-    // Its own package.json, or npm installs into the nearest parent folder with node_modules.
-    await Bun.write(join(tools, "package.json"), JSON.stringify({ private: true }));
-    await run(["npm", "install", "--no-audit", "--no-fund", "--no-save", "playwright-core@1.57.0"], tools);
+    await installPlaywright(tools);
     process.once("exit", () => rmSync(tools, { recursive: true, force: true }));
     return tools;
   })();
@@ -86,10 +100,13 @@ export async function playwright() {
 
 /** The part of Playwright's page the consumer checks use. */
 export interface BrowserPage {
+  addInitScript(fn: () => void): Promise<void>;
   goto(url: string): Promise<unknown>;
   goBack(): Promise<unknown>;
   click(selector: string): Promise<void>;
   url(): string;
+  waitForURL(url: RegExp): Promise<void>;
+  waitForTimeout(timeout: number): Promise<void>;
   waitForSelector(selector: string, options?: { timeout?: number }): Promise<unknown>;
   waitForFunction<A>(fn: (arg: A) => boolean, arg: A, options: { timeout: number }): Promise<unknown>;
   evaluate<T, A = undefined>(fn: (arg: A) => T, arg?: A): Promise<T>;
@@ -167,6 +184,14 @@ export async function expectOneToolbar(page: BrowserPage, name: string, { timeou
   await expectStyled(page);
   await keepScreenshot(page, name);
   return page.evaluate(() => (document.querySelector("critiqs-root")!.shadowRoot!.querySelector(".toolbar") as HTMLElement).innerText);
+}
+
+export async function freePort(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as { port: number };
+  await new Promise((resolve) => server.close(resolve));
+  return port;
 }
 
 /** Waits until `url` answers, for a dev or preview server started in the background. */

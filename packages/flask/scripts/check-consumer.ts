@@ -9,10 +9,9 @@
 // unset, and Waitress reads nothing from .env.
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
-import { createServer } from "node:net";
 import { join } from "node:path";
 import { FRAMEWORKS } from "../../critiqs/bin/frameworks/index.mjs";
-import { expectToolbar, fakeBackend, PROJECT, scratch, waitForServer } from "../../../scripts/consumer-kit.ts";
+import { expectToolbar, fakeBackend, freePort, PROJECT, scratch, waitForServer } from "../../../scripts/consumer-kit.ts";
 import { packedFile } from "../../../scripts/package-tarball.ts";
 import { PACKAGE, release, venv } from "./tasks.ts";
 
@@ -44,14 +43,6 @@ for (const write of plan.writes) await writeFile(write.file, write.source);
 const again = flask.plan(root, settings, { entry: null });
 assert.equal(again.ok && again.action, "unchanged");
 console.log(plan.preview);
-
-async function freePort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as { port: number };
-  await new Promise((resolve) => server.close(resolve));
-  return port;
-}
 
 /** Serves the app with Waitress, or with `flask run`, and `env` until `check` finishes. */
 async function serve<T>(env: Record<string, string | undefined>, check: (url: string) => Promise<T>, server: "waitress" | "flask run" = "waitress"): Promise<T> {
