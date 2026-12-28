@@ -1,6 +1,7 @@
-import { afterEach, expect, mock, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { App } from "../src/App.tsx";
 import type { CaptureResult } from "../src/capture.ts";
 import { attachHost } from "../src/host-element.ts";
 import { Session } from "../src/session.ts";
@@ -8,19 +9,19 @@ import { TransportContext } from "../src/transport.ts";
 import { Toolbar } from "../src/ui/Toolbar.tsx";
 import { commentField, typeInto } from "./comment-field.ts";
 import { type FakeBackend, fakeTransport } from "./fake-transport.tsx";
+import { mockModule, restoreAfterTest } from "./test-overrides.ts";
 
 // Interacting with Critiqs UI inside its shadow root must not leak composed
 // pointer, mouse, click, focus, or keyboard events out to host document/window
 // bubble listeners, and entering Comment mode must not steal or blur focus from
 // an open host popover.
 
-mock.module("../src/capture.ts", () => ({
+mockModule("../src/capture.ts", {
   captureView: async (): Promise<CaptureResult> => ({
     status: "captured",
     image: new Blob(["png"], { type: "image/png" }),
   }),
-}));
-const { App } = await import("../src/App.tsx");
+});
 
 const SIGN_IN = "https://auth.example";
 const originalUrl = window.location.href;
@@ -253,6 +254,7 @@ test("entering Comment mode via toolbar click or C does not blur the focused hos
   popover.append(item);
   page.append(popover);
   document.body.append(page);
+  restoreAfterTest(document, "elementFromPoint");
   document.elementFromPoint = () => item;
 
   let blurs = 0;
@@ -347,6 +349,7 @@ test("with a host text input focused in Comment mode, V, C, and Escape still wor
   (option as unknown as { checkVisibility: () => boolean }).checkVisibility = () => true;
   page.append(search, option);
   document.body.append(page);
+  restoreAfterTest(document, "elementFromPoint");
   document.elementFromPoint = () => option;
 
   (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL("https://prototype.example/pilot");
@@ -423,6 +426,7 @@ test("composer field still takes focus after picking when focus was already on a
   (button as unknown as { checkVisibility: () => boolean }).checkVisibility = () => true;
   page.append(button);
   document.body.append(page);
+  restoreAfterTest(document, "elementFromPoint");
   document.elementFromPoint = () => button;
 
   (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL("https://prototype.example/pilot");

@@ -1,7 +1,9 @@
-import { afterEach, expect, mock, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { directTransports, type PagePanelEndpoint, panelEndpoint } from "@critiqs/core";
 import { act } from "react";
 import type { CaptureResult } from "../src/capture.ts";
+import { createPageLayer } from "../src/page-layer/layer.tsx";
+import { mockModule, restoreAfterTest } from "./test-overrides.ts";
 
 // A screenshot supplied from outside the page (an extension's
 // captureVisibleTab) shows masked content, and whatever overflows it, wherever
@@ -15,20 +17,19 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 let masked = false;
 const used: string[] = [];
-mock.module("../src/capture.ts", () => ({
+mockModule("../src/capture.ts", {
   captureView: async (): Promise<CaptureResult> => {
     used.push("page");
     return { status: "captured", image: new Blob(["dom"], { type: "image/png" }) };
   },
-}));
-mock.module("../src/capture-supplied.ts", () => ({
+});
+mockModule("../src/capture-supplied.ts", {
   hasMasks: () => masked,
   markSuppliedCapture: async (): Promise<CaptureResult> => {
     used.push("supplied");
     return { status: "captured", image: new Blob(["supplied"], { type: "image/png" }) };
   },
-}));
-const { createPageLayer } = await import("../src/page-layer/layer.tsx");
+});
 
 let destroy: (() => void) | null = null;
 afterEach(async () => {
@@ -112,6 +113,7 @@ test("the element commented on moving after the pins are hidden means the page's
   document.body.append(button);
   let top = 100;
   button.getBoundingClientRect = () => ({ x: 10, y: top, width: 80, height: 30, top, left: 10, right: 90, bottom: top + 30, toJSON: () => ({}) }) as DOMRect;
+  restoreAfterTest(document, "elementFromPoint");
   document.elementFromPoint = () => button;
   const { panel, pick } = await startPicking();
   await pick(button);
