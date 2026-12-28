@@ -317,4 +317,44 @@ describe("preview overlay runtime", () => {
     expect(document.body.querySelector("div[data-critiqs-host]")).toBe(null);
     expect(bridge.statuses.at(-1)).toEqual({ status: "inactive", error: null });
   });
+
+  test("re-reports active when switching projects without a page reload and re-reports built-in on built-in pages", async () => {
+    spyAttachShadow();
+    const bridge = createFakeBridge(CLOUD_TARGET, SIGNED_OUT);
+
+    await act(async () => {
+      running = startDesktopOverlay(bridge.api, document, { painted: async () => undefined });
+    });
+    await flush();
+    expect(bridge.statuses).toEqual([{ status: "active", error: null }]);
+
+    // Switching directly to another project without reloading must emit a fresh status report.
+    await act(async () => {
+      bridge.emitTarget({ ...CLOUD_TARGET, projectId: "proj_456" });
+    });
+    await flush();
+    expect(bridge.statuses).toEqual([
+      { status: "active", error: null },
+      { status: "active", error: null },
+    ]);
+
+    // Once built-in Critiqs appears, target switches must re-report "built-in" instead of leaving the shell on "loading".
+    await act(async () => {
+      document.body.appendChild(document.createElement("critiqs-app"));
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    expect(bridge.statuses.at(-1)).toEqual({ status: "built-in", error: null });
+
+    const countBeforeSwitch = bridge.statuses.length;
+    await act(async () => {
+      bridge.emitTarget({ ...CLOUD_TARGET, projectId: "proj_789" });
+    });
+    expect(bridge.statuses.length).toBe(countBeforeSwitch + 1);
+    expect(bridge.statuses.at(-1)).toEqual({ status: "built-in", error: null });
+
+    await act(async () => {
+      bridge.emitTarget({ mode: "none" });
+    });
+    expect(bridge.statuses.at(-1)).toEqual({ status: "inactive", error: null });
+  });
 });

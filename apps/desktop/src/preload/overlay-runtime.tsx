@@ -392,6 +392,7 @@ export function startDesktopOverlay(
   });
 
   let stopped = false;
+  let builtInMode = false;
   let root: Root | null = null;
   let host: HTMLElement | null = null;
   let selectionLock: SelectionLock | null = null;
@@ -402,6 +403,7 @@ export function startDesktopOverlay(
   let activeInterceptor: typeof fetch | null = null;
   let lastReportedStatus: OverlayStatus | null = null;
   let lastReportedError: string | null = null;
+  let builtInUnsubscribe: (() => void) | null = null;
   const unsubscribers: (() => void)[] = [];
 
   const reportStatus = (status: OverlayStatus, error: string | null = null) => {
@@ -510,7 +512,11 @@ export function startDesktopOverlay(
   };
 
   const applyTarget = (target: ActivePreviewTarget) => {
-    if (stopped) return;
+    if (stopped || builtInMode) return;
+    // PreviewManager resets overlayStatus to "loading" on every target switch, so
+    // force a fresh report even when the overlay stays in the same status.
+    lastReportedStatus = null;
+    lastReportedError = null;
     ensureLocalFetch(target);
     targetStore.set(target);
     if (target.mode === "none") {
@@ -523,14 +529,12 @@ export function startDesktopOverlay(
   };
 
   const applyAuth = (state: DesktopAuthState) => {
-    if (stopped) return;
+    if (stopped || builtInMode) return;
     authStore.set(state);
     session.updateAuthState(state);
   };
 
-  const stop = () => {
-    if (stopped) return;
-    stopped = true;
+  const teardownOverlay = () => {
     observer?.disconnect();
     observer = null;
     while (unsubscribers.length > 0) {
@@ -541,20 +545,36 @@ export function startDesktopOverlay(
     unmountHost();
   };
 
-  const standAside = () => {
-    stop();
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    builtInUnsubscribe?.();
+    builtInUnsubscribe = null;
+    teardownOverlay();
+  };
+
+  const enterBuiltInMode = () => {
+    if (stopped || builtInMode) return;
+    builtInMode = true;
+    teardownOverlay();
+    lastReportedStatus = null;
+    lastReportedError = null;
     reportStatus("built-in", null);
+    builtInUnsubscribe = bridge.onTargetChanged((target) => {
+      if (stopped) return;
+      bridge.reportOverlayStatus(target.mode === "none" ? "inactive" : "built-in", null);
+    });
   };
 
   const toggle = () => {
-    if (stopped) return;
+    if (stopped || builtInMode) return;
     hiddenStore.set(!hiddenStore.get());
     syncStatus();
   };
 
   if (installedCritiqs(doc, own)) {
-    reportStatus("built-in", null);
-    return { stop: () => undefined, toggle: () => undefined };
+    enterBuiltInMode();
+    return { stop, toggle: () => undefined };
   }
 
   unsubscribers.push(
@@ -566,23 +586,23 @@ export function startDesktopOverlay(
 
   observer = new MutationObserver((records) => {
     if (records.some((record) => bringsCritiqs(record.addedNodes, own))) {
-      standAside();
+      enterBuiltInMode();
     }
   });
   observer.observe(doc.documentElement, { childList: true, subtree: true });
 
   void Promise.all([bridge.getTarget(), bridge.getSession()])
     .then(([target, auth]) => {
-      if (stopped) return;
+      if (stopped || builtInMode) return;
       if (installedCritiqs(doc, own)) {
-        standAside();
+        enterBuiltInMode();
         return;
       }
       applyAuth(auth);
       applyTarget(target);
     })
     .catch((error) => {
-      if (stopped) return;
+      if (stopped || builtInMode) return;
       reportStatus("error", error instanceof Error ? error.message : String(error));
     });
 

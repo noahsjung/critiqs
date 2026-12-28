@@ -123,6 +123,7 @@ interface DesktopShellContentProps {
   environment: EnvironmentInfo | null;
   storeState: ProjectStoreState;
   localProjects: readonly LocalSqliteProject[];
+  localProjectsLoaded: boolean;
   preview: PreviewState;
   resolvedBackendUrl: string;
   onAuthUpdate(state: DesktopAuthState): void;
@@ -138,6 +139,7 @@ function DesktopShellContent({
   environment,
   storeState,
   localProjects,
+  localProjectsLoaded,
   preview,
   resolvedBackendUrl,
   onAuthUpdate,
@@ -150,12 +152,14 @@ function DesktopShellContent({
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(
     () => storeState.settings.lastSelectedProjectId,
   );
+  const [deepLinkProjectId, setDeepLinkProjectId] = useState<string | null>(null);
   const [signInOpen, setSignInOpen] = useState(false);
   const [localProjectModalOpen, setLocalProjectModalOpen] = useState(false);
   const [linkFolderProjectId, setLinkFolderProjectId] = useState<string | null>(null);
   const [pluginModalCount, setPluginModalCount] = useState(0);
   const restoredSelectionRef = useRef(false);
-  const appliedTargetKeyRef = useRef<string>("");
+  const appliedTargetKeyRef = useRef<string>("none");
+  const projectsRef = useRef<UnifiedProject[]>([]);
 
   const projects = useMemo<UnifiedProject[]>(() => {
     const mergedCloud = cloud.projects.map((project): UnifiedProject => {
@@ -173,6 +177,7 @@ function DesktopShellContent({
     const mergedLocal = localProjects.map((project) => toUnifiedLocalProject(project, storeState));
     return [...mergedCloud, ...mergedLocal];
   }, [cloud.projects, localProjects, storeState]);
+  projectsRef.current = projects;
 
   const activeProject = useMemo(
     () => (selectedProjectId === null ? null : (projects.find((project) => project.id === selectedProjectId) ?? null)),
@@ -203,15 +208,26 @@ function DesktopShellContent({
     void shell.previewSetVisible(!anyModalOpen);
   }, [shell, anyModalOpen]);
 
-  // Sync active preview target when the selected project resolves (for example after deep-link or initial load).
+  // Sync active preview target whenever the selected project resolves or clears.
+  // Clearing to `none` when `activeProject === null` guarantees comments never land in a prior project.
   useEffect(() => {
-    if (activeProject === null) return;
+    if (activeProject === null) {
+      if (appliedTargetKeyRef.current !== "none") {
+        appliedTargetKeyRef.current = "none";
+        void shell.previewSetActiveTarget({ mode: "none" }).then(onPreviewUpdate, () => {});
+      }
+      return;
+    }
+    if (deepLinkProjectId === activeProject.id) {
+      setDeepLinkProjectId(null);
+      void shell.updateSettings({ lastSelectedProjectId: activeProject.id }).catch(() => {});
+    }
     const target = toTargetForProject(activeProject, resolvedBackendUrl);
     const key = `${target.mode}:${activeProject.id}:${target.mode === "cloud" ? target.backendUrl : ""}`;
     if (appliedTargetKeyRef.current === key) return;
     appliedTargetKeyRef.current = key;
     void shell.previewSetActiveTarget(target).then(onPreviewUpdate, () => {});
-  }, [activeProject, resolvedBackendUrl, shell, onPreviewUpdate]);
+  }, [activeProject, deepLinkProjectId, resolvedBackendUrl, shell, onPreviewUpdate]);
 
   // Listen for sign-in prompts coming from the embedded preview overlay.
   useEffect(() => {
@@ -221,30 +237,41 @@ function DesktopShellContent({
   }, [shell]);
 
   const applyDeepLink = useCallback(
-    (target: DeepLinkTarget) => {
+    async (target: DeepLinkTarget) => {
       if (target.projectId !== null) {
         restoredSelectionRef.current = true;
         setSelectedProjectId(target.projectId);
-        void shell.updateSettings({ lastSelectedProjectId: target.projectId }).catch(() => {});
+        const matched = projectsRef.current.find((entry) => entry.id === target.projectId) ?? null;
+        if (matched !== null) {
+          setDeepLinkProjectId(null);
+          const resolvedTarget = toTargetForProject(matched, resolvedBackendUrl);
+          appliedTargetKeyRef.current = `${resolvedTarget.mode}:${matched.id}:${resolvedTarget.mode === "cloud" ? resolvedTarget.backendUrl : ""}`;
+          void shell.updateSettings({ lastSelectedProjectId: matched.id }).catch(() => {});
+          await shell.previewSetActiveTarget(resolvedTarget).then(onPreviewUpdate, () => {});
+        } else {
+          setDeepLinkProjectId(target.projectId);
+          appliedTargetKeyRef.current = "none";
+          await shell.previewSetActiveTarget({ mode: "none" }).then(onPreviewUpdate, () => {});
+        }
       }
       if (target.url !== null) {
         void shell.previewNavigate(target.url).then(onPreviewUpdate, () => {});
       }
     },
-    [shell, onPreviewUpdate],
+    [resolvedBackendUrl, shell, onPreviewUpdate],
   );
 
   // Drain queued deep links once on mount and subscribe to live ones.
   useEffect(() => {
     let active = true;
     const unsubscribe = shell.onDeepLink((target) => {
-      if (active) applyDeepLink(target);
+      if (active) void applyDeepLink(target);
     });
     void shell.consumePendingDeepLinks().then(
       (pending) => {
         if (!active) return;
         for (const target of pending) {
-          applyDeepLink(target);
+          void applyDeepLink(target);
         }
       },
       () => {},
@@ -282,6 +309,7 @@ function DesktopShellContent({
   const selectProject = useCallback(
     (projectId: string) => {
       restoredSelectionRef.current = true;
+      setDeepLinkProjectId(null);
       setSelectedProjectId(projectId);
       void shell.updateSettings({ lastSelectedProjectId: projectId }).catch(() => {});
       const project = projects.find((entry) => entry.id === projectId);
@@ -374,7 +402,7 @@ function DesktopShellContent({
         onLocalProjectsUpdate((current) => current.filter((entry) => entry.id !== projectId));
         if (selectedProjectId === projectId) {
           setSelectedProjectId(null);
-          appliedTargetKeyRef.current = "";
+          appliedTargetKeyRef.current = "none";
           void shell.previewSetActiveTarget({ mode: "none" }).then(onPreviewUpdate, () => {});
         }
       }, () => {});
@@ -515,10 +543,25 @@ function DesktopShellContent({
           />
         )}
 
+        {activeProject === null &&
+          deepLinkProjectId !== null &&
+          selectedProjectId === deepLinkProjectId &&
+          localProjectsLoaded &&
+          !cloud.loading && (
+            <div className="project-header" role="alert" data-testid="deep-link-missing-project">
+              <span className="error">
+                Project {deepLinkProjectId} is unavailable or you don&apos;t have access to it. Overlay comments are detached.
+              </span>
+              <button type="button" className="btn small" onClick={() => setDeepLinkProjectId(null)}>
+                Dismiss
+              </button>
+            </div>
+          )}
+
         <PreviewStage
           preview={preview}
           auth={auth}
-          layoutKey={`${sidebarOpen ? "1" : "0"}:${activeProject !== null ? "1" : "0"}`}
+          layoutKey={`${sidebarOpen ? "1" : "0"}:${activeProject !== null ? "1" : "0"}:${deepLinkProjectId !== null && activeProject === null ? "1" : "0"}`}
           plugins={plugins}
           slotContext={slotContext}
           onBoundsChange={handleBoundsChange}
@@ -571,6 +614,7 @@ export function DesktopApp({ shell: providedShell, plugins, backendUrl }: Deskto
   const [environment, setEnvironment] = useState<EnvironmentInfo | null>(null);
   const [storeState, setStoreState] = useState<ProjectStoreState>(INITIAL_STORE_STATE);
   const [localProjects, setLocalProjects] = useState<LocalSqliteProject[]>([]);
+  const [localProjectsLoaded, setLocalProjectsLoaded] = useState(false);
   const [preview, setPreview] = useState<PreviewState>(INITIAL_PREVIEW_STATE);
 
   useEffect(() => {
@@ -615,9 +659,16 @@ export function DesktopApp({ shell: providedShell, plugins, backendUrl }: Deskto
       setStoreState(state);
       setLocalProjects((current) => (current.length > 0 ? current : state.localProjects));
     }, () => {});
-    void shell.listLocalProjects().then((rows) => {
-      if (active) setLocalProjects(rows);
-    }, () => {});
+    void shell.listLocalProjects().then(
+      (rows) => {
+        if (!active) return;
+        setLocalProjects(rows);
+        setLocalProjectsLoaded(true);
+      },
+      () => {
+        if (active) setLocalProjectsLoaded(true);
+      },
+    );
     void shell.getPreviewState().then((state) => {
       if (active) setPreview(state);
     }, () => {});
@@ -665,6 +716,7 @@ export function DesktopApp({ shell: providedShell, plugins, backendUrl }: Deskto
         environment={environment}
         storeState={storeState}
         localProjects={localProjects}
+        localProjectsLoaded={localProjectsLoaded}
         preview={preview}
         resolvedBackendUrl={resolvedBackendUrl}
         onAuthUpdate={setAuth}

@@ -3,7 +3,6 @@ import { pathToFileURL } from "node:url";
 import type {
   BaseWindow,
   Event,
-  HandlerDetails,
   Session,
   WebContents,
   WebContentsView,
@@ -31,6 +30,30 @@ const BLOCKED_SCHEME_PREFIX = /^(?:javascript|data|vbscript|file|critiqs|about|b
 const HOST_PORT_CANDIDATE = /^(?:\[[0-9a-fA-F:]+\]|[a-zA-Z0-9.-]+)(?::\d+)?(?:[/?#]|$)/;
 
 const EMPTY_BOUNDS: PreviewBounds = { x: 0, y: 0, width: 0, height: 0 };
+const OVERLAY_STATUS_SET: ReadonlySet<string> = new Set([
+  "inactive",
+  "loading",
+  "active",
+  "hidden",
+  "built-in",
+  "error",
+]);
+const MAX_OVERLAY_ERROR_LENGTH = 500;
+
+/** Validates an overlay status IPC report from the untrusted preview renderer. */
+export function parseOverlayStatusReport(
+  status: unknown,
+  error: unknown,
+): { status: OverlayStatus; error: string | null } | null {
+  if (typeof status !== "string" || !OVERLAY_STATUS_SET.has(status)) return null;
+  let safeError: string | null = null;
+  if (typeof error === "string") {
+    safeError = error.length > MAX_OVERLAY_ERROR_LENGTH ? error.slice(0, MAX_OVERLAY_ERROR_LENGTH) : error;
+  } else if (error !== null && error !== undefined) {
+    return null;
+  }
+  return { status: status as OverlayStatus, error: safeError };
+}
 
 const configuredSessions = new WeakSet<Session>();
 
@@ -227,6 +250,44 @@ export function shouldAllowPreviewPopup(now: number, lastInputAt: number, lastPo
   return lastInputAt > 0 && now - lastInputAt <= 2_000 && (lastPopupAt === 0 || now - lastPopupAt >= 500);
 }
 
+export interface PreviewPopupGuardTarget {
+  on(event: "before-input-event", listener: (event: unknown, input: { type: string }) => void): unknown;
+  on(event: "before-mouse-event", listener: (event: unknown, mouse: { type: string }) => void): unknown;
+  setWindowOpenHandler(handler: (details: { url: string }) => { action: "deny" }): void;
+}
+
+/** Wires keyboard + mouse input tracking and rate-limited external popup handling on a preview `WebContents`. */
+export function bindPreviewPopupGuard(
+  wc: PreviewPopupGuardTarget,
+  onOpenExternal: (url: string) => void,
+  now: () => number = Date.now,
+): void {
+  let lastInputAt = 0;
+  let lastPopupAt = 0;
+
+  wc.on("before-input-event", (_event, input) => {
+    if (input.type === "keyDown" || input.type === "keyUp") {
+      lastInputAt = now();
+    }
+  });
+
+  wc.on("before-mouse-event", (_event, mouse) => {
+    if (mouse.type === "mouseDown" || mouse.type === "mouseUp") {
+      lastInputAt = now();
+    }
+  });
+
+  wc.setWindowOpenHandler((details) => {
+    const externalUrl = parseExternalHttpUrl(details.url);
+    const current = now();
+    if (externalUrl !== null && shouldAllowPreviewPopup(current, lastInputAt, lastPopupAt)) {
+      lastPopupAt = current;
+      onOpenExternal(externalUrl);
+    }
+    return { action: "deny" };
+  });
+}
+
 function isHttpOrHttpsUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl);
@@ -255,8 +316,6 @@ export class PreviewManager {
   private readonly window: BaseWindow;
   private activeTarget: ActivePreviewTarget;
   private stageBounds: PreviewBounds = { ...EMPTY_BOUNDS };
-  private lastInputAt = 0;
-  private lastPopupAt = 0;
   private destroyed = false;
   private state: PreviewState;
 
@@ -493,21 +552,7 @@ export class PreviewManager {
   }
 
   private bindWebContentsEvents(wc: WebContents): void {
-    wc.on("before-input-event", (_event, input) => {
-      if (input.type === "mouseDown" || input.type === "mouseUp" || input.type === "keyDown") {
-        this.lastInputAt = Date.now();
-      }
-    });
-
-    wc.setWindowOpenHandler((details: HandlerDetails) => {
-      const externalUrl = parseExternalHttpUrl(details.url);
-      const now = Date.now();
-      if (externalUrl !== null && shouldAllowPreviewPopup(now, this.lastInputAt, this.lastPopupAt)) {
-        this.lastPopupAt = now;
-        this.options.onOpenExternal(externalUrl);
-      }
-      return { action: "deny" };
-    });
+    bindPreviewPopupGuard(wc, this.options.onOpenExternal);
 
     const blockNonHttp = (event: Event<WebContentsWillNavigateEventParams>) => {
       if (!isHttpOrHttpsUrl(event.url)) {
@@ -517,13 +562,15 @@ export class PreviewManager {
     wc.on("will-navigate", blockNonHttp);
     wc.on("will-redirect", blockNonHttp);
 
-    wc.on("certificate-error", (event, url, _error, _certificate, callback) => {
+    wc.on("certificate-error", (event, url, _error, _certificate, callback, isMainFrame) => {
       if (this.state.allowSelfSignedLocal && isAllowedSelfSignedLocalHost(url)) {
         event.preventDefault();
         callback(true);
         return;
       }
-      this.updateState({ certificateErrorUrl: url });
+      if (isMainFrame !== false) {
+        this.updateState({ certificateErrorUrl: url });
+      }
       callback(false);
     });
 

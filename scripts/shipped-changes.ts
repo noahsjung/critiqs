@@ -283,15 +283,19 @@ async function workspaces(from: Tree, to: Tree, released: Map<string, string>): 
     bundles: Knowledge;
     reach: Knowledge;
     roots: string[];
-    resolvedFrom: Map<string, Set<string>> | null;
-    resolvedTo: Map<string, Set<string>> | null;
+    resolvedFrom: Map<string, Map<string, Set<string>>> | null;
+    resolvedTo: Map<string, Map<string, Set<string>>> | null;
   }
 
   const packages = new Map<string, PackageReach>();
   for (const [dir, name] of released) {
     const manifest = manifests.get(dir) ?? {};
     // The private workspaces it bundles: those it names with workspace:, and theirs.
+    // `critiqs` also bundles `packages/react/src/mount.tsx` directly via relative imports.
     const members = new Set([dir]);
+    if (dir === "packages/critiqs" && manifests.has("packages/react")) {
+      members.add("packages/react");
+    }
     for (const member of members) {
       for (const field of FIELDS) for (const [dependency, range] of Object.entries(manifests.get(member)?.[field] ?? {})) if (range.startsWith("workspace:") && dirOf.has(dependency)) members.add(dirOf.get(dependency)!);
     }
@@ -306,9 +310,9 @@ async function workspaces(from: Tree, to: Tree, released: Map<string, string>): 
     packages.set(dir, { external: runtime(manifest), members, bundles, reach, roots, resolvedFrom: null, resolvedTo: null });
   }
 
-  // Resolve each released package's reachable lockfile entries before and after so
+  // Resolve each released package's reachable lockfile edges before and after so
   // an unrelated workspace adding/hoisting another version of a transitive dep (while
-  // keeping the released package's own resolved entries identical) doesn't false-positive.
+  // keeping every consumer->dep edge of the released package identical) doesn't false-positive.
   // Fails closed whenever a reached package isn't resolved on both sides.
   if (lock !== null) {
     for (const [, pkg] of packages) {
@@ -321,8 +325,8 @@ async function workspaces(from: Tree, to: Tree, released: Map<string, string>): 
           for (const member of critiqsPkg.members) seedMembers.add(member);
         }
       }
-      pkg.resolvedFrom = resolvedEntries(lock.from, seedMembers, pkg.roots);
-      pkg.resolvedTo = resolvedEntries(lock.to, seedMembers, pkg.roots);
+      pkg.resolvedFrom = resolvedEdges(lock.from, seedMembers, pkg.roots);
+      pkg.resolvedTo = resolvedEdges(lock.to, seedMembers, pkg.roots);
     }
   }
 
@@ -334,7 +338,11 @@ async function workspaces(from: Tree, to: Tree, released: Map<string, string>): 
     const after = pkg.resolvedTo.get(name);
     if (before === undefined || after === undefined || before.size === 0 || after.size === 0) return true;
     if (before.size !== after.size) return true;
-    for (const sig of before) if (!after.has(sig)) return true;
+    for (const [edge, beforeEntries] of before) {
+      const afterEntries = after.get(edge);
+      if (afterEntries === undefined || beforeEntries.size !== afterEntries.size) return true;
+      for (const sig of beforeEntries) if (!afterEntries.has(sig)) return true;
+    }
     return false;
   };
 
@@ -382,17 +390,40 @@ function resolveLockKey(packages: Record<string, LockEntry>, parentKey: string |
 
 /**
  * Walks the dependency graph in `lock` starting from `memberDirs` and `extraRoots`,
- * returning each reachable package name mapped to the set of exact resolved `LockEntry` JSON payloads.
+ * recording each resolved `(consumer, dep) -> LockEntry` edge grouped by target package name.
+ * Walks all present peerDependencies (including optionalPeers when installed in the lockfile).
  */
-function resolvedEntries(lock: Lock, memberDirs: ReadonlySet<string>, extraRoots: readonly string[]): Map<string, Set<string>> {
+function resolvedEdges(
+  lock: Lock,
+  memberDirs: ReadonlySet<string>,
+  extraRoots: readonly string[],
+): Map<string, Map<string, Set<string>>> {
   const packages = lock.packages ?? {};
   const lockWorkspaces = lock.workspaces ?? {};
   const visited = new Set<string>();
   const queue: string[] = [];
-  const enqueue = (key: string | null) => {
-    if (key === null || visited.has(key)) return;
-    visited.add(key);
-    queue.push(key);
+  const byName = new Map<string, Map<string, Set<string>>>();
+
+  const recordEdge = (edgeKey: string, targetKey: string | null) => {
+    if (targetKey === null) return;
+    const entry = packages[targetKey];
+    if (entry === undefined) return;
+    const name = nameOf(entry[0]);
+    let edges = byName.get(name);
+    if (edges === undefined) {
+      edges = new Map();
+      byName.set(name, edges);
+    }
+    let values = edges.get(edgeKey);
+    if (values === undefined) {
+      values = new Set();
+      edges.set(edgeKey, values);
+    }
+    values.add(JSON.stringify(entry));
+    if (!visited.has(targetKey)) {
+      visited.add(targetKey);
+      queue.push(targetKey);
+    }
   };
 
   for (const dir of memberDirs) {
@@ -401,44 +432,36 @@ function resolvedEntries(lock: Lock, memberDirs: ReadonlySet<string>, extraRoots
     const wsParent = ws.name ?? null;
     for (const field of FIELDS) {
       for (const dep of Object.keys(ws[field] ?? {})) {
-        enqueue(resolveLockKey(packages, wsParent, dep));
+        recordEdge(`ws:${dir}->${dep}`, resolveLockKey(packages, wsParent, dep));
       }
     }
   }
   for (const root of extraRoots) {
     for (const dir of memberDirs) {
       const wsName = lockWorkspaces[dir]?.name ?? null;
-      if (wsName !== null) enqueue(resolveLockKey(packages, wsName, root));
+      if (wsName !== null) {
+        recordEdge(`root:${dir}->${root}`, resolveLockKey(packages, wsName, root));
+      }
     }
-    enqueue(resolveLockKey(packages, null, root));
+    recordEdge(`root:->${root}`, resolveLockKey(packages, null, root));
   }
 
   while (queue.length > 0) {
     const key = queue.pop()!;
     const entry = packages[key];
     const info = entry?.[2];
-    if (info === undefined) continue;
-    const optionalPeers = new Set(info.optionalPeers ?? []);
-    const deps = [
+    if (entry === undefined || info === undefined) continue;
+    const consumer = entry[0];
+    const deps = new Set([
       ...Object.keys(info.dependencies ?? {}),
       ...Object.keys(info.optionalDependencies ?? {}),
-      ...Object.keys(info.peerDependencies ?? {}).filter((peer) => !optionalPeers.has(peer)),
-    ];
-    for (const dep of deps) enqueue(resolveLockKey(packages, key, dep));
+      ...Object.keys(info.peerDependencies ?? {}),
+    ]);
+    for (const dep of deps) {
+      recordEdge(`pkg:${consumer}->${dep}`, resolveLockKey(packages, key, dep));
+    }
   }
 
-  const byName = new Map<string, Set<string>>();
-  for (const key of visited) {
-    const entry = packages[key];
-    if (entry === undefined) continue;
-    const name = nameOf(entry[0]);
-    let set = byName.get(name);
-    if (set === undefined) {
-      set = new Set();
-      byName.set(name, set);
-    }
-    set.add(JSON.stringify(entry));
-  }
   return byName;
 }
 

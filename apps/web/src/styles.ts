@@ -316,7 +316,6 @@ a.ticket-chip:hover { border-color: var(--line-strong); background: var(--surfac
 .workspace-tools { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-3); }
 .workspace-tools .field { flex: 1 1 240px; width: auto; min-width: 0; }
 .workspace-layout { margin-left: auto; }
-.workspace-layout button { padding: 0 8px; }
 .workspace-group-label { margin: var(--space-4) 0 0; font-size: 13px; line-height: 18px; font-weight: 600; color: var(--muted); }
 .workspace-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border-top: 1px solid var(--line); }
 /* A row that opens a page: its link's hit area stretches over the whole row (the row is the positioned parent), with the row's own controls above it. */

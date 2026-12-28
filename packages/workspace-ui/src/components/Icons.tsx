@@ -68,7 +68,7 @@ export const TrashIcon = () => (
 
 /** Copy text or a command. */
 export const CopyIcon = ({ className = "icon i-copy" }: { className?: string }) => (
-  <svg {...base} className={className} aria-hidden="true">
+  <svg {...base} strokeWidth={1.4} className={className} aria-hidden="true">
     <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
     <path d="M10.5 3.5v-.5A1.5 1.5 0 0 0 9 1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.5" />
   </svg>
@@ -76,7 +76,7 @@ export const CopyIcon = ({ className = "icon i-copy" }: { className?: string }) 
 
 /** Confirmation checkmark. */
 export const CheckIcon = ({ className = "icon i-check" }: { className?: string }) => (
-  <svg {...base} className={className} aria-hidden="true">
+  <svg {...base} strokeWidth={1.8} className={className} aria-hidden="true">
     <path d="M3 8.5l3.5 3.5L13 4.5" />
   </svg>
 );

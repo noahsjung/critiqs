@@ -200,4 +200,49 @@ describe("startLocalSqliteServer", () => {
       }),
     ).rejects.toThrow("25 MiB");
   });
+
+  test("keeps local projects accessible and deletable across cloud sign-in and sign-out", async () => {
+    const dir = makeTempDir();
+    const store = new ProjectStore(dir);
+    let signedInReviewer: { id: string; name: string; email: string; pictureUrl: string | null } | null = null;
+
+    const server = await startLocalSqliteServer({
+      userDataDir: dir,
+      projectStore: store,
+      getReviewer: () => signedInReviewer,
+    });
+    activeServers.push(server);
+
+    // Create project while signed out.
+    const created = await server.createLocalProject({ name: "Offline Project" });
+
+    // Sign into a Critiqs Cloud account with a different reviewer ID.
+    signedInReviewer = {
+      id: "rev_cloud_999",
+      name: "Alex Cloud",
+      email: "alex@example.com",
+      pictureUrl: null,
+    };
+
+    // Reading threads and listing projects must still succeed (not 403), using the signed-in display name.
+    const meRes = await server.proxyFetch({ method: "GET", pathAndQuery: "/critiqs/me", headers: {}, body: null });
+    expect(meRes.status).toBe(200);
+    const me = JSON.parse(Buffer.from(meRes.bodyBase64, "base64").toString("utf8")) as {
+      reviewer: { name: string; email: string };
+    };
+    expect(me.reviewer.name).toBe("Alex Cloud");
+
+    const listed = await server.listLocalProjectsWithActivity();
+    expect(listed.map((p) => p.id)).toEqual([created.id]);
+
+    // Deleting while signed in actually deletes the SQLite project, so signing out does not bring it back.
+    await server.deleteLocalProject(created.id);
+    signedInReviewer = null;
+    expect(await server.listLocalProjectsWithActivity()).toEqual([]);
+
+    // Metadata-only / already-deleted project (not-found) still clears cleanly from store.
+    store.addLocalProjectMeta({ ...created, id: "p_00000000000000000000000000000000" });
+    await server.deleteLocalProject("p_00000000000000000000000000000000");
+    expect(store.listLocalProjects()).toEqual([]);
+  });
 });

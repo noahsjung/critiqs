@@ -87,6 +87,15 @@ function constantTimeTokenMatch(headerValue: string | string[] | undefined, expe
   return candidate.length === expected.length && timingSafeEqual(candidate, expected);
 }
 
+class LocalApiError extends Error {
+  readonly code: string | null;
+  constructor(message: string, code: string | null) {
+    super(message);
+    this.name = "LocalApiError";
+    this.code = code;
+  }
+}
+
 async function callHandlerApi<T>(handler: CritiqsHandler, baseUrl: string, name: string, args: unknown): Promise<T> {
   const response = await handler.fetch(
     new Request(`${baseUrl}/api/${name}`, {
@@ -99,9 +108,12 @@ async function callHandlerApi<T>(handler: CritiqsHandler, baseUrl: string, name:
     }),
     { remoteAddress: "127.0.0.1" },
   );
-  const body = (await response.json().catch(() => null)) as { value?: T; error?: { message?: string } } | null;
+  const body = (await response.json().catch(() => null)) as { value?: T; error?: { code?: string; message?: string } } | null;
   if (!response.ok || body === null || !("value" in body)) {
-    throw new Error(body?.error?.message ?? `Local Critiqs API ${name} failed (${response.status}).`);
+    throw new LocalApiError(
+      body?.error?.message ?? `Local Critiqs API ${name} failed (${response.status}).`,
+      typeof body?.error?.code === "string" ? body.error.code : null,
+    );
   }
   return body.value as T;
 }
@@ -139,9 +151,11 @@ export async function startLocalSqliteServer(options: LocalSqliteServerOptions):
       const reviewer = options.getReviewer?.() ?? null;
       if (reviewer !== null) {
         return {
-          id: reviewer.id,
-          name: reviewer.name,
-          email: reviewer.email,
+          // Keep one stable local user ID so signing in or out of Critiqs Cloud
+          // never locks the user out of their existing local SQLite projects.
+          id: LOCAL_FALLBACK_USER.id,
+          name: reviewer.name || LOCAL_FALLBACK_USER.name,
+          email: reviewer.email || LOCAL_FALLBACK_USER.email,
           pictureUrl: reviewer.pictureUrl,
         };
       }
@@ -204,8 +218,10 @@ export async function startLocalSqliteServer(options: LocalSqliteServerOptions):
     async deleteLocalProject(projectId: string): Promise<void> {
       try {
         await callHandlerApi<unknown>(handler, baseUrl, "deleteProject", { projectId });
-      } catch {
-        // Metadata-only or already-deleted projects still clear cleanly from the local store.
+      } catch (error) {
+        if (!(error instanceof LocalApiError && error.code === "not-found")) {
+          throw error;
+        }
       }
       options.projectStore.removeLocalProjectMeta(projectId);
     },

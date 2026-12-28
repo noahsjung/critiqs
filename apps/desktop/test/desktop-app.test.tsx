@@ -431,4 +431,59 @@ describe("DesktopApp", () => {
     expect(shell.savedLinks[0]?.localFolderPath).toBe("/home/dev/picked-app");
     expect(shell.visibilityCalls[shell.visibilityCalls.length - 1]).toBe(true);
   });
+
+  test("deep link to an unavailable project detaches previous overlay target before navigating and shows an alert", async () => {
+    const projectA: LocalSqliteProject = {
+      id: "local_a",
+      name: "Project A",
+      previewUrl: "http://localhost:3001/",
+      localFolderPath: null,
+      devCommand: null,
+      framework: "vite",
+      doctorStatus: "unknown",
+      createdAt: 100,
+      lastActivityAt: null,
+      openCount: 0,
+      unreadCount: 0,
+    };
+    const events: string[] = [];
+    const shell = createMockShell({ initialLocalProjects: [projectA] });
+    const origSetTarget = shell.api.previewSetActiveTarget;
+    const origNavigate = shell.api.previewNavigate;
+    shell.api.previewSetActiveTarget = async (target) => {
+      events.push(`target:${target.mode === "none" ? "none" : target.projectId}`);
+      return await origSetTarget(target);
+    };
+    shell.api.previewNavigate = async (url) => {
+      events.push(`nav:${url}`);
+      return await origNavigate(url);
+    };
+
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    act(() => {
+      root!.render(<DesktopApp shell={shell.api} />);
+    });
+    await flushMicrotasks();
+
+    // Select Project A first so overlay is bound to A.
+    const rowBtn = container.querySelector<HTMLButtonElement>('[data-project-id="local_a"] button.workspace-row-name')!;
+    act(() => rowBtn.click());
+    await flushMicrotasks();
+    events.length = 0;
+
+    // Deep-link to an unavailable project B with a URL.
+    await act(async () => {
+      shell.emitDeepLink({ url: "http://localhost:4000/secret", projectId: "missing_proj_b", threadId: null });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await flushMicrotasks();
+
+    // Active target MUST be cleared to "none" BEFORE navigating to the new URL.
+    expect(events).toEqual(["target:none", "nav:http://localhost:4000/secret"]);
+    expect(container.querySelector('[data-testid="deep-link-missing-project"]')?.textContent).toContain("missing_proj_b");
+  });
 });

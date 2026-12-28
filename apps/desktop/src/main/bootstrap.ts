@@ -15,7 +15,6 @@ import type {
   CreateLocalProjectInput,
   DesktopSettings,
   LocalFetchRequest,
-  OverlayStatus,
   PreviewBounds,
   UpsertProjectLinkInput,
   ViewportPresetId,
@@ -29,6 +28,7 @@ import {
   isTrustedMainFrameSender,
   isTrustedShellFrameUrl,
   parseExternalHttpUrl,
+  parseOverlayStatusReport,
 } from "./preview-manager.ts";
 import { ProjectStore } from "./project-store.ts";
 import { applyLoginShellPath, buildEnvironmentInfo } from "./shell-path.ts";
@@ -165,6 +165,11 @@ export async function startDesktopMain(options: DesktopMainOptions = {}): Promis
     contents.on("will-attach-webview", (event) => {
       event.preventDefault();
     });
+  });
+
+  app.on("select-client-certificate", (event, _webContents, _url, _list, callback) => {
+    event.preventDefault();
+    callback();
   });
 
   app.on("open-url", (event, url) => {
@@ -562,13 +567,15 @@ export async function startDesktopMain(options: DesktopMainOptions = {}): Promis
     }
     return await localServer.proxyFetch(request);
   });
-  ipcMain.on(PREVIEW_CHANNELS.reportOverlayStatus, (event, status: OverlayStatus, error?: string | null) => {
+  ipcMain.on(PREVIEW_CHANNELS.reportOverlayStatus, (event, status: unknown, error?: unknown) => {
     try {
       requirePreviewSender(event);
     } catch {
       return;
     }
-    previewManager?.reportOverlayStatus(status, error ?? null);
+    const parsed = parseOverlayStatusReport(status, error);
+    if (parsed === null) return;
+    previewManager?.reportOverlayStatus(parsed.status, parsed.error);
   });
 
   createMainWindow();

@@ -495,6 +495,9 @@ export class DesktopAuthManager {
 
   async startDeviceSignIn(): Promise<DesktopAuthState> {
     this.abortActivePoll();
+    if (this.session !== null) {
+      this.generation += 1;
+    }
     const attemptId = this.signInAttemptId;
     const startedGeneration = this.generation;
     const isStillCurrent = () => this.signInAttemptId === attemptId && this.generation === startedGeneration;

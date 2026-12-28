@@ -1,11 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import {
+  bindPreviewPopupGuard,
   canNavigateBack,
   computeViewportBounds,
   isAllowedSelfSignedLocalHost,
   isTrustedMainFrameSender,
   isTrustedShellFrameUrl,
   parseExternalHttpUrl,
+  parseOverlayStatusReport,
   parsePreviewNavigationUrl,
   shouldAllowPreviewPopup,
 } from "../src/main/preview-manager.ts";
@@ -183,5 +185,65 @@ describe("shouldAllowPreviewPopup", () => {
     expect(shouldAllowPreviewPopup(10_000, 8_000, 0)).toBe(true);
     expect(shouldAllowPreviewPopup(10_200, 9_900, 10_000)).toBe(false);
     expect(shouldAllowPreviewPopup(10_500, 9_900, 10_000)).toBe(true);
+  });
+});
+
+describe("bindPreviewPopupGuard", () => {
+  test("opens external popups after before-mouse-event clicks and before-input-event keys", () => {
+    let clock = 10_000;
+    const opened: string[] = [];
+    let keyListener: ((event: unknown, input: { type: string }) => void) | null = null;
+    let mouseListener: ((event: unknown, mouse: { type: string }) => void) | null = null;
+    let openHandler: ((details: { url: string }) => { action: "deny" }) | null = null;
+
+    bindPreviewPopupGuard(
+      {
+        on(event: string, listener: (...args: any[]) => void) {
+          if (event === "before-input-event") keyListener = listener;
+          if (event === "before-mouse-event") mouseListener = listener;
+        },
+        setWindowOpenHandler(handler) {
+          openHandler = handler;
+        },
+      },
+      (url) => opened.push(url),
+      () => clock,
+    );
+
+    // Unsolicited popup with no input is blocked.
+    expect(openHandler!({ url: "https://example.com/unsolicited" })).toEqual({ action: "deny" });
+    expect(opened).toEqual([]);
+
+    // Mouse click via before-mouse-event allows external popup.
+    mouseListener!({}, { type: "mouseDown" });
+    clock += 100;
+    expect(openHandler!({ url: "https://example.com/clicked" })).toEqual({ action: "deny" });
+    expect(opened).toEqual(["https://example.com/clicked"]);
+
+    // Rapid second popup within 500ms is rate-limited.
+    clock += 200;
+    expect(openHandler!({ url: "https://example.com/burst" })).toEqual({ action: "deny" });
+    expect(opened).toEqual(["https://example.com/clicked"]);
+
+    // Keyboard activation after cooldown works too.
+    clock += 600;
+    keyListener!({}, { type: "keyDown" });
+    expect(openHandler!({ url: "https://example.com/keyed" })).toEqual({ action: "deny" });
+    expect(opened).toEqual(["https://example.com/clicked", "https://example.com/keyed"]);
+  });
+});
+
+describe("parseOverlayStatusReport", () => {
+  test("accepts known statuses, rejects invalid statuses/errors, and caps error length", () => {
+    expect(parseOverlayStatusReport("active", null)).toEqual({ status: "active", error: null });
+    expect(parseOverlayStatusReport("built-in", undefined)).toEqual({ status: "built-in", error: null });
+    expect(parseOverlayStatusReport("error", "boom")).toEqual({ status: "error", error: "boom" });
+    expect(parseOverlayStatusReport("error", "x".repeat(800))).toEqual({
+      status: "error",
+      error: "x".repeat(500),
+    });
+    expect(parseOverlayStatusReport("bogus-status", null)).toBeNull();
+    expect(parseOverlayStatusReport(123, null)).toBeNull();
+    expect(parseOverlayStatusReport("error", { nested: true })).toBeNull();
   });
 });
