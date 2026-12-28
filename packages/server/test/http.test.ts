@@ -1111,7 +1111,7 @@ test("a server lists providers' models for a project's owner and for each person
   who.current = { id: "2", name: "Lee", email: "lee@acme.test" };
   expect((await b.api("listAiModels", { projectId })).status).toBe(403);
   const choice = (await b.api("aiChoice", { projectId })).body.value;
-  expect(choice).toEqual({ source: "project", models: [{ id: "gpt-test", label: "gpt-test" }, { id: "gpt-big", label: "gpt-big" }], defaultModel: "gpt-test" });
+  expect(choice).toEqual({ source: "project", models: [{ id: "gpt-test", label: "gpt-test" }, { id: "gpt-big", label: "gpt-big" }], defaultModel: "gpt-test", localAiAllowed: true });
   expect(JSON.stringify(choice)).not.toContain("sk-");
 });
 

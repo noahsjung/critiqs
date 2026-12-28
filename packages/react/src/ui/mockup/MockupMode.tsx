@@ -19,7 +19,7 @@ import {
   type ThreadRow,
   titleFrom,
 } from "../../mockup/state.ts";
-import { localLabel, useLocalRunner } from "../../local-ai.tsx";
+import { localLabel, useLocalAi, useLocalRunner } from "../../local-ai.tsx";
 import { runLocalMockupReply } from "../../local-ai-flows.ts";
 import type { LiveThread } from "../../model.ts";
 import { errorMessage, type MockupTransport, useTransport } from "../../transport.ts";
@@ -177,16 +177,19 @@ export function MockupMode(props: {
   // The live page's width: its frame's, where it is in one, or this window's content area beside the pushed panel.
   const liveWidth = area?.frame.width ?? Math.max(1, width - canvasPushWidth);
   const canvas = useRef<CanvasHandle>(null);
-  // The reviewer's own local AI, where it is on and the backend serves its steps: turns run there instead, at no cost.
+  // The reviewer's own local AI, where it is on, the backend serves its steps, and the project's policy allows it: turns run there instead, at no cost.
+  const localState = useLocalAi();
   const localSteps = mockups.prepareLocalAi !== undefined && mockups.finishLocalAi !== undefined ? { prepareLocalAi: mockups.prepareLocalAi, finishLocalAi: mockups.finishLocalAi } : null;
-  const local = useLocalRunner(props.localAi === true && localSteps !== null);
+  const wantLocal = props.localAi === true && localSteps !== null && localState.canUseLocalAi(true);
+  // The project's AI choice tells us both whether Local AI is allowed and which server models apply.
+  const choiceQuery = transport.useAiChoice(props.modelLists === true || wantLocal ? projectId : null);
+  const localAllowed = choiceQuery.status === "ready" && choiceQuery.data.localAiAllowed === true;
+  const local = useLocalRunner(wantLocal && localAllowed);
   const localTurn = local === null || localSteps === null ? null : { ...local, mockups: localSteps };
   /** Read when each turn starts, so trying again uses the AI chosen now. */
   const localRef = useRef(localTurn);
   localRef.current = localTurn;
-  // The models the reviewer's connection offers here; a choice shows only when there are several.
-  const choiceQuery = transport.useAiChoice(props.modelLists === true && local === null ? projectId : null);
-  const offered = choiceQuery.status === "ready" && choiceQuery.data.models.length > 1 ? choiceQuery.data.models : [];
+  const offered = props.modelLists === true && local === null && choiceQuery.status === "ready" && choiceQuery.data.models.length > 1 ? choiceQuery.data.models : [];
   const [rememberedModel, rememberModel] = useStoredState<string | null>(`critiqs:mockup-model:${projectId}`, null);
   const model =
     offered.length === 0

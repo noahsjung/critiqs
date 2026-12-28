@@ -248,9 +248,11 @@ export function YourAiDialog({
 }
 
 /** How a provider's readiness reads on its badge. */
-function providerState(provider: LocalAiProviderStatus): { label: string; tone: "ready" | "sign-in" | "missing" } {
-  if (!provider.available) return { label: "Not installed", tone: "missing" };
-  return provider.ready ? { label: "Ready", tone: "ready" } : { label: "Sign in needed", tone: "sign-in" };
+function providerState(provider: LocalAiProviderStatus): { label: string; tone: "ready" | "sign-in" | "missing"; testable: boolean } {
+  if (!provider.available) return { label: "Not installed", tone: "missing", testable: false };
+  if (provider.ready) return { label: "Ready", tone: "ready", testable: true };
+  if (/handoff only/i.test(provider.statusText)) return { label: "Handoff only", tone: "missing", testable: false };
+  return { label: "Sign in needed", tone: "sign-in", testable: true };
 }
 
 /**
@@ -365,7 +367,7 @@ function LocalAiSection({ notify }: { notify: (message: string) => void }) {
                   <span className={`badge ${state.tone}`} title={provider.statusText}>
                     {state.label}
                   </span>
-                  {bridge?.testProvider !== undefined && provider.available && (
+                  {bridge?.testProvider !== undefined && state.testable && (
                     <button type="button" className="btn small" disabled={result !== undefined && "testing" in result} onClick={() => void test(provider)}>
                       {result !== undefined && "testing" in result ? "Testing…" : "Test"}
                     </button>

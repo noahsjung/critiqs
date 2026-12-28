@@ -216,6 +216,8 @@ export interface AiChoiceView {
   reason?: string;
   /** `setup-ai` when the person must set up Your AI first. */
   reasonCode?: "setup-ai";
+  /** Whether this project's AI policy allows Local AI (true under `either` and `personal` when AI is enabled; false when AI is off or `rule === "project"`). Absent from older backends. */
+  localAiAllowed?: boolean;
 }
 
 /**

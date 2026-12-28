@@ -1443,6 +1443,7 @@ test("with Local AI on, search runs on the person's CLI through the backend's Lo
   };
   const query = { terms: ["save"], tags: [], groupIds: [], status: "open" as const, screen: null, since: null, until: null };
   const data = backend({
+    aiChoice: { source: "project", models: [], defaultModel: null, localAiAllowed: true },
     search: async () => {
       throw new Error("Critiqs AI's search shouldn't run");
     },
@@ -1463,6 +1464,58 @@ test("with Local AI on, search runs on the person's CLI through the backend's Lo
   expect(shadow.querySelector(".badge.ai")!.textContent).toBe("AI search");
 });
 
+test("when a project uses only its own AI connection (localAiAllowed: false), Local AI steps aside and search uses the project's AI", async () => {
+  localStorage.setItem("critiqs:local-ai", JSON.stringify({ enabled: true, provider: "claude", model: null }));
+  const asked: string[] = [];
+  const bridge: CritiqsLocalAiBridge = {
+    ...fakeBridge().bridge,
+    generateStructured: async (request) => {
+      asked.push(request.task);
+      throw new Error("Local AI shouldn't run when project disallows it");
+    },
+  };
+  const query = { terms: ["save"], tags: [], groupIds: [], status: "open" as const, screen: null, since: null, until: null };
+  let serverSearches = 0;
+  const data = backend({
+    aiChoice: { source: "project", models: MODELS, defaultModel: "fast", localAiAllowed: false },
+    search: async () => {
+      serverSearches++;
+      return { mode: "ai", notice: null, query, results: [], truncated: false, insights: [], insightNotice: null };
+    },
+    localSearch: {
+      prepareLocalSearch: async () => {
+        throw new Error("prepareLocalSearch shouldn't run when project disallows Local AI");
+      },
+      retrieveLocalSearch: async () => ({ query, results: [], truncated: false, candidates: [] }),
+      finalizeLocalSearch: async ({ response }) => response,
+    },
+  });
+  const shadow = await mount(data, { sidebar: true, localAi: bridge });
+  await click(shadow.querySelector('[aria-label="Comment mode"]'));
+  const field = shadow.querySelector<HTMLInputElement>('input[aria-label="Search feedback"]')!;
+  await type(field, "save");
+  await act(async () => field.form!.requestSubmit());
+  await settle();
+  expect(serverSearches).toBe(1);
+  expect(data.calls!.filter((call) => call.name === "prepareLocalSearch")).toHaveLength(0);
+  expect(asked).toEqual([]);
+  expect(shadow.querySelector(".badge.ai")!.textContent).toBe("AI search");
+});
+
+test("handoff-only CLIs show a Handoff only badge and omit Test in Your AI", async () => {
+  const { bridge } = fakeBridge({
+    ...DETECTED,
+    providers: [
+      DETECTED.providers[0]!,
+      { id: "agy", label: "Antigravity (Google)", subtitle: "Runs Antigravity CLI", binary: "agy", available: true, ready: false, version: "1.6.4", statusText: "Available for agent handoff only. Structured Local AI is disabled until this CLI supports disabling all tools." },
+    ],
+  });
+  const scope = await render(<YourAiWith bridge={bridge} />, backend());
+  const row = providerRow(section(scope)!, "Antigravity (Google)")!;
+  expect(row.querySelector(".badge")!.textContent).toBe("Handoff only");
+  expect(button(row, "Test")).toBeNull();
+});
+
 test("dash-prefixed model names stored in localStorage are dropped before calling the bridge", async () => {
   localStorage.setItem("critiqs:local-ai", JSON.stringify({ enabled: true, provider: "claude", model: "--yolo" }));
   const asked: (string | null | undefined)[] = [];
@@ -1475,6 +1528,7 @@ test("dash-prefixed model names stored in localStorage are dropped before callin
   };
   const query = { terms: ["save"], tags: [], groupIds: [], status: "open" as const, screen: null, since: null, until: null };
   const data = backend({
+    aiChoice: { source: "project", models: [], defaultModel: null, localAiAllowed: true },
     localSearch: {
       prepareLocalSearch: async (args) => ({ ...args, tags: [], groups: [], today: "2026-12-19", allowed: true, disabledReason: null }),
       retrieveLocalSearch: async () => ({ query, results: [], truncated: false, candidates: [] }),

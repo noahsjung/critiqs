@@ -14,10 +14,6 @@ export interface CodexAdapterOptions extends AdapterOptions {
   siwcEnv?: () => Promise<Record<string, string>> | Record<string, string>;
 }
 
-export interface GeminiAdapterOptions extends AdapterOptions {
-  mode?: "cli" | "acp";
-}
-
 export async function runAdapterCommand(provider: LocalAiProviderId, args: string[], input: string, options: AdapterOptions): Promise<string> {
   const { command = provider, runner = nodeProcessRunner, cwd, env, timeoutMs, signal } = options;
   try {

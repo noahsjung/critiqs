@@ -1646,24 +1646,27 @@ export function defineAiContract(name: string, fresh: () => ContractBackend) {
     const backend = fresh();
     const { projectId } = await setup(backend);
     await expect(backend.run((store) => getAiChoice(store, null, { projectId }, deployment))).rejects.toThrow("Sign in");
-    // No settings and no AI on the deployment: nothing to choose.
-    expect(await backend.run((store) => getAiChoice(store, lee, { projectId }, deployment))).toMatchObject({ source: null, models: [], defaultModel: null });
+    // No settings and no AI on the deployment: nothing to choose, but Local AI is allowed by default.
+    expect(await backend.run((store) => getAiChoice(store, lee, { projectId }, deployment))).toMatchObject({ source: null, models: [], defaultModel: null, localAiAllowed: true });
     await saveSettings(backend, projectId, { models: ["gpt-test", "gpt-big"], baseUrl: "https://llm.example.com/v1" });
     const project = await backend.run((store) => getAiChoice(store, lee, { projectId }, deployment));
-    expect(project).toEqual({ source: "project", models: [{ id: "gpt-test", label: "gpt-test" }, { id: "gpt-big", label: "gpt-big" }], defaultModel: "gpt-test" });
+    expect(project).toEqual({ source: "project", models: [{ id: "gpt-test", label: "gpt-test" }, { id: "gpt-big", label: "gpt-big" }], defaultModel: "gpt-test", localAiAllowed: true });
     expect(JSON.stringify(project)).not.toMatch(/sk-test|llm\.example/);
-    // Each person pays: Lee must set up Your AI, then chooses among his own models.
+    // Each person pays: Lee must set up Your AI, then chooses among his own models; Local AI is allowed either way.
     await saveSettings(backend, projectId, { rule: "personal", apiKey: undefined, baseUrl: "https://llm.example.com/v1" });
-    expect(await backend.run((store) => getAiChoice(store, lee, { projectId }, deployment))).toEqual({ source: null, models: [], defaultModel: null, reason: "Set up your AI to use this.", reasonCode: "setup-ai" });
+    expect(await backend.run((store) => getAiChoice(store, lee, { projectId }, deployment))).toEqual({ source: null, models: [], defaultModel: null, reason: "Set up your AI to use this.", reasonCode: "setup-ai", localAiAllowed: true });
     await savePersonal(backend, lee, { models: ["claude-test", "claude-big"] });
-    expect(await backend.run((store) => getAiChoice(store, lee, { projectId }, deployment))).toMatchObject({ source: "personal", models: [{ id: "claude-test" }, { id: "claude-big" }], defaultModel: "claude-test" });
-    // The project's Critiqs AI offers only the models its owner allows, with their credits and never the provider's names.
+    expect(await backend.run((store) => getAiChoice(store, lee, { projectId }, deployment))).toMatchObject({ source: "personal", models: [{ id: "claude-test" }, { id: "claude-big" }], defaultModel: "claude-test", localAiAllowed: true });
+    // The project's Critiqs AI offers only the models its owner allows, with their credits and never the provider's names; rule "project" disallows Local AI.
     await saveSettings(backend, projectId, { mode: "managed", managedModel: "strong", rule: "project", allowedModels: ["strong"] }, dana, twoModels);
     const managed = await backend.run((store) => getAiChoice(store, lee, { projectId }, twoModels));
-    expect(managed).toEqual({ source: "project", models: [{ id: "strong", label: "Strong", credits: 3 }], defaultModel: "strong" });
+    expect(managed).toEqual({ source: "project", models: [{ id: "strong", label: "Strong", credits: 3 }], defaultModel: "strong", localAiAllowed: false });
     expect(JSON.stringify(managed)).not.toContain("strong-model");
     await saveSettings(backend, projectId, { mode: "managed", managedModel: "fast", rule: "project", allowedModels: [] }, dana, twoModels);
     expect((await backend.run((store) => getAiChoice(store, lee, { projectId }, twoModels))).models.map((entry) => entry.id)).toEqual(["fast", "strong"]);
+    // Project AI off also disallows Local AI.
+    await saveSettings(backend, projectId, { enabled: false, mode: "managed", rule: "either" }, dana, twoModels);
+    expect(await backend.run((store) => getAiChoice(store, lee, { projectId }, twoModels))).toMatchObject({ source: null, localAiAllowed: false });
   });
 
   test(`${name}: search and model choices of a project limited to its organization are refused to everyone outside it`, async () => {

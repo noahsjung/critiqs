@@ -382,7 +382,7 @@ test("model lists on Convex: the owner lists the project's models, each person t
   expect(await dana.action(api.ai.listPersonalModels, { draft: { provider: "compatible", baseUrl: "https://evil.example/v1" } })).toMatchObject({ ok: false, code: "config" });
   // Lee sees the models he may choose among, never the key or the address.
   const choice = await lee.query(api.aiSettings.myChoice, { projectId });
-  expect(choice).toEqual({ source: "project", models: [{ id: "listed-a", label: "listed-a" }, { id: "listed-b", label: "listed-b" }], defaultModel: "listed-a" });
+  expect(choice).toEqual({ source: "project", models: [{ id: "listed-a", label: "listed-a" }, { id: "listed-b", label: "listed-b" }], defaultModel: "listed-a", localAiAllowed: true });
   expect(JSON.stringify(choice)).not.toMatch(/dana-list|127\.0\.0\.1/);
 });
 

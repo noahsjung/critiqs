@@ -17,7 +17,7 @@ import {
 } from "@critiqs/core";
 import { useEffect, useId, useRef, useState } from "react";
 import { useStoredState } from "../hooks.ts";
-import { localLabel, useLocalRunner } from "../local-ai.tsx";
+import { localLabel, useLocalAi, useLocalRunner } from "../local-ai.tsx";
 import { runLocalTicketDraft } from "../local-ai-flows.ts";
 import { errorMessage, useTransport } from "../transport.ts";
 import { Dialog } from "./common.tsx";
@@ -297,16 +297,19 @@ export function CreateTicketDialog({
   const titleId = useId();
   const bodyId = useId();
 
-  // The person's own local AI, where it is on and the backend serves its steps: drafts run there instead, at no cost.
-  const local = useLocalRunner(drafting && localAi && tickets.prepareLocalDraft !== undefined);
-  // The models the person's AI connection offers here, for the cost and the model menu, as in Mockup mode.
-  const choiceQuery = transport.useAiChoice(drafting && modelLists && local === null ? projectId : null);
+  // The person's own local AI, where it is on, the backend serves its steps, and the project's policy allows it: drafts run there instead, at no cost.
+  const localState = useLocalAi();
+  const wantLocal = drafting && localAi && tickets.prepareLocalDraft !== undefined && localState.canUseLocalAi(true);
+  // The project's AI choice tells us both whether Local AI is allowed and which server models and cost apply.
+  const choiceQuery = transport.useAiChoice(drafting && (modelLists || wantLocal) ? projectId : null);
   const choice = choiceQuery.status === "ready" ? choiceQuery.data : null;
+  const localAllowed = choice?.localAiAllowed === true;
+  const local = useLocalRunner(wantLocal && localAllowed);
   const [rememberedModel, rememberModel] = useStoredState<string | null>(`critiqs:ticket-model:${projectId}`, null);
-  const models = choice?.models ?? [];
+  const models = modelLists ? (choice?.models ?? []) : [];
   const model = models.find((entry) => entry.id === rememberedModel) ?? models.find((entry) => entry.id === choice?.defaultModel) ?? models[0];
-  // Where the backend lists models, a draft waits for the model and its cost, so a paid one never starts before its cost shows.
-  const choiceLoaded = !modelLists || local !== null || choice !== null;
+  // Wait for the choice before starting a draft, so a paid draft never starts before its cost shows and a project-only rule never routes locally.
+  const choiceLoaded = (!modelLists && !wantLocal) || choice !== null;
 
   useEffect(() => {
     let cancelled = false;

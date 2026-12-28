@@ -6,23 +6,19 @@ import { AiError, type StructuredModel } from "../../server/src/ai/model.ts";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runAntigravity } from "./adapters/agy.ts";
 import { runClaude } from "./adapters/claude.ts";
 import { runCodex } from "./adapters/codex.ts";
-import { runGemini } from "./adapters/gemini.ts";
 import { extractJsonPayload, validateAgainstSchema } from "./adapters/json.ts";
 import { detectLocalAiProviders } from "./detect.ts";
 import { mapCliFailureToAiError } from "./errors.ts";
 import { launchAgentForThread, type LaunchAgentOptions } from "./handoff.ts";
 import { findBinary, resolveLoginShellPath } from "./path.ts";
-import { isLocalAiProvider, LOCAL_AI_PROVIDERS } from "./providers.ts";
+import { isLocalAiProvider, LOCAL_AI_PROVIDERS, supportsStructuredLocalAi } from "./providers.ts";
 import { ProcessFailure, withProcessDeadline } from "./runner.ts";
 
 export interface LocalAiBridgeOptions extends LaunchAgentOptions {
   cwd?: string;
   timeoutMs?: number;
-  agyMode?: "cli" | "acp";
-  geminiMode?: "cli" | "acp";
   siwcEnv?: () => Promise<Record<string, string>> | Record<string, string>;
 }
 
@@ -45,10 +41,15 @@ function defaultTimeoutMs(task: StructuredRequest<unknown>["task"]): number {
   return 30_000;
 }
 
+function unsupportedStructuredMessage(provider: LocalAiProviderId): string {
+  return `${LOCAL_AI_PROVIDERS[provider].label} is available for agent handoff only until it supports running with all tools disabled.`;
+}
+
 export function createLocalStructuredModel(options: LocalStructuredModelOptions): StructuredModel {
   const { provider, model, env = process.env, find = findBinary } = options;
   if (!isLocalAiProvider(provider)) throw new Error("Choose a supported Local AI provider.");
   if (model != null && !isValidLocalAiModel(model)) throw new AiError("model", "That model name isn't valid.");
+  if (!supportsStructuredLocalAi(provider)) throw new AiError("capability", unsupportedStructuredMessage(provider));
   return {
     description: LOCAL_AI_PROVIDERS[provider].label,
     async generate<T>(request: StructuredRequest<T>) {
@@ -69,12 +70,9 @@ export function createLocalStructuredModel(options: LocalStructuredModelOptions)
           env: { ...env, PATH: path }, signal, timeoutMs: remaining(),
           beforeSend: request.beforeSend,
         };
-        const raw = await ({
-          claude: () => runClaude(request, runOptions),
-          codex: () => runCodex(request, { ...runOptions, siwcEnv: options.siwcEnv }),
-          agy: () => runAntigravity(request, { ...runOptions, mode: options.agyMode }),
-          gemini: () => runGemini(request, { ...runOptions, mode: options.geminiMode }),
-        })[provider]();
+        const raw = await (provider === "claude"
+          ? runClaude(request, runOptions)
+          : runCodex(request, { ...runOptions, siwcEnv: options.siwcEnv }));
         const value = extractJsonPayload(raw, request.schema);
         const parsed = validateAgainstSchema(value, request.schema) ? parseAnswer(request, value) : null;
         if (parsed === null) throw new ProcessFailure("parse");
@@ -98,6 +96,7 @@ export function createLocalAiBridge(options: LocalAiBridgeOptions = {}): Critiqs
     async generateStructured(request: LocalAiStructuredRequest) {
       if (!isLocalAiProvider(request.provider)) return { ok: false, code: "config", message: "Choose a supported Local AI provider." };
       if (request.model != null && !isValidLocalAiModel(request.model)) return { ok: false, code: "model", message: "That model name isn't valid." };
+      if (!supportsStructuredLocalAi(request.provider)) return { ok: false, code: "capability", message: unsupportedStructuredMessage(request.provider) };
       try {
         const { output } = await model(request.provider, request.model).generate({
           ...request, maxOutputTokens: request.maxOutputTokens ?? 4096, parse: (value) => ({ value }),
@@ -111,6 +110,7 @@ export function createLocalAiBridge(options: LocalAiBridgeOptions = {}): Critiqs
     async testProvider(provider, name) {
       if (!isLocalAiProvider(provider)) return { ok: false, code: "config", message: "Choose a supported Local AI provider." };
       if (name != null && !isValidLocalAiModel(name)) return { ok: false, code: "model", message: "That model name isn't valid." };
+      if (!supportsStructuredLocalAi(provider)) return { ok: false, code: "capability", message: unsupportedStructuredMessage(provider) };
       try {
         await model(provider, name).generate(testRequest());
         return { ok: true, message: `${LOCAL_AI_PROVIDERS[provider].label} answered the test.` };

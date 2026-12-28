@@ -23,11 +23,12 @@ test("probes four binaries and emits only safe readiness, branding and versions"
   });
   expect(found.providers.map(({ label, version, available, ready }) => [label, version, available, ready])).toEqual([
     ["Claude", "2.1.352", true, true], ["Codex", "0.179.0", true, true],
-    ["Antigravity (Google)", "1.6.0", true, true], ["Gemini CLI", "1.6.0", true, true],
+    ["Antigravity (Google)", "1.6.0", true, false], ["Gemini CLI", "1.6.0", true, false],
   ]);
   expect(found.providers[0]?.subtitle).toBe("Runs Claude Code");
   expect(found.providers[0]?.warning).toContain("pay-as-you-go");
-  expect(found.providers[3]?.statusText).toContain("settings detected");
+  expect(found.providers[2]?.statusText).toContain("agent handoff only");
+  expect(found.providers[3]?.statusText).toContain("agent handoff only");
   expect(found.anthropicApiKeyOverride).toBe(true);
   expect(JSON.stringify(found)).not.toContain(sensitive);
   expect(hasAnthropicApiKeyOverride({ ANTHROPIC_API_KEY: " \t" })).toBe(false);

@@ -24,7 +24,7 @@ export function runner(overrides: Partial<ProcessRunner>): ProcessRunner {
   };
 }
 
-export type Frame = Record<string, unknown>;
+type Frame = Record<string, unknown>;
 
 export function rpcProcess(respond: (frame: Frame, emit: (...messages: Frame[]) => void) => void) {
   const stdout = new PassThrough();

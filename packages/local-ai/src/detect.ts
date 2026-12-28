@@ -1,7 +1,7 @@
 import type { LocalAiDetectionResult, LocalAiProviderStatus } from "@critiqs/core";
 import { ANTHROPIC_API_KEY_WARNING, hasAnthropicApiKeyOverride } from "./errors.ts";
 import { findBinary, resolveLoginShellPath, type PathOptions } from "./path.ts";
-import { LOCAL_AI_PROVIDERS } from "./providers.ts";
+import { LOCAL_AI_PROVIDERS, supportsStructuredLocalAi } from "./providers.ts";
 import { nodeProcessRunner, type CommandResult } from "./runner.ts";
 
 export interface DetectLocalAiOptions extends PathOptions {
@@ -42,16 +42,13 @@ export async function detectLocalAiProviders(options: DetectLocalAiOptions = {})
     if (version?.exitCode !== 0) return { ...status, statusText: "The CLI could not start." };
     status.available = true;
     status.version = versionFrom(version);
-    if (provider.id === "claude" || provider.id === "codex") {
+    if (supportsStructuredLocalAi(provider.id)) {
       const auth = authStatus(await run(provider.id === "claude" ? ["auth", "status"] : ["login", "status"]));
       status.ready = auth === true;
       status.statusText = auth === true ? "Signed in." : auth === false ? "Sign in to the CLI." : "Could not check CLI sign-in. Run the CLI to verify.";
     } else {
-      status.ready = true;
-      const usesApi = provider.id === "gemini" && Boolean(
-        env.GEMINI_API_KEY?.trim() || env.GOOGLE_API_KEY?.trim() || env.GOOGLE_GENAI_USE_VERTEXAI?.trim().toLowerCase() === "true",
-      );
-      status.statusText = usesApi ? "CLI installed. Gemini API or Vertex AI settings detected." : "CLI installed. Test to check sign-in.";
+      status.ready = false;
+      status.statusText = "Available for agent handoff only. Structured Local AI is disabled until this CLI supports disabling all tools.";
     }
     return status;
   }));

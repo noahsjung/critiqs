@@ -5,6 +5,7 @@ import { App } from "../src/App.tsx";
 import { attachHost } from "../src/connect.tsx";
 import type { Deployment } from "../src/deployment.ts";
 import type { CritiqsProps } from "../src/host.ts";
+import { LocalAiProvider } from "../src/local-ai.tsx";
 import { Session, type ReviewerSession } from "../src/session.ts";
 import { TransportContext } from "../src/transport.ts";
 import { type FakeBackend, fakeTransport } from "./fake-transport.tsx";
@@ -330,17 +331,19 @@ export function createAppHarness() {
       };
       await act(async () =>
         root.render(
-          <TransportContext.Provider value={currentTransport}>
-            <App
-              key={currentAppKey}
-              props={critiqsProps}
-              deployment={deployment}
-              session={session}
-              host={host}
-              shadow={shadow}
-              {...currentAppProps}
-            />
-          </TransportContext.Provider>,
+          <LocalAiProvider bridge={critiqsProps.localAi}>
+            <TransportContext.Provider value={currentTransport}>
+              <App
+                key={currentAppKey}
+                props={critiqsProps}
+                deployment={deployment}
+                session={session}
+                host={host}
+                shadow={shadow}
+                {...currentAppProps}
+              />
+            </TransportContext.Provider>
+          </LocalAiProvider>,
         ),
       );
       const waitCount = next?.frames ?? frameCount;

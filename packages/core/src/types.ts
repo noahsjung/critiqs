@@ -95,7 +95,7 @@ export type LocateResult =
 /** Reactions offered on messages. The server accepts only these. */
 export const REACTIONS = ["👍", "❤️", "🎉", "👀", "✅", "😄"] as const;
 
-// Local AI (BYO subscription via unmodified local CLIs / ACP / app-server).
+// Local AI (BYO subscription via unmodified local CLIs).
 // Defined here so packaged public declarations (`dist/core/types.d.ts`) stay
 // self-contained without pulling in server or backend modules.
 

@@ -1,6 +1,6 @@
 import type { ProjectTags, SearchResponse, SearchScope } from "@critiqs/core";
 import { type FormEvent, useRef, useState } from "react";
-import { useLocalRunner } from "../local-ai.tsx";
+import { useLocalAi, useLocalRunner } from "../local-ai.tsx";
 import { runLocalSearch } from "../local-ai-flows.ts";
 import { errorMessage, useTransport } from "../transport.ts";
 import { relativeTime } from "./format.ts";
@@ -32,7 +32,11 @@ export function SearchBox({
   const transport = useTransport();
   const { prepareLocalSearch, retrieveLocalSearch, finalizeLocalSearch } = transport;
   const steps = prepareLocalSearch !== undefined && retrieveLocalSearch !== undefined && finalizeLocalSearch !== undefined ? { prepareLocalSearch, retrieveLocalSearch, finalizeLocalSearch } : null;
-  const local = useLocalRunner(localAi && steps !== null);
+  const localState = useLocalAi();
+  const wantLocal = localAi && steps !== null && localState.canUseLocalAi(true);
+  const choiceQuery = transport.useAiChoice(wantLocal ? projectId : null);
+  const localAllowed = choiceQuery.status === "ready" && choiceQuery.data.localAiAllowed === true;
+  const local = useLocalRunner(wantLocal && localAllowed);
   const [question, setQuestion] = useState(state.status === "idle" ? "" : state.question);
   const latest = useRef(0);
   const submit = async (event: FormEvent) => {

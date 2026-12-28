@@ -11,6 +11,7 @@ import { accessCheck, toAiError, type StructuredModel } from "./model.ts";
 import { testRequest } from "./prompts.ts";
 import {
   type AiDeployment,
+  checkLocalAiAllowed,
   type ChosenConnection,
   chooseConnection,
   type ConnectionSource,
@@ -259,19 +260,21 @@ export async function preparePersonalModelList(store: Store, identity: Identity 
 export async function getAiChoice(store: Store, identity: Identity | null, args: { projectId: string }, deployment: AiDeployment): Promise<AiChoiceView> {
   const { user } = await currentReviewer(store, identity);
   const project = await requireProject(store, user, args.projectId);
+  const projectSettings = await store.aiSettings.find(project._id);
+  const localAiAllowed = checkLocalAiAllowed(projectSettings).allowed;
   const choice = chooseConnection(
     {
       projectId: project._id,
-      project: await store.aiSettings.find(project._id),
+      project: projectSettings,
       // Someone not yet recorded has no settings of their own.
       person: { userId: user?._id ?? "", settings: user === null ? null : await store.personalAiSettings.find(user._id) },
     },
     deployment,
   );
   if (!choice.ok) {
-    return { source: null, models: [], defaultModel: null, reason: choice.reason, ...(choice.code === "setup-ai" ? { reasonCode: "setup-ai" as const } : {}) };
+    return { source: null, models: [], defaultModel: null, reason: choice.reason, ...(choice.code === "setup-ai" ? { reasonCode: "setup-ai" as const } : {}), localAiAllowed };
   }
-  return { source: choice.source, models: offeredModels(choice, deployment), defaultModel: choice.managedModel?.id ?? choice.model };
+  return { source: choice.source, models: offeredModels(choice, deployment), defaultModel: choice.managedModel?.id ?? choice.model, localAiAllowed };
 }
 
 // ---------------------------------------------------------------------------

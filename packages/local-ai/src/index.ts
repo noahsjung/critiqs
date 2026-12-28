@@ -4,7 +4,7 @@ export type {
   LocalAiStructuredRequest, LocalAiStructuredResponse,
 } from "@critiqs/core";
 export { findBinary, resolveLoginShellPath, type FindBinaryOptions, type PathOptions } from "./path.ts";
-export { LOCAL_AI_PROVIDERS, isLocalAiProvider } from "./providers.ts";
+export { LOCAL_AI_PROVIDERS, STRUCTURED_LOCAL_AI_PROVIDERS, isLocalAiProvider, supportsStructuredLocalAi } from "./providers.ts";
 export {
   nodeProcessRunner, ProcessFailure, type ProcessRunner, type RunningProcess, type SpawnOptions,
   type CommandOptions, type CommandResult,
@@ -12,7 +12,6 @@ export {
 export { ANTHROPIC_API_KEY_WARNING, hasAnthropicApiKeyOverride, mapCliFailureToAiError } from "./errors.ts";
 export { detectLocalAiProviders, type DetectLocalAiOptions } from "./detect.ts";
 export { extractJsonPayload, validateAgainstSchema } from "./adapters/json.ts";
-export { runAcpPrompt } from "./adapters/acp.ts";
 export { createLocalAiBridge, createLocalStructuredModel, type LocalAiBridgeOptions, type LocalStructuredModelOptions } from "./model.ts";
 export { buildAgentHandoffLaunch, launchAgentForThread, type AgentHandoffLaunch, type AgentHandoffRequest, type LaunchAgentOptions } from "./handoff.ts";
 export {

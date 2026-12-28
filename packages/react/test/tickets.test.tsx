@@ -569,7 +569,7 @@ test("with Local AI on, the draft runs on the person's own CLI, named and at no 
         disabledReason: null,
       }),
     },
-    aiChoice: opus,
+    aiChoice: { ...opus, localAiAllowed: true },
   });
   const shadow = await mount(data, DRAFTING, { modelLists: true, localAi: bridge });
   await openThreadMenu(shadow);
@@ -586,6 +586,41 @@ test("with Local AI on, the draft runs on the person's own CLI, named and at no 
   expect(create.querySelector<HTMLInputElement>("input.field")!.value).toBe("Department shows the wrong team");
   expect(create.querySelector("textarea")!.value).toBe("## Summary\n\nThe department is wrong.\n");
   expect(create.querySelector('[role="status"]')?.textContent).toBe("Drafted by Claude (local) from the thread. Check it before creating.");
+});
+
+test("when a project uses only its own AI connection (localAiAllowed: false), Local AI steps aside so ticket drafts show the project's cost and use Critiqs AI", async () => {
+  localStorage.setItem("critiqs:local-ai", JSON.stringify({ enabled: true, provider: "claude", model: null }));
+  const bridge: CritiqsLocalAiBridge = {
+    detectProviders: async () => ({
+      providers: [{ id: "claude", label: "Claude", subtitle: "Runs Claude Code", binary: "claude", available: true, ready: true, version: "1.2.3", statusText: "Signed in" }],
+      anthropicApiKeyOverride: false,
+      detectedAt: 1,
+    }),
+    generateStructured: async () => {
+      throw new Error("Local AI shouldn't run when project disallows it");
+    },
+  };
+  const data = backend({
+    trackers: {
+      accounts: [LINEAR],
+      options: designOptions,
+      prepareLocalDraft: async () => {
+        throw new Error("prepareLocalDraft shouldn't run when project disallows Local AI");
+      },
+      aiDraft: async () => ({ title: "Server drafted title", body: "## Summary\n\nServer drafted body.\n", drafted: "ai", notice: null }),
+    },
+    aiChoice: { ...opus, localAiAllowed: false },
+  });
+  const shadow = await mount(data, DRAFTING, { modelLists: true, localAi: bridge });
+  await openThreadMenu(shadow);
+  await click(button(shadow, "Create ticket…"));
+  const create = dialog(shadow, "Create ticket")!;
+  expect(create.querySelector(".ticket-ai")!.textContent).toBe("Draft with Critiqs AIAbout 6 credits");
+
+  await click(button(create, "Draft with Critiqs AI"));
+  expect(calls(data, "prepareLocalDraft")).toEqual([]);
+  expect(calls(data, "draftTicketWithAi")).toEqual([{ threadId: "thread", tracker: "linear", destinationId: "team-des", templateId: null, model: "opus" }]);
+  expect(create.querySelector<HTMLInputElement>("input.field")!.value).toBe("Server drafted title");
 });
 
 test("Draft with Critiqs AI waits for the model and its cost to load; creating doesn't", async () => {

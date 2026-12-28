@@ -3,9 +3,9 @@ import { readFile, stat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import {
   createLocalAiBridge, createLocalStructuredModel, extractJsonPayload, mapCliFailureToAiError,
-  nodeProcessRunner, ProcessFailure, validateAgainstSchema, type LocalAiProviderId,
+  nodeProcessRunner, ProcessFailure, supportsStructuredLocalAi, validateAgainstSchema, type LocalAiProviderId,
 } from "../src/index.ts";
-import { answer, request, result, rpcProcess, runner, type Frame } from "./fixtures.ts";
+import { answer, request, result, runner } from "./fixtures.ts";
 
 const path = "/official";
 const find = async (name: string) => `${path}/${name}`;
@@ -30,28 +30,22 @@ test("Claude uses the subscription-compatible structured flags and stdin", async
 });
 
 for (const provider of ["agy", "gemini"] as const) {
-  test(`${provider} CLI requests JSON and reads the structured envelope`, async () => {
-    const model = createLocalStructuredModel({
-      ...defaults, provider, model: "selected",
-      runner: runner({ async runCommand(command, args, options) {
-        expect(command).toBe(`/official/${provider}`);
-        expect(args).toContain(provider === "agy" ? "stream-json" : "json");
-        expect(args.slice(-1)).toEqual(["--model=selected"]);
-        expect(options?.input).toContain(request.system);
-        expect(options?.input).toContain(request.prompt);
-        if (provider === "gemini") expect(options?.input).toContain(JSON.stringify(request.schema));
-        else expect(args).toContain("--disable-slash-commands");
-        const payload = "```json\n" + JSON.stringify(answer) + "\n```";
-        if (provider === "gemini") return result(JSON.stringify({ response: payload, stats: {} }));
-        expect(JSON.parse(options!.input!)).toMatchObject({ event: "user", message: { content: expect.stringContaining(request.prompt) } });
-        expect(args).not.toContain(request.prompt);
-        return result([
-          JSON.stringify({ event: "init" }),
-          JSON.stringify({ event: "result", result: { conversation_id: "id", status: "SUCCESS", structured_output: answer } }),
-        ].join("\n"));
-      } }),
+  test(`${provider} is refused for structured generation and connection tests without spawning any CLI`, async () => {
+    expect(supportsStructuredLocalAi(provider)).toBe(false);
+    let spawned = 0;
+    const guardRunner = runner({
+      async runCommand() { spawned++; return result("{}"); },
+      spawnProcess() { spawned++; throw new Error("Should not spawn"); },
     });
-    expect((await model.generate(request)).output).toEqual(answer);
+    expect(() => createLocalStructuredModel({ ...defaults, provider, runner: guardRunner })).toThrow("agent handoff only");
+    const bridge = createLocalAiBridge({ ...defaults, runner: guardRunner });
+    expect(await bridge.generateStructured({
+      provider, task: "search", system: "s", prompt: "p", schema: { type: "object" },
+    })).toMatchObject({ ok: false, code: "capability", message: expect.stringContaining("agent handoff only") });
+    expect(await bridge.testProvider?.(provider)).toMatchObject({
+      ok: false, code: "capability", message: expect.stringContaining("agent handoff only"),
+    });
+    expect(spawned).toBe(0);
   });
 }
 
@@ -156,47 +150,6 @@ test("Codex exec passes a private schema, reads the last message and removes tem
   await expect(model.generate(request)).rejects.toMatchObject({ code: "auth" });
   await expect(stat(directory)).rejects.toMatchObject({ code: "ENOENT" });
   expect(process.env.TEST_SIWC_HANDOFF).toBeUndefined();
-});
-
-for (const [provider, args] of [["agy", ["acp", "--stdio"]], ["gemini", ["--acp"]]] as const) {
-  test(`${provider} ACP streams assistant chunks, ignores thought chunks and refuses agent permission requests`, async () => {
-    const mock = rpcProcess((frame, emit) => {
-      expect(frame.jsonrpc).toBe("2.0");
-      const reply = (body: Frame) => ({ jsonrpc: "2.0", id: frame.id, result: body });
-      const update = (sessionUpdate: string, text: string) => ({
-        jsonrpc: "2.0", method: "session/update", params: { sessionId: "session", update: { sessionUpdate, content: { type: "text", text } } },
-      });
-      if (frame.method === "initialize") emit(reply({ protocolVersion: 1 }));
-      if (frame.method === "session/new") emit(reply({ sessionId: "session" }));
-      if (frame.method === "session/prompt") emit(
-        { jsonrpc: "2.0", method: "session/request_permission", id: "permission", params: {} },
-        update("agent_thought_chunk", "internal thought"), update("agent_message_chunk", '{"ok"'),
-        update("agent_message_chunk", ":true}"), reply({ stopReason: "end_turn" }),
-      );
-    });
-    const model = createLocalStructuredModel({
-      ...defaults, provider, agyMode: "acp", geminiMode: "acp",
-      runner: runner({ spawnProcess(command, flags) {
-        expect(command).toBe(`/official/${provider}`);
-        expect(flags).toEqual(args);
-        return mock.child;
-      } }),
-    });
-    expect((await model.generate(request)).output).toEqual(answer);
-    expect(mock.sent.map((frame) => frame.method)).toEqual(["initialize", "session/new", "session/prompt", undefined]);
-    expect(mock.sent.at(-1)?.result).toEqual({ outcome: { outcome: "cancelled" } });
-    expect(mock.terminated()).toBe(true);
-  });
-}
-
-test("an ACP deadline tears down the spawned process", async () => {
-  const mock = rpcProcess(() => {});
-  const model = createLocalStructuredModel({
-    ...defaults, provider: "agy", agyMode: "acp", timeoutMs: 50,
-    runner: runner({ spawnProcess() { return mock.child; } }),
-  });
-  await expect(model.generate(request)).rejects.toMatchObject({ code: "network" });
-  expect(mock.terminated()).toBe(true);
 });
 
 test("the real runner bounds output, aborts and kills a timed-out process", async () => {
