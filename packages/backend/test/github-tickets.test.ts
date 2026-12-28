@@ -1,9 +1,11 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { decryptToken, STATUS_CHECK_MS, trackerTokenBinding } from "@critiqs/server";
-import { addGithubIssue, addGithubRepository, type GithubStandIn, githubIssueWebhook, githubStandIn, renameGithubRepository, transferGithubIssue } from "@critiqs/server/github-standin";
+import { addGithubIssue, addGithubRepository, type GithubStandIn, githubIssueWebhook, renameGithubRepository, transferGithubIssue } from "@critiqs/server/github-standin";
 import { api, internal } from "../convex/_generated/api";
 import { anchor, reviewer, setup, upload } from "./harness";
 import { list, thread as getThread } from "./pages";
+import { applyTestEnv } from "./review-harness";
+import { createGithubStandInHarness, FAILED_CAPTURE as failedCapture } from "./tracker-harness";
 
 // GitHub Issues on Convex, end to end against a stand-in for GitHub served
 // over HTTP: connecting through the operator's GitHub App (its sign-in
@@ -15,48 +17,24 @@ import { list, thread as getThread } from "./pages";
 const KEY = "operator-encryption-key-".padEnd(48, "x");
 const SITE = "https://backend.example";
 const SECRET = "github-webhook-secret";
-const ENV = [
-  "CRITIQS_AI_ENCRYPTION_KEY",
-  "CRITIQS_GITHUB_CLIENT_ID",
-  "CRITIQS_GITHUB_CLIENT_SECRET",
-  "CRITIQS_GITHUB_APP_SLUG",
-  "CRITIQS_GITHUB_WEBHOOK_SECRET",
-  "CRITIQS_GITHUB_API_URL",
-  "CRITIQS_GITHUB_APP_URL",
-  "CONVEX_SITE_URL",
-  "CRITIQS_AUTH_ISSUER",
-];
-const saved = Object.fromEntries(ENV.map((name) => [name, process.env[name]]));
-const failedCapture = { status: "failed" as const, failureReason: "Blocked" };
-
-let server: ReturnType<typeof Bun.serve>;
-let github: GithubStandIn;
-beforeAll(() => {
-  server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (request) => github.handle(request) });
-});
-afterAll(() => server.stop(true));
-beforeEach(() => {
-  const origin = `http://127.0.0.1:${server.port}`;
-  github = githubStandIn(origin);
+const harness = createGithubStandInHarness((github) => {
   // Lee and Riley reach the same repositories with their own pasted tokens; Lee may push to acme/web.
   github.users.push({ id: 1003, login: "lee-park", emails: [{ email: "lee@example.com", primary: true, verified: true }] });
   github.personalTokens.set("github_pat_lee", "lee-park");
   github.repositories.find((repository) => repository.name === "web")!.pushers.push("lee-park");
-  process.env.CRITIQS_AI_ENCRYPTION_KEY = KEY;
-  process.env.CRITIQS_GITHUB_API_URL = origin;
-  process.env.CRITIQS_GITHUB_APP_URL = origin;
-  process.env.CRITIQS_GITHUB_WEBHOOK_SECRET = SECRET;
-  process.env.CONVEX_SITE_URL = SITE;
-  process.env.CRITIQS_AUTH_ISSUER = "https://auth.example";
-  delete process.env.CRITIQS_GITHUB_CLIENT_ID;
-  delete process.env.CRITIQS_GITHUB_CLIENT_SECRET;
-  delete process.env.CRITIQS_GITHUB_APP_SLUG;
+}, SECRET);
+let github: GithubStandIn;
+let restoreApp: () => void;
+
+beforeAll(harness.start);
+afterAll(harness.stop);
+beforeEach(() => {
+  restoreApp = applyTestEnv({}, ["CRITIQS_GITHUB_CLIENT_ID", "CRITIQS_GITHUB_CLIENT_SECRET", "CRITIQS_GITHUB_APP_SLUG"]);
+  github = harness.reset();
 });
 afterEach(() => {
-  for (const name of ENV) {
-    if (saved[name] === undefined) delete process.env[name];
-    else process.env[name] = saved[name];
-  }
+  harness.restore();
+  restoreApp();
 });
 
 function withApp() {
@@ -274,7 +252,7 @@ test("GitHub sign-in into an account with none of the Critiqs email's addresses 
 });
 
 test("a reviewer pastes a token, creates an issue from the thread with the link in its text, and everyone sees it; a lost answer is found on retry", async () => {
-  const { t, lee, sam, projectId, threadId } = await project();
+  const { lee, sam, projectId, threadId } = await project();
   const storageId = await upload(lee, projectId, new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2]));
   await lee.mutation(api.threads.attachScreenshot, { threadId, storageId });
   await expect(lee.action(api.tickets.destinations, { tracker: "github" })).rejects.toThrow("Connect GitHub Issues in Your trackers first.");
@@ -299,7 +277,6 @@ test("a reviewer pastes a token, creates an issue from the thread with the link 
   expect(github.comments).toEqual([]);
   expect((await list(sam, { projectId }))[0]!.tickets).toEqual([{ tracker: "github", key: "web#1", status: { label: "Open", category: "open" }, lastKnown: false }]);
   expect((await getThread(sam, { threadId })).tickets).toEqual([expect.objectContaining({ key: "web#1", url: `${github.origin}/acme/web/issues/1` })]);
-  void t;
 });
 
 test("a reviewer searches GitHub, links an existing issue with a link-back comment and a summary, and unlinks it", async () => {

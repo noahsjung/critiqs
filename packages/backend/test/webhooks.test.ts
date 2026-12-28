@@ -2,20 +2,17 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { api, internal } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import { anchor, reviewer, setup } from "./harness";
+import { applyTestEnv } from "./review-harness";
 
-const prevEncryptionKey = process.env.CRITIQS_AI_ENCRYPTION_KEY;
-const prevIssuer = process.env.CRITIQS_AUTH_ISSUER;
-
+let restoreEnv: () => void;
 beforeEach(() => {
-  process.env.CRITIQS_AI_ENCRYPTION_KEY = "convex-test-webhook-encryption-key-32-bytes-min";
-  process.env.CRITIQS_AUTH_ISSUER = "https://auth.critiqs.test";
+  restoreEnv = applyTestEnv({
+    CRITIQS_AI_ENCRYPTION_KEY: "convex-test-webhook-encryption-key-32-bytes-min",
+    CRITIQS_AUTH_ISSUER: "https://auth.critiqs.test",
+  });
 });
-
 afterEach(() => {
-  if (prevEncryptionKey === undefined) delete process.env.CRITIQS_AI_ENCRYPTION_KEY;
-  else process.env.CRITIQS_AI_ENCRYPTION_KEY = prevEncryptionKey;
-  if (prevIssuer === undefined) delete process.env.CRITIQS_AUTH_ISSUER;
-  else process.env.CRITIQS_AUTH_ISSUER = prevIssuer;
+  restoreEnv();
 });
 
 test("Convex /critiqs/config advertises webhooks with allowLocalUrls: false", async () => {
@@ -82,7 +79,6 @@ test("Convex webhooks enforce HTTPS-only public hosts, owner auth, encrypted sec
   expect(listed).toHaveLength(1);
   expect(listed[0]!.secretHint).toBe(created.secret.slice(-4));
 
-  // Rotate secret changes secretHint and ciphertext.
   const rotated = await owner.mutation(api.webhooks.rotateSecret, {
     projectId,
     webhookId: created.webhook._id as Id<"webhooks">,

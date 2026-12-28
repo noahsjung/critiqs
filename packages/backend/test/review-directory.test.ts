@@ -4,32 +4,20 @@ import { REVIEW_LINK_LIMITS, RESOLUTION_CACHE_MS } from "@critiqs/server/review-
 import { api } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import { reviewer, setup } from "./harness";
+import { applyTestEnv, REVIEW_PROXY_ENV, REVIEW_PROXY_SECRET as SECRET } from "./review-harness";
 
 // The review proxy's side of review links: `convexDirectory`, the directory
 // the proxy reads frame hosts through, against this backend's real
 // `/internal/review/v1/*` routes. It stands in for the proxy: the requests
 // below are the ones the proxy makes.
 
-const SECRET = "proxy-secret-for-tests-0123456789abcdefghij";
-const ENV: Record<string, string> = {
-  CRITIQS_REVIEW_PROXY_URL: "http://review.localhost:5260",
-  CRITIQS_PROXY_SECRET: SECRET,
-  CRITIQS_WEB_URL: "https://critiqs.example",
-  CONVEX_SITE_URL: "https://test.convex.site",
-  CRITIQS_AUTH_ISSUER: "https://test.convex.site",
-};
-const saved = new Map<string, string | undefined>();
+let restoreEnv: () => void;
 beforeEach(() => {
-  for (const name of [...Object.keys(ENV), "CRITIQS_WEB_RISK_API_KEY"]) saved.set(name, process.env[name]);
-  Object.assign(process.env, ENV);
-  delete process.env.CRITIQS_WEB_RISK_API_KEY;
+  restoreEnv = applyTestEnv(REVIEW_PROXY_ENV, ["CRITIQS_WEB_RISK_API_KEY"]);
 });
 afterEach(() => {
   setSystemTime();
-  for (const [name, value] of saved) {
-    if (value === undefined) delete process.env[name];
-    else process.env[name] = value;
-  }
+  restoreEnv();
 });
 
 /** A live link opened by someone signed out, and a directory that reaches this backend and counts its requests. */

@@ -1,27 +1,12 @@
-import { afterEach, beforeAll, expect, spyOn, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { issueAccessToken } from "../convex/lib/tokens";
 import { setup } from "./harness";
+import { local, useSignIn } from "./sign-in-harness";
 
 const HOSTED = "https://critiqs-auth.example";
-const LOCAL = "http://127.0.0.1:3211";
 const PROTOTYPE = "https://proto.example";
 
-beforeAll(async () => {
-  const { privateKey } = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign"]);
-  process.env.CRITIQS_AUTH_PRIVATE_KEY = JSON.stringify(await crypto.subtle.exportKey("jwk", privateKey));
-});
-
-afterEach(() => {
-  delete process.env.CRITIQS_DEV_SIGN_IN;
-  process.env.CRITIQS_AUTH_ISSUER = HOSTED;
-});
-
-/** Development sign-in on a local deployment, which is the only place it runs. */
-function local() {
-  process.env.CRITIQS_AUTH_ISSUER = LOCAL;
-  process.env.CRITIQS_DEV_SIGN_IN = "enabled";
-  return setup();
-}
+useSignIn();
 
 type Test = ReturnType<typeof setup>;
 
@@ -221,11 +206,7 @@ test("a reviewer can change their display name, which the next token carries", a
   expect((await rename("Dana Kim", "not-a-session")).status).toBe(401);
   expect((await rename("  Dana   Kim ")).status).toBe(204);
 
-  const refreshed = await t.fetch("/auth/refresh", {
-    method: "POST",
-    headers: { Origin: PROTOTYPE, "Content-Type": "application/json" },
-    body: JSON.stringify({ refreshToken }),
-  });
+  const refreshed = await refresh(t, { refreshToken });
   const next = await refreshed.json();
   refreshToken = next.refreshToken;
   expect(claimsOf(next.accessToken).name).toBe("Dana Kim");
@@ -253,14 +234,8 @@ test("a session whose reviewer record is gone ends instead of renewing", async (
     const id = ctx.db.normalizeId("reviewers", subject);
     if (id !== null) await ctx.db.delete(id);
   });
-  const refresh = () =>
-    t.fetch("/auth/refresh", {
-      method: "POST",
-      headers: { Origin: PROTOTYPE, "Content-Type": "application/json" },
-      body: JSON.stringify({ refreshToken }),
-    });
-  expect((await refresh()).status).toBe(401);
-  expect((await refresh()).status).toBe(401);
+  expect((await refresh(t, { refreshToken })).status).toBe(401);
+  expect((await refresh(t, { refreshToken })).status).toBe(401);
 });
 
 test("tokens carry the reviewer's profile version, which a rename increases", async () => {
@@ -272,13 +247,7 @@ test("tokens carry the reviewer's profile version, which a rename increases", as
     headers: { Origin: PROTOTYPE, "Content-Type": "application/json" },
     body: JSON.stringify({ refreshToken: first.refreshToken, name: "Dana Kim" }),
   });
-  const next = await (
-    await t.fetch("/auth/refresh", {
-      method: "POST",
-      headers: { Origin: PROTOTYPE, "Content-Type": "application/json" },
-      body: JSON.stringify({ refreshToken: first.refreshToken }),
-    })
-  ).json();
+  const next = await (await refresh(t, { refreshToken: first.refreshToken })).json();
   expect(claimsOf(next.accessToken)).toMatchObject({ name: "Dana Kim", profile_version: 2 });
 });
 
@@ -430,8 +399,6 @@ test("with Resend configured, the code is emailed and never shown in the window"
     expect(await typeCode(t, popup, code)).toContain("Choose your display name");
   } finally {
     globalThis.fetch = realFetch;
-    delete process.env.RESEND_API_KEY;
-    delete process.env.CRITIQS_EMAIL_FROM;
   }
 });
 
@@ -449,8 +416,6 @@ test("a code that couldn't be sent is reported, and no code is shown", async () 
     expect(developmentCode(page)).toBeUndefined();
   } finally {
     globalThis.fetch = realFetch;
-    delete process.env.RESEND_API_KEY;
-    delete process.env.CRITIQS_EMAIL_FROM;
   }
 });
 
@@ -462,28 +427,22 @@ test("a session ends ninety days after sign-in, however often it is used, and so
   try {
     const signedInAt = now;
     let { refreshToken } = (await signInAs(t, "dana@example.com", "Dana"))!.message;
-    const refresh = () =>
-      t.fetch("/auth/refresh", {
-        method: "POST",
-        headers: { Origin: PROTOTYPE, "Content-Type": "application/json" },
-        body: JSON.stringify({ refreshToken }),
-      });
     for (const at of [20, 40, 60, 80]) {
       now = signedInAt + at * day;
-      const response = await refresh();
+      const response = await refresh(t, { refreshToken });
       expect(response.status).toBe(200);
       refreshToken = (await response.json()).refreshToken;
     }
     // One minute before the end: still works, but the token stops at the end.
     now = signedInAt + 90 * day - 60_000;
-    const last = await refresh();
+    const last = await refresh(t, { refreshToken });
     expect(last.status).toBe(200);
     const body = await last.json();
     refreshToken = body.refreshToken;
     expect(body.expiresAt).toBeLessThanOrEqual(signedInAt + 90 * day);
     expect(claimsOf(body.accessToken).exp * 1000).toBeLessThanOrEqual(signedInAt + 90 * day);
     now = signedInAt + 90 * day + 1;
-    expect((await refresh()).status).toBe(401);
+    expect((await refresh(t, { refreshToken })).status).toBe(401);
   } finally {
     clock.mockRestore();
   }
@@ -514,7 +473,7 @@ test("a session from before absolute ends is limited to ninety days from sign-in
 test("sign-in attempts stored before email codes still fit the schema", async () => {
   const t = local();
   await t.run(async (ctx) => {
-    await ctx.db.insert("signInAttempts", {
+    const id = await ctx.db.insert("signInAttempts", {
       key: "legacy",
       origin: PROTOTYPE,
       clientState: "s",
@@ -522,6 +481,7 @@ test("sign-in attempts stored before email codes still fit the schema", async ()
       codeVerifier: "from WorkOS sign-in",
       createdAt: Date.now(),
     });
+    expect((await ctx.db.get(id))?.codeVerifier).toBe("from WorkOS sign-in");
   });
 });
 

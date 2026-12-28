@@ -5,6 +5,7 @@ import { ConfigError, DEFAULT_LIMITS, parseProxyConfig, proxyPolicy } from "../s
 import { createEgress, type EgressRequest, refusedLocally } from "../src/egress.ts";
 import { cachedReputation, fixtureReputation, type ReputationProvider, reputationKey } from "../src/reputation.ts";
 import { close, listen, PUBLIC_A, recordingServer, testWeb, v4 } from "./fixtures.ts";
+import { LOCAL, PUBLIC } from "./proxy-fixtures.ts";
 
 // Attacks the two security reviews of the network layer found, each one
 // reproduced here against the real egress, policy and settings:
@@ -16,23 +17,6 @@ import { close, listen, PUBLIC_A, recordingServer, testWeb, v4 } from "./fixture
 // - settings for a public deployment refuse plain http for the website and
 //   the backend;
 // - the backend's deployment is refused under both of Convex's names.
-
-const LOCAL = {
-  CRITIQS_PROXY_DOMAIN: "http://review.localhost:5120",
-  CRITIQS_WEB_ORIGINS: "http://web.localhost:5110",
-  CRITIQS_PROXY_BACKEND: "http://convex.localhost:5111",
-  CRITIQS_PROXY_SECRET: "a-test-secret-that-is-long-enough-to-pass",
-};
-const PUBLIC = {
-  CRITIQS_PROXY_DOMAIN: "https://critiqs-review.net",
-  CRITIQS_WEB_ORIGINS: "https://critiqs.app",
-  CRITIQS_PROXY_BACKEND: "https://brazen-snail-591.convex.site",
-  CRITIQS_PROXY_SECRET: "a-test-secret-that-is-long-enough-to-pass",
-  CRITIQS_WEB_RISK_API_KEY: "test-key",
-  CRITIQS_PROXY_COOKIE_ISOLATION: "public-suffix-list",
-  CRITIQS_PROXY_SIGNING_KEY: "a-signing-key-that-is-long-enough-to-pass",
-  CRITIQS_PROXY_CLIENT_IP_HEADER: "cf-connecting-ip",
-};
 
 const config = parseProxyConfig(LOCAL);
 const policy = proxyPolicy(config);

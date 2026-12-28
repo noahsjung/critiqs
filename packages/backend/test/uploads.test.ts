@@ -5,6 +5,7 @@ import type { Id } from "../convex/_generated/dataModel";
 import crons from "../convex/crons";
 import { PENDING, PROJECT_PENDING_BYTES } from "../convex/uploads";
 import { anchor, reviewer, setup, upload } from "./harness";
+import { applyTestEnv } from "./review-harness";
 
 // Uploads to Convex's own storage: what a released component sends, how many
 // a person and a project may have unfinished, cleanup of what nothing
@@ -14,13 +15,12 @@ const PAGE = "<html><body>Page</body></html>";
 const source = { url: "https://proto.example/users/alex", screen: "user-details", viewState: {}, revision: null, persona: null };
 const failed = { status: "failed" as const, failureReason: "x" };
 
-const site = process.env.CONVEX_SITE_URL;
+let restoreEnv: () => void;
 beforeEach(() => {
-  process.env.CONVEX_SITE_URL = "https://test.convex.site";
+  restoreEnv = applyTestEnv({ CONVEX_SITE_URL: "https://test.convex.site" });
 });
 afterEach(() => {
-  if (site === undefined) delete process.env.CONVEX_SITE_URL;
-  else process.env.CONVEX_SITE_URL = site;
+  restoreEnv();
 });
 
 async function project() {
@@ -35,7 +35,6 @@ async function project() {
   return { t, dana, lee, sam, projectId, startMockup, exists };
 }
 
-/** Posts a file to an upload address as a component does: `token` is the sign-in a current one sends, and released ones send none for page copies. */
 async function post(t: ReturnType<typeof setup>, address: string, body: BodyInit, type = "text/html", who?: { fetch: (path: string, init?: RequestInit) => Promise<Response> }) {
   const url = new URL(address);
   return await (who ?? t).fetch(url.pathname + url.search, { method: "POST", headers: { "Content-Type": type }, body });

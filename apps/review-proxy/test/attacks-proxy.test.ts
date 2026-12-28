@@ -11,6 +11,7 @@ import { createReviewProxy } from "../src/server.ts";
 import { assetPath, mapUrl, type UrlContext } from "../src/urls.ts";
 import { runtimeUrl } from "../runtime/shim.ts";
 import { close, listen, PUBLIC_A, PUBLIC_B, PUBLIC_C, recordingServer, testWeb, v4 } from "./fixtures.ts";
+import { ask, DOMAIN, label, LABEL, lease as frameLease, LOCAL } from "./proxy-fixtures.ts";
 
 // Attacks the two security reviews of the proxy found, each reproduced
 // against the real handler, rewriter and pinned connector:
@@ -24,15 +25,7 @@ import { close, listen, PUBLIC_A, PUBLIC_B, PUBLIC_C, recordingServer, testWeb, 
 // - F-H2-4: every response on a frame host may be framed only by the website;
 // - N1, N2, N4 and N9, notes 9 and 11, and the smaller notes.
 
-const LABEL = `v-${"a".repeat(26)}`;
-const label = (index: number) => `v-${"abcdefghijklmnopqrstuvwxyz234567"[index]!.repeat(26)}`;
-const DOMAIN = "review.localhost:5120";
-const config = parseProxyConfig({
-  CRITIQS_PROXY_DOMAIN: `http://${DOMAIN}`,
-  CRITIQS_WEB_ORIGINS: "http://web.localhost:5110",
-  CRITIQS_PROXY_BACKEND: "http://convex.localhost:5111",
-  CRITIQS_PROXY_SECRET: "a-test-secret-that-is-long-enough-to-pass",
-});
+const config = parseProxyConfig(LOCAL);
 
 const primary = recordingServer((request, response) => {
   const html = (body: string, status = 200) => {
@@ -111,15 +104,8 @@ afterAll(async () => {
   await Promise.all([close(primary.server), close(cdn.server), close(api.server), close(slow)]);
 });
 
-const lease = (overrides: Partial<MemoryLease> = {}): MemoryLease => ({
-  label: LABEL,
-  linkId: "link-1",
-  leaseId: "lease-1",
-  origin: "http://proto.example.com",
-  assetOrigins: [{ slot: 1, origin: "http://api.example.com" }],
-  expiresAt: Date.now() + 600_000,
-  ...overrides,
-});
+const lease = (overrides: Partial<MemoryLease> = {}) =>
+  frameLease({ assetOrigins: [{ slot: 1, origin: "http://api.example.com" }], ...overrides });
 
 function setup(options: { config?: ProxyConfig; unsafe?: string[]; leases?: MemoryLease[] } = {}) {
   const settings = options.config ?? config;
@@ -142,15 +128,6 @@ function setup(options: { config?: ProxyConfig; unsafe?: string[]; leases?: Memo
   });
   return { proxy, lookups: () => lookups };
 }
-
-type Ask = RequestInit & { host?: string; dest?: string | null; client?: string };
-const ask = (proxy: ReturnType<typeof setup>["proxy"], path: string, init: Ask = {}) => {
-  const headers = new Headers(init.headers);
-  if (init.dest !== null) headers.set("sec-fetch-dest", init.dest ?? "iframe");
-  const host = init.host ?? `${LABEL}.${DOMAIN}`;
-  headers.set("host", host);
-  return (proxy.fetch as (request: Request, info?: { client: string }) => Promise<Response>)(new Request(`http://${host}${path}`, { ...init, headers }), { client: init.client ?? "203.0.113.7" });
-};
 
 const CTX: UrlContext = { primary: "http://proto.example.com", slots: [{ slot: 1, origin: "http://api.example.com" }], leaseId: "lease-1", secret: config.signingKey };
 const BASE = new URL("http://proto.example.com/page");

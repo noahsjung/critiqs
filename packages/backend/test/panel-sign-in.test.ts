@@ -1,15 +1,15 @@
-import { afterEach, beforeAll, beforeEach, expect, spyOn, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { panelSignIn, PanelSignInError } from "@critiqs/core";
 import { hashSecret } from "../convex/lib/tokens";
 import { internal } from "../convex/_generated/api";
 import { START_GLOBAL_LIMIT, START_WINDOW_MS } from "../convex/signIn";
 import { setup } from "./harness";
 import { mockResendFetch } from "./resend-harness";
+import { LOCAL, useSignIn } from "./sign-in-harness";
 
 // Signing in inside Critiqs's own panels (its website and its extension's side
 // panel) with JSON routes, and how those origins are trusted.
 
-const LOCAL = "http://127.0.0.1:3211";
 const HOSTED = "https://critiqs-auth.example";
 const WEB = "https://critiqs.example";
 const EXTENSION_ID = "abcdefghijklmnopabcdefghijklmnop";
@@ -17,24 +17,11 @@ const EXTENSION = `chrome-extension://${EXTENSION_ID}`;
 const OTHER_EXTENSION = "chrome-extension://ponmlkjihgfedcbaponmlkjihgfedcba";
 const PROTOTYPE = "https://proto.example";
 
-beforeAll(async () => {
-  const { privateKey } = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign"]);
-  process.env.CRITIQS_AUTH_PRIVATE_KEY = JSON.stringify(await crypto.subtle.exportKey("jwk", privateKey));
-});
-
-beforeEach(() => {
-  process.env.CRITIQS_AUTH_ISSUER = LOCAL;
-  process.env.CRITIQS_DEV_SIGN_IN = "enabled";
-  process.env.CRITIQS_WEB_ORIGINS = `${WEB}, http://localhost:5299`;
-  process.env.CRITIQS_EXTENSION_IDS = EXTENSION_ID;
-});
-
-afterEach(() => {
-  delete process.env.CRITIQS_DEV_SIGN_IN;
-  delete process.env.CRITIQS_WEB_ORIGINS;
-  delete process.env.CRITIQS_EXTENSION_IDS;
-  delete process.env.RESEND_API_KEY;
-  delete process.env.CRITIQS_EMAIL_FROM;
+useSignIn({
+  CRITIQS_AUTH_ISSUER: LOCAL,
+  CRITIQS_DEV_SIGN_IN: "enabled",
+  CRITIQS_WEB_ORIGINS: `${WEB}, http://localhost:5299`,
+  CRITIQS_EXTENSION_IDS: EXTENSION_ID,
 });
 
 type Test = ReturnType<typeof setup>;
@@ -663,7 +650,6 @@ test("removing a panel origin ends its sessions, which no grant backs; other ses
   const t = setup();
   const panel = await signIn(t, "dana@example.com", "Dana", WEB);
   const extension = await signIn(t, "lee@example.com", "Lee", EXTENSION);
-  // A site the reviewer allowed through the popup keeps its own grant.
   process.env.CRITIQS_WEB_ORIGINS = "";
   process.env.CRITIQS_EXTENSION_IDS = EXTENSION_ID;
   expect((await call(t, "/auth/refresh", { refreshToken: panel.refreshToken }, WEB)).status).toBe(401);

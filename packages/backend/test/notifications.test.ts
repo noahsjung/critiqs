@@ -1,17 +1,20 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { GATHER_MS } from "@critiqs/server";
 import { api, internal } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import { anchor, reviewer, setup, upload } from "./harness";
+import { applyTestEnv } from "./review-harness";
 
 const failed = { status: "failed" as const, failureReason: "Blocked" };
-const realFetch = globalThis.fetch;
+let realFetch: typeof fetch;
+let restoreEnv: () => void;
+beforeEach(() => {
+  realFetch = globalThis.fetch;
+  restoreEnv = applyTestEnv({}, ["RESEND_API_KEY", "CRITIQS_EMAIL_FROM", "CONVEX_SITE_URL", "CRITIQS_WEB_URL"]);
+});
 afterEach(() => {
   globalThis.fetch = realFetch;
-  delete process.env.RESEND_API_KEY;
-  delete process.env.CRITIQS_EMAIL_FROM;
-  delete process.env.CONVEX_SITE_URL;
-  delete process.env.CRITIQS_WEB_URL;
+  restoreEnv();
 });
 
 /** Captures Resend requests, answering with `status`. */
@@ -468,13 +471,13 @@ test("a mention email names the thread's linked tickets with their key, status, 
   const sent = resend();
   const { t, projectId, threadId } = await mentionLee();
   await t.run(async (ctx) => {
-    const thread = (await ctx.db.get(threadId))!;
+    expect((await ctx.db.get(threadId))?._id).toBe(threadId);
     const linkedBy = (await ctx.db.query("users").collect())[0]!._id;
     // The linker is connected as the accounts they linked with, so Critiqs can check these tickets.
     for (const tracker of ["linear", "jira"] as const) {
       await ctx.db.insert("trackerAccounts", { userId: linkedBy, tracker, method: "token", accountId: "acct-1", accountName: "Dana", access: { ciphertext: "x", iv: "y" }, attribution: true, connectedAt: 1, updatedAt: 1 });
     }
-    const base = { projectId, threadId: thread._id, state: "linked" as const, linkedBy, linkedAt: 1, createdFromCritiqs: true, accountId: "acct-1" };
+    const base = { projectId, threadId, state: "linked" as const, linkedBy, linkedAt: 1, createdFromCritiqs: true, accountId: "acct-1" };
     await ctx.db.insert("ticketLinks", { ...base, tracker: "linear", externalId: "issue-1", key: "ENG-12", url: "https://linear.app/acme/issue/ENG-12", title: "Department is wrong", status: { label: "In Progress", category: "started" } });
     await ctx.db.insert("ticketLinks", { ...base, tracker: "jira", externalId: "c1:100", key: "WEB-3 <b>", url: "javascript:alert(1)", title: "Odd", status: { label: "To Do", category: "open" } });
     // Still being created: not named.

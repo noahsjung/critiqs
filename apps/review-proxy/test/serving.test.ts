@@ -7,6 +7,7 @@ import { cachedReputation, fixtureReputation } from "../src/reputation.ts";
 import { createReviewProxy } from "../src/server.ts";
 import { markReviewFrame, refusedByProxy } from "../runtime/shim.ts";
 import { close, listen, PUBLIC_A, PUBLIC_B, testWeb, v4 } from "./fixtures.ts";
+import { type Ask, ask, DOMAIN, label, LABEL, lease, LOCAL, PUBLIC, randomLabel, RUNTIME } from "./proxy-fixtures.ts";
 
 // How the proxy serves what comes back, and how its limits treat real
 // viewers, each reproduced against the real handler and pinned connector:
@@ -23,17 +24,7 @@ import { close, listen, PUBLIC_A, PUBLIC_B, testWeb, v4 } from "./fixtures.ts";
 // - a browser that stops reading gives its read back within seconds;
 // - a file the proxy refuses says so, for the frame's notice.
 
-const LABEL = `v-${"a".repeat(26)}`;
-const label = (index: number) => `v-${"abcdefghijklmnopqrstuvwxyz234567"[index]!.repeat(26)}`;
-const randomLabel = () => `v-${Array.from({ length: 26 }, () => "abcdefghijklmnopqrstuvwxyz234567"[Math.floor(Math.random() * 32)]).join("")}`;
-const DOMAIN = "review.localhost:5120";
-const config = parseProxyConfig({
-  CRITIQS_PROXY_DOMAIN: `http://${DOMAIN}`,
-  CRITIQS_WEB_ORIGINS: "http://web.localhost:5110",
-  CRITIQS_PROXY_BACKEND: "http://convex.localhost:5111",
-  CRITIQS_PROXY_SECRET: "a-test-secret-that-is-long-enough-to-pass",
-});
-const RUNTIME = "runtime.0123456789abcdef.js";
+const config = parseProxyConfig(LOCAL);
 
 const XHTML = '<html xmlns="http://www.w3.org/1999/xhtml"><body><a id="a" href="http://evil.example/clicked">leave</a></body></html>';
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><a xlink:href="http://evil.example/svg"><text y="20">leave</text></a></svg>';
@@ -109,16 +100,6 @@ afterAll(async () => {
   await Promise.all([close(primary), close(cdn)]);
 });
 
-const lease = (overrides: Partial<MemoryLease> = {}): MemoryLease => ({
-  label: LABEL,
-  linkId: "link-1",
-  leaseId: "lease-1",
-  origin: "http://proto.example.com",
-  assetOrigins: [],
-  expiresAt: Date.now() + 600_000,
-  ...overrides,
-});
-
 function setup(
   options: {
     config?: ProxyConfig;
@@ -167,15 +148,6 @@ function setup(
   });
   return { proxy, directory, lookups: () => lookups };
 }
-
-type Ask = RequestInit & { host?: string; dest?: string | null; client?: string };
-const ask = (proxy: ReturnType<typeof setup>["proxy"], path: string, init: Ask = {}) => {
-  const headers = new Headers(init.headers);
-  if (init.dest !== null) headers.set("sec-fetch-dest", init.dest ?? "iframe");
-  const host = init.host ?? `${LABEL}.${DOMAIN}`;
-  headers.set("host", host);
-  return proxy.fetch(new Request(`http://${host}${path}`, { ...init, headers }), { client: init.client ?? "203.0.113.7" });
-};
 
 describe("a response is a page if a browser would show it as one", () => {
   for (const [path, type] of Object.entries(PAGES)) {
@@ -521,16 +493,6 @@ describe("the per-client lookup limit", () => {
 });
 
 describe("a public proxy knows its viewers' addresses", () => {
-  const PUBLIC = {
-    CRITIQS_PROXY_DOMAIN: "https://critiqs-review.net",
-    CRITIQS_WEB_ORIGINS: "https://critiqs.app",
-    CRITIQS_PROXY_BACKEND: "https://brazen-snail-591.convex.site",
-    CRITIQS_PROXY_SECRET: "a-test-secret-that-is-long-enough-to-pass",
-    CRITIQS_PROXY_SIGNING_KEY: "a-signing-key-that-is-long-enough-to-pass",
-    CRITIQS_WEB_RISK_API_KEY: "test-key",
-    CRITIQS_PROXY_COOKIE_ISOLATION: "public-suffix-list",
-    CRITIQS_PROXY_CLIENT_IP_HEADER: "cf-connecting-ip",
-  };
   test("refuses to start without CRITIQS_PROXY_CLIENT_IP_HEADER", () => {
     const { CRITIQS_PROXY_CLIENT_IP_HEADER: _, ...without } = PUBLIC;
     expect(() => parseProxyConfig(without)).toThrow("CRITIQS_PROXY_CLIENT_IP_HEADER");

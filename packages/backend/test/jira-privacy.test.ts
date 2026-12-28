@@ -1,8 +1,9 @@
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
-import { addJiraIssue, JIRA_STANDIN_CLIENT_ID, JIRA_STANDIN_SECRET, type JiraStandIn, jiraStandIn } from "@critiqs/server/jira-standin";
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { addJiraIssue, type JiraStandIn } from "@critiqs/server/jira-standin";
 import { api, internal } from "../convex/_generated/api";
 import { anchor, reviewer, setup } from "./harness";
 import { thread as getThread } from "./pages";
+import { createJiraStandInHarness, FAILED_CAPTURE as failedCapture } from "./tracker-harness";
 
 // End-to-end tests for Atlassian's Personal Data Reporting API on Convex:
 // reporting Jira OAuth accounts via `internal.trackers.reportJiraPrivacy`,
@@ -13,79 +14,29 @@ import { thread as getThread } from "./pages";
 // on `closed`, picking up pre-existing rows, and refusing `{ by: "privacy" }`
 // on raw token reads or non-Jira trackers.
 
-const KEY = "operator-encryption-key-".padEnd(48, "x");
-const SITE = "https://backend.example";
-const ENV = [
-  "CRITIQS_AI_ENCRYPTION_KEY",
-  "CRITIQS_JIRA_CLIENT_ID",
-  "CRITIQS_JIRA_CLIENT_SECRET",
-  "CRITIQS_JIRA_API_URL",
-  "CRITIQS_JIRA_AUTH_URL",
-  "CRITIQS_JIRA_SITES_URL",
-  "CONVEX_SITE_URL",
-  "CRITIQS_AUTH_ISSUER",
-];
-const saved = Object.fromEntries(ENV.map((name) => [name, process.env[name]]));
-const failedCapture = { status: "failed" as const, failureReason: "Blocked" };
-
-let server: ReturnType<typeof Bun.serve>;
+let harness: ReturnType<typeof createJiraStandInHarness>;
 let jira: JiraStandIn;
-beforeAll(() => {
-  server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (request) => jira.handle(request) });
-});
-afterAll(() => server.stop(true));
+
 beforeEach(() => {
-  const origin = `http://127.0.0.1:${server.port}`;
-  jira = jiraStandIn({
+  harness = createJiraStandInHarness({
     users: [
       { accountId: "557058:lee", email: "lee@example.com", name: "Lee Park", apiToken: "ATATT-lee" },
       { accountId: "557058:dana", email: "dana@example.com", name: "Dana Smith", apiToken: "ATATT-dana" },
     ],
   });
-  process.env.CRITIQS_AI_ENCRYPTION_KEY = KEY;
-  process.env.CRITIQS_JIRA_API_URL = origin;
-  process.env.CRITIQS_JIRA_AUTH_URL = origin;
-  process.env.CRITIQS_JIRA_SITES_URL = origin;
-  process.env.CONVEX_SITE_URL = SITE;
-  process.env.CRITIQS_AUTH_ISSUER = "https://auth.example";
-  process.env.CRITIQS_JIRA_CLIENT_ID = JIRA_STANDIN_CLIENT_ID;
-  process.env.CRITIQS_JIRA_CLIENT_SECRET = JIRA_STANDIN_SECRET;
+  harness.start();
+  jira = harness.reset();
 });
 afterEach(() => {
-  for (const name of ENV) {
-    if (saved[name] === undefined) delete process.env[name];
-    else process.env[name] = saved[name];
-  }
+  harness.restore();
+  harness.stop();
 });
-
-type Person = ReturnType<ReturnType<typeof setup>["withIdentity"]>;
-
-async function signIn(t: ReturnType<typeof setup>, as: Person, account: string) {
-  const started = await as.action(api.trackers.startSignIn, { tracker: "jira", site: "acme" });
-  const start = await t.fetch("/trackers/jira/start", {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ state: started.state, binding: started.binding }),
-  });
-  const cookie = (start.headers.get("Set-Cookie") ?? "").split(";")[0]!;
-  const authorize = new URL(start.headers.get("Location")!);
-  const accepted = await jira.fetchFn(`http://127.0.0.1:${server.port}/authorize/allow`, {
-    method: "POST",
-    body: new URLSearchParams({
-      redirect_uri: authorize.searchParams.get("redirect_uri")!,
-      state: authorize.searchParams.get("state")!,
-      account,
-    }),
-  });
-  const back = new URL(accepted.headers.get("Location")!);
-  expect(await (await t.fetch(`${back.pathname}${back.search}`, { headers: { Cookie: cookie } })).text()).toContain("Jira is connected");
-}
 
 test("reports due Jira accounts once per Cycle-Period and preserves the schedule when reconnecting the same Atlassian account", async () => {
   const t = setup();
   const lee = t.withIdentity(reviewer("Lee"));
   await lee.mutation(api.users.sync, {});
-  await signIn(t, lee, "557058:lee");
+  await harness.connect(t, lee, "557058:lee");
 
   jira.privacy.cyclePeriodDays = 14;
   const first = await t.action(internal.trackers.reportJiraPrivacy, {});
@@ -98,7 +49,7 @@ test("reports due Jira accounts once per Cycle-Period and preserves the schedule
   expect(account.privacyNextReportAt! - account.privacyReportedAt!).toBeGreaterThanOrEqual(14 * 24 * 60 * 60_000 - 5_000);
 
   // Reconnecting the same Atlassian account keeps the active Cycle-Period schedule and never over-polls.
-  await signIn(t, lee, "557058:lee");
+  await harness.connect(t, lee, "557058:lee");
   const second = await t.action(internal.trackers.reportJiraPrivacy, {});
   expect(second).toEqual({ status: "idle", reported: 0, updated: 0, erased: 0, advanced: 0, hasMore: false });
   expect(jira.privacy.reports).toHaveLength(1);
@@ -108,7 +59,7 @@ test("when Atlassian answers updated and /me transiently fails, advances Cycle-P
   const t = setup();
   const lee = t.withIdentity(reviewer("Lee"));
   await lee.mutation(api.users.sync, {});
-  await signIn(t, lee, "557058:lee");
+  await harness.connect(t, lee, "557058:lee");
 
   jira.users.find((u) => u.accountId === "557058:lee")!.name = "Lee Park-Kim";
   jira.privacy.updated.set("557058:lee", Date.now() + 60_000);
@@ -130,14 +81,14 @@ test("when Atlassian answers updated and the cached access token is stale (401) 
   const t = setup();
   const lee = t.withIdentity(reviewer("Lee"));
   await lee.mutation(api.users.sync, {});
-  await signIn(t, lee, "557058:lee");
+  await harness.connect(t, lee, "557058:lee");
 
   jira.users.find((u) => u.accountId === "557058:lee")!.name = "Lee Fresh";
   jira.privacy.updated.set("557058:lee", Date.now() + 60_000);
   // Invalidate only Lee's access token (leave refresh token valid!) while Dana's token calls /app/report-accounts/.
   const dana = t.withIdentity(reviewer("Dana"));
   await dana.mutation(api.users.sync, {});
-  await signIn(t, dana, "557058:dana");
+  await harness.connect(t, dana, "557058:dana");
   for (const [tok, info] of [...jira.oauth.access.entries()]) {
     if (info.accountId === "557058:lee") jira.oauth.access.delete(tok);
   }
@@ -155,17 +106,14 @@ test("when Atlassian answers closed, erases all sibling trackerAccounts sharing 
   const projectId = await dana.mutation(api.projects.create, { name: "Admin prototype", reviewUrl: "https://review.example/app", reviewAccess: "anyone" });
   const threadId = await lee.mutation(api.threads.create, { projectId, anchor, body: "Fix spacing", tags: [], capture: failedCapture });
   await leeAlt.mutation(api.users.sync, {});
-  await signIn(t, dana, "557058:dana");
-  await signIn(t, lee, "557058:lee");
-  await signIn(t, leeAlt, "557058:lee");
+  await harness.connect(t, dana, "557058:dana");
+  await harness.connect(t, lee, "557058:lee");
+  await harness.connect(t, leeAlt, "557058:lee");
 
-  // Push leeAlt's nextReportAt into the future so only lee's row is due; closing 557058:lee must erase BOTH rows!
   const allAccounts = await t.run((ctx) => ctx.db.query("trackerAccounts").collect());
   const leeUsers = (await t.run((ctx) => ctx.db.query("users").collect())).filter((u) => u.name === "Lee");
   const leeAltUser = leeUsers.find((u) => u.tokenIdentifier.endsWith("lee-alt"))!;
   const leeAltAccount = allAccounts.find((a) => a.userId === leeAltUser._id)!;
-  await t.run((ctx) => ctx.db.patch(leeAltAccount._id, { privacyNextReportAt: Date.now() + 5 * 86_400_000 }));
-  // Make sure lee's row IS due (clear sibling schedule adopted on sign-in).
   const leeUser = leeUsers.find((u) => u._id !== leeAltUser._id)!;
   const leeAccount = allAccounts.find((a) => a.userId === leeUser._id)!;
   await t.run((ctx) => ctx.db.patch(leeAccount._id, { privacyNextReportAt: undefined }));
@@ -188,10 +136,8 @@ test("when Atlassian answers closed, erases all sibling trackerAccounts sharing 
   const danaAccount = allAccounts.find((a) => a.userId === danaUser._id)!;
   await t.run((ctx) => ctx.db.patch(danaAccount._id, { privacyNextReportAt: undefined }));
 
-  // Clear any sibling schedule from leeAlt so lee gets claimed and reported.
+  // Both of Lee's accounts are due when the report runs.
   await t.run((ctx) => ctx.db.patch(leeAltAccount._id, { privacyNextReportAt: Date.now() - 1_000 }));
-  // Re-test staggered case cleanly: erase lee while leeAlt is not in the due batch by putting leeAlt in future after claiming?
-  // Wait: if leeAlt has future nextReportAt, claimJiraPrivacyBatch treats 557058:lee as already reported; instead let's test BOTH rows in DB when due!
   const result = await t.action(internal.trackers.reportJiraPrivacy, {});
   expect(result.status).toBe("ok");
   expect(result.erased).toBeGreaterThanOrEqual(1);
@@ -216,8 +162,8 @@ test("when Atlassian answers updated and both access and refresh tokens are revo
   const lee = t.withIdentity(reviewer("Lee"));
   await dana.mutation(api.users.sync, {});
   await lee.mutation(api.users.sync, {});
-  await signIn(t, dana, "557058:dana");
-  await signIn(t, lee, "557058:lee");
+  await harness.connect(t, dana, "557058:dana");
+  await harness.connect(t, lee, "557058:lee");
 
   jira.privacy.updated.set("557058:lee", Date.now() + 60_000);
   for (const [tok, info] of [...jira.oauth.access.entries()]) {
@@ -236,7 +182,7 @@ test("when the only connected Jira account is revoked, erases it even though cla
   const t = setup();
   const lee = t.withIdentity(reviewer("Lee"));
   await lee.mutation(api.users.sync, {});
-  await signIn(t, lee, "557058:lee");
+  await harness.connect(t, lee, "557058:lee");
 
   // Expire access token so token acquisition hits /oauth/token -> invalid_grant, and revoke both tokens on Atlassian.
   const row = (await t.run((ctx) => ctx.db.query("trackerAccounts").collect()))[0]!;
@@ -257,7 +203,7 @@ test("when the only connected Jira account has an unexpired but stale access tok
   const t = setup();
   const lee = t.withIdentity(reviewer("Lee"));
   await lee.mutation(api.users.sync, {});
-  await signIn(t, lee, "557058:lee");
+  await harness.connect(t, lee, "557058:lee");
 
   // Case 1: access token stale (401), refresh token still valid -> forces refresh and reports cleanly.
   for (const [tok, info] of [...jira.oauth.access.entries()]) {
@@ -291,7 +237,7 @@ test("non-invalid_grant 400/403 token-endpoint answers never erase connected Jir
     const t = setup();
     const lee = t.withIdentity(reviewer("Lee"));
     await lee.mutation(api.users.sync, {});
-    await signIn(t, lee, "557058:lee");
+    await harness.connect(t, lee, "557058:lee");
     const row = (await t.run((ctx) => ctx.db.query("trackerAccounts").collect()))[0]!;
     await t.run((ctx) => ctx.db.patch(row._id, { expiresAt: Date.now() - 60_000 }));
     jira.intercept = (method, path) => (method === "POST" && path === "/oauth/token" ? makeResponse() : undefined);
@@ -309,8 +255,8 @@ test("revoking one Critiqs user's Jira grant erases only that row and keeps a si
   const leeAlt = t.withIdentity({ ...reviewer("Lee"), tokenIdentifier: "https://auth.example|lee-alt" });
   await lee.mutation(api.users.sync, {});
   await leeAlt.mutation(api.users.sync, {});
-  await signIn(t, lee, "557058:lee");
-  await signIn(t, leeAlt, "557058:lee");
+  await harness.connect(t, lee, "557058:lee");
+  await harness.connect(t, leeAlt, "557058:lee");
 
   const users = await t.run((ctx) => ctx.db.query("users").collect());
   const leeUser = users.find((u) => !u.tokenIdentifier.endsWith("lee-alt"))!;
@@ -335,7 +281,7 @@ test("picks up pre-existing Jira rows without privacyNextReportAt, profileUpdate
   const t = setup();
   const lee = t.withIdentity(reviewer("Lee"));
   await lee.mutation(api.users.sync, {});
-  await signIn(t, lee, "557058:lee");
+  await harness.connect(t, lee, "557058:lee");
 
   const existing = (await t.run((ctx) => ctx.db.query("trackerAccounts").collect()))[0]!;
   // Connected a day ago: a report never tells Atlassian of a time later than its own.
@@ -390,7 +336,7 @@ test("when Atlassian answers updated and /me returns an ambiguous 403, preserves
     const t = setup();
     const lee = t.withIdentity(reviewer("Lee"));
     await lee.mutation(api.users.sync, {});
-    await signIn(t, lee, "557058:lee");
+    await harness.connect(t, lee, "557058:lee");
 
     jira.users.find((u) => u.accountId === "557058:lee")!.name = "Lee Recovered";
     jira.privacy.updated.set("557058:lee", Date.now() + 60_000);
@@ -414,7 +360,7 @@ test("when Atlassian answers updated and /me returns an ambiguous 403, preserves
   const t = setup();
   const lee = t.withIdentity(reviewer("Lee"));
   await lee.mutation(api.users.sync, {});
-  await signIn(t, lee, "557058:lee");
+  await harness.connect(t, lee, "557058:lee");
   jira.privacy.updated.set("557058:lee", Date.now() + 60_000);
   jira.intercept = (method, path) =>
     method === "GET" && path === "/me" ? Response.json({ code: 403, message: "Unauthorized; scope does not match" }, { status: 403 }) : undefined;

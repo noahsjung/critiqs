@@ -1,7 +1,8 @@
-import { beforeAll, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Session } from "../../react/src/session.ts";
 import { hashSecret, issueAccessToken } from "../convex/lib/tokens";
 import { setup } from "./harness";
+import { useSignIn } from "./sign-in-harness";
 
 // The component's real session code against the real sign-in service, with
 // the answer to a refresh lost after the service has acted on it: what
@@ -11,11 +12,7 @@ const SIGN_IN = "https://auth.example";
 const SITE = "https://proto.example";
 const KEY = `critiqs:session:${SIGN_IN}`;
 
-beforeAll(async () => {
-  const { privateKey } = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign"]);
-  process.env.CRITIQS_AUTH_PRIVATE_KEY = JSON.stringify(await crypto.subtle.exportKey("jwk", privateKey));
-  process.env.CRITIQS_AUTH_ISSUER = SIGN_IN;
-});
+useSignIn({ CRITIQS_AUTH_ISSUER: SIGN_IN });
 
 /** The parts of a browser page the session uses; a DOM library would drop the Origin header these requests need. */
 class MemoryStorage {
@@ -25,11 +22,22 @@ class MemoryStorage {
   removeItem(key: string) { this.#items.delete(key); }
 }
 let localStorage: Storage;
+let oldWindow: PropertyDescriptor | undefined;
+let oldLocks: PropertyDescriptor | undefined;
 
 beforeEach(() => {
   localStorage = new MemoryStorage() as unknown as Storage;
-  Object.assign(globalThis, { window: new EventTarget() });
+  oldWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  oldLocks = Object.getOwnPropertyDescriptor(navigator, "locks");
+  Object.defineProperty(globalThis, "window", { configurable: true, enumerable: true, writable: true, value: new EventTarget() });
   Object.defineProperty(navigator, "locks", { configurable: true, value: { request: async (_name: string, callback: () => Promise<unknown>) => callback() } });
+});
+
+afterEach(() => {
+  if (oldWindow) Object.defineProperty(globalThis, "window", oldWindow);
+  else Reflect.deleteProperty(globalThis, "window");
+  if (oldLocks) Object.defineProperty(navigator, "locks", oldLocks);
+  else Reflect.deleteProperty(navigator, "locks");
 });
 
 /** A signed-in reviewer on the site, as the sign-in popup leaves them, with an access token about to expire. */
@@ -49,6 +57,13 @@ async function signedIn() {
   return { t, service };
 }
 
+function lostSession(service: Awaited<ReturnType<typeof signedIn>>["service"]) {
+  return new Session(SIGN_IN, localStorage, async (input, init) => {
+    await service(input, init);
+    throw new TypeError("The page closed before the answer arrived.");
+  });
+}
+
 test("an ordinary refresh renews the session through the service", async () => {
   const { service } = await signedIn();
   const statuses: number[] = [];
@@ -65,11 +80,7 @@ test("an ordinary refresh renews the session through the service", async () => {
 
 test("a refresh whose answer is lost after the service rotated the token keeps the reviewer signed in", async () => {
   const { service } = await signedIn();
-  // The service handles the refresh, but the answer never reaches the page.
-  const lost = new Session(SIGN_IN, localStorage, async (input, init) => {
-    await service(input, init);
-    throw new TypeError("The page closed before the answer arrived.");
-  });
+  const lost = lostSession(service);
   expect(await lost.fetchAccessToken({ forceRefreshToken: true })).toBeNull();
 
   // The page opens again.
@@ -84,10 +95,7 @@ test("a refresh whose answer is lost after the service rotated the token keeps t
 
 test("signing out after a lost refresh ends the session on the service", async () => {
   const { t, service } = await signedIn();
-  const lost = new Session(SIGN_IN, localStorage, async (input, init) => {
-    await service(input, init);
-    throw new TypeError("The page closed before the answer arrived.");
-  });
+  const lost = lostSession(service);
   await lost.fetchAccessToken({ forceRefreshToken: true });
   await new Session(SIGN_IN, localStorage, service).signOut();
   expect(await t.run((ctx) => ctx.db.query("sessions").collect())).toEqual([]);
@@ -95,10 +103,7 @@ test("signing out after a lost refresh ends the session on the service", async (
 
 test("a rename after a lost refresh finishes the refresh first and keeps the reviewer signed in", async () => {
   const { service } = await signedIn();
-  const lost = new Session(SIGN_IN, localStorage, async (input, init) => {
-    await service(input, init);
-    throw new TypeError("The page closed before the answer arrived.");
-  });
+  const lost = lostSession(service);
   await lost.fetchAccessToken({ forceRefreshToken: true });
   const reopened = new Session(SIGN_IN, localStorage, service);
   expect(await reopened.setDisplayName("Dana Kim")).toBe(true);

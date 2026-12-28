@@ -10,6 +10,7 @@ import { createReviewProxy } from "../src/server.ts";
 import { budget } from "../src/limits.ts";
 import { enterSubmitForm, limitedByProxy, passedByProxy, staysInFrame } from "../runtime/shim.ts";
 import { close, listen, PUBLIC_A, testWeb, v4 } from "./fixtures.ts";
+import { ask, DOMAIN, label, lease as frameLease, LOCAL, PUBLIC, randomLabel, RUNTIME } from "./proxy-fixtures.ts";
 
 // How the proxy treats the people it serves, each reproduced against the real
 // handler and pinned connector:
@@ -23,17 +24,7 @@ import { close, listen, PUBLIC_A, testWeb, v4 } from "./fixtures.ts";
 // - a freed read goes to whoever holds the fewest;
 // - the frame's policy lets WebAssembly run and still refuses workers.
 
-const label = (index: number) => `v-${"abcdefghijklmnopqrstuvwxyz234567"[index]!.repeat(26)}`;
-const LABEL = label(0);
-const randomLabel = () => `v-${Array.from({ length: 26 }, () => "abcdefghijklmnopqrstuvwxyz234567"[Math.floor(Math.random() * 32)]).join("")}`;
-const DOMAIN = "review.localhost:5120";
-const config = parseProxyConfig({
-  CRITIQS_PROXY_DOMAIN: `http://${DOMAIN}`,
-  CRITIQS_WEB_ORIGINS: "http://web.localhost:5110",
-  CRITIQS_PROXY_BACKEND: "http://convex.localhost:5111",
-  CRITIQS_PROXY_SECRET: "a-test-secret-that-is-long-enough-to-pass",
-});
-const RUNTIME = "runtime.0123456789abcdef.js";
+const config = parseProxyConfig(LOCAL);
 const MIB = 1024 * 1024;
 
 const SIZED = Buffer.alloc(3 * MIB, 7);
@@ -79,15 +70,8 @@ afterAll(async () => {
   await close(primary);
 });
 
-const lease = (overrides: Partial<MemoryLease> = {}): MemoryLease => ({
-  label: LABEL,
-  linkId: "link-1",
-  leaseId: "lease-1",
-  origin: "http://proto.example.com",
-  assetOrigins: [],
-  expiresAt: Date.now() + 3_600_000,
-  ...overrides,
-});
+const lease = (overrides: Partial<MemoryLease> = {}) =>
+  frameLease({ expiresAt: Date.now() + 3_600_000, ...overrides });
 
 interface Setup {
   config?: ProxyConfig;
@@ -131,14 +115,6 @@ function setup(options: Setup = {}) {
   };
 }
 
-type Ask = RequestInit & { host?: string; dest?: string | null; client?: string };
-const ask = (proxy: ReturnType<typeof setup>["proxy"], path: string, init: Ask = {}) => {
-  const headers = new Headers(init.headers);
-  if (init.dest !== null) headers.set("sec-fetch-dest", init.dest ?? "iframe");
-  const host = init.host ?? `${LABEL}.${DOMAIN}`;
-  headers.set("host", host);
-  return proxy.fetch(new Request(`http://${host}${path}`, { ...init, headers }), { client: init.client ?? "203.0.113.7" });
-};
 const statusOf = async (response: Response | Promise<Response>) => {
   const answer = await response;
   await answer.arrayBuffer().catch(() => undefined);
@@ -224,15 +200,6 @@ describe("every viewer is its own client", () => {
     expect(lookups()).toBe(DEFAULT_LIMITS.lookupMissesPerClient);
   });
 
-  const PUBLIC = {
-    CRITIQS_PROXY_DOMAIN: "https://critiqs-review.net",
-    CRITIQS_WEB_ORIGINS: "https://critiqs.app",
-    CRITIQS_PROXY_BACKEND: "https://brazen-snail-591.convex.site",
-    CRITIQS_PROXY_SECRET: "a-test-secret-that-is-long-enough-to-pass",
-    CRITIQS_PROXY_SIGNING_KEY: "a-signing-key-that-is-long-enough-to-pass",
-    CRITIQS_WEB_RISK_API_KEY: "test-key",
-    CRITIQS_PROXY_COOKIE_ISOLATION: "public-suffix-list",
-  };
   for (const header of ["host", "Host", "cookie", "user-agent", "referer", "origin", "accept", "x-custom-thing"]) {
     test(`${header} can't be the client-address header: a client sets it`, () => {
       expect(() => parseProxyConfig({ ...PUBLIC, CRITIQS_PROXY_CLIENT_IP_HEADER: header })).toThrow("CRITIQS_PROXY_CLIENT_IP_HEADER");
