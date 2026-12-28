@@ -4,13 +4,16 @@
 // a React root in an Astro app goes to the React adapter. The fake Vue, Nuxt
 // and Astro adapters mirror what the real ones (on their framework branches)
 // do in these cases; the React and Next.js adapters are the real ones.
-import { afterEach, expect, mock, test } from "bun:test";
+import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
+import { chooseWiring } from "../bin/app.mjs";
+import * as frameworks from "../bin/frameworks/index.mjs";
 import { next } from "../bin/frameworks/next.mjs";
 import { react } from "../bin/frameworks/react.mjs";
 import type { FrameworkAdapter, Plan, Settings, Usage } from "../bin/frameworks/types.d.mts";
+import { runInit } from "../bin/init.mjs";
 
 const OLD = "js71q5kzssedhq0rp6myv7zdf58gbb1t";
 const NEW = "k57a2b3c4d5e6f7g8h9j0k1m2n3p4q5r";
@@ -180,17 +183,19 @@ const svelte: FrameworkAdapter = {
   manual: () => "Add <Critiqs /> from critiqs-svelte to src/App.svelte.",
 };
 
-// Detection order as in the real registry: meta-frameworks before the libraries they build on.
+const originalFrameworks = { ...frameworks };
 const FRAMEWORKS = [next, nuxt, sveltekit, astro, react, vue, svelte];
-mock.module("../bin/frameworks/index.mjs", () => ({
-  FRAMEWORKS,
-  detectApp: (root: string) => FRAMEWORKS.find((adapter) => adapter.detect(root)) ?? null,
-}));
-const { runInit } = await import("../bin/init.mjs");
-const { chooseWiring } = await import("../bin/app.mjs");
-
 const folders: string[] = [];
+
+beforeEach(() => {
+  mock.module("../bin/frameworks/index.mjs", () => ({
+    FRAMEWORKS,
+    detectApp: (root: string) => FRAMEWORKS.find((adapter) => adapter.detect(root)) ?? null,
+  }));
+});
+
 afterEach(() => {
+  mock.module("../bin/frameworks/index.mjs", () => originalFrameworks);
   for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
 });
 
