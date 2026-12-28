@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { chrome, expectToolbar, fakeBackend, PROJECT, packedDependencies, run, scratch, waitForServer } from "../../../scripts/consumer-kit.ts";
+import { chrome, expectToolbar, fakeBackend, playwright, PROJECT, packedDependencies, run, scratch, waitForServer } from "../../../scripts/consumer-kit.ts";
 import { FRAMEWORKS } from "../../critiqs/bin/frameworks/index.mjs";
 
 const angular = FRAMEWORKS.find((adapter) => adapter.id === "angular")!;
@@ -65,11 +65,7 @@ function addItemRoute(app: string) {
 
 /** Follows the router link to `/items/7` without reloading the page, then counts Critiqs's roots. */
 async function navigateToItem(url: string, name: string): Promise<void> {
-  const tools = await scratch("browser-navigation");
-  // Its own package.json, or npm installs into the nearest parent folder with node_modules.
-  writeFileSync(join(tools, "package.json"), JSON.stringify({ private: true }));
-  await run(["npm", "install", "--no-audit", "--no-fund", "--no-save", "playwright-core@1.57.0"], tools);
-  const { chromium } = await import(join(tools, "node_modules/playwright-core/index.mjs"));
+  const { chromium } = await playwright();
   const browser = await chromium.launch({ executablePath: chrome(), args: ["--no-sandbox"] });
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
@@ -117,44 +113,62 @@ async function checkPage(url: string, name: string): Promise<string> {
   return toolbar;
 }
 
+async function freePort(): Promise<number> {
+  const probe = Bun.serve({ port: 0, fetch: () => new Response() });
+  const port = probe.port!;
+  probe.stop(true);
+  return port;
+}
+
 const servers: { stop: () => void }[] = [backend];
 try {
-  // Zoneless, no server rendering: the build is static files.
-  const browserApp = await createApp("shop", ["--ssr=false"]);
-  await run(["npx", "ng", "build"], browserApp, env);
-  const files = join(browserApp, "dist/shop/browser");
-  assertLazy(files, readFileSync(join(files, "index.html"), "utf8"));
-  const server = Bun.serve({
-    port: 0,
-    async fetch(request) {
-      const path = new URL(request.url).pathname;
-      const file = Bun.file(join(files, path));
-      return path !== "/" && (await file.exists()) ? new Response(file) : new Response(Bun.file(join(files, "index.html")));
-    },
-  });
-  servers.push(server);
-  const zoneless = await checkPage(`http://localhost:${server.port}/`, "angular");
-  await navigateToItem(`http://localhost:${server.port}/`, "angular");
-
-  // zone.js with server-side rendering, rendered for each request by the app's Express server.
-  const ssrApp = await createApp("shop-ssr", ["--ssr", "--zoneless=false"]);
-  const routes = join(ssrApp, "src/app/app.routes.server.ts");
-  writeFileSync(routes, readFileSync(routes, "utf8").replace("RenderMode.Prerender", "RenderMode.Server"));
-  await run(["npx", "ng", "build"], ssrApp, env);
-  const port = 4300 + Math.floor(Math.random() * 600);
-  const node = Bun.spawn(["node", "dist/shop-ssr/server/server.mjs"], { cwd: ssrApp, env: { ...env, PORT: String(port), NG_ALLOWED_HOSTS: "localhost" }, stdout: "pipe", stderr: "pipe" });
-  servers.push({ stop: () => node.kill() });
-  const url = `http://localhost:${port}/`;
-  await waitForServer(url);
-  const html = await (await fetch(url)).text();
-  assert.match(html, /<app-root[^>]*ng-server-context="ssr"/, "the page should be rendered on the server");
-  assert.doesNotMatch(html, /critiqs-root/, "the server render must not add Critiqs");
-  assertLazy(join(ssrApp, "dist/shop-ssr/browser"), html);
-  const ssr = await checkPage(url, "angular-ssr");
-  await navigateToItem(url, "angular-ssr");
-  node.kill();
-  const serverErrors = await new Response(node.stderr).text();
-  assert.equal(serverErrors.trim(), "", serverErrors);
+  const settled = await Promise.allSettled([
+    // Zoneless, no server rendering: the build is static files.
+    (async () => {
+      const browserApp = await createApp("shop", ["--ssr=false"]);
+      await run(["npx", "ng", "build"], browserApp, env);
+      const files = join(browserApp, "dist/shop/browser");
+      assertLazy(files, readFileSync(join(files, "index.html"), "utf8"));
+      const server = Bun.serve({
+        port: 0,
+        async fetch(request) {
+          const path = new URL(request.url).pathname;
+          const file = Bun.file(join(files, path));
+          return path !== "/" && (await file.exists()) ? new Response(file) : new Response(Bun.file(join(files, "index.html")));
+        },
+      });
+      servers.push(server);
+      const toolbar = await checkPage(`http://localhost:${server.port}/`, "angular");
+      await navigateToItem(`http://localhost:${server.port}/`, "angular");
+      return toolbar;
+    })(),
+    // zone.js with server-side rendering, rendered for each request by the app's Express server.
+    (async () => {
+      const ssrApp = await createApp("shop-ssr", ["--ssr", "--zoneless=false"]);
+      const routes = join(ssrApp, "src/app/app.routes.server.ts");
+      writeFileSync(routes, readFileSync(routes, "utf8").replace("RenderMode.Prerender", "RenderMode.Server"));
+      await run(["npx", "ng", "build"], ssrApp, env);
+      const port = await freePort();
+      const node = Bun.spawn(["node", "dist/shop-ssr/server/server.mjs"], { cwd: ssrApp, env: { ...env, PORT: String(port), NG_ALLOWED_HOSTS: "localhost" }, stdout: "pipe", stderr: "pipe" });
+      servers.push({ stop: () => node.kill() });
+      const url = `http://localhost:${port}/`;
+      await waitForServer(url);
+      const html = await (await fetch(url)).text();
+      assert.match(html, /<app-root[^>]*ng-server-context="ssr"/, "the page should be rendered on the server");
+      assert.doesNotMatch(html, /critiqs-root/, "the server render must not add Critiqs");
+      assertLazy(join(ssrApp, "dist/shop-ssr/browser"), html);
+      const toolbar = await checkPage(url, "angular-ssr");
+      await navigateToItem(url, "angular-ssr");
+      node.kill();
+      const serverErrors = await new Response(node.stderr).text();
+      assert.equal(serverErrors.trim(), "", serverErrors);
+      return toolbar;
+    })(),
+  ]);
+  const failures = settled.filter((result): result is PromiseRejectedResult => result.status === "rejected").map((result) => result.reason);
+  if (failures.length === 1) throw failures[0];
+  if (failures.length > 1) throw new AggregateError(failures, `${failures.length} Angular consumer checks failed.`);
+  const [zoneless, ssr] = settled.map((result) => (result as PromiseFulfilledResult<string>).value);
 
   console.log(`Angular: Critiqs's toolbar appears in a zoneless app (${JSON.stringify(zoneless)}) and in a zone.js SSR app (${JSON.stringify(ssr)}); the server render has no Critiqs.`);
 } finally {

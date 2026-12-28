@@ -14,7 +14,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { chrome, expectToolbar, fakeBackend, PROJECT, packedDependencies, run, scratch, waitForServer } from "../../../scripts/consumer-kit.ts";
+import { chrome, expectToolbar, fakeBackend, playwright, PROJECT, packedDependencies, run, scratch, waitForServer } from "../../../scripts/consumer-kit.ts";
 import { FRAMEWORKS } from "../../critiqs/bin/frameworks/index.mjs";
 import type { FrameworkAdapter, Plan, Settings } from "../../critiqs/bin/frameworks/types.d.mts";
 
@@ -53,11 +53,17 @@ function setUp(id: string, app: string, settings: Settings, action: "install" | 
   return plan;
 }
 
+const usedPorts = new Set<number>();
 async function freePort(): Promise<number> {
-  const server = Bun.serve({ port: 0, fetch: () => new Response() });
-  const port = server.port!;
-  server.stop(true);
-  return port;
+  for (;;) {
+    const server = Bun.serve({ port: 0, fetch: () => new Response() });
+    const port = server.port!;
+    server.stop(true);
+    if (!usedPorts.has(port)) {
+      usedPorts.add(port);
+      return port;
+    }
+  }
 }
 
 /** Starts a server in the background and waits until it answers. */
@@ -75,17 +81,9 @@ async function serve(command: string[], cwd: string, port: number, env: Record<s
   };
 }
 
-let playwright: Promise<{ chromium: { launch(options: object): Promise<any> } }> | null = null;
-
-/** Chrome through Playwright, installed once in its own folder (with its own package.json, so npm doesn't climb to a parent). */
+/** Chrome through Playwright, reusing consumer-kit's single cached install. */
 async function withPage<T>(use: (page: any, errors: string[]) => Promise<T>): Promise<T> {
-  playwright ??= (async () => {
-    const tools = await scratch("browser");
-    writeFileSync(join(tools, "package.json"), JSON.stringify({ private: true }));
-    await run(["npm", "install", "--no-audit", "--no-fund", "--no-save", "playwright-core@1.57.0"], tools);
-    return import(join(tools, "node_modules/playwright-core/index.mjs"));
-  })();
-  const { chromium } = await playwright;
+  const { chromium } = await playwright();
   const browser = await chromium.launch({ executablePath: chrome(), args: ["--no-sandbox"] });
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
@@ -158,7 +156,10 @@ async function expectViteEnvDirs(vite: string) {
 const written: Settings = { projectId: { literal: PROJECT }, requireProjectId: true, backend: backend.url };
 const fromEnv = (id: string, app: string): Settings => ({ projectId: { env: adapter(id).env(app, "")! }, requireProjectId: true, backend: backend.url });
 
-try {
+const unset = { ...process.env };
+delete unset.PUBLIC_CRITIQS_PROJECT_ID;
+
+async function checkSvelteVite() {
   // Svelte with Vite.
   await run(["npx", "-y", CREATE_VITE, "vite-app", "--template", "svelte-ts", "--no-interactive"], dir);
   const vite = join(dir, "vite-app");
@@ -183,7 +184,9 @@ try {
   await expectConfiguredToolbar(server.url, "svelte-vite-env");
   await server.stop();
   console.log(`Svelte (Vite): setup added Critiqs; toolbar ${JSON.stringify(viteToolbar)}; none without VITE_CRITIQS_PROJECT_ID; .env folders match Vite's resolveConfig.`);
+}
 
+async function checkSvelteKit() {
   // SvelteKit with adapter-node, a server-rendered page and a prerendered one.
   await run(["npx", "-y", SV, "create", "kit-app", "--template", "minimal", "--types", "ts", "--add", "sveltekit-adapter=adapter:node", "--no-install"], dir);
   const kit = join(dir, "kit-app");
@@ -204,7 +207,7 @@ try {
   await run(["npm", "run", "build"], kit);
   const kitPort = await freePort();
   const start = (env: Record<string, string> = {}) => serve(["node", "build"], kit, kitPort, { PORT: String(kitPort), HOST: "127.0.0.1", ...env });
-  server = await start();
+  let server = await start();
   const ssrHtml = await (await fetch(server.url)).text();
   assert.doesNotMatch(ssrHtml, /critiqs-root/);
   const kitToolbar = await expectConfiguredToolbar(server.url, "sveltekit");
@@ -216,8 +219,6 @@ try {
   assert.deepEqual(plan.writes.map((write) => write.file.slice(kit.length + 1)).sort(), ["src/env.ts", "src/routes/+layout.svelte"]);
   // The starter's own type check passes with the declared variable.
   await run(["npm", "run", "check"], kit);
-  const unset = { ...process.env };
-  delete unset.PUBLIC_CRITIQS_PROJECT_ID;
   await run(["npm", "run", "build"], kit, unset);
   server = await start();
   await expectNoCritiqs(server.url, "h1");
@@ -240,7 +241,9 @@ try {
   });
   await server.stop();
   console.log(`SvelteKit: setup added Critiqs to the root layout; toolbar ${JSON.stringify(kitToolbar)} on server-rendered and prerendered pages; none without PUBLIC_CRITIQS_PROJECT_ID, then shown by the same build started with it, and still one after navigating to /items/42; preloadData rejects /user-details and loads /items/7.`);
+}
 
+async function checkSvelteKit2() {
   // SvelteKit 2, every page prerendered by adapter-static, the project ID from the environment.
   await run(["npx", "-y", SV_KIT2, "create", "kit2-app", "--template", "minimal", "--types", "ts", "--no-add-ons", "--no-install"], dir);
   const kit2 = join(dir, "kit2-app");
@@ -263,7 +266,7 @@ try {
   // Unset: the build succeeds and the static site shows no Critiqs.
   await run(["npm", "run", "build"], kit2, unset);
   assert.match(readFileSync(join(kit2, "build/index.html"), "utf8"), /Welcome to SvelteKit/);
-  server = await preview();
+  let server = await preview();
   await expectNoCritiqs(server.url, "h1");
   await server.stop();
   // Set: the static site takes the value its build had.
@@ -273,6 +276,13 @@ try {
   const kit2Toolbar = await expectConfiguredToolbar(server.url, "sveltekit2-prerendered-env");
   await server.stop();
   console.log(`SvelteKit ${KIT2} (adapter-static, every page prerendered): setup read PUBLIC_CRITIQS_PROJECT_ID in the browser; built with it unset and showed no Critiqs; built with it set and showed the toolbar ${JSON.stringify(kit2Toolbar)}.`);
+}
+
+try {
+  const settled = await Promise.allSettled([checkSvelteVite(), checkSvelteKit(), checkSvelteKit2()]);
+  const failures = settled.filter((result): result is PromiseRejectedResult => result.status === "rejected").map((result) => result.reason);
+  if (failures.length === 1) throw failures[0];
+  if (failures.length > 1) throw new AggregateError(failures, `${failures.length} Svelte consumer checks failed.`);
 } finally {
   for (const child of servers) child.kill();
   backend.stop();
