@@ -630,15 +630,22 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
       },
       insert: async (record) => {
         const id = newId("memberships");
-        (await sql.run("INSERT INTO memberships_with_scope (id, organization_id, user_id, role, project_scope, created_at) VALUES (?, ?, ?, ?, ?, ?)", [
-          id,
+        await sql.run(
+          "INSERT INTO memberships_with_scope (id, organization_id, user_id, role, project_scope, created_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (organization_id, user_id) DO NOTHING",
+          [
+            id,
+            record.organizationId,
+            record.userId,
+            record.role,
+            record.role === "admin" ? "all" : (record.projectScope ?? "all"),
+            record.createdAt,
+          ],
+        );
+        const stored = await sql.get<{ id: string }>("SELECT id FROM memberships_with_scope WHERE organization_id = ? AND user_id = ?", [
           record.organizationId,
           record.userId,
-          record.role,
-          record.role === "admin" ? "all" : (record.projectScope ?? "all"),
-          record.createdAt,
-        ]));
-        return id;
+        ]);
+        return stored?.id ?? id;
       },
       patch: async (id, changes) => patch("memberships_with_scope", id, { role: changes.role, project_scope: changes.projectScope }),
       delete: async (id) => sql.run("DELETE FROM memberships_with_scope WHERE id = ?", [id]),

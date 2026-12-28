@@ -5,6 +5,7 @@ import { createCritiqsHandler, type CritiqsHandler } from "../src/http/index.ts"
 import { CritiqsError } from "../src/errors.ts";
 import type { Plan } from "../src/limits.ts";
 import * as operations from "../src/operations.ts";
+import * as organizations from "../src/organizations.ts";
 import { ORGANIZATION_ONLY, removeMember, removeProjectMember } from "../src/organizations.ts";
 import * as projectDeletion from "../src/project-deletion.ts";
 import {
@@ -1836,6 +1837,459 @@ async function definePostgresTests(adminUrl: string) {
     expect((await store.transaction((s) => s.projectMemberships.find(proj, lee)))?.userId).toBe(lee);
     expect((await store.transaction((s) => s.projectInvites.findPending(proj, "sam@example.com")))?.email).toBe("sam@example.com");
   });
+
+  test("Postgres: concurrent invite acceptance, revocation, and scope changes serialize cleanly on populated tables (Bun.SQL and pg)", async () => {
+    const pg = await openWithPg(await ready, () => import("pg"));
+    closers.push(() => pg.close!());
+    const dana = reviewer("Dana");
+    const lee = reviewer("Lee");
+    const pat = reviewer("Pat");
+    const riley = reviewer("Riley");
+
+    for (const [label, driver] of [["Bun.SQL", shared], ["pg", pg]] as const) {
+      // 1. Concurrent syncReviewer calls accepting an invite on a populated, analyzed memberships_with_scope table
+      // must retry via 40001 instead of leaking a 23505 unique-violation error.
+      const schema = freshSchema();
+      const s1 = await PostgresStore.open(driver, { schema });
+      const s2 = new PostgresStore(driver, { schema });
+      const seedId = await s1.transaction((s) => operations.createProject(s, dana, { name: "Seed", reviewAccess: "organization" }));
+      const orgId = (await s1.transaction((s) => operations.getProject(s, dana, { projectId: seedId }))).organization!.id;
+      const vaultId = await s1.transaction((s) => operations.createProject(s, dana, { organizationId: orgId, name: "Vault", reviewAccess: "invited" }));
+      await s1.transaction((s) => operations.syncReviewer(s, riley));
+      await driver.transaction(async (client) => {
+        await client.query(`SET LOCAL search_path TO "${schema}", pg_temp`);
+        await client.query(`
+          INSERT INTO users (id, token, name, email)
+          SELECT 'u_' || md5('seed-u-' || g), 'https://auth.example|seed-' || g, 'Seed ' || g, 'seed-' || g || '@example.com'
+          FROM generate_series(1, 600) g
+        `);
+        await client.query(
+          `INSERT INTO memberships_with_scope (id, organization_id, user_id, role, project_scope, created_at)
+           SELECT 'b_' || md5('seed-b-' || g), $1, 'u_' || md5('seed-u-' || g), 'member', 'specific', g
+           FROM generate_series(1, 600) g`,
+          [orgId],
+        );
+      });
+      await driver.query(`ANALYZE "${schema}".users, "${schema}".memberships_with_scope`);
+      await s1.transaction((s) =>
+        organizations.inviteMember(s, dana, { organizationId: orgId, email: riley.email!, role: "member", projectScope: "specific", projectIds: [vaultId] }, Date.now()),
+      );
+
+      let arrived = 0;
+      let release!: () => void;
+      const barrier = new Promise<void>((resolve) => (release = resolve));
+      const syncAtBarrier = (store: PostgresStore) =>
+        store.transaction(async (s) => {
+          const wrapped: typeof s = {
+            ...s,
+            memberships: {
+              ...s.memberships,
+              find: async (o, u) => {
+                const res = await s.memberships.find(o, u);
+                if (++arrived === 2) release();
+                if (arrived <= 2) await barrier;
+                return res;
+              },
+            },
+          };
+          return await operations.syncReviewer(wrapped, riley);
+        });
+      const synced = await Promise.all([syncAtBarrier(s1), syncAtBarrier(s2)]);
+      expect([label, synced]).toEqual([label, ["Riley", "Riley"]]);
+      expect((await s1.transaction((s) => operations.getProject(s, riley, { projectId: vaultId }))).name).toBe("Vault");
+
+      // 2. Concurrent invite acceptance vs org removal leaves no membership, no orphan grant, and no resurrection on resync.
+      const rileyId = (await s1.transaction((s) => operations.requireUser(s, riley)))._id;
+      const vault2Id = await s1.transaction((s) => operations.createProject(s, dana, { organizationId: orgId, name: "Vault 2", reviewAccess: "invited" }));
+      const danaId = (await s1.transaction((s) => operations.requireUser(s, dana)))._id;
+      await s1.transaction((s) => s.projectInvites.insert({ organizationId: orgId, projectId: vault2Id, email: riley.email!, invitedBy: danaId, createdAt: Date.now() }));
+      let readInvite!: () => void;
+      const inviteRead = new Promise<void>((resolve) => (readInvite = resolve));
+      let removeDone!: () => void;
+      const waitRemove = new Promise<void>((resolve) => (removeDone = resolve));
+      let firstSync = true;
+      const racingSync = s1.transaction(async (s) => {
+        const isFirst = firstSync;
+        firstSync = false;
+        const wrapped: typeof s = {
+          ...s,
+          projectInvites: {
+            ...s.projectInvites,
+            activeForEmail: async (email, limit) => {
+              const rows = await s.projectInvites.activeForEmail(email, limit);
+              if (isFirst) {
+                readInvite();
+                await waitRemove;
+              }
+              return rows;
+            },
+          },
+        };
+        return await operations.syncReviewer(wrapped, riley);
+      });
+      await inviteRead;
+      await s2.transaction((s) => removeMember(s, dana, { organizationId: orgId, userId: rileyId }));
+      removeDone();
+      await racingSync;
+      await s1.transaction((s) => operations.syncReviewer(s, riley));
+      expect([
+        label,
+        await s1.transaction((s) => s.memberships.find(orgId, rileyId)),
+        await s1.transaction((s) => s.projectMemberships.forUserInOrganization(rileyId, orgId, 10)),
+      ]).toEqual([label, null, []]);
+      await expect(s1.transaction((s) => operations.getProject(s, riley, { projectId: vault2Id }))).rejects.toMatchObject({ code: "forbidden" });
+
+      // 3. Concurrent invite acceptance vs removeProjectMember leaves no project grant after resync.
+      await s1.transaction((s) => organizations.inviteMember(s, dana, { organizationId: orgId, email: pat.email!, role: "member", projectScope: "specific" }, Date.now()));
+      await s1.transaction((s) => operations.syncReviewer(s, pat));
+      const patId = (await s1.transaction((s) => operations.requireUser(s, pat)))._id;
+      await s1.transaction((s) => s.projectInvites.insert({ organizationId: orgId, projectId: vaultId, email: pat.email!, invitedBy: danaId, createdAt: Date.now() }));
+      let patRead!: () => void;
+      const waitPatRead = new Promise<void>((resolve) => (patRead = resolve));
+      let patRevoked!: () => void;
+      const waitPatRevoked = new Promise<void>((resolve) => (patRevoked = resolve));
+      let firstPatSync = true;
+      const racingPatSync = s1.transaction(async (s) => {
+        const isFirst = firstPatSync;
+        firstPatSync = false;
+        const wrapped: typeof s = {
+          ...s,
+          projectInvites: {
+            ...s.projectInvites,
+            activeForEmail: async (email, limit) => {
+              const rows = await s.projectInvites.activeForEmail(email, limit);
+              if (isFirst) {
+                patRead();
+                await waitPatRevoked;
+              }
+              return rows;
+            },
+          },
+        };
+        return await operations.syncReviewer(wrapped, pat);
+      });
+      await waitPatRead;
+      await s2.transaction((s) => removeProjectMember(s, dana, { projectId: vaultId, userId: patId }));
+      patRevoked();
+      await racingPatSync;
+      await s1.transaction((s) => operations.syncReviewer(s, pat));
+      expect(await s1.transaction((s) => s.projectMemberships.find(vaultId, patId))).toBeNull();
+
+      // 4. Concurrent invite acceptance vs projectScope switch ("all" <-> "specific") preserves both changes atomically.
+      await s1.transaction((s) => organizations.inviteMember(s, dana, { organizationId: orgId, email: lee.email!, role: "member", projectScope: "all" }, Date.now()));
+      await s1.transaction((s) => operations.syncReviewer(s, lee));
+      const leeId = (await s1.transaction((s) => operations.requireUser(s, lee)))._id;
+      await s1.transaction((s) => s.projectInvites.insert({ organizationId: orgId, projectId: vaultId, email: lee.email!, invitedBy: danaId, createdAt: Date.now() }));
+      await Promise.all([
+        s1.transaction((s) => operations.syncReviewer(s, lee)),
+        s2.transaction((s) => organizations.setMemberProjectScope(s, dana, { organizationId: orgId, userId: leeId, projectScope: "specific" })),
+      ]);
+      expect((await s1.transaction((s) => s.memberships.find(orgId, leeId)))?.projectScope).toBe("specific");
+      expect(await s1.transaction((s) => s.projectMemberships.find(vaultId, leeId))).not.toBeNull();
+      expect((await s1.transaction((s) => operations.getProject(s, lee, { projectId: vaultId }))).name).toBe("Vault");
+      await expect(s1.transaction((s) => operations.getProject(s, lee, { projectId: seedId }))).rejects.toMatchObject({ code: "forbidden" });
+    }
+  }, 60_000);
+
+  test("Postgres: concurrent addMember, removeMember, invite, deleteProject, and scope changes keep grant counts and invariants exact", async () => {
+    const schema = freshSchema();
+    const s1 = new PostgresStore(shared, { schema });
+    const s2 = new PostgresStore(shared, { schema });
+    const dana = reviewer("Dana");
+    const morgan = reviewer("Morgan");
+    const lee = reviewer("Lee");
+    const pat = reviewer("Pat");
+    const riley = reviewer("Riley");
+
+    const seedId = await s1.transaction((s) => operations.createProject(s, dana, { name: "Seed", reviewAccess: "organization" }));
+    const orgId = (await s1.transaction((s) => operations.getProject(s, dana, { projectId: seedId }))).organization!.id;
+    const now = Date.now();
+    await s1.transaction((s) => organizations.inviteMember(s, dana, { organizationId: orgId, email: morgan.email!, role: "admin" }, now));
+    await s1.transaction((s) => organizations.inviteMember(s, dana, { organizationId: orgId, email: lee.email!, role: "member", projectScope: "all" }, now));
+    await s1.transaction((s) => organizations.inviteMember(s, dana, { organizationId: orgId, email: pat.email!, role: "member", projectScope: "specific" }, now));
+    await s1.transaction((s) => operations.syncReviewer(s, morgan));
+    await s1.transaction((s) => operations.syncReviewer(s, lee));
+    await s1.transaction((s) => operations.syncReviewer(s, pat));
+    const leeId = (await s1.transaction((s) => operations.requireUser(s, lee)))._id;
+    const patId = (await s1.transaction((s) => operations.requireUser(s, pat)))._id;
+
+    const projects: string[] = [];
+    for (let i = 0; i < 12; i++) {
+      projects.push(await s1.transaction((s) => operations.createProject(s, dana, { organizationId: orgId, name: `P${i}`, reviewAccess: "invited" })));
+    }
+    for (const pid of projects.slice(0, 6)) {
+      await s1.transaction((s) => organizations.addProjectMember(s, dana, { projectId: pid, userId: patId }, now));
+    }
+
+    // Concurrent add/remove across projects while a concurrent reader checks getOrganization vs getMemberProjects in one transaction.
+    let stop = false;
+    let observedSnapshots = 0;
+    const reader = (async () => {
+      while (!stop) {
+        const snap = await s2.transaction(async (s) => {
+          const org = await organizations.getOrganization(s, dana, { organizationId: orgId });
+          const view = await organizations.getMemberProjects(s, dana, { organizationId: orgId, userId: patId });
+          return {
+            orgCount: org.members.find((m) => m.userId === patId)!.projectCount!,
+            explicitCount: view.projects.filter((p) => p.explicit).length,
+          };
+        });
+        observedSnapshots++;
+        expect(snap.orgCount).toBe(snap.explicitCount);
+      }
+    })();
+
+    try {
+      await Promise.all([
+        ...projects.slice(6, 12).map((pid, idx) =>
+          (idx % 2 === 0 ? s1 : s2).transaction((s) => organizations.addProjectMember(s, idx % 2 === 0 ? dana : morgan, { projectId: pid, userId: patId }, now)),
+        ),
+        ...projects.slice(0, 6).map((pid, idx) =>
+          (idx % 2 === 0 ? s2 : s1).transaction((s) => removeProjectMember(s, idx % 2 === 0 ? morgan : dana, { projectId: pid, userId: patId })),
+        ),
+      ]);
+    } finally {
+      stop = true;
+      await reader;
+    }
+    expect(observedSnapshots).toBeGreaterThan(0);
+
+    const finalOrg = await s1.transaction((s) => organizations.getOrganization(s, dana, { organizationId: orgId }));
+    const finalView = await s1.transaction((s) => organizations.getMemberProjects(s, dana, { organizationId: orgId, userId: patId }));
+    expect(finalOrg.members.find((m) => m.userId === patId)?.projectCount).toBe(6);
+    expect(finalView.projects.filter((p) => p.explicit)).toHaveLength(6);
+
+    // Duplicate concurrent addProjectMember returns exact [added, already-member] with one row.
+    const dupTarget = projects[0]!;
+    const dupAdded = await Promise.all([
+      s1.transaction((s) => organizations.addProjectMember(s, dana, { projectId: dupTarget, userId: patId }, now)),
+      s2.transaction((s) => organizations.addProjectMember(s, morgan, { projectId: dupTarget, userId: patId }, now)),
+    ]);
+    expect(dupAdded.map((r) => r.status).sort()).toEqual(["added", "already-member"]);
+    expect((await s1.transaction((s) => organizations.getOrganization(s, dana, { organizationId: orgId }))).members.find((m) => m.userId === patId)?.projectCount).toBe(7);
+
+    // Concurrent inviteToProject + inviteMember(projectIds) for the same (projectId, email) produces exactly one pending project invite.
+    await Promise.all([
+      s1.transaction((s) => organizations.inviteToProject(s, dana, { projectId: dupTarget, email: riley.email! }, now)),
+      s2.transaction((s) => organizations.inviteMember(s, morgan, { organizationId: orgId, email: riley.email!, role: "member", projectScope: "specific", projectIds: [dupTarget] }, now)),
+    ]);
+    const pendingRows = await shared.query<{ count: number }>(
+      `SELECT count(*)::int AS count FROM "${schema}".project_invites WHERE project_id = $1 AND email = $2 AND accepted_at IS NULL`,
+      [dupTarget, riley.email!],
+    );
+    expect(pendingRows[0]!.count).toBe(1);
+
+    // Concurrent createProject vs setMemberProjectScope("specific"): either succeeds with an explicit creator row or fails forbidden.
+    const [created, scoped] = await Promise.allSettled([
+      s1.transaction((s) => operations.createProject(s, lee, { organizationId: orgId, name: "Lee Race" })),
+      s2.transaction((s) => organizations.setMemberProjectScope(s, dana, { organizationId: orgId, userId: leeId, projectScope: "specific" })),
+    ]);
+    expect(scoped.status).toBe("fulfilled");
+    if (created.status === "fulfilled") {
+      expect(await s1.transaction((s) => s.projectMemberships.find(created.value, leeId))).not.toBeNull();
+      expect((await s1.transaction((s) => operations.getProject(s, lee, { projectId: created.value }))).isOwner).toBe(true);
+    } else {
+      expect(created.reason).toMatchObject({ code: "forbidden" });
+    }
+
+    // Concurrent addProjectMember vs deleteProject keeps projectCount exact while deleted and after restore.
+    const deleteTarget = projects[2]!;
+    const [addVsDelete, deletedProj] = await Promise.allSettled([
+      s1.transaction((s) => organizations.addProjectMember(s, dana, { projectId: deleteTarget, userId: patId }, now)),
+      s2.transaction((s) => projectDeletion.deleteProject(s, morgan, { projectId: deleteTarget }, now)),
+    ]);
+    expect(deletedProj.status).toBe("fulfilled");
+    const countWhileDeleted = (await s1.transaction((s) => organizations.getOrganization(s, dana, { organizationId: orgId }))).members.find((m) => m.userId === patId)?.projectCount;
+    expect(countWhileDeleted).toBe(7);
+    if (addVsDelete.status === "fulfilled") {
+      await s1.transaction((s) => projectDeletion.restoreProject(s, dana, { projectId: deleteTarget }, now + 10));
+      const countAfterRestore = (await s1.transaction((s) => organizations.getOrganization(s, dana, { organizationId: orgId }))).members.find((m) => m.userId === patId)?.projectCount;
+      expect(countAfterRestore).toBe(8);
+    } else {
+      expect(addVsDelete.reason).toMatchObject({ code: "not-found" });
+    }
+
+    // Concurrent addProjectMember vs removeMember never leaves orphan project_memberships rows.
+    const [addVsRemove, removedOrg] = await Promise.allSettled([
+      s1.transaction((s) => organizations.addProjectMember(s, dana, { projectId: projects[1]!, userId: patId }, now)),
+      s2.transaction((s) => removeMember(s, morgan, { organizationId: orgId, userId: patId })),
+    ]);
+    expect(removedOrg.status).toBe("fulfilled");
+    if (addVsRemove.status === "rejected") expect(addVsRemove.reason).toMatchObject({ code: "not-found" });
+    expect(await s1.transaction((s) => s.projectMemberships.forUserInOrganization(patId, orgId, 50))).toEqual([]);
+  }, 60_000);
+
+  test("Postgres: concurrent projects:withdrawInvite vs invite acceptance is strictly linearizable", async () => {
+    const dana = reviewer("Dana");
+    const riley = reviewer("Riley");
+
+    // Order A: syncReviewer reads the invite, then withdrawProjectInvite commits first -> syncReviewer retries and grants nothing.
+    {
+      const schema = freshSchema();
+      const s1 = new PostgresStore(shared, { schema });
+      const s2 = new PostgresStore(shared, { schema });
+      const projId = await s1.transaction((s) => operations.createProject(s, dana, { name: "Vault", reviewAccess: "invited" }));
+      const orgId = (await s1.transaction((s) => operations.getProject(s, dana, { projectId: projId }))).organization!.id;
+      const invited = await s1.transaction((s) => organizations.inviteToProject(s, dana, { projectId: projId, email: riley.email! }, Date.now()));
+      if (invited.status !== "invited") throw new Error(invited.status);
+      let readDone!: () => void;
+      const waitRead = new Promise<void>((resolve) => (readDone = resolve));
+      let withdrawn!: () => void;
+      const waitWithdrawn = new Promise<void>((resolve) => (withdrawn = resolve));
+      let first = true;
+      const syncing = s1.transaction(async (s) => {
+        const isFirst = first;
+        first = false;
+        const wrapped: typeof s = {
+          ...s,
+          projectInvites: {
+            ...s.projectInvites,
+            activeForEmail: async (email, limit) => {
+              const rows = await s.projectInvites.activeForEmail(email, limit);
+              if (isFirst) {
+                readDone();
+                await waitWithdrawn;
+              }
+              return rows;
+            },
+          },
+        };
+        return await operations.syncReviewer(wrapped, riley);
+      });
+      await waitRead;
+      await s2.transaction((s) => organizations.withdrawProjectInvite(s, dana, { inviteId: invited.inviteId }));
+      withdrawn();
+      await syncing;
+      const rileyId = (await s1.transaction((s) => operations.requireUser(s, riley)))._id;
+      expect(await s1.transaction((s) => s.memberships.find(orgId, rileyId))).toBeNull();
+      expect(await s1.transaction((s) => s.projectMemberships.find(projId, rileyId))).toBeNull();
+      await expect(s1.transaction((s) => operations.getProject(s, riley, { projectId: projId }))).rejects.toMatchObject({ code: "forbidden" });
+    }
+
+    // Order B: withdrawProjectInvite reads the invite, then syncReviewer commits first -> withdrawProjectInvite fails not-found.
+    {
+      const schema = freshSchema();
+      const s1 = new PostgresStore(shared, { schema });
+      const s2 = new PostgresStore(shared, { schema });
+      const projId = await s1.transaction((s) => operations.createProject(s, dana, { name: "Vault", reviewAccess: "invited" }));
+      const invited = await s1.transaction((s) => organizations.inviteToProject(s, dana, { projectId: projId, email: riley.email! }, Date.now()));
+      if (invited.status !== "invited") throw new Error(invited.status);
+      let readDone!: () => void;
+      const waitRead = new Promise<void>((resolve) => (readDone = resolve));
+      let accepted!: () => void;
+      const waitAccepted = new Promise<void>((resolve) => (accepted = resolve));
+      let first = true;
+      const withdrawing = s2.transaction(async (s) => {
+        const isFirst = first;
+        first = false;
+        const wrapped: typeof s = {
+          ...s,
+          projectInvites: {
+            ...s.projectInvites,
+            get: async (id) => {
+              const row = await s.projectInvites.get(id);
+              if (isFirst) {
+                readDone();
+                await waitAccepted;
+              }
+              return row;
+            },
+          },
+        };
+        return await organizations.withdrawProjectInvite(wrapped, dana, { inviteId: invited.inviteId });
+      });
+      await waitRead;
+      await s1.transaction((s) => operations.syncReviewer(s, riley));
+      accepted();
+      await expect(withdrawing).rejects.toMatchObject({ code: "not-found" });
+      expect((await s1.transaction((s) => operations.getProject(s, riley, { projectId: projId }))).name).toBe("Vault");
+    }
+
+    // Live concurrent burst across two stores: every round is strictly either withdraw-won or accept-won.
+    for (let round = 0; round < 6; round++) {
+      const schema = freshSchema();
+      const s1 = new PostgresStore(shared, { schema });
+      const s2 = new PostgresStore(shared, { schema });
+      const projId = await s1.transaction((s) => operations.createProject(s, dana, { name: "Vault", reviewAccess: "invited" }));
+      const invited = await s1.transaction((s) => organizations.inviteToProject(s, dana, { projectId: projId, email: riley.email! }, Date.now()));
+      if (invited.status !== "invited") throw new Error(invited.status);
+      const [wRes, sRes] = await Promise.allSettled([
+        s2.transaction((s) => organizations.withdrawProjectInvite(s, dana, { inviteId: invited.inviteId })),
+        s1.transaction((s) => operations.syncReviewer(s, riley)),
+      ]);
+      expect(sRes.status).toBe("fulfilled");
+      if (wRes.status === "fulfilled") {
+        await expect(s1.transaction((s) => operations.getProject(s, riley, { projectId: projId }))).rejects.toMatchObject({ code: "forbidden" });
+      } else {
+        expect(wRes.reason).toMatchObject({ code: "not-found" });
+        expect((await s1.transaction((s) => operations.getProject(s, riley, { projectId: projId }))).name).toBe("Vault");
+      }
+    }
+  }, 60_000);
+
+  test("Postgres: an active pre-upgrade v5 reader waits atomically across live v5 -> v6 upgrade and fails closed afterward", async () => {
+    const schema = freshSchema();
+    const dana = reviewer("Dana");
+    const danaId = `u_${"1".repeat(32)}`;
+    const orgId = `o_${"3".repeat(32)}`;
+    const projId = `p_${"4".repeat(32)}`;
+    await shared.transaction(async (client) => {
+      await client.query(`CREATE SCHEMA "${schema}"`);
+      await client.query(`SET LOCAL search_path TO "${schema}", pg_temp`);
+      await client.query("CREATE TABLE critiqs_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+      for (const migration of MIGRATIONS.slice(0, 5)) await client.query(migration);
+      await client.query("INSERT INTO critiqs_meta (key, value) VALUES ('schema_version', '5')");
+      await client.query("INSERT INTO users (id, token, name, email, home_organization_id) VALUES ($1, $2, 'Dana', 'dana@example.com', $3)", [danaId, dana.tokenIdentifier, orgId]);
+      await client.query("INSERT INTO organizations (id, name, created_by, created_at) VALUES ($1, 'Dana Org', $2, 1)", [orgId, danaId]);
+      await client.query("INSERT INTO memberships (id, organization_id, user_id, role, created_at) VALUES ($1, $2, $3, 'admin', 1)", [`b_${"6".repeat(32)}`, orgId, danaId]);
+      await client.query("INSERT INTO projects (id, name, tags, created_by, created_at, organization_id, review_access) VALUES ($1, 'Legacy App', '[]', $2, 1, $3, 'organization')", [projId, danaId, orgId]);
+    });
+
+    const staleReader = await openPostgres(await ready);
+    closers.push(() => staleReader.close!());
+    let v5ReadStarted!: () => void;
+    const waitV5Read = new Promise<void>((resolve) => (v5ReadStarted = resolve));
+    let releaseV5!: () => void;
+    const waitReleaseV5 = new Promise<void>((resolve) => (releaseV5 = resolve));
+    let upgraded = false;
+
+    const inFlightV5 = staleReader.transaction(async (client) => {
+      await client.query("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE");
+      await client.query(`SET LOCAL search_path TO "${schema}", pg_temp`);
+      const before = await client.query<{ id: string }>("SELECT id FROM projects WHERE id = $1", [projId]);
+      v5ReadStarted();
+      await waitReleaseV5;
+      const after = await client.query<{ id: string }>("SELECT id FROM projects WHERE id = $1", [projId]);
+      return { before, after, upgradedDuringTx: upgraded };
+    });
+
+    await waitV5Read;
+    const liveUpgrade = PostgresStore.open(shared, { schema }).then((store) => {
+      upgraded = true;
+      return store;
+    });
+    const concurrentV6 = new PostgresStore(shared, { schema }).transaction((s) => operations.getProject(s, dana, { projectId: projId }));
+
+    await Bun.sleep(50);
+    expect(upgraded).toBe(false);
+    releaseV5();
+
+    const v5Outcome = await inFlightV5;
+    expect(v5Outcome).toEqual({ before: [{ id: projId }], after: [{ id: projId }], upgradedDuringTx: false });
+    await liveUpgrade;
+    expect((await concurrentV6).name).toBe("Legacy App");
+
+    // After the live upgrade commits, every subsequent query from the stale v5 server fails closed (SQLSTATE 42P01).
+    for (const table of ["projects", "memberships", "invites"]) {
+      const error = await staleReader
+        .transaction(async (client) => {
+          await client.query(`SET LOCAL search_path TO "${schema}", pg_temp`);
+          return await client.query(`SELECT * FROM ${table} LIMIT 1`);
+        })
+        .catch((caught: unknown) => caught);
+      expect(sqlState(error)).toBe("42P01");
+    }
+  }, 30_000);
 }
 
 /** The schema a test store was given. */
