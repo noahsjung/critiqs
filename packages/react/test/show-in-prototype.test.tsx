@@ -413,7 +413,7 @@ test("content that loads after the restore resolves is waited for", async () => 
   });
   await openFromList(shadow);
   expect(threadWindow(shadow)!.textContent).toContain("Restoring the view…");
-  await until(() => highlighted(shadow));
+  await until(() => highlighted(shadow) && !isDocked(shadow));
 
   expect(highlighted(shadow)).toBe(true);
   expect(isDocked(shadow)).toBe(false);

@@ -398,6 +398,11 @@ test("replacing an anchor or trigger DOM node re-draws pins onto the new live no
   expect(initial.located.hidden).toEqual({ status: "not-found" });
   expect(initial.triggers).toEqual({ hidden: true });
 
+  // A pin is drawn again, then placed once the next frame has measured it.
+  const pinAt = async (selector: string, left: string) => {
+    for (let i = 0; i < 100 && shadow.querySelector<HTMLElement>(selector)?.style.left !== left; i++) await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+  };
+
   // 1. Replace the trigger button with a new DOM node at a different position.
   //    state.triggers stays `{ hidden: true }` (equal measured state!), so PageLink keeps its
   //    state object identity, yet the hint pin MUST move to the new live trigger node.
@@ -405,7 +410,7 @@ test("replacing an anchor or trigger DOM node re-draws pins onto the new live no
   freshTrigger.setAttribute("aria-expanded", "false");
   freshTrigger.getBoundingClientRect = () => new DOMRect(300, 220, 120, 30);
   triggerBtn.replaceWith(freshTrigger);
-  await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+  await pinAt(".pin.hint", "420px");
 
   expect(link.getState()).toBe(initial);
   const hintPin = shadow.querySelector<HTMLButtonElement>(".pin.hint")!;
@@ -423,7 +428,7 @@ test("replacing an anchor or trigger DOM node re-draws pins onto the new live no
   const freshAnchor = button("save");
   freshAnchor.getBoundingClientRect = () => new DOMRect(120, 160, 100, 30);
   oldAnchor.replaceWith(freshAnchor);
-  await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+  await pinAt(".pin:not(.hint)", "220px");
 
   const livePin = shadow.querySelector<HTMLButtonElement>(".pin:not(.hint)")!;
   expect(livePin).not.toBeNull();
