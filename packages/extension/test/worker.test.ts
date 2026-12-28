@@ -206,6 +206,26 @@ test("each start registers Critiqs again for the sites turned on, only after clo
   expect(chrome.runtime.onStartup.count()).toBe(1);
 });
 
+test("a browser restart covers pages already loaded on an automatic site, after storage closes", async () => {
+  const chrome = fakeChrome();
+  const lock = Promise.withResolvers<void>();
+  chrome.storage.local.setAccessLevel = () => lock.promise;
+  chrome.granted.add(sitePattern(ORIGIN));
+  chrome.storage.local.items.set(AUTO_SITES, [ORIGIN]);
+  chrome.behavior.tabs = () => [tabOf(7), tabOf(8, "https://elsewhere.example/"), tabOf(9), tabOf(10), tabOf(11)];
+  chrome.storage.session.items.set("hidden:10", true);
+  chrome.behavior.tab = (id) => id === 11 ? tabOf(id, "https://elsewhere.example/") : tabOf(id);
+  chrome.behavior.tabReply = async (id) => ({ present: id === 9 });
+  startWorker(chrome, BACKEND);
+  chrome.runtime.onStartup.fire();
+  await settle();
+  expect(injections(chrome)).toEqual([]);
+  lock.resolve();
+  await settle(10);
+  expect(injections(chrome)).toEqual(["scripting.executeScript 7 overlay.js"]);
+  expect(chrome.storage.session.items.has("overlay:7")).toBe(false);
+});
+
 test("when Chrome refuses to close storage to content scripts, the worker answers every request with a refusal and hands out nothing", async () => {
   backend = fakeBackend();
   const chrome = fakeChrome();

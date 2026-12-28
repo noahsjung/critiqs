@@ -257,6 +257,7 @@ export function Composer({
     return () => window.removeEventListener("pointerdown", closeOutside, true);
   }, [helpOpen, hidden, shadow, trustedEventsOnly]);
 
+  const waitForCapture = !autoFocus && document.activeElement !== document.body && document.activeElement !== shadow?.host;
   const submit = () => {
     if (body.text.trim() !== "" && !saving) onSubmit();
   };
@@ -307,7 +308,8 @@ export function Composer({
               placeholder="Add a comment. Type @ to mention someone, # to tag."
               aria-label="Comment"
               value={body}
-              autoFocus={autoFocus}
+              autoFocus={!waitForCapture}
+              data-critiqs-awaiting-focus={waitForCapture && !hidden ? "" : undefined}
               onChange={setBody}
             />
             {recordKey !== null && (

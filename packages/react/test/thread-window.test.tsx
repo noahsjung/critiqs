@@ -7,7 +7,7 @@ import type { Deployment } from "../src/deployment.ts";
 import { Session } from "../src/session.ts";
 import { TransportContext } from "../src/transport.ts";
 import { placeBeside } from "../src/ui/Picker.tsx";
-import { freeBounds, type Layout, SIDEBAR_WIDTH, windowLayout } from "../src/ui/ThreadWindow.tsx";
+import { freeBounds, type Layout, SIDEBAR_WIDTH, ThreadWindow, windowLayout } from "../src/ui/ThreadWindow.tsx";
 import { commentField, fieldText, typeInto } from "./comment-field.ts";
 import { type FakeBackend, fakeTransport } from "./fake-transport.tsx";
 
@@ -429,6 +429,25 @@ test("a deletion the backend refuses keeps the thread open and says why", async 
     backend.thread = detail;
     backend.removeThread = undefined;
   }
+});
+
+test("a newly located thread moves beside its target before the next paint", () => {
+  const [target] = prototypePage();
+  host = document.body.appendChild(document.createElement("div"));
+  const shadow = host.attachShadow({ mode: "open" });
+  root = createRoot(shadow);
+  const show = (anchor: Element | null) => act(() => {
+    root!.render(
+      <ThreadWindow anchor={anchor} sidebarOpen={false} host={host!} selectionId={1} returnFocus={null} onClose={() => {}}>
+        {() => "Align the review button"}
+      </ThreadWindow>,
+    );
+  });
+
+  show(null);
+  expect(threadWindow(shadow)!.classList.contains("docked")).toBe(true);
+  show(target!);
+  expect(threadWindow(shadow)!.classList.contains("docked")).toBe(false);
 });
 
 test("selecting a thread in the sidebar keeps the list and opens the thread beside its target", async () => {

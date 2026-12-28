@@ -3,6 +3,7 @@ import { type Deployment, resolveDeployment } from "../../react/src/deployment.t
 import { backendProblem } from "./backend.ts";
 import type { ChromeApi, MessageSender, StorageChange, Tab } from "./chrome.ts";
 import { parseCardRequest } from "./card-protocol.ts";
+import { pageOrigin } from "./lookup.ts";
 import { WINDOW_SESSION_CHANGED } from "./secrets-window.ts";
 import { parseWindowRequest } from "./window-protocol.ts";
 import { BACKEND_URL, isBuiltIn, isPresenceQuestion } from "./config.ts";
@@ -41,7 +42,16 @@ export function startWorker(chrome: ChromeApi, backendUrl: string = BACKEND_URL,
   });
   // Then the sites whose comments show automatically get Critiqs's script back for this browser session: their
   // registrations end with each session, so no Critiqs script runs in a new one before storage is closed.
-  void locked.then(() => (storageClosed ? restoreSites(chrome) : undefined)).catch(() => undefined);
+  void locked.then(async () => {
+    if (!storageClosed) return;
+    const restored = await restoreSites(chrome);
+    if (restored.size === 0) return;
+    // A startup page can load before Chrome registers its script. Registration only covers future loads.
+    for (const tab of await chrome.tabs.query({})) {
+      const site = pageOrigin(tab.url);
+      if (tab.id !== undefined && site !== null && restored.has(site)) await comeBack(tab.id, tab, site);
+    }
+  }).catch(() => undefined);
   // Listening for the browser's start makes Chrome start the worker with it, so those sites work from the first page.
   chrome.runtime.onStartup?.addListener(() => undefined);
 
@@ -217,17 +227,18 @@ export function startWorker(chrome: ChromeApi, backendUrl: string = BACKEND_URL,
     if (change.status === "complete") void comeBack(tabId, tab);
   });
 
-  const comeBack = async (tabId: number, tab: Tab) => {
+  const comeBack = async (tabId: number, tab: Tab, restoredSite?: string) => {
     const { mark, hidden } = await queue(async () => {
       const [open, hide] = [openKey(tabId), hiddenKey(tabId)];
       const items = await chrome.storage.session.get([open, hide]);
       return { mark: items[open] as { origin?: unknown } | undefined, hidden: items[hide] === true };
     });
     if (mark !== undefined && mark.origin !== tabOrigin(tab.url)) return void forgetIfMoved(tabId, tab.url);
-    if (mark === undefined || hidden || !storageClosed) return;
+    if ((mark === undefined && restoredSite === undefined) || hidden || !storageClosed) return;
     // Already there, such as after a change of address within the page, or on a site whose comments show automatically.
     const present = await chrome.tabs.sendMessage(tabId, PRESENT, { frameId: 0 }).catch(() => null);
     if ((present as { present?: unknown } | null)?.present === true) return;
+    if (restoredSite !== undefined && pageOrigin((await chrome.tabs.get(tabId).catch(() => undefined))?.url) !== restoredSite) return;
     await chrome.scripting.executeScript({ target: { tabId }, files: [OVERLAY_SCRIPT] }).catch(() => queue(() => chrome.storage.session.remove(openKey(tabId))));
   };
 

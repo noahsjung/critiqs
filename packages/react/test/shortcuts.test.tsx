@@ -138,6 +138,30 @@ test("the hide-all and side-panel shortcuts match backslash across layouts witho
   expect(panelKey({ key: "|", code: "Backslash", ctrlKey: true, shiftKey: true, isComposing: true })).toBe(false);
 });
 
+test.each(["body", "button"])("typing as soon as the comment box opens with the %s focused writes the whole draft during capture", async (start) => {
+  const { button } = prototypePage();
+  const capture = Promise.withResolvers<Blob | null>();
+  const { shadow } = await harness.mount({
+    backend: { ...backend, mockups: { list: [] } },
+    deployment: { mockups: true },
+    appProps: { supplyCapture: () => capture.promise },
+  });
+  await press(document.body, { key: "c" });
+  if (start === "button") button.focus();
+  await act(async () => void button.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: 50, clientY: 90 })));
+  await frames();
+  try {
+    expect(composer(shadow) !== null).toBe(true);
+    if (start === "button") expect(document.activeElement).toBe(button);
+    for (const key of "move c") await pressLetter(shadow.activeElement ?? document.activeElement!, key);
+    expect(pressed(shadow, "Comment mode")).toBe("true");
+    expect(fieldText(commentField(composer(shadow)!)!)).toBe("move c");
+  } finally {
+    await act(async () => capture.resolve(null));
+    await frames();
+  }
+});
+
 test("V returns to Browse mode and keeps a comment draft; C brings it back; Escape discards it", async () => {
   const { button } = prototypePage();
   const shadow = await mount();
