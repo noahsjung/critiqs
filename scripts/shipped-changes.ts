@@ -122,7 +122,7 @@ export async function shippedChanges(from: Tree, to: Tree, diff: Change[], relea
           reasons.push(`bun.lock changes where the workspace ${name} comes from.`);
           ships(`bun.lock: ${name} ${versions}`, g.bundling(name));
         } else {
-          ships(`bun.lock: ${name} ${versions}`, g.lockReach(name));
+          ships(`bun.lock: ${name} ${versions}`, g.lockEntryReach(name));
         }
       }
       // The workspaces' ranges as bun.lock records them, judged like their manifests.
@@ -227,8 +227,10 @@ interface Graph {
   /** Both commits' root bun.lock, or null when either can't be read. */
   lock: { from: Lock; to: Lock } | null;
   isWorkspace(name: string): boolean;
-  /** The released packages whose files a bun.lock change to `name` can change. */
+  /** The released packages whose `reach` includes `name` (used for patches). */
   lockReach(name: string): string[];
+  /** The released packages whose resolved lockfile entry for `name` changed. */
+  lockEntryReach(name: string): string[];
   /** The released packages that bundle the workspace package `name`, itself included. */
   bundling(name: string): string[];
   /** The released packages a range in the workspace `dir`'s `field` reaches. */
@@ -275,7 +277,17 @@ async function workspaces(from: Tree, to: Tree, released: Map<string, string>): 
     return new Set(found.flat() as string[]);
   };
 
-  const packages = new Map<string, { external: Set<string>; members: Set<string>; bundles: Knowledge; reach: Knowledge }>();
+  interface PackageReach {
+    external: Set<string>;
+    members: Set<string>;
+    bundles: Knowledge;
+    reach: Knowledge;
+    roots: string[];
+    resolvedFrom: Map<string, Set<string>> | null;
+    resolvedTo: Map<string, Set<string>> | null;
+  }
+
+  const packages = new Map<string, PackageReach>();
   for (const [dir, name] of released) {
     const manifest = manifests.get(dir) ?? {};
     // The private workspaces it bundles: those it names with workspace:, and theirs.
@@ -289,15 +301,48 @@ async function workspaces(from: Tree, to: Tree, released: Map<string, string>): 
     const built = [...members].flatMap((member) => [...tools.get(member) ?? []]);
     // The commands its build runs, and every package that provides one of them.
     const commands = runs === null ? [] : providers(new Set([...runs].flatMap(bins)));
-    const reach = bundles === null || runs === null ? null : new Set([...bundles, ...closure([...built, ...runs, ...commands], byName)]);
-    packages.set(dir, { external: runtime(manifest), members, bundles, reach });
+    const roots = [...new Set([...built, ...runs ?? [], ...commands])];
+    const reach = bundles === null || runs === null ? null : new Set([...bundles, ...closure(roots, byName)]);
+    packages.set(dir, { external: runtime(manifest), members, bundles, reach, roots, resolvedFrom: null, resolvedTo: null });
   }
+
+  // Resolve each released package's reachable lockfile entries before and after so
+  // an unrelated workspace adding/hoisting another version of a transitive dep (while
+  // keeping the released package's own resolved entries identical) doesn't false-positive.
+  // Fails closed whenever a reached package isn't resolved on both sides.
+  if (lock !== null) {
+    for (const [, pkg] of packages) {
+      if (pkg.reach === null) continue;
+      const seedMembers = new Set(pkg.members);
+      // Polyglot packages (rails/django/flask) vendor critiqs's built bundle without declaring it in package.json.
+      if (pkg.bundles !== null && pkg.bundles.size > 0) {
+        const critiqsPkg = packages.get("packages/critiqs");
+        if (critiqsPkg !== undefined && [...pkg.bundles].some((dep) => critiqsPkg.bundles?.has(dep))) {
+          for (const member of critiqsPkg.members) seedMembers.add(member);
+        }
+      }
+      pkg.resolvedFrom = resolvedEntries(lock.from, seedMembers, pkg.roots);
+      pkg.resolvedTo = resolvedEntries(lock.to, seedMembers, pkg.roots);
+    }
+  }
+
   const has = (known: Knowledge, name: string) => known === null || known.has(name);
+  const changedForPackage = (pkg: PackageReach, name: string): boolean => {
+    if (!has(pkg.reach, name)) return false;
+    if (pkg.reach === null || pkg.resolvedFrom === null || pkg.resolvedTo === null) return true;
+    const before = pkg.resolvedFrom.get(name);
+    const after = pkg.resolvedTo.get(name);
+    if (before === undefined || after === undefined || before.size === 0 || after.size === 0) return true;
+    if (before.size !== after.size) return true;
+    for (const sig of before) if (!after.has(sig)) return true;
+    return false;
+  };
 
   return {
     lock,
     isWorkspace: (name) => dirOf.has(name),
     lockReach: (name) => [...packages].filter(([, pkg]) => has(pkg.reach, name)).map(([dir]) => dir),
+    lockEntryReach: (name) => [...packages].filter(([, pkg]) => changedForPackage(pkg, name)).map(([dir]) => dir),
     bundling: (name) => [...packages].filter(([, pkg]) => dirOf.has(name) && pkg.members.has(dirOf.get(name)!)).map(([dir]) => dir),
     rangeReach: (dir, field, name) => [...packages].filter(([other, pkg]) => pkg.members.has(dir) && (
       field === "devDependencies"
@@ -306,6 +351,95 @@ async function workspaces(from: Tree, to: Tree, released: Map<string, string>): 
     )).map(([other]) => other),
     unknown,
   };
+}
+
+/** Splits a bun.lock package key into package-name segments (`@scope/pkg` stays one segment). */
+function splitLockKey(key: string): string[] {
+  const parts = key.split("/");
+  const segments: string[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i]!;
+    if (part.startsWith("@") && i + 1 < parts.length) {
+      segments.push(`${part}/${parts[++i]!}`);
+    } else if (part !== "") {
+      segments.push(part);
+    }
+  }
+  return segments;
+}
+
+/** Resolves `depName` from `parentKey` (or workspace name) using bun.lock's nested key layout. */
+function resolveLockKey(packages: Record<string, LockEntry>, parentKey: string | null, depName: string): string | null {
+  if (parentKey !== null) {
+    const segments = splitLockKey(parentKey);
+    for (let len = segments.length; len >= 1; len--) {
+      const candidate = `${segments.slice(0, len).join("/")}/${depName}`;
+      if (candidate in packages) return candidate;
+    }
+  }
+  return depName in packages ? depName : null;
+}
+
+/**
+ * Walks the dependency graph in `lock` starting from `memberDirs` and `extraRoots`,
+ * returning each reachable package name mapped to the set of exact resolved `LockEntry` JSON payloads.
+ */
+function resolvedEntries(lock: Lock, memberDirs: ReadonlySet<string>, extraRoots: readonly string[]): Map<string, Set<string>> {
+  const packages = lock.packages ?? {};
+  const lockWorkspaces = lock.workspaces ?? {};
+  const visited = new Set<string>();
+  const queue: string[] = [];
+  const enqueue = (key: string | null) => {
+    if (key === null || visited.has(key)) return;
+    visited.add(key);
+    queue.push(key);
+  };
+
+  for (const dir of memberDirs) {
+    const ws = lockWorkspaces[dir];
+    if (ws === undefined) continue;
+    const wsParent = ws.name ?? null;
+    for (const field of FIELDS) {
+      for (const dep of Object.keys(ws[field] ?? {})) {
+        enqueue(resolveLockKey(packages, wsParent, dep));
+      }
+    }
+  }
+  for (const root of extraRoots) {
+    for (const dir of memberDirs) {
+      const wsName = lockWorkspaces[dir]?.name ?? null;
+      if (wsName !== null) enqueue(resolveLockKey(packages, wsName, root));
+    }
+    enqueue(resolveLockKey(packages, null, root));
+  }
+
+  while (queue.length > 0) {
+    const key = queue.pop()!;
+    const entry = packages[key];
+    const info = entry?.[2];
+    if (info === undefined) continue;
+    const optionalPeers = new Set(info.optionalPeers ?? []);
+    const deps = [
+      ...Object.keys(info.dependencies ?? {}),
+      ...Object.keys(info.optionalDependencies ?? {}),
+      ...Object.keys(info.peerDependencies ?? {}).filter((peer) => !optionalPeers.has(peer)),
+    ];
+    for (const dep of deps) enqueue(resolveLockKey(packages, key, dep));
+  }
+
+  const byName = new Map<string, Set<string>>();
+  for (const key of visited) {
+    const entry = packages[key];
+    if (entry === undefined) continue;
+    const name = nameOf(entry[0]);
+    let set = byName.get(name);
+    if (set === undefined) {
+      set = new Set();
+      byName.set(name, set);
+    }
+    set.add(JSON.stringify(entry));
+  }
+  return byName;
 }
 
 /** Every package name `roots` depend on through bun.lock. */

@@ -99,6 +99,8 @@ const cases: [string, Record<string, Edit>, Expect, string[]?][] = [
   ["bun.lock: react's registry", { "bun.lock": moveLock("react") }, "patch", ["critiqs"]],
   ["bun.lock: react's integrity", { "bun.lock": reHashLock("react") }, "patch", ["critiqs"]],
   ["bun.lock: esbuild, which convex's own command uses on the user's machine", { "bun.lock": bumpLock("esbuild") }, "free"],
+  ["bun.lock: an unrelated nested version of get-stream added for an unshipped package", { "bun.lock": swap(/^  "packages": \{\n/m, '  "packages": {\n    "unrelated-tool/get-stream": ["get-stream@5.2.0", "", {}, "sha512-AAAA"],\n') }, "free"],
+  ["bun.lock: nested cross-spawn/which that critiqs resolves is bumped", { "bun.lock": swap(/^(\s*"cross-spawn\/which": \["which@)([^"]+)(", )/m, "$1$2-next$3") }, "patch", ["critiqs"]],
   ["bun.lock: esbuild now also provides the tsc command critiqs's build runs", { "bun.lock": swap(/("esbuild": \["esbuild@[^"]+", "", \{[^\n]*"bin": \{ )/, '$1"tsc": "bin/tsc", ') }, "patch", ["critiqs"]],
   // Manifests.
   ["a bundled workspace's range: workspace:* → workspace:^", { "packages/critiqs/package.json": manifestEdit((m) => { m.devDependencies["@critiqs/server"] = "workspace:^"; }) }, "patch"],
