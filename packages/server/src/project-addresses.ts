@@ -14,7 +14,7 @@ import {
 } from "@critiqs/core";
 import { fail } from "./errors.ts";
 import { currentReviewer, projectInfo, requireProject, requireUser } from "./operations.ts";
-import { adoptProject, canReview, projectAccess } from "./organizations.ts";
+import { adoptProject, canReview, effectiveProjectScope, inProjectTeam, legacyProjects, projectAccess } from "./organizations.ts";
 import { siteForms } from "./site-key.ts";
 import { type SiteOptions, siteOrigin } from "./sites.ts";
 import type { Identity, ProjectAddressRecord, ProjectRecord, Store } from "./store.ts";
@@ -243,17 +243,15 @@ export async function listManageableProjects(store: Store, identity: Identity | 
   // Each read returns only projects the person manages: all of an organization's for its admins, and a member's own.
   for (const membership of memberships.slice(0, MAX_MEMBERSHIPS_LISTED)) {
     if (full()) break;
-    const projects =
-      membership.role === "admin"
-        ? await store.projects.inOrganization(membership.organizationId, MAX_MANAGEABLE_PROJECTS + 1)
-        : await store.projects.createdIn(user._id, membership.organizationId, MAX_MANAGEABLE_PROJECTS + 1);
+    const limit = MAX_MANAGEABLE_PROJECTS + 1 - found.size;
+    const projects = membership.role === "admin"
+      ? await store.projects.inOrganization(membership.organizationId, limit)
+      : await store.projects.createdIn(user._id, membership.organizationId, { scope: effectiveProjectScope(membership), deleted: false, limit });
     for (const project of projects) found.set(project._id, project);
   }
   // Projects they created before organizations, until the backfill moves them into one.
   if (!full()) {
-    for (const project of await store.projects.createdIn(user._id, null, MAX_MANAGEABLE_PROJECTS + 1)) {
-      if ((await projectAccess(store, project, user._id)) === "manage") found.set(project._id, project);
-    }
+    for (const project of await legacyProjects(store, user, false, MAX_MANAGEABLE_PROJECTS + 1 - found.size)) found.set(project._id, project);
   }
   if (full()) complete = false;
   const projects = [...found.values()].sort((a, b) => a.name.localeCompare(b.name) || (a._id < b._id ? -1 : 1)).slice(0, MAX_MANAGEABLE_PROJECTS);
@@ -471,5 +469,5 @@ function reviewOrigin(reviewUrl: string): string | null {
 async function mayFind(store: Store, project: ProjectRecord, row: ProjectAddressRecord, userId: string): Promise<"member" | null> {
   if (!isCurrent(project, row)) return null;
   if (!(await canReview(store, project, userId))) return null;
-  return (await store.memberships.find(row.organizationId, userId)) !== null ? "member" : null;
+  return (await inProjectTeam(store, project, userId)) ? "member" : null;
 }

@@ -115,6 +115,24 @@ export function defineWorkspaceContract(name: string, fresh: () => ContractBacke
     expect(await names(backend, dana)).toEqual(["Steady", "Quiet, newer", "Busy", "Quiet, older"]);
   });
 
+  test(`${name}: 201 hidden projects do not crowd out a visible project or mark a workspace incomplete`, async () => {
+    const backend = fresh();
+    const first = await backend.run((s) => ops.createProject(s, dana, { name: "Hidden", reviewAccess: "invited" }));
+    const organizationId = await organizationOf(backend, first);
+    await join(backend, lee, organizationId, "member");
+    await backend.run(async (s) => {
+      const { createdBy } = (await s.projects.get(first))!;
+      for (let i = 1; i <= MAX_WORKSPACE_PROJECTS; i++) {
+        await s.projects.insert({ name: `Hidden ${i}`, tags: [], createdBy, createdAt: i, organizationId, reviewAccess: "invited" });
+      }
+    });
+    const hidden = await workspace(backend, lee);
+    const visible = await create(backend, dana, "Visible", organizationId);
+    const result = await workspace(backend, lee);
+    expect([result.projects.map((p) => p._id), result.complete]).toEqual([[visible], true]);
+    expect(hidden).toEqual({ projects: [], complete: true });
+  });
+
   test(`${name}: a workspace past ${MAX_WORKSPACE_PROJECTS} projects returns that many, marked incomplete`, async () => {
     const backend = fresh();
     const first = await create(backend, dana, "Project 000");

@@ -237,3 +237,22 @@ test("organizations:usage shows members the organization's plan usage, and refus
   await expect(t.withIdentity(reviewer("Lee")).query(api.organizations.usage, { organizationId, day: today() })).rejects.toThrow("Only members of the organization");
   await expect(t.withIdentity(dana).query(api.organizations.usage, { organizationId: projectId as unknown as Id<"organizations">, day: today() })).rejects.toThrow();
 });
+
+test("Convex organization email links an invite-only project only for a recipient with access", async () => {
+  const resend = mockResendFetch();
+  restoreResend = resend.restore;
+  const t = setup();
+  const admin = t.withIdentity(dana);
+  const reviewUrl = "https://private.example/review";
+  const projectId = await admin.mutation(api.projects.create, { name: "Vault", reviewUrl, reviewAccess: "invited" });
+  const organizationId = (await admin.query(api.organizations.mine, {}))[0]!.id;
+  for (const allowed of [true, false]) {
+    await admin.mutation(api.organizations.invite, {
+      organizationId, email: allowed ? "lee@example.com" : "riley@example.com", role: "member", projectId,
+      ...(allowed ? { projectScope: "specific" as const, projectIds: [projectId] } : { projectScope: "all" as const }),
+    });
+    await t.finishAllScheduledFunctions(() => undefined);
+    const { text, html } = resend.sent.at(-1)!.body;
+    expect([text.includes(reviewUrl), html.includes(reviewUrl)]).toEqual([allowed, allowed]);
+  }
+});

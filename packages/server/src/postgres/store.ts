@@ -13,10 +13,21 @@ import { type PgDriver, type PgQueryClient, serializableTransaction, sqlState } 
 // other's work and never claim the same background job twice.
 
 /** Schema version this code writes. Each migration below moves one version forward. */
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
+
+// The schema version advances in the same transaction as the grants. After that,
+// a missing grant can mean revocation, even for a creator who is still a member.
+export const BACKFILL_CREATOR_MEMBERSHIPS = `
+  INSERT INTO project_memberships (id, organization_id, project_id, user_id, added_by, created_at)
+    SELECT 'M_' || pg_catalog.md5(p.id || ':' || p.created_by), p.organization_id, p.id, p.created_by, p.created_by, p.created_at
+    FROM projects_with_access p
+    JOIN memberships_with_scope m ON m.organization_id = p.organization_id AND m.user_id = p.created_by
+    WHERE p.organization_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM critiqs_meta WHERE key = 'schema_version' AND value::integer >= 6)
+    ON CONFLICT (project_id, user_id) DO NOTHING
+`;
 
 /**
- * The tables match SQLite's at its version 29, so the shared store's queries
+ * The tables match SQLite's at its version 30, so the shared store's queries
  * run unchanged: times and counts are `BIGINT` milliseconds, flags are 0 or
  * 1, and lists and objects are JSON text. Search folds case and accents and
  * splits on punctuation, as SQLite's FTS5 tokenizer does.
@@ -515,6 +526,45 @@ export const MIGRATIONS: string[] = [
   // Project-wide default Critiqs startup visibility (null means "remember").
   `
   ALTER TABLE projects ADD COLUMN startup_visibility TEXT;
+  `,
+  // 5 → 6: project-level access scopes, explicit project memberships, and project-scoped invitations.
+  `
+  -- Servers already running the previous schema never recheck its version.
+  -- Retire their table names so they cannot read a restricted project as open
+  -- or accept a scoped invitation as organization-wide access.
+  ALTER TABLE projects RENAME TO projects_with_access;
+  ALTER TABLE memberships RENAME TO memberships_with_scope;
+  ALTER TABLE invites RENAME TO invites_with_scope;
+  ALTER TABLE memberships_with_scope ADD COLUMN project_scope TEXT NOT NULL DEFAULT 'all';
+  ALTER TABLE invites_with_scope ADD COLUMN project_scope TEXT NOT NULL DEFAULT 'all';
+  CREATE TABLE project_memberships (
+    seq BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE,
+    organization_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    added_by TEXT NOT NULL,
+    created_at BIGINT NOT NULL
+  );
+  CREATE UNIQUE INDEX project_memberships_by_project_user ON project_memberships (project_id, user_id);
+  CREATE INDEX project_memberships_by_project ON project_memberships (project_id, seq);
+  CREATE INDEX project_memberships_by_organization_user ON project_memberships (organization_id, user_id, seq);
+  CREATE INDEX project_memberships_by_user ON project_memberships (user_id, seq);
+  CREATE TABLE project_invites (
+    seq BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE,
+    organization_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    email TEXT NOT NULL,
+    invited_by TEXT NOT NULL,
+    created_at BIGINT NOT NULL,
+    accepted_at BIGINT
+  );
+  CREATE INDEX project_invites_by_project_email ON project_invites (project_id, email);
+  CREATE INDEX project_invites_by_project_pending ON project_invites (project_id, accepted_at, seq);
+  CREATE INDEX project_invites_by_organization_pending ON project_invites (organization_id, accepted_at, seq);
+  CREATE INDEX project_invites_by_email_pending ON project_invites (email, accepted_at, seq);
+  ${BACKFILL_CREATOR_MEMBERSHIPS};
   `,
 ];
 

@@ -4,6 +4,7 @@ import type {
   FeedbackFrom,
   OrganizationRole,
   PageRequest,
+  ProjectScope,
   Purpose,
   ReviewAccess,
   Revision,
@@ -176,6 +177,8 @@ export interface MembershipRecord {
   organizationId: string;
   userId: string;
   role: OrganizationRole;
+  /** Which projects a non-admin member can access by default; absent means `"all"`. */
+  projectScope?: ProjectScope;
   createdAt: number;
 }
 
@@ -186,6 +189,30 @@ export interface InviteRecord {
   /** Normalized, as sign-in normalizes addresses. */
   email: string;
   role: OrganizationRole;
+  /** Project scope granted upon acceptance; absent means `"all"`. */
+  projectScope?: ProjectScope;
+  invitedBy: string;
+  createdAt: number;
+  acceptedAt?: number;
+}
+
+/** Explicit membership granting an organization member access to one project. */
+export interface ProjectMembershipRecord {
+  _id: string;
+  organizationId: string;
+  projectId: string;
+  userId: string;
+  addedBy: string;
+  createdAt: number;
+}
+
+/** An emailed invitation granting access to one specific project (and specific-projects org membership if not yet in the org). */
+export interface ProjectInviteRecord {
+  _id: string;
+  organizationId: string;
+  projectId: string;
+  /** Normalized, as sign-in normalizes addresses. */
+  email: string;
   invitedBy: string;
   createdAt: number;
   acceptedAt?: number;
@@ -935,6 +962,8 @@ export interface Store {
       | "tagGroups"
       | "organizations"
       | "invites"
+      | "projectMemberships"
+      | "projectInvites"
       | "developerSends"
       | "projectAgents"
       | "webhooks"
@@ -947,8 +976,7 @@ export interface Store {
     get(id: string): Promise<UserRecord | null>;
     /**
      * The users with these IDs, by ID, leaving out any that don't exist. As for every read by a list of IDs, an ID given
-     * twice is read once, and the map has no useful order: take the order from the list. A search's authors and a batch of
-     * people to mention are the longest lists sent, up to 200; SQL stores split longer ones across statements.
+     * twice is read once, and the map has no useful order: take the order from the list. SQL stores split long lists across statements.
      */
     getMany(ids: string[]): Promise<Map<string, UserRecord>>;
     insert(user: New<UserRecord>): Promise<string>;
@@ -962,14 +990,41 @@ export interface Store {
   memberships: {
     find(organizationId: string, userId: string): Promise<MembershipRecord | null>;
     insert(membership: New<MembershipRecord>): Promise<string>;
-    patch(id: string, changes: Pick<MembershipRecord, "role">): Promise<void>;
+    patch(id: string, changes: Partial<Pick<MembershipRecord, "role" | "projectScope">>): Promise<void>;
     delete(id: string): Promise<void>;
     /** A person's memberships, oldest first; at most `limit`. */
     forUser(userId: string, limit: number): Promise<MembershipRecord[]>;
     /** An organization's admins, oldest first; at most `limit`. */
     admins(organizationId: string, limit: number): Promise<MembershipRecord[]>;
-    /** An organization's memberships, oldest first; at most `limit`. */
-    forOrganization(organizationId: string, limit: number): Promise<MembershipRecord[]>;
+    /** An organization's memberships, oldest first, optionally limited for display. */
+    forOrganization(organizationId: string, limit?: number, includeProjectCounts?: boolean): Promise<(MembershipRecord & { activeProjectCount?: number })[]>;
+  };
+  projectMemberships: {
+    find(projectId: string, userId: string): Promise<ProjectMembershipRecord | null>;
+    insert(membership: New<ProjectMembershipRecord>): Promise<string>;
+    delete(id: string): Promise<void>;
+    /** All explicit members of a project. */
+    forProject(projectId: string): Promise<ProjectMembershipRecord[]>;
+    /** Explicit project memberships for one user in one organization, oldest first; at most `limit`. */
+    forUserInOrganization(userId: string, organizationId: string, limit: number): Promise<ProjectMembershipRecord[]>;
+    /** Atomically removes every explicit project membership for `(organizationId, userId)`. */
+    deleteForUserInOrganization(organizationId: string, userId: string): Promise<void>;
+  };
+  projectInvites: {
+    get(id: string): Promise<ProjectInviteRecord | null>;
+    /** Pending invite for this project and normalized address, if any. */
+    findPending(projectId: string, email: string): Promise<ProjectInviteRecord | null>;
+    insert(invite: New<ProjectInviteRecord>): Promise<string>;
+    patch(id: string, changes: Pick<ProjectInviteRecord, "acceptedAt">): Promise<void>;
+    delete(id: string): Promise<void>;
+    /** Pending invites for a project, oldest first; at most `limit`. */
+    pendingForProject(projectId: string, limit: number): Promise<ProjectInviteRecord[]>;
+    /** Pending invites to active projects in an organization, oldest first; at most `limit`. */
+    pendingForOrganization(organizationId: string, limit: number): Promise<ProjectInviteRecord[]>;
+    /** Oldest pending invites for active projects still in the inviting organization. */
+    activeForEmail(email: string, limit: number): Promise<ProjectInviteRecord[]>;
+    /** Removes all pending project invites for `(organizationId, email)`. */
+    deletePendingForOrganizationEmail(organizationId: string, email: string): Promise<void>;
   };
   invites: {
     get(id: string): Promise<InviteRecord | null>;
@@ -1003,14 +1058,22 @@ export interface Store {
     patch(id: string, changes: ProjectChanges): Promise<void>;
     /** Active (non-deleted) projects a reviewer created, oldest first. */
     listByCreator(userId: string, request: PageRequest): Promise<PageResult<ProjectRecord>>;
-    /** Active (non-deleted) projects a reviewer created in an organization (null: from before organizations), oldest first; at most `limit`. */
-    createdIn(userId: string, organizationId: string | null, limit: number): Promise<ProjectRecord[]>;
+    /** Projects the creator still manages, before the limit. Null organization selects pre-organization projects. */
+    createdIn(
+      userId: string,
+      organizationId: string | null,
+      options: { scope: "admin" | ProjectScope; deleted: boolean; limit: number },
+    ): Promise<ProjectRecord[]>;
     /** An organization's active (non-deleted) projects, oldest first; at most `limit`. */
     inOrganization(organizationId: string, limit: number): Promise<ProjectRecord[]>;
+    /** All active projects and their grants for an admin's report, or visible workspace projects up to the limit. */
+    withMembership(
+      organizationId: string,
+      userId: string,
+      selection: "report" | { scope: ProjectScope; limit: number },
+    ): Promise<{ project: ProjectRecord; explicit: boolean }[]>;
     /** An organization's soft-deleted projects, newest deleted first; at most `limit`. */
     deletedInOrganization(organizationId: string, limit: number): Promise<ProjectRecord[]>;
-    /** Soft-deleted projects a reviewer created in an organization (null: from before organizations), newest deleted first; at most `limit`. */
-    deletedCreatedIn(userId: string, organizationId: string | null, limit: number): Promise<ProjectRecord[]>;
     /** The project whose thumbnail is this stored file, if any. */
     byThumbnailFile(fileId: string): Promise<ProjectRecord | null>;
   };

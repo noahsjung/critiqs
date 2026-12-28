@@ -8,6 +8,8 @@ import type {
   PlanAlertKind,
   PlanAlertRecord,
   ProjectAgentRecord,
+  ProjectInviteRecord,
+  ProjectMembershipRecord,
   ProjectOnboarding,
   MembershipRecord,
   MessageRecord,
@@ -108,8 +110,10 @@ export const PREFIX = {
   projectAgents: "A",
   webhooks: "W",
   webhookDeliveries: "D",
+  projectMemberships: "M",
+  projectInvites: "I",
 } as const;
-export const ID_PATTERN = /^[uptmrsfacdnqghkxwjyobilvezEAWD]_[0-9a-f]{32}$/;
+export const ID_PATTERN = /^[uptmrsfacdnqghkxwjyobilvezEAWDMI]_[0-9a-f]{32}$/;
 
 /**
  * IDs one statement lists at most: SQLite builds from before 3.32 take 999 parameters. A search's longest list fits in
@@ -218,6 +222,7 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
     organizationId: row.organization_id,
     userId: row.user_id,
     role: row.role === "admin" ? "admin" : "member",
+    projectScope: row.project_scope === "specific" ? "specific" : "all",
     createdAt: row.created_at,
   });
   const invite = (row: InviteRow): InviteRecord => ({
@@ -225,6 +230,24 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
     organizationId: row.organization_id,
     email: row.email,
     role: row.role === "admin" ? "admin" : "member",
+    projectScope: row.project_scope === "specific" ? "specific" : "all",
+    invitedBy: row.invited_by,
+    createdAt: row.created_at,
+    ...(row.accepted_at === null ? {} : { acceptedAt: row.accepted_at }),
+  });
+  const projectMembership = (row: ProjectMembershipRow): ProjectMembershipRecord => ({
+    _id: row.id,
+    organizationId: row.organization_id,
+    projectId: row.project_id,
+    userId: row.user_id,
+    addedBy: row.added_by,
+    createdAt: row.created_at,
+  });
+  const projectInvite = (row: ProjectInviteRow): ProjectInviteRecord => ({
+    _id: row.id,
+    organizationId: row.organization_id,
+    projectId: row.project_id,
+    email: row.email,
     invitedBy: row.invited_by,
     createdAt: row.created_at,
     ...(row.accepted_at === null ? {} : { acceptedAt: row.accepted_at }),
@@ -250,7 +273,7 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
     ...(row.review_url === null ? {} : { reviewUrl: row.review_url }),
     ...(row.organization_id === null ? {} : { organizationId: row.organization_id }),
     ...(row.onboarding === null ? {} : { onboarding: JSON.parse(row.onboarding) as ProjectOnboarding }),
-    reviewAccess: row.review_access === "organization" ? "organization" : "anyone",
+    reviewAccess: row.review_access === "organization" ? "organization" : row.review_access === "invited" ? "invited" : "anyone",
     ...(parseStartupVisibility(row.startup_visibility) === undefined ? {} : { startupVisibility: parseStartupVisibility(row.startup_visibility)! }),
     ...(row.connected_at === null ? {} : { connectedAt: row.connected_at }),
     ...(row.connected_origin === null ? {} : { connectedOrigin: row.connected_origin }),
@@ -602,30 +625,129 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
 
     memberships: {
       find: async (organizationId, userId) => {
-        const row = await sql.get<MembershipRow>("SELECT * FROM memberships WHERE organization_id = ? AND user_id = ?", [organizationId, userId]);
+        const row = await sql.get<MembershipRow>("SELECT * FROM memberships_with_scope WHERE organization_id = ? AND user_id = ?", [organizationId, userId]);
         return row === undefined ? null : membership(row);
       },
       insert: async (record) => {
         const id = newId("memberships");
-        (await sql.run("INSERT INTO memberships (id, organization_id, user_id, role, created_at) VALUES (?, ?, ?, ?, ?)", [
-          id,
+        await sql.run(
+          "INSERT INTO memberships_with_scope (id, organization_id, user_id, role, project_scope, created_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (organization_id, user_id) DO NOTHING",
+          [
+            id,
+            record.organizationId,
+            record.userId,
+            record.role,
+            record.role === "admin" ? "all" : (record.projectScope ?? "all"),
+            record.createdAt,
+          ],
+        );
+        const stored = await sql.get<{ id: string }>("SELECT id FROM memberships_with_scope WHERE organization_id = ? AND user_id = ?", [
           record.organizationId,
           record.userId,
-          record.role,
-          record.createdAt,
-        ]));
-        return id;
+        ]);
+        return stored?.id ?? id;
       },
-      patch: async (id, changes) => patch("memberships", id, { role: changes.role }),
-      delete: async (id) => sql.run("DELETE FROM memberships WHERE id = ?", [id]),
+      patch: async (id, changes) => patch("memberships_with_scope", id, { role: changes.role, project_scope: changes.projectScope }),
+      delete: async (id) => sql.run("DELETE FROM memberships_with_scope WHERE id = ?", [id]),
       forUser: async (userId, limit) =>
-        (await sql.all<MembershipRow>("SELECT * FROM memberships WHERE user_id = ? ORDER BY seq LIMIT ?", [userId, limit])).map(membership),
+        (await sql.all<MembershipRow>("SELECT * FROM memberships_with_scope WHERE user_id = ? ORDER BY seq LIMIT ?", [userId, limit])).map(membership),
       admins: async (organizationId, limit) =>
         (await sql
-          .all<MembershipRow>("SELECT * FROM memberships WHERE organization_id = ? AND role = 'admin' ORDER BY seq LIMIT ?", [organizationId, limit]))
+          .all<MembershipRow>("SELECT * FROM memberships_with_scope WHERE organization_id = ? AND role = 'admin' ORDER BY seq LIMIT ?", [organizationId, limit]))
           .map(membership),
-      forOrganization: async (organizationId, limit) =>
-        (await sql.all<MembershipRow>("SELECT * FROM memberships WHERE organization_id = ? ORDER BY seq LIMIT ?", [organizationId, limit])).map(membership),
+      forOrganization: async (organizationId, limit, includeProjectCounts) => {
+        const count = includeProjectCounts
+          ? `, (SELECT COUNT(*) FROM project_memberships m
+              JOIN projects_with_access p ON p.id = m.project_id AND p.organization_id = m.organization_id
+              WHERE m.organization_id = b.organization_id AND m.user_id = b.user_id AND p.deleted_at IS NULL) AS project_count`
+          : "";
+        const rows = await sql.all<MembershipRow & { project_count?: number | string }>(
+          `SELECT b.*${count} FROM memberships_with_scope b WHERE b.organization_id = ? ORDER BY b.seq` + (limit === undefined ? "" : " LIMIT ?"),
+          limit === undefined ? [organizationId] : [organizationId, limit],
+        );
+        return rows.map((row) => row.project_count === undefined ? membership(row) : { ...membership(row), activeProjectCount: Number(row.project_count) });
+      },
+    },
+    projectMemberships: {
+      find: async (projectId, userId) => {
+        const row = await sql.get<ProjectMembershipRow>("SELECT * FROM project_memberships WHERE project_id = ? AND user_id = ?", [projectId, userId]);
+        return row === undefined ? null : projectMembership(row);
+      },
+      insert: async (record) => {
+        const id = newId("projectMemberships");
+        await sql.run(
+          "INSERT INTO project_memberships (id, organization_id, project_id, user_id, added_by, created_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (project_id, user_id) DO NOTHING",
+          [id, record.organizationId, record.projectId, record.userId, record.addedBy, record.createdAt],
+        );
+        const stored = await sql.get<{ id: string }>("SELECT id FROM project_memberships WHERE project_id = ? AND user_id = ?", [
+          record.projectId,
+          record.userId,
+        ]);
+        return stored?.id ?? id;
+      },
+      delete: async (id) => sql.run("DELETE FROM project_memberships WHERE id = ?", [id]),
+      forProject: async (projectId) =>
+        (await sql.all<ProjectMembershipRow>("SELECT * FROM project_memberships WHERE project_id = ?", [projectId])).map(projectMembership),
+      forUserInOrganization: async (userId, organizationId, limit) =>
+        (
+          await sql.all<ProjectMembershipRow>(
+            "SELECT * FROM project_memberships WHERE organization_id = ? AND user_id = ? ORDER BY seq LIMIT ?",
+            [organizationId, userId, limit],
+          )
+        ).map(projectMembership),
+      deleteForUserInOrganization: async (organizationId, userId) =>
+        sql.run("DELETE FROM project_memberships WHERE organization_id = ? AND user_id = ?", [organizationId, userId]),
+    },
+    projectInvites: {
+      get: async (id) => {
+        const row = await sql.get<ProjectInviteRow>("SELECT * FROM project_invites WHERE id = ?", [id]);
+        return row === undefined ? null : projectInvite(row);
+      },
+      findPending: async (projectId, email) => {
+        const row = await sql.get<ProjectInviteRow>(
+          "SELECT * FROM project_invites WHERE project_id = ? AND email = ? AND accepted_at IS NULL ORDER BY seq LIMIT 1",
+          [projectId, email],
+        );
+        return row === undefined ? null : projectInvite(row);
+      },
+      insert: async (record) => {
+        const id = newId("projectInvites");
+        await sql.run(
+          "INSERT INTO project_invites (id, organization_id, project_id, email, invited_by, created_at, accepted_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+          [id, record.organizationId, record.projectId, record.email, record.invitedBy, record.createdAt, record.acceptedAt ?? null],
+        );
+        return id;
+      },
+      patch: async (id, changes) => patch("project_invites", id, { accepted_at: changes.acceptedAt }),
+      delete: async (id) => sql.run("DELETE FROM project_invites WHERE id = ?", [id]),
+      pendingForProject: async (projectId, limit) =>
+        (
+          await sql.all<ProjectInviteRow>(
+            "SELECT * FROM project_invites WHERE project_id = ? AND accepted_at IS NULL ORDER BY seq LIMIT ?",
+            [projectId, limit],
+          )
+        ).map(projectInvite),
+      pendingForOrganization: async (organizationId, limit) =>
+        (
+          await sql.all<ProjectInviteRow>(
+            `SELECT i.* FROM project_invites i
+             JOIN projects_with_access p ON p.id = i.project_id AND p.organization_id = i.organization_id
+             WHERE i.organization_id = ? AND i.accepted_at IS NULL AND p.deleted_at IS NULL ORDER BY i.seq LIMIT ?`,
+            [organizationId, limit],
+          )
+        ).map(projectInvite),
+      activeForEmail: async (email, limit) =>
+        (
+          await sql.all<ProjectInviteRow>(
+            `SELECT i.* FROM project_invites i
+             JOIN projects_with_access p ON p.id = i.project_id AND p.organization_id = i.organization_id
+             JOIN organizations o ON o.id = i.organization_id
+             WHERE i.email = ? AND i.accepted_at IS NULL AND p.deleted_at IS NULL ORDER BY i.seq LIMIT ?`,
+            [email, limit],
+          )
+        ).map(projectInvite),
+      deletePendingForOrganizationEmail: async (organizationId, email) =>
+        sql.run("DELETE FROM project_invites WHERE organization_id = ? AND email = ? AND accepted_at IS NULL", [organizationId, email]),
     },
 
     developerSends: {
@@ -676,11 +798,11 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
 
     invites: {
       get: async (id) => {
-        const row = await sql.get<InviteRow>("SELECT * FROM invites WHERE id = ?", [id]);
+        const row = await sql.get<InviteRow>("SELECT * FROM invites_with_scope WHERE id = ?", [id]);
         return row === undefined ? null : invite(row);
       },
       findPending: async (organizationId, email) => {
-        const row = await sql.get<InviteRow>("SELECT * FROM invites WHERE organization_id = ? AND email = ? AND accepted_at IS NULL ORDER BY seq LIMIT 1", [
+        const row = await sql.get<InviteRow>("SELECT * FROM invites_with_scope WHERE organization_id = ? AND email = ? AND accepted_at IS NULL ORDER BY seq LIMIT 1", [
           organizationId,
           email,
         ]);
@@ -688,34 +810,35 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
       },
       insert: async (record) => {
         const id = newId("invites");
-        (await sql.run("INSERT INTO invites (id, organization_id, email, role, invited_by, created_at, accepted_at) VALUES (?, ?, ?, ?, ?, ?, ?)", [
+        (await sql.run("INSERT INTO invites_with_scope (id, organization_id, email, role, project_scope, invited_by, created_at, accepted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [
           id,
           record.organizationId,
           record.email,
           record.role,
+          record.role === "admin" ? "all" : (record.projectScope ?? "all"),
           record.invitedBy,
           record.createdAt,
           record.acceptedAt ?? null,
         ]));
         return id;
       },
-      patch: async (id, changes) => patch("invites", id, { accepted_at: changes.acceptedAt }),
-      delete: async (id) => sql.run("DELETE FROM invites WHERE id = ?", [id]),
+      patch: async (id, changes) => patch("invites_with_scope", id, { accepted_at: changes.acceptedAt }),
+      delete: async (id) => sql.run("DELETE FROM invites_with_scope WHERE id = ?", [id]),
       pendingForOrganization: async (organizationId, limit) =>
-        (await sql.all<InviteRow>("SELECT * FROM invites WHERE organization_id = ? AND accepted_at IS NULL ORDER BY seq LIMIT ?", [organizationId, limit])).map(invite),
+        (await sql.all<InviteRow>("SELECT * FROM invites_with_scope WHERE organization_id = ? AND accepted_at IS NULL ORDER BY seq LIMIT ?", [organizationId, limit])).map(invite),
       pendingForEmail: async (email, limit) =>
-        (await sql.all<InviteRow>("SELECT * FROM invites WHERE email = ? AND accepted_at IS NULL ORDER BY seq LIMIT ?", [email, limit])).map(invite),
+        (await sql.all<InviteRow>("SELECT * FROM invites_with_scope WHERE email = ? AND accepted_at IS NULL ORDER BY seq LIMIT ?", [email, limit])).map(invite),
     },
 
     projects: {
       get: async (id) => {
-        const row = await sql.get<ProjectRow>("SELECT * FROM projects WHERE id = ?", [id]);
+        const row = await sql.get<ProjectRow>("SELECT * FROM projects_with_access WHERE id = ?", [id]);
         return row === undefined ? null : project(row);
       },
       insert: async (record) => {
         const id = newId("projects");
         (await sql.run(
-          "INSERT INTO projects (id, name, tags, created_by, created_at, review_url, organization_id, onboarding, review_access, startup_visibility, deleted_at, deleted_by, purge_after) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          "INSERT INTO projects_with_access (id, name, tags, created_by, created_at, review_url, organization_id, onboarding, review_access, startup_visibility, deleted_at, deleted_by, purge_after) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
           [
             id,
             record.name,
@@ -735,7 +858,7 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
         return id;
       },
       patch: async (id, changes) =>
-        patch("projects", id, {
+        patch("projects_with_access", id, {
           review_url: changes.reviewUrl,
           organization_id: changes.organizationId,
           review_access: changes.reviewAccess,
@@ -754,23 +877,42 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
           purge_after: changes.deletion === undefined ? undefined : (changes.deletion?.purgeAfter ?? null),
         }),
       listByCreator: async (userId, request) =>
-        page<ProjectRow, ProjectRecord>("SELECT * FROM projects WHERE created_by = ? AND deleted_at IS NULL", [userId], request, project),
-      createdIn: async (userId, organizationId, limit) =>
-        (organizationId === null
-          ? await sql.all<ProjectRow>("SELECT * FROM projects WHERE created_by = ? AND organization_id IS NULL AND deleted_at IS NULL ORDER BY seq LIMIT ?", [userId, limit])
-          : await sql.all<ProjectRow>("SELECT * FROM projects WHERE created_by = ? AND organization_id = ? AND deleted_at IS NULL ORDER BY seq LIMIT ?", [userId, organizationId, limit])
-        ).map(project),
+        page<ProjectRow, ProjectRecord>("SELECT * FROM projects_with_access WHERE created_by = ? AND deleted_at IS NULL", [userId], request, project),
+      createdIn: async (userId, organizationId, { scope, deleted, limit }) => {
+        const params: SqlParam[] = [userId];
+        let query = "SELECT p.* FROM projects_with_access p WHERE p.created_by = ?";
+        if (organizationId === null) query += " AND p.organization_id IS NULL";
+        else {
+          query += " AND p.organization_id = ?";
+          params.push(organizationId);
+        }
+        if (scope !== "admin") {
+          const explicit = "EXISTS (SELECT 1 FROM project_memberships m WHERE m.project_id = p.id AND m.user_id = p.created_by)";
+          query += scope === "specific" ? ` AND ${explicit}` : ` AND (p.review_access IS NULL OR p.review_access <> 'invited' OR ${explicit})`;
+        }
+        query += deleted ? " AND p.deleted_at IS NOT NULL ORDER BY p.deleted_at DESC, p.seq DESC LIMIT ?" : " AND p.deleted_at IS NULL ORDER BY p.seq LIMIT ?";
+        return (await sql.all<ProjectRow>(query, [...params, limit])).map(project);
+      },
       inOrganization: async (organizationId, limit) =>
-        (await sql.all<ProjectRow>("SELECT * FROM projects WHERE organization_id = ? AND deleted_at IS NULL ORDER BY seq LIMIT ?", [organizationId, limit])).map(project),
+        (await sql.all<ProjectRow>("SELECT * FROM projects_with_access WHERE organization_id = ? AND deleted_at IS NULL ORDER BY seq LIMIT ?", [organizationId, limit])).map(project),
+      withMembership: async (organizationId, userId, selection) => {
+        const params: SqlParam[] = [userId, organizationId];
+        let query = `SELECT p.*, m.id AS grant_id FROM projects_with_access p
+          LEFT JOIN project_memberships m ON m.project_id = p.id AND m.organization_id = p.organization_id AND m.user_id = ?
+          WHERE p.organization_id = ? AND p.deleted_at IS NULL`;
+        if (selection !== "report") {
+          query += selection.scope === "specific"
+            ? " AND m.id IS NOT NULL ORDER BY m.seq LIMIT ?"
+            : " AND (p.review_access IS NULL OR p.review_access <> 'invited' OR m.id IS NOT NULL) ORDER BY p.seq LIMIT ?";
+          params.push(selection.limit);
+        }
+        const rows = await sql.all<ProjectRow & { grant_id: string | null }>(query, params);
+        return rows.map((row) => ({ project: project(row), explicit: row.grant_id !== null }));
+      },
       deletedInOrganization: async (organizationId, limit) =>
-        (await sql.all<ProjectRow>("SELECT * FROM projects WHERE organization_id = ? AND deleted_at IS NOT NULL ORDER BY deleted_at DESC, seq DESC LIMIT ?", [organizationId, limit])).map(project),
-      deletedCreatedIn: async (userId, organizationId, limit) =>
-        (organizationId === null
-          ? await sql.all<ProjectRow>("SELECT * FROM projects WHERE created_by = ? AND organization_id IS NULL AND deleted_at IS NOT NULL ORDER BY deleted_at DESC, seq DESC LIMIT ?", [userId, limit])
-          : await sql.all<ProjectRow>("SELECT * FROM projects WHERE created_by = ? AND organization_id = ? AND deleted_at IS NOT NULL ORDER BY deleted_at DESC, seq DESC LIMIT ?", [userId, organizationId, limit])
-        ).map(project),
+        (await sql.all<ProjectRow>("SELECT * FROM projects_with_access WHERE organization_id = ? AND deleted_at IS NOT NULL ORDER BY deleted_at DESC, seq DESC LIMIT ?", [organizationId, limit])).map(project),
       byThumbnailFile: async (fileId) => {
-        const row = await sql.get<ProjectRow>("SELECT * FROM projects WHERE thumbnail_file = ? LIMIT 1", [fileId]);
+        const row = await sql.get<ProjectRow>("SELECT * FROM projects_with_access WHERE thumbnail_file = ? LIMIT 1", [fileId]);
         return row === undefined ? null : project(row);
       },
     },
@@ -1680,7 +1822,27 @@ interface MembershipRow {
   organization_id: string;
   user_id: string;
   role: string;
+  project_scope: string;
   created_at: number;
+}
+interface ProjectMembershipRow {
+  seq: number;
+  id: string;
+  organization_id: string;
+  project_id: string;
+  user_id: string;
+  added_by: string;
+  created_at: number;
+}
+interface ProjectInviteRow {
+  seq: number;
+  id: string;
+  organization_id: string;
+  project_id: string;
+  email: string;
+  invited_by: string;
+  created_at: number;
+  accepted_at: number | null;
 }
 interface DeveloperSendRow {
   seq: number;
@@ -1701,6 +1863,7 @@ interface InviteRow {
   organization_id: string;
   email: string;
   role: string;
+  project_scope: string;
   invited_by: string;
   created_at: number;
   accepted_at: number | null;
@@ -2039,7 +2202,7 @@ export function sqlServerRecords(sql: Sql, store: Store): ServerRecords {
         const unclaimedKey = bootstrapUnclaimedKey(spec.id);
         const marker = await sql.get<{ value: string }>("SELECT value FROM settings WHERE key = ?", [markerKey]);
         const existing = await sql.get<{ id: string; created_by: string; deleted_at: number | null }>(
-          "SELECT id, created_by, deleted_at FROM projects WHERE id = ?",
+          "SELECT id, created_by, deleted_at FROM projects_with_access WHERE id = ?",
           [spec.id],
         );
         if (marker !== undefined || existing !== undefined) {
@@ -2054,11 +2217,11 @@ export function sqlServerRecords(sql: Sql, store: Store): ServerRecords {
           return "existing";
         }
         await sql.run(
-          "INSERT INTO projects (id, name, tags, created_by, created_at, review_url, organization_id, onboarding, review_access, deleted_at, deleted_by, purge_after) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, NULL, NULL, NULL) ON CONFLICT (id) DO NOTHING",
+          "INSERT INTO projects_with_access (id, name, tags, created_by, created_at, review_url, organization_id, onboarding, review_access, deleted_at, deleted_by, purge_after) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, NULL, NULL, NULL) ON CONFLICT (id) DO NOTHING",
           [spec.id, spec.name, JSON.stringify(spec.tags), spec.createdBy, spec.createdAt, spec.reviewUrl ?? null, spec.reviewAccess],
         );
         const inserted = await sql.get<{ created_by: string; deleted_at: number | null }>(
-          "SELECT created_by, deleted_at FROM projects WHERE id = ?",
+          "SELECT created_by, deleted_at FROM projects_with_access WHERE id = ?",
           [spec.id],
         );
         await sql.run("INSERT INTO settings (key, value) VALUES (?, '1') ON CONFLICT (key) DO NOTHING", [markerKey]);
@@ -2075,17 +2238,21 @@ export function sqlServerRecords(sql: Sql, store: Store): ServerRecords {
         const unclaimed = await sql.get<{ value: string }>("SELECT value FROM settings WHERE key = ?", [unclaimedKey]);
         if (unclaimed === undefined) return false;
         const row = await sql.get<{ created_by: string; deleted_at: number | null }>(
-          "SELECT created_by, deleted_at FROM projects WHERE id = ?",
+          "SELECT created_by, deleted_at FROM projects_with_access WHERE id = ?",
           [projectId],
         );
         await sql.run("DELETE FROM settings WHERE key = ?", [unclaimedKey]);
         if (row === undefined || row.deleted_at !== null || row.created_by !== expectedOwner) return false;
-        await sql.run("UPDATE projects SET created_by = ?, organization_id = ? WHERE id = ? AND created_by = ? AND deleted_at IS NULL", [
+        await sql.run("UPDATE projects_with_access SET created_by = ?, organization_id = ? WHERE id = ? AND created_by = ? AND deleted_at IS NULL", [
           userId,
           organizationId,
           projectId,
           expectedOwner,
         ]);
+        await sql.run(
+          "INSERT INTO project_memberships (id, organization_id, project_id, user_id, added_by, created_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (project_id, user_id) DO NOTHING",
+          [newId("projectMemberships"), organizationId, projectId, userId, userId, Date.now()],
+        );
         return true;
       },
     },
@@ -2160,12 +2327,12 @@ export function sqlServerRecords(sql: Sql, store: Store): ServerRecords {
       let projectRow: { id: string } | undefined;
       if (options?.projectId !== undefined) {
         projectRow = await sql.get<{ id: string }>(
-          "SELECT id FROM projects WHERE id = ? AND deleted_at IS NOT NULL AND purge_after IS NOT NULL AND purge_after <= ?",
+          "SELECT id FROM projects_with_access WHERE id = ? AND deleted_at IS NOT NULL AND purge_after IS NOT NULL AND purge_after <= ?",
           [options.projectId, now],
         );
       }
       projectRow ??= await sql.get<{ id: string }>(
-        "SELECT id FROM projects WHERE deleted_at IS NOT NULL AND purge_after IS NOT NULL AND purge_after <= ? ORDER BY purge_after, seq LIMIT 1",
+        "SELECT id FROM projects_with_access WHERE deleted_at IS NOT NULL AND purge_after IS NOT NULL AND purge_after <= ? ORDER BY purge_after, seq LIMIT 1",
         [now],
       );
       if (projectRow === undefined) return { more: false, purgedProjects: 0 };
@@ -2244,6 +2411,8 @@ export function sqlServerRecords(sql: Sql, store: Store): ServerRecords {
         "ai_settings",
         "project_addresses",
         "opened_projects",
+        "project_memberships",
+        "project_invites",
         "webhook_deliveries",
         "webhooks",
         "project_agents",
@@ -2293,10 +2462,10 @@ export function sqlServerRecords(sql: Sql, store: Store): ServerRecords {
         await sql.run("DELETE FROM files WHERE id = ?", [projectRecord.thumbnail.fileId]);
       }
       await releaseProjectCaptureBytes(store, projectRecord);
-      await sql.run("DELETE FROM projects WHERE id = ?", [projectId]);
+      await sql.run("DELETE FROM projects_with_access WHERE id = ?", [projectId]);
 
       const nextDue = await sql.get<{ id: string }>(
-        "SELECT id FROM projects WHERE deleted_at IS NOT NULL AND purge_after IS NOT NULL AND purge_after <= ? LIMIT 1",
+        "SELECT id FROM projects_with_access WHERE deleted_at IS NOT NULL AND purge_after IS NOT NULL AND purge_after <= ? LIMIT 1",
         [now],
       );
       return { more: nextDue !== undefined, purgedProjects: 1 };
@@ -2324,7 +2493,7 @@ export function sqlServerRecords(sql: Sql, store: Store): ServerRecords {
          FROM files f
          WHERE f.created_at < ?
            AND NOT EXISTS (SELECT 1 FROM threads t WHERE t.capture_file = f.id)
-           AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.thumbnail_file = f.id)
+           AND NOT EXISTS (SELECT 1 FROM projects_with_access p WHERE p.thumbnail_file = f.id)
            AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.payload IS NOT NULL AND d.payload LIKE '%' || f.id || '%')
          ORDER BY f.seq ASC
          LIMIT ?`,

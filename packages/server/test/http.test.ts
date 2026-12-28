@@ -88,6 +88,7 @@ test("reports itself as a server in the host app, current with the component", a
     developerEmails: false,
     reviewAccess: true,
     startupVisibility: true,
+    projectAccess: true,
     threadPages: true,
     addressLists: true,
     addressEdits: true,
@@ -403,8 +404,8 @@ test("lists every thread of a project after one access check a request, and refu
   const listed = await riley.api("threads", { projectId });
   expect(listed.body.value.map((thread: { preview: { body: string } }) => thread.preview.body)).toEqual(Array.from({ length: 205 }, (_, i) => `Thread ${i}`));
   expect(statements.filter((sql) => sql.startsWith("SELECT * FROM threads WHERE project_id"))).toHaveLength(2);
-  expect(statements.filter((sql) => sql.includes("FROM memberships"))).toHaveLength(1);
-  expect(statements.filter((sql) => sql.includes("FROM projects"))).toHaveLength(1);
+  expect(statements.filter((sql) => sql.includes("FROM memberships_with_scope"))).toHaveLength(1);
+  expect(statements.filter((sql) => sql.includes("FROM projects_with_access"))).toHaveLength(1);
   // The server pages by itself: a request can't start it from a cursor.
   expect((await riley.api("threads", { projectId, cursor: "1" })).status).toBe(400);
 
@@ -1557,7 +1558,7 @@ test("auto-bootstrap works with host-app identify sign-in and is idempotent acro
     project: { id: BOOTSTRAP_ID, name: "Should Not Overwrite", reviewAccess: "organization", reviewUrl: "https://other.example" },
   });
   handlers.push(restarted);
-  const projectCount = database.query<{ n: number }, []>("SELECT count(*) AS n FROM projects").get()!.n;
+  const projectCount = database.query<{ n: number }, []>("SELECT count(*) AS n FROM projects_with_access").get()!.n;
   expect(projectCount).toBe(1);
   const danaAfter = personBrowser(restarted, "dana");
   expect((await danaAfter.api("project", { projectId: BOOTSTRAP_ID })).body.value).toMatchObject({
@@ -1575,7 +1576,7 @@ test("auto-bootstrap works with host-app identify sign-in and is idempotent acro
     s.projects.patch(BOOTSTRAP_ID, { deletion: { deletedAt: Date.now() - 31 * 24 * 60 * 60_000, deletedBy: "u_actor", purgeAfter: Date.now() - 1000 } }),
   );
   await restarted.purgeExpiredProjects();
-  expect(database.query<{ n: number }, []>("SELECT count(*) AS n FROM projects").get()!.n).toBe(0);
+  expect(database.query<{ n: number }, []>("SELECT count(*) AS n FROM projects_with_access").get()!.n).toBe(0);
   restarted.close();
   const afterPurge = await createCritiqsHandler({
     database: bunDriver(database),
@@ -1584,7 +1585,7 @@ test("auto-bootstrap works with host-app identify sign-in and is idempotent acro
   });
   handlers.push(afterPurge);
   expect((await personBrowser(afterPurge, "lee").api("project", { projectId: BOOTSTRAP_ID })).status).toBe(404);
-  expect(database.query<{ n: number }, []>("SELECT count(*) AS n FROM projects").get()!.n).toBe(0);
+  expect(database.query<{ n: number }, []>("SELECT count(*) AS n FROM projects_with_access").get()!.n).toBe(0);
 });
 
 test("auto-bootstrap never resurrects a pre-existing project after it is deleted and hard-purged", async () => {
@@ -1608,7 +1609,7 @@ test("auto-bootstrap never resurrects a pre-existing project after it is deleted
     s.projects.patch(manualId, { deletion: { deletedAt: Date.now() - 31 * 24 * 60 * 60_000, deletedBy: "u_actor", purgeAfter: Date.now() - 1000 } }),
   );
   await adopted.purgeExpiredProjects();
-  expect(database.query<{ n: number }, []>("SELECT count(*) AS n FROM projects").get()!.n).toBe(0);
+  expect(database.query<{ n: number }, []>("SELECT count(*) AS n FROM projects_with_access").get()!.n).toBe(0);
   adopted.close();
 
   // 3. Restarting with `project: { id: manualId }` must NOT recreate it or let a stranger claim it.
@@ -1619,7 +1620,7 @@ test("auto-bootstrap never resurrects a pre-existing project after it is deleted
   });
   handlers.push(afterPurge);
   expect((await personBrowser(afterPurge, "lee").api("project", { projectId: manualId })).status).toBe(404);
-  expect(database.query<{ n: number }, []>("SELECT count(*) AS n FROM projects").get()!.n).toBe(0);
+  expect(database.query<{ n: number }, []>("SELECT count(*) AS n FROM projects_with_access").get()!.n).toBe(0);
 });
 
 test("auto-bootstrap handles concurrent first-user claim and repeated restarts safely on SQLite", async () => {
@@ -1647,7 +1648,7 @@ test("auto-bootstrap handles concurrent first-user claim and repeated restarts s
     handlers.push(restarted);
     const db = new Database(dbPath, { readonly: true });
     try {
-      expect(db.query<{ n: number }, []>("SELECT count(*) AS n FROM projects").get()!.n).toBe(1);
+      expect(db.query<{ n: number }, []>("SELECT count(*) AS n FROM projects_with_access").get()!.n).toBe(1);
     } finally {
       db.close();
     }
@@ -1976,6 +1977,7 @@ test("only the answer to a change names the version it left, and a change whose 
   await change("markRead", { threadId, seenThrough: Date.now() });
   await change("setNotificationSettings", { projectId, replyEmails: false });
   await change("inviteMember", { organizationId: organization.id, email: "lee@example.com", role: "member" });
+  await change("inviteToProject", { projectId, email: "riley@example.com" });
   await change("savePersonalAiSettings", { enabled: false, mode: "own", provider: "openai", model: "gpt-test" });
 
   const before = await version();
@@ -2159,4 +2161,99 @@ test("loadExport against the HTTP exportPage route still enforces the 200-thread
     ),
   ).rejects.toThrow("Export up to 200 threads at a time.");
   expect(calls).toBeLessThanOrEqual(4);
+});
+
+test("self-hosted HTTP API exposes project-level access, member scope switching, and project-scoped invitations with email delivery", async () => {
+  const { handler, sent } = await server();
+  const dana = await signIn(handler, sent, "dana@example.com", "Dana");
+  const lee = await signIn(handler, sent, "lee@example.com", "Lee");
+  const leeId = (await (await lee.request("/critiqs/me")).json()).reviewer.id as string;
+
+  const projectA = (await dana.api("createProject", { name: "Alpha", reviewUrl: "https://alpha.example", reviewAccess: "invited" })).body.value as string;
+  const orgId = (await dana.api("project", { projectId: projectA })).body.value.organization.id as string;
+  const projectB = (await dana.api("createProject", { name: "Beta", organizationId: orgId, reviewAccess: "organization" })).body.value as string;
+
+  // Extended inviteMember with projectScope: "specific" and projectIds.
+  const orgInvite = await dana.api("inviteMember", {
+    organizationId: orgId,
+    email: "lee@example.com",
+    role: "member",
+    projectScope: "specific",
+    projectIds: [projectA],
+  });
+  expect(orgInvite.status).toBe(200);
+  expect(orgInvite.body.value).toEqual({ status: "invited", email: "sent" });
+
+  // Lee syncs -> joins org as specific member with explicit access to Alpha only.
+  expect((await lee.api("sync", {})).status).toBe(200);
+  expect((await lee.api("project", { projectId: projectA })).status).toBe(200);
+  expect((await lee.api("project", { projectId: projectB })).status).toBe(403);
+
+  // Admin inspects memberProjects & projectAccess.
+  const memberView = await dana.api("memberProjects", { organizationId: orgId, userId: leeId });
+  expect(memberView.status).toBe(200);
+  expect(memberView.body.value).toMatchObject({
+    userId: leeId,
+    role: "member",
+    projectScope: "specific",
+    projects: [
+      { projectId: projectA, hasAccess: true, explicit: true, reason: "invited" },
+      { projectId: projectB, hasAccess: false, explicit: false, reason: "none" },
+    ],
+  });
+
+  // Admin invites external email directly to Alpha -> sends project-specific invite email.
+  const sentBefore = sent.length;
+  const projInvite = await dana.api("inviteToProject", { projectId: projectA, email: "riley@example.com" });
+  expect(projInvite.status).toBe(200);
+  expect(projInvite.body.value).toEqual({ status: "invited", email: "sent" });
+  const inviteMail = sent.slice(sentBefore).find((m) => m.to === "riley@example.com");
+  expect(inviteMail?.subject).toContain("Alpha");
+  expect(inviteMail?.text).not.toContain("Beta");
+
+  // Pending project invite shows in projectAccess and can be withdrawn.
+  const accessBefore = (await dana.api("projectAccess", { projectId: projectA })).body.value;
+  expect(accessBefore.pendingInvites).toHaveLength(1);
+  expect((await dana.api("withdrawProjectInvite", { inviteId: accessBefore.pendingInvites[0]._id })).status).toBe(200);
+  expect((await dana.api("projectAccess", { projectId: projectA })).body.value.pendingInvites).toEqual([]);
+
+  // Admin adds/removes Lee on Beta and switches member project scope.
+  expect((await dana.api("addProjectMember", { projectId: projectB, userId: leeId })).body.value).toEqual({ status: "added" });
+  expect((await lee.api("project", { projectId: projectB })).status).toBe(200);
+  expect((await dana.api("removeProjectMember", { projectId: projectB, userId: leeId })).body.value).toEqual({ status: "removed" });
+  expect((await lee.api("project", { projectId: projectB })).status).toBe(403);
+
+  expect((await dana.api("setMemberProjectScope", { organizationId: orgId, userId: leeId, projectScope: "all" })).status).toBe(200);
+  expect((await lee.api("project", { projectId: projectB })).status).toBe(200);
+});
+
+test("HTTP organization email links an invite-only project only for a recipient with access", async () => {
+  const { handler, sent } = await server();
+  const dana = await signIn(handler, sent, "dana@example.com", "Dana");
+  const reviewUrl = "https://private.example/review";
+  const projectId = (await dana.api("createProject", { name: "Vault", reviewUrl, reviewAccess: "invited" })).body.value;
+  const organizationId = (await dana.api("project", { projectId })).body.value.organization.id;
+  for (const allowed of [true, false]) {
+    const response = await dana.api("inviteMember", {
+      organizationId, email: allowed ? "lee@example.com" : "riley@example.com", role: "member", projectId,
+      ...(allowed ? { projectScope: "specific", projectIds: [projectId] } : { projectScope: "all" }),
+    });
+    expect(response.body.value).toEqual({ status: "invited", email: "sent" });
+    const { text, html } = sent.at(-1)!;
+    expect([text.includes(reviewUrl), html!.includes(reviewUrl)]).toEqual([allowed, allowed]);
+  }
+});
+
+test("HTTP applies the invitation limit to distinct project IDs", async () => {
+  const { handler, sent } = await server();
+  const dana = await signIn(handler, sent, "dana@example.com", "Dana");
+  const projectId = (await dana.api("createProject", { name: "Vault", reviewAccess: "invited" })).body.value;
+  const organizationId = (await dana.api("project", { projectId })).body.value.organization.id;
+  const invite = (projectIds: unknown[]) => dana.api("inviteMember", {
+    organizationId, email: "lee@example.com", role: "member", projectScope: "specific", projectIds,
+  });
+  expect((await invite([1])).status).toBe(400);
+  expect((await invite(Array(101).fill(projectId))).status).toBe(200);
+  expect((await invite(Array.from({ length: 101 }, (_, i) => String(i)))).body.error?.message).toContain("at most 100 projects");
+  expect((await dana.api("projectAccess", { projectId })).body.value.pendingInvites).toHaveLength(1);
 });

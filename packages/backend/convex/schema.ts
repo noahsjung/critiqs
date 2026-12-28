@@ -81,6 +81,10 @@ export default defineSchema({
     organizationId: v.id("organizations"),
     userId: v.id("users"),
     role: v.union(v.literal("admin"), v.literal("member")),
+    /** Admin reporting only. Explicit grants remain the authority for access. */
+    activeProjectCount: v.optional(v.number()),
+    /** Which projects a non-admin member can access by default; absent means `"all"`. */
+    projectScope: v.optional(v.union(v.literal("all"), v.literal("specific"))),
     createdAt: v.number(),
   })
     .index("by_organization_user", ["organizationId", "userId"])
@@ -93,12 +97,42 @@ export default defineSchema({
     /** Normalized, as sign-in normalizes addresses. */
     email: v.string(),
     role: v.union(v.literal("admin"), v.literal("member")),
+    /** Project scope granted upon acceptance; absent means `"all"`. */
+    projectScope: v.optional(v.union(v.literal("all"), v.literal("specific"))),
     invitedBy: v.id("users"),
     createdAt: v.number(),
     acceptedAt: v.optional(v.number()),
   })
     .index("by_organization_email", ["organizationId", "email"])
     .index("by_email", ["email"])
+    .index("by_organization_pending", ["organizationId", "acceptedAt"])
+    .index("by_email_pending", ["email", "acceptedAt"]),
+
+  /** Explicit membership granting an organization member access to one project. */
+  projectMemberships: defineTable({
+    organizationId: v.id("organizations"),
+    projectId: v.id("projects"),
+    userId: v.id("users"),
+    addedBy: v.id("users"),
+    createdAt: v.number(),
+  })
+    .index("by_project_user", ["projectId", "userId"])
+    .index("by_project", ["projectId"])
+    .index("by_organization_user", ["organizationId", "userId"])
+    .index("by_user", ["userId"]),
+
+  /** An emailed invitation granting access to one specific project. */
+  projectInvites: defineTable({
+    organizationId: v.id("organizations"),
+    projectId: v.id("projects"),
+    /** Normalized, as sign-in normalizes addresses. */
+    email: v.string(),
+    invitedBy: v.id("users"),
+    createdAt: v.number(),
+    acceptedAt: v.optional(v.number()),
+  })
+    .index("by_project_email", ["projectId", "email"])
+    .index("by_project_pending", ["projectId", "acceptedAt"])
     .index("by_organization_pending", ["organizationId", "acceptedAt"])
     .index("by_email_pending", ["email", "acceptedAt"]),
 
@@ -136,8 +170,10 @@ export default defineSchema({
     organizationId: v.optional(v.id("organizations")),
     /** Present when the project was created in onboarding with at least one answer. */
     onboarding: v.optional(projectOnboardingValidator),
-    /** Who can review it: anyone who signs in, or only members of its organization. Absent means anyone. */
-    reviewAccess: v.optional(v.union(v.literal("anyone"), v.literal("organization"))),
+    /** Missing on projects predating explicit creator grants. Kept after revocation. */
+    creatorMembershipInitialized: v.optional(v.boolean()),
+    /** Who can review it: anyone who signs in, members of its organization, or invited people only. Absent means anyone. */
+    reviewAccess: v.optional(v.union(v.literal("anyone"), v.literal("organization"), v.literal("invited"))),
     /** Default Critiqs startup visibility: remember last state, always visible, or always hidden. Absent means remember. */
     startupVisibility: v.optional(v.union(v.literal("remember"), v.literal("visible"), v.literal("hidden"))),
     /** When Critiqs first loaded on a page with this project's ID, and that page's origin (`projects:reportConnected`). */

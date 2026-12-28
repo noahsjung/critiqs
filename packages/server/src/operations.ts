@@ -40,7 +40,21 @@ import { installedOn, siteLoads } from "./installs.ts";
 import { siteOf } from "./site-key.ts";
 import { planFor, requireRoom, usageDay, usageSummary, useQuota } from "./limits.ts";
 import { checkThreadMockup } from "./mockups.ts";
-import { acceptPendingInvites, canOpenThreadPage, canReview, homeOrganization, isProjectDeleted, ORGANIZATION_ONLY, projectAccess, projectQuota, projectRole } from "./organizations.ts";
+import {
+  acceptPendingInvites,
+  adoptProject,
+  canOpenThreadPage,
+  canReview,
+  effectiveProjectScope,
+  homeOrganization,
+  inProjectTeam,
+  INVITED_ONLY,
+  isProjectDeleted,
+  ORGANIZATION_ONLY,
+  projectAccess,
+  projectQuota,
+  projectRole,
+} from "./organizations.ts";
 import {
   changePreferences,
   enqueueMentions,
@@ -204,7 +218,9 @@ export async function requireProject(store: Store, viewer: Viewer, projectId: st
   const id = store.normalizeId("projects", projectId);
   const project = id === null ? null : await store.projects.get(id);
   if (project === null || isProjectDeleted(project)) fail("not-found", "This project does not exist.");
-  if (!(await canReview(store, project, viewer?._id ?? null))) fail("forbidden", ORGANIZATION_ONLY);
+  if (!(await canReview(store, project, viewer?._id ?? null))) {
+    fail("forbidden", project.reviewAccess === "invited" ? INVITED_ONLY : ORGANIZATION_ONLY);
+  }
   return project;
 }
 
@@ -287,13 +303,18 @@ export async function createProject(
   if (name === "") fail("invalid", "A project needs a name.");
   if (name.length > MAX_PROJECT_NAME_LENGTH) fail("invalid", `A project's name can have at most ${MAX_PROJECT_NAME_LENGTH} characters.`);
   const reviewAccess = args.reviewAccess ?? "organization";
-  if (!REVIEW_ACCESS.includes(reviewAccess)) fail("invalid", "Choose anyone who signs in, or members of the organization.");
+  if (!REVIEW_ACCESS.includes(reviewAccess)) fail("invalid", "Choose anyone who signs in, members of the organization, or invited people only.");
   if (args.startupVisibility !== undefined && !STARTUP_VISIBILITIES.includes(args.startupVisibility)) {
     fail("invalid", "Choose remember, visible, or hidden.");
   }
   const reviewUrl = args.reviewUrl == null ? null : validReviewUrl(args.reviewUrl.trim());
   const onboarding = projectOnboarding(args.onboarding, args.stack);
-  const organization = args.organizationId === undefined ? await homeOrganization(store, user, now) : await chosenOrganization(store, user, args.organizationId);
+  const organization = args.organizationId === undefined ? await homeOrganization(store, user, now) : await chosenOrganization(store, args.organizationId);
+  const creatorMembership = await store.memberships.find(organization._id, user._id);
+  if (creatorMembership === null) fail("forbidden", "You can create projects only in organizations you belong to.");
+  if (effectiveProjectScope(creatorMembership) === "specific") {
+    fail("forbidden", "Members with specific project access cannot create new projects in this organization. Ask an organization admin for access.");
+  }
   await useQuota(store, { plan: await planFor(store, organization), metric: "projects", accountId: organization._id, projectId: null, now });
   const projectId = await store.projects.insert({
     name,
@@ -305,6 +326,13 @@ export async function createProject(
     ...(args.startupVisibility === undefined ? {} : { startupVisibility: args.startupVisibility }),
     ...(reviewUrl === null ? {} : { reviewUrl }),
     ...(onboarding === null ? {} : { onboarding }),
+  });
+  await store.projectMemberships.insert({
+    organizationId: organization._id,
+    projectId,
+    userId: user._id,
+    addedBy: user._id,
+    createdAt: now,
   });
   // Expired keys go as the person creates projects, so what's kept stays bounded by how many they create in a day.
   await store.projectCreations.removeBefore(user._id, now - CREATE_KEY_MS, 20);
@@ -325,12 +353,10 @@ function projectOnboarding(answers: ProjectAnswersInput | undefined, stack: stri
   return Object.keys(kept).length === 0 ? null : kept;
 }
 
-async function chosenOrganization(store: Store, user: UserRecord, organizationId: string) {
+async function chosenOrganization(store: Store, organizationId: string) {
   const id = store.normalizeId("organizations", organizationId);
   const organization = id === null ? null : await store.organizations.get(id);
-  if (organization === null || (await store.memberships.find(organization._id, user._id)) === null) {
-    fail("forbidden", "You can create projects only in organizations you belong to.");
-  }
+  if (organization === null) fail("forbidden", "You can create projects only in organizations you belong to.");
   return organization;
 }
 
@@ -349,19 +375,39 @@ export async function setReviewUrl(
 }
 
 /**
- * Who can review the project: anyone who signs in, or only members of its
- * organization. Only those who manage the project may change it. Someone
+ * Who can review the project: anyone signed in, its organization, or only
+ * invited people and admins. Only project managers may change it. Someone
  * invited to the organization joins when they next sign in.
  */
 export async function setReviewAccess(
   store: Store,
   identity: Identity | null,
   args: { projectId: string; reviewAccess: ReviewAccess },
+  now = Date.now(),
 ): Promise<void> {
   const user = await requireUser(store, identity);
-  const project = await requireProject(store, user, args.projectId);
+  let project = await requireProject(store, user, args.projectId);
   await requireManager(store, project, user._id, "Only the project's owners can change who can review it.");
-  if (!REVIEW_ACCESS.includes(args.reviewAccess)) fail("invalid", "Choose anyone who signs in, or members of the organization.");
+  if (!REVIEW_ACCESS.includes(args.reviewAccess)) fail("invalid", "Choose anyone who signs in, members of the organization, or invited people only.");
+  if (args.reviewAccess === "invited" && project.organizationId === undefined) {
+    await adoptProject(store, project._id, now);
+    project = (await store.projects.get(project._id)) ?? project;
+  }
+  if (args.reviewAccess === "invited" && project.organizationId !== undefined) {
+    // Only preserve access for a creator who currently belongs to the project team (never re-add a creator whom an admin already removed).
+    if (
+      (await inProjectTeam(store, project, project.createdBy)) &&
+      (await store.projectMemberships.find(project._id, project.createdBy)) === null
+    ) {
+      await store.projectMemberships.insert({
+        organizationId: project.organizationId,
+        projectId: project._id,
+        userId: project.createdBy,
+        addedBy: user._id,
+        createdAt: now,
+      });
+    }
+  }
   if ((project.reviewAccess ?? "anyone") !== args.reviewAccess) await store.projects.patch(project._id, { reviewAccess: args.reviewAccess });
 }
 
