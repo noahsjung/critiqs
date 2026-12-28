@@ -511,7 +511,7 @@ function isAllowedLocalHostHeader(hostHeader: string | undefined): boolean {
 }
 
 function hasHiddenPathSegment(decodedPath: string): boolean {
-  return decodedPath.split("/").some((segment) => segment.startsWith("."));
+  return decodedPath.split(/[\\/]/).some((segment) => segment.startsWith("."));
 }
 
 function handleStaticRequest(canonicalRoot: string, req: IncomingMessage, res: ServerResponse): void {

@@ -88,22 +88,34 @@ function runShellPathProbe(
       (result.error !== undefined &&
         "code" in result.error &&
         result.error.code === "ETIMEDOUT");
-    if (timedOut || result.status !== 0 || typeof result.stdout !== "string") {
-      return { path: null, timedOut };
+    // Check for the complete marked PATH before discarding stdout on timeout:
+    // a background job in a profile can hold stdout open after printf finishes.
+    if (typeof result.stdout === "string") {
+      const marked = extractMarkedPath(result.stdout);
+      if (marked !== null && (result.status === 0 || timedOut)) {
+        return { path: marked, timedOut: false };
+      }
     }
-    return { path: extractMarkedPath(result.stdout), timedOut: false };
+    return { path: null, timedOut };
   } catch {
     return { path: null, timedOut: false };
   }
 }
 
-function probeLoginShellPath(shell: string, env: NodeJS.ProcessEnv, timeoutMs: number): string | null {
+function probeLoginShellPath(
+  shell: string,
+  env: NodeJS.ProcessEnv,
+  timeoutMs: number,
+): { path: string | null; timedOut: boolean } {
   // Interactive login shell (-ilc) picks up ~/.zshrc / ~/.bashrc toolchain
-  // managers such as nvm and fnm; fall back to non-interactive -lc if it fails
-  // quickly (not on timeout, so a slow startup file never double-blocks).
+  // managers such as nvm and fnm; fall back to non-interactive -lc when -ilc
+  // fails or times out (for example, a slow interactive ~/.bashrc). SIGKILL
+  // bounds each probe to `timeoutMs`.
   const interactive = runShellPathProbe(shell, "-ilc", env, timeoutMs);
-  if (interactive.path !== null || interactive.timedOut) return interactive.path;
-  return runShellPathProbe(shell, "-lc", env, timeoutMs).path;
+  if (interactive.path !== null) return interactive;
+  const login = runShellPathProbe(shell, "-lc", env, timeoutMs);
+  if (login.path !== null) return login;
+  return { path: null, timedOut: interactive.timedOut || login.timedOut };
 }
 
 /**
@@ -131,14 +143,18 @@ export function resolveLoginShellPath(options: ResolvePathOptions = {}): string 
   }
 
   const timeoutMs = options.timeoutMs ?? 2000;
-  const probed = isExecutableFile(shell) ? probeLoginShellPath(shell, env, timeoutMs) : null;
+  const probe = isExecutableFile(shell)
+    ? probeLoginShellPath(shell, env, timeoutMs)
+    : { path: null, timedOut: false };
   const parts: string[] = [];
-  if (probed !== null) parts.push(...probed.split(delimiter));
+  if (probe.path !== null) parts.push(...probe.path.split(delimiter));
   if (basePath !== "") parts.push(...basePath.split(delimiter));
   parts.push(...commonToolDirs(home));
 
   const resolved = dedupePathEntries(parts, delimiter);
-  if (!options.bypassCache) {
+  // Avoid caching fallback results when the shell probe timed out so a one-off
+  // slow startup does not poison PATH for the lifetime of the app.
+  if (!options.bypassCache && !probe.timedOut) {
     cachedPaths.set(cacheKey, resolved);
   }
   return resolved;

@@ -940,7 +940,7 @@ describe("previewCritiqsInstall and applyCritiqsInstall", () => {
     expect(resolved).not.toContain("__CDW_PATH_");
   });
 
-  test("terminates a slow interactive login shell probe within timeout using SIGKILL", () => {
+  test("terminates a slow interactive login shell probe within timeout using SIGKILL and does not cache timeouts", () => {
     const dir = makeTempDir("critiqs-slow-shell-");
     writeFileSync(join(dir, ".bash_profile"), "sleep 8\n", "utf8");
     const bashPath = existsSync("/bin/bash") ? "/bin/bash" : "/usr/bin/bash";
@@ -952,13 +952,74 @@ describe("previewCritiqsInstall and applyCritiqsInstall", () => {
       platform: "linux",
       home: dir,
       timeoutMs: 300,
-      bypassCache: true,
       env: { SHELL: bashPath, PATH: "/usr/bin:/bin", HOME: dir },
     });
     const elapsedMs = Date.now() - start;
 
     expect(elapsedMs).toBeLessThan(2000);
     expect(resolved.split(":")).toContain("/usr/bin");
+
+    // Because the timed-out probe is not cached, fixing the slow profile lets
+    // the next call pick up the profile PATH without resetting the cache.
+    writeFileSync(join(dir, ".bash_profile"), 'export PATH="/recovered/after/timeout:$PATH"\n', "utf8");
+    const recovered = resolveLoginShellPath({
+      platform: "linux",
+      home: dir,
+      timeoutMs: 1000,
+      env: { SHELL: bashPath, PATH: "/usr/bin:/bin", HOME: dir },
+    });
+    expect(recovered.split(":")).toContain("/recovered/after/timeout");
+  });
+
+  test("falls back to -lc when interactive startup times out and preserves marked PATH when a background job holds stdout", () => {
+    const bashPath = existsSync("/bin/bash") ? "/bin/bash" : "/usr/bin/bash";
+    if (!existsSync(bashPath)) return;
+
+    // 1) Interactive branch (-ilc) is slow while non-interactive login (-lc) exports PATH quickly.
+    const slowInteractiveDir = makeTempDir("critiqs-slow-interactive-");
+    writeFileSync(
+      join(slowInteractiveDir, ".bash_profile"),
+      [
+        'export PATH="/custom/profile/bin:$PATH"',
+        'case "$-" in *i*) sleep 6 ;; esac',
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    resetLoginShellPathCache();
+    const fallbackStart = Date.now();
+    const fallbackResolved = resolveLoginShellPath({
+      platform: "linux",
+      home: slowInteractiveDir,
+      timeoutMs: 300,
+      bypassCache: true,
+      env: { SHELL: bashPath, PATH: "/usr/bin:/bin", HOME: slowInteractiveDir },
+    });
+    expect(Date.now() - fallbackStart).toBeLessThan(2000);
+    expect(fallbackResolved.split(":")).toContain("/custom/profile/bin");
+
+    // 2) Startup file leaves a background job holding stdout open after the shell prints the marked PATH.
+    const bgJobDir = makeTempDir("critiqs-bg-job-");
+    writeFileSync(
+      join(bgJobDir, ".bash_profile"),
+      [
+        'export PATH="/custom/bgjob/bin:$PATH"',
+        "sleep 6 &",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    resetLoginShellPathCache();
+    const bgStart = Date.now();
+    const bgResolved = resolveLoginShellPath({
+      platform: "linux",
+      home: bgJobDir,
+      timeoutMs: 300,
+      bypassCache: true,
+      env: { SHELL: bashPath, PATH: "/usr/bin:/bin", HOME: bgJobDir },
+    });
+    expect(Date.now() - bgStart).toBeLessThan(2000);
+    expect(bgResolved.split(":")).toContain("/custom/bgjob/bin");
   });
 
   test("keeps a requirements reminder after pip install on Django while dropping it after uv add", async () => {
