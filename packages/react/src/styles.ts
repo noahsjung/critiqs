@@ -348,6 +348,13 @@ button.hashtag { cursor: pointer; }
 .badge { border-radius: 999px; padding: 1px 8px; font-size: 11px; font-weight: 600; }
 .badge.ai { background: var(--accent-soft); color: var(--accent); }
 .badge.basic { background: var(--hover); color: var(--text); }
+.badge.ready { background: var(--hover); color: var(--success); }
+.badge.sign-in { background: var(--warning-bg); color: var(--warning-text); }
+.badge.missing { background: var(--hover); color: var(--muted); }
+.local-ai .row.between { align-items: center; }
+.local-ai .ds-group-label { margin: 0; }
+.local-ai-provider .ds-row-label.stacked { gap: 0; }
+.local-ai-provider > p { margin: 0 0 var(--space-2); overflow-wrap: anywhere; }
 .search-notice { margin: 8px 16px 0; padding: 6px 10px; border-radius: 8px; background: var(--warning-bg); color: var(--warning-text); font-size: 12px; }
 .search-filters { padding: 6px 16px 0; overflow-wrap: anywhere; }
 .search-insight-note { padding: 4px 16px 0; }
@@ -631,6 +638,7 @@ button.hashtag { cursor: pointer; }
 .ask-composer textarea.field { min-height: 56px; }
 /* Which model Critiqs AI answers with, beside Send, when the connection offers several. */
 .model-choice { min-width: 0; max-width: 150px; font-size: 12px; padding: 4px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
+.model-choice.local { color: var(--muted); border-color: transparent; background: transparent; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .subheader { display: flex; align-items: center; gap: 4px; padding: 8px 12px 4px 8px; }
 .subheader h3 { margin: 0; font-size: 13px; font-weight: 600; }
 .message .badge.ai { padding: 0 6px; font-size: 10px; line-height: 16px; }

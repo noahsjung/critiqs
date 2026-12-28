@@ -1,6 +1,7 @@
-import type { TicketDestination, TicketDraft, TicketDraftOptions, TicketLinkView, TicketSearchResult, TicketSettingsView, TicketTemplateSettings, TrackerTemplateGroup } from "@critiqs/core";
+import type { LocalTicketDraftPlan, TicketDestination, TicketDraft, TicketDraftOptions, TicketLinkView, TicketSearchResult, TicketSettingsView, TicketTemplateSettings, TrackerTemplateGroup } from "@critiqs/core";
 import {
   addTicketLinkBack,
+  buildLocalTicketDraftPlan,
   claimTicketCreation,
   claimTicketLink,
   createTicket,
@@ -14,6 +15,7 @@ import {
   listTrackerTemplates,
   prepareAiTicketDraft,
   prepareDraft as prepareTicketDraft,
+  prepareLocalAiTicketDraft,
   prepareTicketLinkBack,
   releaseTicketHold,
   requireTemplateOwner as requireTemplateOwnerOf,
@@ -59,6 +61,7 @@ const createdTicket = v.object({
 const hold = { linkId: v.string(), holder: v.string() };
 /** Critiqs's standard format (no template, or null), or a template the project offers in the destination. */
 const format = { destinationId: v.optional(v.string()), templateId: v.optional(v.union(v.string(), v.null())) };
+const localFormat = { destinationId: v.optional(v.union(v.string(), v.null())), templateId: v.optional(v.union(v.string(), v.null())) };
 const templateChoice = v.object({ tracker: trackerValidator, destinationId: v.string(), templateId: v.string(), name: v.string(), body: v.optional(v.string()) });
 
 /** Where the signed-in person can create tickets in a tracker, such as their Linear teams. */
@@ -85,6 +88,23 @@ export const draft = action({
       ticketDraft(
         {
           prepare: () => ctx.runMutation(internal.tickets.prepareDraft, args),
+          token: (person) => trackerToken(ctx, person, args.tracker),
+          loadPage: exportPages(ctx),
+        },
+        ticketsDeployment(),
+        args,
+      ),
+    ),
+});
+
+/** Prepares sanitized thread context, template, outline, plain fallback, and policy flag for Local AI ticket drafting. */
+export const prepareLocalDraft = action({
+  args: { threadId: v.id("threads"), tracker: trackerValidator, ...localFormat },
+  handler: async (ctx, args): Promise<LocalTicketDraftPlan> =>
+    run(() =>
+      buildLocalTicketDraftPlan(
+        {
+          prepare: () => ctx.runMutation(internal.tickets.prepareLocalAiDraft, args),
           token: (person) => trackerToken(ctx, person, args.tracker),
           loadPage: exportPages(ctx),
         },
@@ -257,6 +277,12 @@ export const prepareDraft = internalMutation({
 export const prepareAiDraft = internalMutation({
   args: { threadId: v.id("threads"), tracker: trackerValidator, destinationId: v.string(), templateId: v.union(v.string(), v.null()), model: v.optional(v.string()) },
   handler: async (ctx, args) => run(async () => prepareAiTicketDraft(convexStore(ctx), await identityOf(ctx), { ...args, website: threadPageWebsite() }, aiDeployment(), Date.now())),
+});
+
+export const prepareLocalAiDraft = internalMutation({
+  args: { threadId: v.id("threads"), tracker: trackerValidator, ...localFormat },
+  handler: async (ctx, args) =>
+    run(async () => prepareLocalAiTicketDraft(convexStore(ctx), await identityOf(ctx), { ...args, website: threadPageWebsite() }, Date.now())),
 });
 
 export const requireOwnerAccount = internalMutation({

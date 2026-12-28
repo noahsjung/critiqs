@@ -11,11 +11,13 @@ import * as ops from "../src/operations.ts";
 import type { Identity } from "../src/store.ts";
 import { saveTrackerAccount, type TicketsDeployment } from "../src/tickets/accounts.ts";
 import {
+  buildLocalTicketDraftPlan,
   draftTicketWithAi,
   getTicketTemplateSettings,
   listTrackerTemplates,
   prepareAiTicketDraft,
   prepareDraft,
+  prepareLocalAiTicketDraft,
   requireTemplateOwner,
   saveTicketDefaultDestination,
   saveTicketTemplateSettings,
@@ -631,5 +633,66 @@ export function defineTicketDraftContract(name: string, fresh: () => ContractBac
     expect(drafted).toMatchObject({ drafted: "plain", noticeCode: "setup-ai", notice: "Set up your AI to use this. The draft is filled from the thread without AI." });
     expect(drafted.body).toContain("## Discussion");
     expect(ai.prompts).toEqual([]);
+  });
+
+  test(`${name}: prepareLocalAiTicketDraft and buildLocalTicketDraftPlan strip URLs, viewState, and tokens and enforce policy and rate limits`, async () => {
+    const backend = fresh();
+    const projectId = await backend.run((store) => ops.createProject(store, dana, { name: "Admin prototype", reviewAccess: "anyone" }));
+    const threadId = await backend.run((store) =>
+      ops.createThread(store, lee, {
+        projectId,
+        anchor: { ...anchor, viewState: { session: "SECRET-VIEW" }, evidence: { ...anchor.evidence, url: "https://proto.example/?token=SECRET-URL" } },
+        body: "Department is wrong",
+        tags: ["Bug"],
+        capture: failed,
+      }),
+    );
+    await connect(backend, lee);
+    await save(backend, dana, projectId, true, [bug]);
+    const linear = linearStandIn();
+    const build = (who: Identity, format: { destinationId?: string | null; templateId?: string | null } = {}, now = Date.now()) =>
+      buildLocalTicketDraftPlan(
+        {
+          prepare: () => backend.run((store) => prepareLocalAiTicketDraft(store, who, { threadId, tracker: "linear", ...format }, now)),
+          token: token(who),
+          loadPage: loadPage(backend, who),
+        },
+        deployment,
+        { tracker: "linear" },
+        linear.fetchFn,
+      );
+
+    const plan = await build(lee, { destinationId: "team-eng", templateId: "tpl-bug" });
+    expect(plan.allowed).toBe(true);
+    expect(plan.disabledReason).toBeNull();
+    expect(plan.template?.id).toBe("tpl-bug");
+    expect(plan.outline.sections.map((section) => section.name)).toContain("Summary");
+    expect(plan.source).toContain("Department is wrong");
+    expect(plan.source).not.toContain("SECRET-VIEW");
+    expect(plan.source).not.toContain("SECRET-URL");
+    expect(plan.source).not.toContain("proto.example");
+    expect(JSON.stringify(plan)).not.toContain("lin_api_lee");
+    expect(plan.link).toBeNull();
+    expect(plan.plain.title).toBe("Department is wrong");
+
+    await saveAi(backend, projectId, { enabled: false }, aiDeployment);
+    expect(await build(lee)).toMatchObject({ allowed: false, disabledReason: "AI is turned off for this project." });
+
+    await saveAi(backend, projectId, { enabled: true, mode: "own", provider: "openai", model: "gpt-test", apiKey: "sk-test-1234567890abcd", rule: "project" }, aiDeployment);
+    expect(await build(lee)).toMatchObject({ allowed: false, disabledReason: "This project uses only its own AI connection." });
+
+    await saveAi(backend, projectId, { enabled: true, mode: "own", provider: "openai", model: "gpt-test", apiKey: "sk-test-1234567890abcd", rule: "personal" }, aiDeployment);
+    expect(await build(lee)).toMatchObject({ allowed: true, disabledReason: null });
+
+    await expect(build(reviewer("NoTracker"))).rejects.toThrow("Connect Linear");
+    await backend.run((store) => ops.setReviewAccess(store, dana, { projectId, reviewAccess: "organization" }));
+    await expect(build(lee)).rejects.toThrow("limited to members of its organization");
+
+    await connect(backend, dana);
+    const now = Date.now() + 180_000;
+    for (let i = 0; i < TICKET_AI.requestsPerMinute; i++) {
+      expect((await build(dana, {}, now)).allowed).toBe(true);
+    }
+    expect(await build(dana, {}, now)).toMatchObject({ allowed: false, disabledReason: "That's a lot of Critiqs AI drafts in a minute. Wait a moment and try again." });
   });
 }

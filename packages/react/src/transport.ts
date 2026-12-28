@@ -35,6 +35,12 @@ import type {
   ProjectTags,
   ProjectUsage,
   Revision,
+  LocalMockupTurnAnswer,
+  LocalMockupTurnPlan,
+  LocalSearchPlan,
+  LocalSearchRetrieved,
+  LocalTicketDraftPlan,
+  SearchQuery,
   SearchResponse,
   SearchScope,
   TargetLocation,
@@ -238,6 +244,15 @@ export interface CritiqsTransport {
   setPresetTags(args: { projectId: string; tags: string[]; previous: string[] }): Promise<void>;
   /** Searches the project's feedback in plain language; basic word and tag search when AI isn't available. */
   search(args: { projectId: string; question: string; scope: SearchScope }): Promise<SearchResponse>;
+  /**
+   * Search's steps for a person's Local AI, which runs on their computer
+   * between them: the project's vocabulary and whether its AI usage rule lets
+   * Local AI run, then the threads a query matches, then the answer checked
+   * again for access. Present only where the backend reports `localAi`.
+   */
+  prepareLocalSearch?(args: { projectId: string; question: string; scope: SearchScope }): Promise<LocalSearchPlan>;
+  retrieveLocalSearch?(args: { projectId: string; query: SearchQuery; groups: LocalSearchPlan["groups"] }): Promise<LocalSearchRetrieved>;
+  finalizeLocalSearch?(args: { projectId: string; response: SearchResponse }): Promise<SearchResponse>;
   /** The project's AI settings, for its owner. */
   useAiSettings(projectId: string | null): QueryState<AiSettingsView>;
   saveAiSettings(input: AiSettingsInput): Promise<AiSettingsView>;
@@ -433,6 +448,12 @@ export interface TicketTransport {
    * offers. Where the backend reports `tickets.defaultDestinations`.
    */
   setTicketDefaultDestination?(projectId: string, tracker: TrackerId, destinationId: string | null): Promise<void>;
+  /**
+   * What a person's Local AI needs to draft a ticket on their computer: the
+   * thread without its addresses, the template, the link Critiqs adds, and a
+   * draft without AI to fall back on. Where the backend reports `localAi`.
+   */
+  prepareLocalDraft?(args: { threadId: string; tracker: TrackerId; destinationId: string | null; templateId: string | null }): Promise<LocalTicketDraftPlan>;
 }
 
 /** A page copy's layout as frozen, with its uploaded file. */
@@ -496,6 +517,17 @@ export interface MockupTransport {
     /** One of the models `useAiChoice` offers; without it, the connection's default. */
     model?: string;
   }): Promise<MockupReply>;
+  /**
+   * A mockup turn for a person's Local AI: what the model reads, and the
+   * version it builds on. Where the backend reports `localAi`.
+   */
+  prepareLocalAi?(args: {
+    threadId: string;
+    snapshots: { snapshotId: string; description: string; complete: boolean }[];
+    continuation: boolean;
+  }): Promise<LocalMockupTurnPlan>;
+  /** Saves a Local AI answer, checked again by the backend, unless the mockup moved past `head` meanwhile. */
+  finishLocalAi?(args: { threadId: string; head: number; answer: LocalMockupTurnAnswer; partial?: boolean }): Promise<MockupReply>;
 }
 
 export const TransportContext = createContext<CritiqsTransport | null>(null);

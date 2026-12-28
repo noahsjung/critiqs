@@ -91,14 +91,15 @@ decision. Under Semantic Versioning, `^0.2.0` accepts only 0.2.x, so a
 breaking change is released as a `minor` note. It still needs the owner's
 approval and migration instructions first; 0.x permits breaking no host app.
 
-A change under `packages/` counts as shipped, with three exceptions: the
+A change under `packages/` counts as shipped, with four exceptions: the
 browser extension (`packages/extension`, shipped through the Chrome Web Store),
 the private desktop workflows helper (`packages/desktop-workflows`, used by
-Critiqs Desktop), and the private shared app UI package
-(`packages/workspace-ui`, shared only by `apps/web` and `apps/desktop`). No
-Critiqs package bundles any of them, so a change only there takes a no-release
-note. A change that also touches what they build on, such as `packages/react`,
-`packages/critiqs`, or `packages/core`, still names the packages that ship it.
+Critiqs Desktop), the private shared app UI package (`packages/workspace-ui`,
+shared only by `apps/web` and `apps/desktop`), and the private Local AI bridge
+(`packages/local-ai`, used by Critiqs Desktop). No Critiqs package bundles any
+of them, so a change only there takes a no-release note. A change that also
+touches what they build on, such as `packages/react`, `packages/critiqs`,
+`packages/server`, or `packages/core`, still names the packages that ship it.
 
 Several notes in one pull request are fine; the largest type across all notes
 sets the shared version. Do not edit
@@ -183,8 +184,8 @@ merge base with its target branch. It fails when:
   minor, or major (`major` only from 1.0.0);
 - a file that ships changed (anything under `packages/` except tests, a
   package's check scripts, `scripts/check-*.ts`, which no package publishes,
-  `packages/extension`, `packages/desktop-workflows`, and
-  `packages/workspace-ui`), or a dependency update that ships, and the only
+  `packages/extension`, `packages/desktop-workflows`, `packages/workspace-ui`,
+  and `packages/local-ai`), or a dependency update that ships, and the only
   notes are no-release notes;
 - an existing note was edited or removed, a `version` field changed, a
   `CHANGELOG.md` changed, or another file was added to `.changeset/`, unless

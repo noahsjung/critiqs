@@ -29,8 +29,8 @@ import { type CreatedTicket, fetchUntil, type HeldTicket, type TicketImage, type
 // run between store steps, each its own transaction that checks who is asking
 // again; see docs/tickets.md.
 
-export const MAX_TICKET_TITLE_LENGTH = 255;
-export const MAX_TICKET_BODY_LENGTH = 50_000;
+import { MAX_TICKET_BODY_LENGTH, MAX_TICKET_TITLE_LENGTH } from "@critiqs/core";
+export { MAX_TICKET_BODY_LENGTH, MAX_TICKET_TITLE_LENGTH };
 export const MAX_TICKET_SEARCH_LENGTH = 200;
 /** The most labels a new ticket is created with. */
 export const MAX_TICKET_LABELS = 20;

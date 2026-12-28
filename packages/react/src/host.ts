@@ -1,4 +1,4 @@
-import type { Scope, ViewState } from "@critiqs/core";
+import type { CritiqsLocalAiBridge, Scope, ViewState } from "@critiqs/core";
 
 /** What the prototype reports about the view a reviewer is looking at. */
 export interface HostContext {
@@ -75,6 +75,17 @@ export interface CritiqsProps {
    * content first. Never replay clicks that could submit or change data.
    */
   restoreContext?: (request: RestoreRequest) => void | boolean | Promise<void | boolean>;
+  /**
+   * Runs AI requests the reviewer starts (search, mockup turns, ticket drafts)
+   * through AI subscriptions signed in on their own computer, by the
+   * unmodified CLIs that support running with all tools disabled (Claude Code
+   * and Codex; Antigravity and Gemini CLI are available for interactive agent
+   * handoff only), where the project allows it. Given by hosts that can reach
+   * those CLIs, such as Critiqs Desktop; without it, Critiqs works as in any
+   * browser. The CLIs' sign-ins and tokens never leave the computer, and the
+   * reviewer's choice is kept on this device only.
+   */
+  localAi?: CritiqsLocalAiBridge;
 }
 
 export interface ResolvedContext {

@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import type { MockupDetail, MockupSummary, ThreadDetail, ThreadSummary } from "@critiqs/core";
+import type { CritiqsLocalAiBridge, MockupDetail, MockupSummary, ThreadDetail, ThreadSummary } from "@critiqs/core";
 import { act } from "react";
 import type { MockupOpen, MockupPlace } from "../src/App.tsx";
 import type { RestoreRequest } from "../src/host.ts";
@@ -159,9 +159,10 @@ interface MountOptions {
   onSignIn?: () => void;
   /** Where Mockup mode opens, as the browser extension's side panel and Mockup tab set it. */
   place?: MockupPlace;
+  localAi?: CritiqsLocalAiBridge;
 }
 
-async function mount(data: FakeBackend, { mockups = true, personalAi = false, modelLists = false, signedIn = true, app = { screen: "pilot" }, restoreContext, onSignIn, place }: MountOptions = {}) {
+async function mount(data: FakeBackend, { mockups = true, personalAi = false, modelLists = false, signedIn = true, app = { screen: "pilot" }, restoreContext, onSignIn, place, localAi }: MountOptions = {}) {
   if (signedIn) seedSignedInSession();
   const session = createTestSession();
   if (onSignIn !== undefined) {
@@ -174,10 +175,11 @@ async function mount(data: FakeBackend, { mockups = true, personalAi = false, mo
     backend: data,
     signedIn,
     session,
-    deployment: { mockups, personalAi, modelLists },
+    deployment: { mockups, personalAi, modelLists, ...(localAi === undefined ? {} : { localAi: true }) },
     props: {
       getContext: () => ({ screen: app.screen, viewState: app.viewState ?? {} }),
       ...(restoreContext === undefined ? {} : { restoreContext }),
+      ...(localAi === undefined ? {} : { localAi }),
     },
     appProps: { mockups: place },
   });
@@ -1272,4 +1274,65 @@ test("people's messages sit on the right with their avatar beside the bubble", a
   // Name and time above the bubble, and the avatar after it, on the right.
   expect([...mine.children].map((child) => child.className)).toEqual(["said", "avatar large"]);
   expect(mine.querySelector(".said .meta .author")!.textContent).toBe("Dana");
+});
+
+test("when a project uses only its own AI connection (localAiAllowed: false), Mockup mode uses the project's models and mockupReply instead of Local AI", async () => {
+  localStorage.setItem("critiqs:local-ai", JSON.stringify({ enabled: true, provider: "claude", model: null }));
+  const asked: string[] = [];
+  const bridge: CritiqsLocalAiBridge = {
+    detectProviders: async () => ({
+      providers: [{ id: "claude", label: "Claude", subtitle: "Runs Claude Code", binary: "claude", available: true, ready: true, version: "1.2.3", statusText: "Signed in" }],
+      anthropicApiKeyOverride: false,
+      detectedAt: 1,
+    }),
+    generateStructured: async (request) => {
+      asked.push(request.task);
+      return { ok: true, output: { reply: "Updated locally.", summary: "Local edit", edits: [], remaining: false } };
+    },
+  };
+  const localAiSteps = {
+    prepareLocalAi: async () => ({
+      head: 1,
+      input: {
+        title: "Checkout mockup",
+        page: { url: "https://prototype.example/pilot", screen: "pilot" },
+        copies: [{ snapshotId: "snap-1", width: 1280, description: 'body #1\n  button #2 "Save"', complete: true, edits: [] }],
+        focus: null,
+        conversation: [{ author: "Dana", ai: false, body: "Make it green" }],
+        linked: [],
+        continuation: false,
+      },
+    }),
+    finishLocalAi: async () => ({ messageId: "local-msg", version: null, remaining: false }),
+  };
+
+  // Disallowed (rule === "project"): shows project's model selector and runs server mockupReply.
+  const projectOnly = backend({
+    aiChoice: { ...TWO_MODELS, localAiAllowed: false },
+    mockups: { ...backend().mockups!, localAi: localAiSteps },
+  });
+  let shadow = await mount(projectOnly, { modelLists: true, localAi: bridge });
+  await openThread(shadow);
+  expect(modelSelect(panel(shadow)!)).not.toBeNull();
+  expect(panel(shadow)!.querySelector(".model-choice.local")).toBeNull();
+  await type(panel(shadow)!.querySelector<HTMLTextAreaElement>('textarea[aria-label="Reply"]'), "Make it green");
+  await click(button(shadow, "Reply"));
+  await waitFor(() => projectOnly.calls!.some((call) => call.name === "mockupReply"));
+  expect(projectOnly.calls!.some((call) => call.name === "prepareLocalAi")).toBe(false);
+  expect(asked).toEqual([]);
+
+  // Allowed (rule === "either" / "personal"): shows local provider label and runs Local AI steps.
+  const localAllowed = backend({
+    aiChoice: { ...TWO_MODELS, localAiAllowed: true },
+    mockups: { ...backend().mockups!, localAi: localAiSteps },
+  });
+  shadow = await remount(localAllowed, { modelLists: true, localAi: bridge });
+  await openThread(shadow);
+  expect(modelSelect(panel(shadow)!)).toBeNull();
+  expect(panel(shadow)!.querySelector(".model-choice.local")!.textContent).toBe("Claude (local)");
+  await type(panel(shadow)!.querySelector<HTMLTextAreaElement>('textarea[aria-label="Reply"]'), "Make it blue");
+  await click(button(shadow, "Reply"));
+  await waitFor(() => localAllowed.calls!.some((call) => call.name === "finishLocalAi"));
+  expect(localAllowed.calls!.some((call) => call.name === "mockupReply")).toBe(false);
+  expect(asked).toEqual(["mockup"]);
 });

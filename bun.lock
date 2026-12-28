@@ -239,6 +239,17 @@
       "name": "critiqs-flask",
       "version": "0.8.0",
     },
+    "packages/local-ai": {
+      "name": "@critiqs/local-ai",
+      "version": "0.0.0",
+      "dependencies": {
+        "@critiqs/core": "workspace:*",
+        "@critiqs/server": "workspace:*",
+      },
+      "devDependencies": {
+        "@types/bun": "^1.5.0",
+      },
+    },
     "packages/nuxt": {
       "name": "critiqs-nuxt",
       "version": "0.8.0",
@@ -578,6 +589,8 @@
     "@critiqs/example-self-host-postgres": ["@critiqs/example-self-host-postgres@workspace:examples/self-host-postgres"],
 
     "@critiqs/extension": ["@critiqs/extension@workspace:packages/extension"],
+
+    "@critiqs/local-ai": ["@critiqs/local-ai@workspace:packages/local-ai"],
 
     "@critiqs/review-proxy": ["@critiqs/review-proxy@workspace:apps/review-proxy"],
 
