@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { type TicketMarkdown, webAddress } from "@critiqs/core";
-import { CritiqsError } from "../src/errors.ts";
 import { fetchUntil } from "../src/tickets/trackers/index.ts";
 import { exchangeLinearCode, linearAdapter, linearAuthorizeUrl, linearStatusCategory, readLinearWebhook, refreshLinearToken } from "../src/tickets/trackers/linear.ts";
 import { linearIssueWebhook, linearSignature } from "./linear-standin.ts";
+import { expectRefusal as refusal } from "./test-helpers.ts";
 
 /** Text as a test sends it straight to the adapter; Critiqs itself makes it only with `ticketBody` or `ticketLinkComment`. */
 const md = (text: string) => text as TicketMarkdown;
@@ -40,16 +40,6 @@ beforeAll(() => {
 afterAll(() => server.stop(true));
 
 const VIEWER = { data: { viewer: { id: "user-1", name: "Dana Smith", email: "dana@example.com" }, organization: { id: "org-1", name: "Acme" } } };
-
-async function refusal(promise: Promise<unknown>): Promise<CritiqsError> {
-  try {
-    await promise;
-  } catch (error) {
-    if (error instanceof CritiqsError) return error;
-    throw error;
-  }
-  throw new Error("expected a refusal");
-}
 
 test("verify asks Linear whose token it is, sending an API key as it is and a sign-in token as a bearer token", async () => {
   requests.length = 0;

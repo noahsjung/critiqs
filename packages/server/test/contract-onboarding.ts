@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { DEFAULT_TAGS, startingTags } from "@critiqs/core";
-import { DEFAULT_PLANS, type Plan } from "../src/limits.ts";
+import { DEFAULT_PLANS, type Plan, utcDay } from "../src/limits.ts";
 import {
   deliverDeveloperEmail,
   getDeveloperSetup,
@@ -12,9 +12,7 @@ import {
   type ReservedEmail,
   reserveDeveloperSends,
 } from "../src/developer-setup.ts";
-import { utcDay } from "../src/limits.ts";
-import * as onboarding from "../src/onboarding.ts";
-import { reportConnected, saveAboutYou } from "../src/onboarding.ts";
+import { clearConnected, reportConnected, saveAboutYou } from "../src/onboarding.ts";
 import { addProjectAddress } from "../src/project-addresses.ts";
 import * as ops from "../src/operations.ts";
 import * as organizations from "../src/organizations.ts";
@@ -123,6 +121,7 @@ export function defineDeveloperEmailContract(name: string, fresh: () => Contract
   const lee = reviewer("Lee");
   const day = Date.UTC(2026, 10, 25, 9, 0);
   const HOUR = 3_600_000;
+  const DAY = 24 * HOUR;
   const links = { setupUrl: "https://critiqs.app/setup/x", reportUrl: "https://backend.example/developer-emails/report?token=t" };
 
   const create = (backend: ContractBackend, who: Identity = dana, extra: Partial<Parameters<typeof ops.createProject>[2]> = {}) =>
@@ -137,6 +136,15 @@ export function defineDeveloperEmailContract(name: string, fresh: () => Contract
     );
   const send = (backend: ContractBackend, projectId: string, emails: string[], now = day, who: Identity = dana) =>
     backend.run((store) => reserveDeveloperSends(store, who, { projectId, emails }, now));
+  const resendTo = (backend: ContractBackend, projectId: string, now: number, emails = ["sam@acme.com"], who: Identity = dana) =>
+    backend.run((store) => reserveDeveloperSends(store, who, { projectId, emails, resend: true }, now));
+  const addOrgMember = async (backend: ContractBackend, projectId: string, who: Identity) => {
+    const organizationId = (await backend.run((store) => ops.getProject(store, dana, { projectId }))).organization!.id;
+    await backend.run((store) => ops.syncReviewer(store, who));
+    await backend.run((store) => organizations.inviteMember(store, dana, { organizationId, email: who.email!, role: "member" }, day));
+    await backend.run((store) => ops.syncReviewer(store, who));
+    return organizationId;
+  };
   const listed = (backend: ContractBackend, projectId: string, who: Identity = dana) => backend.run((store) => listDeveloperSends(store, who, { projectId }));
   const counter = async (backend: ContractBackend, key: string) => (await backend.run((store) => store.usage.find(key)))?.count ?? 0;
 
@@ -284,9 +292,7 @@ export function defineDeveloperEmailContract(name: string, fresh: () => Contract
   test(`${name}: the steps can be sent again 24 hours after an email went out, at most twice, each a new email`, async () => {
     const backend = fresh();
     const projectId = await create(backend);
-    const DAY = 24 * HOUR;
-    const resend = (now: number, emails = ["sam@acme.com"], who: Identity = dana) =>
-      backend.run((store) => reserveDeveloperSends(store, who, { projectId, emails, resend: true }, now));
+    const resend = (now: number, emails = ["sam@acme.com"], who: Identity = dana) => resendTo(backend, projectId, now, emails, who);
     const first = await send(backend, projectId, ["sam@acme.com"]);
     await deliver(backend, first.reserved, "ok", day);
     const sendId = first.reserved[0]!.sendId;
@@ -321,11 +327,9 @@ export function defineDeveloperEmailContract(name: string, fresh: () => Contract
   test(`${name}: sending again keeps the other rules: owners only, the suppression list, and the person's daily limit`, async () => {
     const backend = fresh();
     const projectId = await create(backend, dana, { reviewAccess: "anyone" });
-    const DAY = 24 * HOUR;
     const first = await send(backend, projectId, ["sam@acme.com", "kim@acme.com"]);
     await deliver(backend, first.reserved, "ok", day);
-    const resend = (now: number, emails: string[], who: Identity = dana) =>
-      backend.run((store) => reserveDeveloperSends(store, who, { projectId, emails, resend: true }, now));
+    const resend = (now: number, emails: string[], who: Identity = dana) => resendTo(backend, projectId, now, emails, who);
     // Only the people who manage the project.
     await expect(resend(day + DAY, ["sam@acme.com"], lee)).rejects.toThrow("Only the people who manage this project");
     // An inbox that reported Critiqs's email gets nothing more.
@@ -360,8 +364,7 @@ export function defineDeveloperEmailContract(name: string, fresh: () => Contract
   test(`${name}: a resend the mail service refuses uses no resend of its own: its replacement is that resend, and two still reach the developer`, async () => {
     const backend = fresh();
     const projectId = await create(backend);
-    const DAY = 24 * HOUR;
-    const resend = (now: number) => backend.run((store) => reserveDeveloperSends(store, dana, { projectId, emails: ["sam@acme.com"], resend: true }, now));
+    const resend = (now: number) => resendTo(backend, projectId, now);
     const first = await send(backend, projectId, ["sam@acme.com"]);
     await deliver(backend, first.reserved, "ok", day);
     // The first resend is refused: failed, so Send again sends a replacement at once, under the next key.
@@ -416,7 +419,6 @@ export function defineDeveloperEmailContract(name: string, fresh: () => Contract
     const lost = await deliver(backend, first.reserved, "no-answer");
     expect(lost.outcomes).toEqual(["uncertain"]);
     expect((await listed(backend, projectId))[0]).toMatchObject({ status: "uncertain" });
-    // The project's name changes; the retry still sends exactly the first request.
     const retry = await send(backend, projectId, ["sam@acme.com"], day + HOUR);
     // The first send invited Sam to the organization, so the invite is now pending.
     expect(retry.results[0]).toMatchObject({ status: "sent", sendId: first.reserved[0]!.sendId, invite: "pending" });
@@ -736,8 +738,8 @@ export function defineDeveloperEmailContract(name: string, fresh: () => Contract
     await report("https://acme-proto.vercel.app", day, "not-a-project");
     // Only the people who manage the project clear it; then the next real load counts again.
     await backend.run((store) => ops.setReviewAccess(store, dana, { projectId, reviewAccess: "anyone" }));
-    await expect(backend.run((store) => onboarding.clearConnected(store, lee, { projectId }))).rejects.toThrow("Only the people who manage");
-    await backend.run((store) => onboarding.clearConnected(store, dana, { projectId }));
+    await expect(backend.run((store) => clearConnected(store, lee, { projectId }))).rejects.toThrow("Only the people who manage");
+    await backend.run((store) => clearConnected(store, dana, { projectId }));
     expect(await connected()).toBeNull();
     expect(await backend.run((store) => store.projects.get(projectId))).not.toHaveProperty("connectedAt");
     await report("https://acme-proto.vercel.app", day + CONNECTION_WRITE_MS * 3 + 100);
@@ -905,12 +907,8 @@ export function defineDeveloperEmailContract(name: string, fresh: () => Contract
 
   test(`${name}: an organization name with a web address in it refuses a request whose email would name it; code names pass`, async () => {
     const backend = fresh();
-    const lee = reviewer("Lee");
     const projectId = await create(backend);
-    const organizationId = (await backend.run((store) => ops.getProject(store, dana, { projectId }))).organization!.id;
-    await backend.run((store) => ops.syncReviewer(store, lee));
-    await backend.run((store) => organizations.inviteMember(store, dana, { organizationId, email: lee.email!, role: "member" }, day));
-    await backend.run((store) => ops.syncReviewer(store, lee));
+    const organizationId = await addOrgMember(backend, projectId, lee);
     const leesProject = await create(backend, lee, { organizationId });
     await backend.run((store) => organizations.inviteMember(store, dana, { organizationId, email: "kim@acme.com", role: "member" }, day));
     for (const organizationName of ["acme.com", "See https://elsewhere.example.test", "www.acme"]) {
@@ -929,12 +927,8 @@ export function defineDeveloperEmailContract(name: string, fresh: () => Contract
 
   test(`${name}: an invited developer whose email already went doesn't make a renamed organization refuse another's`, async () => {
     const backend = fresh();
-    const lee = reviewer("Lee");
     const projectId = await create(backend);
-    const organizationId = (await backend.run((store) => ops.getProject(store, dana, { projectId }))).organization!.id;
-    await backend.run((store) => ops.syncReviewer(store, lee));
-    await backend.run((store) => organizations.inviteMember(store, dana, { organizationId, email: lee.email!, role: "member" }, day));
-    await backend.run((store) => ops.syncReviewer(store, lee));
+    const organizationId = await addOrgMember(backend, projectId, lee);
     const leesProject = await create(backend, lee, { organizationId });
     await backend.run((store) => organizations.inviteMember(store, dana, { organizationId, email: "kim@acme.com", role: "member" }, day));
     await deliver(backend, (await send(backend, leesProject, ["kim@acme.com"], day, lee)).reserved);
@@ -945,12 +939,8 @@ export function defineDeveloperEmailContract(name: string, fresh: () => Contract
 
   test(`${name}: a renamed organization doesn't refuse an admin's email to a member, which doesn't name it, or one past a limit`, async () => {
     const backend = fresh();
-    const lee = reviewer("Lee");
     const projectId = await create(backend);
-    const organizationId = (await backend.run((store) => ops.getProject(store, dana, { projectId }))).organization!.id;
-    await backend.run((store) => ops.syncReviewer(store, lee));
-    await backend.run((store) => organizations.inviteMember(store, dana, { organizationId, email: lee.email!, role: "member" }, day));
-    await backend.run((store) => ops.syncReviewer(store, lee));
+    const organizationId = await addOrgMember(backend, projectId, lee);
     await backend.run((store) => organizations.renameOrganization(store, dana, { organizationId, name: "acme.com" }));
     const toMember = await send(backend, projectId, [lee.email!]);
     expect(toMember.results[0]).toMatchObject({ status: "sent", invite: "member" });

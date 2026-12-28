@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import * as jiraModule from "../src/tickets/trackers/jira.ts";
+import type { TicketMarkdown } from "@critiqs/core";
+import { jiraAdapter, jiraSignInSite, readJiraWebhook } from "../src/tickets/trackers/jira.ts";
 import { markdownToAdf } from "../src/tickets/trackers/adf.ts";
 import { addJiraIssue, adfText, jiraStandIn } from "./jira-standin.ts";
 
@@ -10,12 +11,9 @@ import { addJiraIssue, adfText, jiraStandIn } from "./jira-standin.ts";
 // text, search words and destinations that would change JQL). Each test
 // names what it guards.
 
-const { jiraAdapter, readJiraWebhook } = jiraModule;
 type Adapter = ReturnType<typeof jiraAdapter>;
 type Endpoint = Parameters<typeof jiraAdapter>[0];
 const ORIGIN = "https://jira.test";
-/** Ticket text and addresses as Critiqs makes them; plain strings at run time. */
-const md = <T>(value: string) => value as unknown as T;
 
 /** Jira's adapter against the stand-in, recording every address it calls. */
 function recorded() {
@@ -40,9 +38,9 @@ async function outcome<T>(promise: Promise<T>): Promise<{ ok: true; value: T } |
 }
 
 const create = (jira: Adapter, token: Parameters<Adapter["create"]>[0], overrides: Record<string, unknown> = {}) =>
-  jira.create(token, { destinationId: "10001/10010", title: "Department label is wrong", body: md("Text\n"), labels: [], templateId: null, creationId: crypto.randomUUID(), ...overrides } as Parameters<Adapter["create"]>[1]);
+  jira.create(token, { destinationId: "10001/10010", title: "Department label is wrong", body: "Text\n" as TicketMarkdown, labels: [], templateId: null, creationId: crypto.randomUUID(), ...overrides } as Parameters<Adapter["create"]>[1]);
 
-/** Every link a document carries, and its whole text. */
+/** Every link a document carries. */
 function linksOf(document: unknown): string[] {
   const found: string[] = [];
   const walk = (node: unknown) => {
@@ -115,7 +113,7 @@ test("Jira attack: a site that isn't one of Atlassian's cloud hosts never gets a
     const token = { method: "token" as const, value: "dana@example.com:ATATT-dana-token", site: { id: "cloud-1", name } };
     await outcome(jira.verify(token));
     await outcome(jira.search(token, "words"));
-    await outcome(jira.attachImage!(token, { tracker: "jira", externalId: "cloud-1/10001", key: "WEB-1", url: md("https://acme.atlassian.net/browse/WEB-1"), title: "t" } as never, { data: new Blob([new Uint8Array([1])]), contentType: "image/png", name: "c.png" }));
+    await outcome(jira.attachImage!(token, { tracker: "jira", externalId: "cloud-1/10001", key: "WEB-1", url: "https://acme.atlassian.net/browse/WEB-1", title: "t" } as never, { data: new Blob([new Uint8Array([1])]), contentType: "image/png", name: "c.png" }));
     expect({ name, sent: sent.filter((url) => url.includes(name.split("/")[0]!)) }).toEqual({ name, sent: [] });
   }
 });
@@ -123,10 +121,8 @@ test("Jira attack: a site that isn't one of Atlassian's cloud hosts never gets a
 test("Jira attack: a sign-in's accessible resources can't name a private host as the person's site", async () => {
   const standIn = jiraStandIn();
   standIn.intercept = (method, path) => (method === "GET" && path === "/oauth/token/accessible-resources" ? Response.json([{ id: "cloud-evil", url: "https://127.0.0.1", scopes: ["read:jira-work"], name: "evil" }]) : undefined);
-  const lookup = (jiraModule as Record<string, unknown>).jiraSignInSite as undefined | ((endpoint: unknown, token: string, chosen: string) => Promise<unknown>);
-  const old = (jiraModule as Record<string, unknown>).jiraSignInSites as undefined | ((endpoint: unknown, token: string) => Promise<{ name: string }[]>);
-  const found = lookup !== undefined ? await outcome(lookup({ fetch: standIn.fetchFn, baseUrl: ORIGIN }, "token", "127.0.0.1")) : { ok: true, value: (await old!({ fetch: standIn.fetchFn, baseUrl: ORIGIN }, "token")).find((site) => site.name === "127.0.0.1") };
-  expect(found.ok && found.value !== undefined).toBe(false);
+  const found = await outcome(jiraSignInSite({ fetch: standIn.fetchFn, baseUrl: ORIGIN }, "token", "127.0.0.1"));
+  expect(found.ok).toBe(false);
 });
 
 test("Jira attack: a redirect isn't followed, so the person's token never reaches another address", async () => {
@@ -171,7 +167,7 @@ test("Jira attack: an over-long display name is cut, and required fields' names 
 
 test("Jira attack: escaped Markdown, script and credential addresses, and HTML in ticket text reach Jira's document as text, never as links", () => {
   const text = "\\[Admin\\]\\(https://evil.example\\) [x](javascript:alert(1)) [y](https://user:pass@evil.example/) <img src=x onerror=alert(1)> <https://ok.example/a>\n";
-  const document = markdownToAdf(md(text));
+  const document = markdownToAdf(text as TicketMarkdown);
   expect(linksOf(document)).toEqual(["https://ok.example/a"]);
   expect(adfText(document)).toContain("[Admin](https://evil.example)");
   expect(adfText(document)).toContain("<img src=x onerror=alert(1)>");
@@ -192,7 +188,7 @@ test("Jira attack: words and a project a person names can't change the search's 
   expect(jql[0]).toMatch(/^text ~ "[^"]*" ORDER BY updated DESC$/);
 });
 
-test("Jira attack: a delivery that matches a hundred webhooks, or names no issue address, isn't used", async () => {
+test("Jira attack: a delivery that matches a hundred webhooks isn't used", async () => {
   const { standIn } = recorded();
   const issue = addJiraIssue(standIn, { summary: "Hooked" });
   const { jiraIssueWebhook } = await import("./jira-standin.ts");

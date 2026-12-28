@@ -1,9 +1,7 @@
 import { expect, test } from "bun:test";
 import type { TicketStatus } from "@critiqs/core";
-import { encryptToken, trackerTokenBinding } from "../src/ai/secrets.ts";
-import { CritiqsError } from "../src/errors.ts";
 import * as ops from "../src/operations.ts";
-import { claimTokenRefresh, disconnectTracker, finishTokenRefresh, saveTrackerAccount, type TicketsDeployment, type TokenRead, trackerAccessToken } from "../src/tickets/accounts.ts";
+import { claimTokenRefresh, disconnectTracker } from "../src/tickets/accounts.ts";
 import { getTicketTemplateSettings, saveTicketTemplateSettings } from "../src/tickets/drafts.ts";
 import { claimTicketLink, finishTicketLink, linkTicket, releaseTicketHold } from "../src/tickets/links.ts";
 import {
@@ -18,37 +16,27 @@ import {
   WEBHOOK_UPDATES_PER_MINUTE,
   ticketSettings,
 } from "../src/tickets/status.ts";
-import type { Identity, Store } from "../src/store.ts";
+import type { Identity } from "../src/store.ts";
 import { anchor, type ContractBackend, reviewer } from "./contract.ts";
-import { NO_GITHUB } from "./github-standin.ts";
-import { NO_JIRA } from "./jira-standin.ts";
 import { type LinearStandIn, linearStandIn } from "./linear-standin.ts";
+import {
+  connectLinearAccount,
+  createSequentialIds,
+  expectRefusal as refusal,
+  LINEAR_TEST_DEPLOYMENT as deployment,
+  linearTokens,
+  ticketsStore as tickets,
+  userIdOf as userId,
+} from "./test-helpers.ts";
 
 const page = { numItems: 40, cursor: null };
 const failed = { status: "failed" as const, failureReason: "Blocked" };
-const KEY = "operator-encryption-key-".padEnd(48, "x");
-const deployment: TicketsDeployment = { encryptionKey: KEY, linear: null, linearWebhookSecret: null, linearApiUrl: "https://linear.test", linearAppUrl: "https://linear.test", ...NO_GITHUB, ...NO_JIRA };
 const DONE: TicketStatus = { label: "Done", category: "done" };
 const STARTED: TicketStatus = { label: "In Progress", category: "started" };
 const CANCELED: TicketStatus = { label: "Canceled", category: "canceled" };
 const DELETED: TicketStatus = { label: "Deleted", category: "canceled" };
 /** When the stand-in's issues last changed, before any update these tests send: 1,000 ms on Linear's clock. */
 const AT_1000 = new Date(1_000).toISOString();
-
-function tickets(store: Store) {
-  if (store.tickets === undefined) throw new Error("This backend doesn't store tickets.");
-  return store.tickets;
-}
-
-async function refusal(promise: Promise<unknown>): Promise<CritiqsError> {
-  try {
-    await promise;
-  } catch (error) {
-    if (error instanceof CritiqsError) return error;
-    throw error;
-  }
-  throw new Error("expected a refusal");
-}
 
 /**
  * Tickets' status coming back from the tracker, the same on every backend
@@ -60,26 +48,9 @@ export function defineTicketStatusContract(name: string, fresh: () => ContractBa
   const lee = reviewer("Lee");
   const sam = reviewer("Sam");
 
-  async function userId(backend: ContractBackend, who: Identity) {
-    const user = await backend.run((store) => store.users.byToken(who.tokenIdentifier));
-    if (user === null) throw new Error(`${who.name} has no user record`);
-    return user._id;
-  }
-
   /** Connects `who`'s Linear with a pasted key `lin_api_<name>`, as the Linear account `accountId`. */
-  async function connect(backend: ContractBackend, who: Identity, accountId?: string) {
-    await backend.run((store) => ops.requireUser(store, who));
-    const id = await userId(backend, who);
-    const access = await encryptToken(KEY, trackerTokenBinding("linear", id), `lin_api_${who.name!.toLowerCase()}`);
-    await backend.run((store) =>
-      saveTrackerAccount(
-        store,
-        id,
-        { tracker: "linear", method: "token", identity: { accountId: accountId ?? `u-${id}`, accountName: who.name!, emails: [], site: { id: "org-1", name: "Acme" } }, access, refresh: null, expiresAt: null },
-        1_000,
-      ),
-    );
-  }
+  const connect = (backend: ContractBackend, who: Identity, accountId?: string) =>
+    connectLinearAccount(backend, who, { accountId });
 
   /** Dana's project, a thread of Lee's, and a stand-in Linear with issues ENG-1 and ENG-2 in progress, last changed at 1,000. */
   async function setup(backend: ContractBackend) {
@@ -93,23 +64,9 @@ export function defineTicketStatusContract(name: string, fresh: () => ContractBa
   }
 
   /** A person's Linear token, read as Convex reads it: as `who` in their own request, or for a job acting in `use`'s projects. */
-  const tokens =
-    (backend: ContractBackend, who: Identity | null = null) =>
-    ({ userId: id, accountId }: { userId: string; accountId: string }, use: TokenRead = { by: "person" }) =>
-      trackerAccessToken(
-        {
-          claim: (leaseId, asked) => backend.run((store) => claimTokenRefresh(store, { userId: id, tracker: "linear", accountId, leaseId, use: asked }, 1_000, who)),
-          finish: (leaseId, refreshed) => backend.run((store) => finishTokenRefresh(store, { userId: id, tracker: "linear", leaseId, tokens: refreshed }, 1_000)),
-          sleep: async () => undefined,
-          now: () => 1_000,
-          leaseId: () => "lease",
-        },
-        deployment,
-        { userId: id, tracker: "linear", accountId, use },
-      );
+  const tokens = (backend: ContractBackend, who: Identity | null = null) => linearTokens(backend, { who });
 
-  let ids = 0;
-  const newId = () => `6f1c2b9a-3d4e-4f50-8a1b-${String(++ids).padStart(12, "0")}`;
+  const newId = createSequentialIds();
 
   /** Links `threadId` to a stand-in issue as `who`, through the store steps around Linear calls; `paused` runs after Linear was read, before the link is saved. */
   async function link(backend: ContractBackend, who: Identity, linear: LinearStandIn, threadId: string, externalId: string, paused: () => Promise<void> = async () => undefined) {

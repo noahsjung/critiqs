@@ -48,9 +48,8 @@ function steps(token: TrackerToken, answers: { claim: Record<string, unknown>; s
         calls.push(["removal", ...args]);
         return webhookRemoval(trackerAdapter("jira", deployment, fetchFn).webhooks!, token);
       },
-      claim: async (...args: unknown[]) => {
+      claim: async () => {
         calls.push(["claim"]);
-        void args;
         return answers.claim as never;
       },
       save: async (_siteId: string, _leaseId: string, hook: unknown) => {
