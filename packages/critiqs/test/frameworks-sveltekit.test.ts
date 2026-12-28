@@ -1,10 +1,12 @@
 // SvelteKit setup against apps shaped like `npx sv create --template minimal --types ts`.
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { detectApp, FRAMEWORKS } from "../bin/frameworks/index.mjs";
 import type { Plan, Settings } from "../bin/frameworks/types.d.mts";
+import { tempFolders } from "./temp-folder.ts";
+
+const tempFolder = tempFolders();
 
 const sveltekit = FRAMEWORKS.find((adapter) => adapter.id === "sveltekit")!;
 
@@ -13,7 +15,7 @@ const SVELTE = join(import.meta.dir, "../../svelte/node_modules/svelte");
 const PROJECT = "j12345678901234567890123456789012";
 
 function app(files: Record<string, string | null>) {
-  const root = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "critiqs-sveltekit-"));
+  const root = tempFolder("critiqs-sveltekit-");
   for (const [name, text] of Object.entries(files)) {
     if (text === null) continue;
     mkdirSync(dirname(join(root, name)), { recursive: true });
