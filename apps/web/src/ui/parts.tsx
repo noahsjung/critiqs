@@ -1,40 +1,25 @@
 import { backendSetting, type DeveloperSendResult, type DeveloperSendSummary, type ProjectSetup, SCRIPT_TAG_GUIDE, type StackId } from "@critiqs/core";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  CheckIcon,
+  CopyButton as SharedCopyButton,
+  CopyIcon,
+  Heading,
+  oneCommand,
+  Progress as SharedProgress,
+} from "@critiqs/workspace-ui";
+import { type ReactNode, useEffect, useState } from "react";
 import { useAuth, useBackend } from "../backend.ts";
-import { copyText } from "../clipboard.ts";
 import { copy } from "../copy.ts";
 import { Avatar, Menu, MenuItem, type QueryState, type Reviewer, useMenu } from "../shared.ts";
+
+export { CheckIcon, CopyIcon, Heading, oneCommand };
 
 // Pieces every page of the website's app is built from. The look follows
 // the landing page (site/styles.css): Geist, near-black buttons, one blue.
 
-/**
- * A screen's heading and the line under it. The heading takes focus when the
- * screen changes, since the control that changed it is gone, and screen
- * readers then read the new screen's name.
- */
-export function Heading({ title, lead, id }: { title: string; lead?: ReactNode; id?: string }) {
-  const ref = useRef<HTMLHeadingElement>(null);
-  useEffect(() => ref.current?.focus({ preventScroll: true }), [title]);
-  return (
-    <div className="heading">
-      <h1 ref={ref} id={id} tabIndex={-1}>
-        {title}
-      </h1>
-      {lead !== undefined && <p className="lead">{lead}</p>}
-    </div>
-  );
-}
-
 /** Where the flow is: one short bar per screen, the done ones filled. */
 export function Progress({ step, count }: { step: number; count: number }) {
-  return (
-    <div className="progress" role="img" aria-label={copy.progress(step, count)}>
-      {Array.from({ length: count }, (_, index) => (
-        <span key={index} className={index < step ? "done" : undefined} />
-      ))}
-    </div>
-  );
+  return <SharedProgress step={step} count={count} label={copy.progress(step, count)} />;
 }
 
 /**
@@ -62,62 +47,20 @@ export function CopyButton({
   onCopied?: () => void;
   children?: ReactNode;
 }) {
-  const [result, setResult] = useState<"idle" | "copied" | "failed">("idle");
-  const fallback = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => {
-    if (result !== "copied") return;
-    const timer = setTimeout(() => setResult("idle"), 2000);
-    return () => clearTimeout(timer);
-  }, [result]);
-  useEffect(() => {
-    if (result === "failed") fallback.current?.select();
-  }, [result]);
-  const shownLabel = result === "copied" ? copiedLabel : result === "failed" ? copy.copyFailed : label;
   return (
-    <>
-      <button
-        type="button"
-        className={result === "copied" ? `${className} copied` : className}
-        aria-label={result === "idle" ? name : shownLabel}
-        onClick={async () => {
-          const copied = await copyText(text);
-          setResult(copied ? "copied" : "failed");
-          if (copied) onCopied?.();
-        }}
-      >
-        {children}
-        <span aria-live="polite">{shownLabel}</span>
-      </button>
-      {result === "failed" && (
-        <span className="copy-fallback" role="alert">
-          <span className="note">{shown ? copy.selectToCopy : copy.selectBelowToCopy}</span>
-          {!shown && <textarea ref={fallback} className="field" readOnly value={text} aria-label={label} rows={4} onFocus={(event) => event.currentTarget.select()} />}
-        </span>
-      )}
-    </>
+    <SharedCopyButton
+      text={text}
+      label={label}
+      copiedLabel={copiedLabel}
+      name={name}
+      shown={shown}
+      className={className}
+      onCopied={onCopied}
+      copy={{ copyFailed: copy.copyFailed, selectToCopy: copy.selectToCopy, selectBelowToCopy: copy.selectBelowToCopy }}
+    >
+      {children}
+    </SharedCopyButton>
   );
-}
-
-export function CopyIcon() {
-  return (
-    <svg className="icon i-copy" viewBox="0 0 16 16" aria-hidden="true">
-      <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.4" />
-      <path d="M10.5 3.5v-.5A1.5 1.5 0 0 0 9 1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.5" fill="none" stroke="currentColor" strokeWidth="1.4" />
-    </svg>
-  );
-}
-
-export function CheckIcon() {
-  return (
-    <svg className="icon i-check" viewBox="0 0 16 16" aria-hidden="true">
-      <path d="M3 8.5 6.5 12 13 4.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-/** Install commands joined into the one line people paste into a terminal. */
-export function oneCommand(commands: readonly string[]): string {
-  return commands.join(" && ");
 }
 
 /**

@@ -109,6 +109,38 @@ describe("ci-changes path detection", () => {
     expect(flags.frameworks_solid).toBe(false);
   });
 
+  test("packages/workspace-ui-only PR runs typecheck, apps tests, and test-release without packaging or frameworks", () => {
+    const flags = detectAffectedJobs(["packages/workspace-ui/src/index.ts"], workspaces);
+    expect(flags.typecheck).toBe(true);
+    expect(flags.test_packages_apps).toBe(true);
+    expect(flags.test_release).toBe(true);
+    expect(flags.test_postgres).toBe(false);
+    expect(flags.test_react).toBe(false);
+    expect(flags.test_packages_core_server).toBe(false);
+    expect(flags.test_packages_adapters).toBe(false);
+    expect(flags.check_package).toBe(false);
+    expect(flags.check_bundled).toBe(false);
+    expect(flags.consumers).toBe(false);
+    expect(flags.frameworks_svelte).toBe(false);
+    expect(flags.frameworks_core_polyglot).toBe(false);
+  });
+
+  test("apps/desktop-only PR runs typecheck, apps tests, and test-release without packaging, consumers, or frameworks", () => {
+    const flags = detectAffectedJobs(["apps/desktop/src/main/bootstrap.ts"], workspaces);
+    expect(flags.typecheck).toBe(true);
+    expect(flags.test_packages_apps).toBe(true);
+    expect(flags.test_release).toBe(true);
+    expect(flags.test_postgres).toBe(false);
+    expect(flags.test_react).toBe(false);
+    expect(flags.test_packages_core_server).toBe(false);
+    expect(flags.test_packages_adapters).toBe(false);
+    expect(flags.check_package).toBe(false);
+    expect(flags.check_bundled).toBe(false);
+    expect(flags.consumers).toBe(false);
+    expect(flags.frameworks_svelte).toBe(false);
+    expect(flags.frameworks_core_polyglot).toBe(false);
+  });
+
   test("packages/extension-only PR runs apps and react (secret-fields scan), skipping postgres, packaging, consumers, and frameworks", () => {
     const flags = detectAffectedJobs(["packages/extension/src/background.ts"], workspaces);
     expect(flags.typecheck).toBe(true);
@@ -193,7 +225,7 @@ describe("ci-changes path detection", () => {
   test("every relative cross-workspace import in packages/ and apps/ is covered by detectAffectedJobs", () => {
     const jobForWorkspace = (wsDir: string): keyof CiJobFlags => {
       if (wsDir === "packages/core" || wsDir === "packages/server") return "test_packages_core_server";
-      if (["packages/backend", "apps/web", "apps/review-proxy", "packages/extension"].includes(wsDir)) return "test_packages_apps";
+      if (["packages/backend", "apps/web", "apps/review-proxy", "packages/extension", "packages/workspace-ui", "apps/desktop"].includes(wsDir)) return "test_packages_apps";
       if (wsDir === "packages/react") return "test_react";
       return "test_packages_adapters";
     };

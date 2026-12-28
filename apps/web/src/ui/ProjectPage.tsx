@@ -1,16 +1,18 @@
 import { type MockupSummary, type ProjectInfo, type ProjectSite, type ThreadSummary } from "@critiqs/core";
+import { BackLink, LoadFailed as SharedLoadFailed, SiteLine as SharedSiteLine, useRetry, When as SharedWhen } from "@critiqs/workspace-ui";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { type Backend, useAcceptInvites, useAuth, useBackend } from "../backend.ts";
 import type { FirstItems } from "../pages.ts";
 import { copy } from "../copy.ts";
 import { ALL_SITES, type CommentFilter, commentPlace, commentSummary, isFiltered, mockupPlace, PAGE_SIZE, type SiteNames, shownComments, siteChoices, siteNames, STATUS_FILTERS } from "../insights.ts";
-import { BackIcon, fullTime, MoreIcon, relativeTime, Select } from "../shared.ts";
-import { siteName } from "../workspace.ts";
+import { fullTime, MoreIcon, relativeTime, Select } from "../shared.ts";
 import { DeleteProjectDialog, stashDeletedToast } from "./DeleteProjectDialog.tsx";
 import { CodeIcon, SettingsIcon, TrashIcon } from "./icons.tsx";
 import { Heading, SignInButton } from "./parts.tsx";
 import { projectSetupUrl } from "./Ways.tsx";
 import { OpenSiteSplit, projectPageUrl, type RowAction, RowMenu } from "./Workspace.tsx";
+
+export { BackLink, useRetry };
 
 // A project's insights page, at /projects/<project ID>: what people left on
 // its sites, for the people who see it on the Projects page (its owners and
@@ -34,31 +36,9 @@ export function ProjectPage({ projectId }: { projectId: string }) {
   return <SignedIn key={auth.reviewer.id} projectId={projectId} />;
 }
 
-/** How many times a part of a page was asked to read again (Try again), and the call that asks once more. */
-export function useRetry(): [number, () => void] {
-  const [attempt, setAttempt] = useState(0);
-  return [attempt, () => setAttempt((count) => count + 1)];
-}
-
 /** A list that couldn't load, said in place of its rows, with Try again. Never an empty list that looks complete. */
 export function LoadFailed({ message, retry }: { message: string; retry: () => void }) {
-  return (
-    <div className="load-failed" role="alert">
-      <p className="error">{message}</p>
-      <button type="button" className="btn small" onClick={retry}>
-        {copy.project.tryAgain}
-      </button>
-    </div>
-  );
-}
-
-export function BackLink({ href, label }: { href: string; label: string }) {
-  return (
-    <a className="quiet sites-back" href={href}>
-      <BackIcon />
-      {label}
-    </a>
-  );
+  return <SharedLoadFailed message={message} retry={retry} retryLabel={copy.project.tryAgain} />;
 }
 
 /** The page every outsider gets, whether or not the project exists; with `retry`, a page that failed to load, with Try again. */
@@ -169,26 +149,12 @@ function Insights({ project, sites }: { project: ProjectInfo; sites: ProjectSite
 
 /** The project's sites on one line: each by name, the default and those with Critiqs installed marked. */
 function SiteLine({ sites }: { sites: readonly ProjectSite[] }) {
-  return (
-    <span className="project-sites" aria-label={copy.project.sites}>
-      {sites.map((site) => (
-        <span key={site.origin} className="project-site">
-          {siteName(site)}
-          {site.primary && <span className="site-default">{copy.project.default}</span>}
-          {site.installed === true && <span className="site-default site-installed">{copy.project.installed}</span>}
-        </span>
-      ))}
-    </span>
-  );
+  return <SharedSiteLine sites={sites} label={copy.project.sites} defaultLabel={copy.project.default} installedLabel={copy.project.installed} />;
 }
 
 /** A time as lists show it: how long ago, with the full time on hover. */
 export function When({ at }: { at: number }) {
-  return (
-    <time dateTime={new Date(at).toISOString()} title={fullTime(at)}>
-      {relativeTime(at)}
-    </time>
-  );
+  return <SharedWhen at={at} relative={relativeTime} full={fullTime} />;
 }
 
 /**

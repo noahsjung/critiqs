@@ -101,13 +101,17 @@ export function loadWorkspaces(root: string): WorkspaceInfo[] {
       // Implicit cross-workspace couplings not declared in package.json:
       // - Ruby and Python packages vendor critiqs's built element bundle.
       // - critiqs bundles packages/react/src/mount.tsx directly.
-      // - web, review-proxy, and extension import packages/react/src directly.
+      // - web, review-proxy, extension, and desktop import packages/react/src directly.
+      // - desktop's overlay runtime imports packages/extension/src/overlay directly.
       // - desktop-workflows imports packages/critiqs/bin/* and packages/core/src/* directly.
       if (["critiqs-rails", "critiqs-django", "critiqs-flask"].includes(manifest.name)) {
         deps.add("critiqs");
       }
-      if (["critiqs", "@critiqs/web", "@critiqs/review-proxy", "@critiqs/extension"].includes(manifest.name)) {
+      if (["critiqs", "@critiqs/web", "@critiqs/review-proxy", "@critiqs/extension", "@critiqs/desktop"].includes(manifest.name)) {
         deps.add("critiqs-react");
+      }
+      if (manifest.name === "@critiqs/desktop") {
+        deps.add("@critiqs/extension");
       }
       if (manifest.name === "@critiqs/desktop-workflows") {
         deps.add("critiqs");
@@ -251,7 +255,14 @@ export function detectAffectedJobs(paths: readonly string[], workspaces: readonl
   }
 
   const CORE_SERVER = new Set(["@critiqs/core", "@critiqs/server"]);
-  const APPS = new Set(["@critiqs/backend", "@critiqs/web", "@critiqs/review-proxy", "@critiqs/extension"]);
+  const APPS = new Set([
+    "@critiqs/backend",
+    "@critiqs/web",
+    "@critiqs/review-proxy",
+    "@critiqs/extension",
+    "@critiqs/workspace-ui",
+    "@critiqs/desktop",
+  ]);
   const NON_ADAPTER = new Set([...CORE_SERVER, ...APPS, "critiqs-react"]);
 
   for (const pkg of affectedPackages) {
@@ -286,7 +297,9 @@ export function detectAffectedJobs(paths: readonly string[], workspaces: readonl
 
     // Any released package or bundled private workspace triggers packaging + bundled-deps checks.
     const ws = byName.get(pkg);
-    const nonShipped = ws !== undefined && (ws.dir === "packages/extension" || ws.dir === "packages/desktop-workflows");
+    const nonShipped =
+      ws !== undefined &&
+      (ws.dir === "packages/extension" || ws.dir === "packages/desktop-workflows" || ws.dir === "packages/workspace-ui");
     if (ws && ws.dir.startsWith("packages/") && !nonShipped) {
       flags.check_package = true;
       flags.check_bundled = true;
@@ -297,7 +310,11 @@ export function detectAffectedJobs(paths: readonly string[], workspaces: readonl
     else if (pkg === "critiqs-solid") flags.frameworks_solid = true;
     else if (pkg === "critiqs-angular" || pkg === "critiqs-astro") flags.frameworks_angular_astro = true;
     else if (pkg === "critiqs-nuxt" || pkg === "critiqs-vue") flags.frameworks_nuxt_vue = true;
-    else if (ws && ws.dir.startsWith("packages/") && !["packages/core", "packages/server", "packages/backend", "packages/react", "packages/extension", "packages/desktop-workflows"].includes(ws.dir)) {
+    else if (
+      ws &&
+      ws.dir.startsWith("packages/") &&
+      !["packages/core", "packages/server", "packages/backend", "packages/react", "packages/extension", "packages/desktop-workflows", "packages/workspace-ui"].includes(ws.dir)
+    ) {
       flags.frameworks_core_polyglot = true;
     }
   }
@@ -343,13 +360,13 @@ if (import.meta.main) {
       group: "apps",
       polyglot: false,
       command:
-        "bun test --cwd packages/backend --parallel && bun test --cwd apps/web --parallel && bun test --cwd apps/review-proxy --parallel && bun test --cwd packages/extension --parallel",
+        "bun test --cwd packages/backend --parallel && bun test --cwd apps/web --parallel && bun test --cwd apps/review-proxy --parallel && bun test --cwd packages/extension --parallel && bun test --cwd packages/workspace-ui --parallel && bun test --cwd apps/desktop --parallel",
     },
     flags.test_packages_adapters && {
       group: "adapters",
       polyglot: true,
       command:
-        "bun run build && bun run --filter '*' --filter '!@critiqs/core' --filter '!@critiqs/server' --filter '!@critiqs/backend' --filter '!@critiqs/web' --filter '!@critiqs/review-proxy' --filter '!@critiqs/extension' --filter '!critiqs-react' test",
+        "bun run build && bun run --filter '*' --filter '!@critiqs/core' --filter '!@critiqs/server' --filter '!@critiqs/backend' --filter '!@critiqs/web' --filter '!@critiqs/review-proxy' --filter '!@critiqs/extension' --filter '!@critiqs/workspace-ui' --filter '!@critiqs/desktop' --filter '!critiqs-react' test",
     },
   ].filter(Boolean);
 

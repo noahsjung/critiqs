@@ -99,6 +99,10 @@ const cases: [string, Record<string, Edit>, Expect, string[]?][] = [
   ["bun.lock: react's registry", { "bun.lock": moveLock("react") }, "patch", ["critiqs"]],
   ["bun.lock: react's integrity", { "bun.lock": reHashLock("react") }, "patch", ["critiqs"]],
   ["bun.lock: esbuild, which convex's own command uses on the user's machine", { "bun.lock": bumpLock("esbuild") }, "free"],
+  ["bun.lock: an unrelated nested version of get-stream added for an unshipped package", { "bun.lock": swap(/^  "packages": \{\n/m, '  "packages": {\n    "unrelated-tool/get-stream": ["get-stream@5.2.0", "", {}, "sha512-AAAA"],\n') }, "free"],
+  ["bun.lock: nested cross-spawn/which that critiqs resolves is bumped", { "bun.lock": swap(/^(\s*"cross-spawn\/which": \["which@)([^"]+)(", )/m, "$1$2-next$3") }, "patch", ["critiqs"]],
+  ["bun.lock: critiqs-react nested react override ships in critiqs and polyglot bundles", { "packages/react/package.json": manifestEdit((m) => { m.devDependencies.react = "^19.4.0"; }), "bun.lock": swap(/^  "packages": \{\n/m, '  "packages": {\n    "critiqs-react/react": ["react@19.4.0", "", {}, "sha512-AAAA"],\n') }, "patch", ["critiqs", "critiqs-django", "critiqs-flask", "critiqs-rails"]],
+  ["bun.lock: critiqs-react nested modern-screenshot override ships in critiqs and polyglot bundles", { "bun.lock": swap(/^  "packages": \{\n/m, '  "packages": {\n    "critiqs-react/modern-screenshot": ["modern-screenshot@4.8.0", "", {}, "sha512-AAAA"],\n') }, "patch", ["critiqs", "critiqs-django", "critiqs-flask", "critiqs-rails"]],
   ["bun.lock: esbuild now also provides the tsc command critiqs's build runs", { "bun.lock": swap(/("esbuild": \["esbuild@[^"]+", "", \{[^\n]*"bin": \{ )/, '$1"tsc": "bin/tsc", ') }, "patch", ["critiqs"]],
   // Manifests.
   ["a bundled workspace's range: workspace:* → workspace:^", { "packages/critiqs/package.json": manifestEdit((m) => { m.devDependencies["@critiqs/server"] = "workspace:^"; }) }, "patch"],
@@ -201,6 +205,37 @@ describe("the release notes gate on this repository", () => {
     const [checkout, bun] = [await usesLine(".github/workflows/ci.yml", "actions/checkout"), await usesLine(".github/workflows/ci.yml", "oven-sh/setup-bun")];
     const swapped = (text: string) => text.replaceAll(checkout, "\0").replaceAll(bun, checkout).replaceAll("\0", bun);
     await expectAnswer("swapped", { ".github/workflows/ci.yml": swapped }, "note");
+  });
+
+  test.concurrent("patch: bun.lock: swapping zod versions between ai and @critiqs/server ships in critiqs and critiqs-rails", async () => {
+    const withAiZod = await commit({
+      "bun.lock": swap(/^  "packages": \{\n/m, '  "packages": {\n    "ai/zod": ["zod@4.6.8", "", {}, "sha512-BBBB"],\n'),
+    });
+    const withServerZod = await commit({
+      "bun.lock": swap(/^  "packages": \{\n/m, '  "packages": {\n    "@critiqs/server/zod": ["zod@4.6.8", "", {}, "sha512-BBBB"],\n'),
+    });
+    const bare = await check(root, withAiZod, withServerZod);
+    expect(bare.ok).toBe(false);
+    const text = bare.messages.join("\n");
+    expect(text).toContain("critiqs");
+    expect(text).toContain("critiqs-rails");
+  });
+
+  test.concurrent("guard: no released package or bundled private workspace depends on @critiqs/workspace-ui", async () => {
+    const shippedManifests = (await git(["ls-files", "packages/*/package.json"]))
+      .trim()
+      .split("\n")
+      .filter((p) => p !== "" && p !== "packages/extension/package.json" && p !== "packages/workspace-ui/package.json");
+    for (const path of shippedManifests) {
+      const manifest = JSON.parse(await show(path)) as Record<string, Record<string, string> | undefined>;
+      const allDeps = {
+        ...manifest.dependencies,
+        ...manifest.devDependencies,
+        ...manifest.peerDependencies,
+        ...manifest.optionalDependencies,
+      };
+      expect(allDeps["@critiqs/workspace-ui"]).toBeUndefined();
+    }
   });
 
   // People's pull requests: judged as before.

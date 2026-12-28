@@ -39,8 +39,9 @@ interface Lock {
 type Knowledge = Set<string> | null;
 
 // Every package under packages/ is a released package or a private workspace bundled into one, except the
-// browser extension (Chrome Web Store) and desktop-workflows (private Electron desktop helper); no Critiqs package bundles either.
-const SHIPPED = /^packages\/(?!(?:extension|desktop-workflows)\/)/;
+// browser extension (Chrome Web Store), desktop-workflows (private Electron desktop helper), and
+// workspace-ui (shared only by apps/web and apps/desktop); no Critiqs package bundles any of them.
+const SHIPPED = /^packages\/(?!(?:extension|desktop-workflows|workspace-ui)\/)/;
 const TEST = /(^|\/)(test|tests|__tests__|spec)\/|\.test\.[cm]?[jt]sx?$|(^|\/)test_[^/]*\.py$|_(test|spec)\.rb$|^packages\/[^/]+\/scripts\/check-[^/]*\.ts$/;
 /** Whether a file is part of what a package ships or is built from: under packages/, and not a test or check script. */
 export const shipsFile = (path: string) => SHIPPED.test(path) && !TEST.test(path);
@@ -121,7 +122,7 @@ export async function shippedChanges(from: Tree, to: Tree, diff: Change[], relea
           reasons.push(`bun.lock changes where the workspace ${name} comes from.`);
           ships(`bun.lock: ${name} ${versions}`, g.bundling(name));
         } else {
-          ships(`bun.lock: ${name} ${versions}`, g.lockReach(name));
+          ships(`bun.lock: ${name} ${versions}`, g.lockEntryReach(name));
         }
       }
       // The workspaces' ranges as bun.lock records them, judged like their manifests.
@@ -226,8 +227,10 @@ interface Graph {
   /** Both commits' root bun.lock, or null when either can't be read. */
   lock: { from: Lock; to: Lock } | null;
   isWorkspace(name: string): boolean;
-  /** The released packages whose files a bun.lock change to `name` can change. */
+  /** The released packages whose `reach` includes `name` (used for patches). */
   lockReach(name: string): string[];
+  /** The released packages whose resolved lockfile entry for `name` changed. */
+  lockEntryReach(name: string): string[];
   /** The released packages that bundle the workspace package `name`, itself included. */
   bundling(name: string): string[];
   /** The released packages a range in the workspace `dir`'s `field` reaches. */
@@ -274,11 +277,25 @@ async function workspaces(from: Tree, to: Tree, released: Map<string, string>): 
     return new Set(found.flat() as string[]);
   };
 
-  const packages = new Map<string, { external: Set<string>; members: Set<string>; bundles: Knowledge; reach: Knowledge }>();
+  interface PackageReach {
+    external: Set<string>;
+    members: Set<string>;
+    bundles: Knowledge;
+    reach: Knowledge;
+    roots: string[];
+    resolvedFrom: Map<string, Map<string, Set<string>>> | null;
+    resolvedTo: Map<string, Map<string, Set<string>>> | null;
+  }
+
+  const packages = new Map<string, PackageReach>();
   for (const [dir, name] of released) {
     const manifest = manifests.get(dir) ?? {};
     // The private workspaces it bundles: those it names with workspace:, and theirs.
+    // `critiqs` also bundles `packages/react/src/mount.tsx` directly via relative imports.
     const members = new Set([dir]);
+    if (dir === "packages/critiqs" && manifests.has("packages/react")) {
+      members.add("packages/react");
+    }
     for (const member of members) {
       for (const field of FIELDS) for (const [dependency, range] of Object.entries(manifests.get(member)?.[field] ?? {})) if (range.startsWith("workspace:") && dirOf.has(dependency)) members.add(dirOf.get(dependency)!);
     }
@@ -288,15 +305,52 @@ async function workspaces(from: Tree, to: Tree, released: Map<string, string>): 
     const built = [...members].flatMap((member) => [...tools.get(member) ?? []]);
     // The commands its build runs, and every package that provides one of them.
     const commands = runs === null ? [] : providers(new Set([...runs].flatMap(bins)));
-    const reach = bundles === null || runs === null ? null : new Set([...bundles, ...closure([...built, ...runs, ...commands], byName)]);
-    packages.set(dir, { external: runtime(manifest), members, bundles, reach });
+    const roots = [...new Set([...built, ...runs ?? [], ...commands])];
+    const reach = bundles === null || runs === null ? null : new Set([...bundles, ...closure(roots, byName)]);
+    packages.set(dir, { external: runtime(manifest), members, bundles, reach, roots, resolvedFrom: null, resolvedTo: null });
   }
+
+  // Resolve each released package's reachable lockfile edges before and after so
+  // an unrelated workspace adding/hoisting another version of a transitive dep (while
+  // keeping every consumer->dep edge of the released package identical) doesn't false-positive.
+  // Fails closed whenever a reached package isn't resolved on both sides.
+  if (lock !== null) {
+    for (const [, pkg] of packages) {
+      if (pkg.reach === null) continue;
+      const seedMembers = new Set(pkg.members);
+      // Polyglot packages (rails/django/flask) vendor critiqs's built bundle without declaring it in package.json.
+      if (pkg.bundles !== null && pkg.bundles.size > 0) {
+        const critiqsPkg = packages.get("packages/critiqs");
+        if (critiqsPkg !== undefined && [...pkg.bundles].some((dep) => critiqsPkg.bundles?.has(dep))) {
+          for (const member of critiqsPkg.members) seedMembers.add(member);
+        }
+      }
+      pkg.resolvedFrom = resolvedEdges(lock.from, seedMembers, pkg.roots);
+      pkg.resolvedTo = resolvedEdges(lock.to, seedMembers, pkg.roots);
+    }
+  }
+
   const has = (known: Knowledge, name: string) => known === null || known.has(name);
+  const changedForPackage = (pkg: PackageReach, name: string): boolean => {
+    if (!has(pkg.reach, name)) return false;
+    if (pkg.reach === null || pkg.resolvedFrom === null || pkg.resolvedTo === null) return true;
+    const before = pkg.resolvedFrom.get(name);
+    const after = pkg.resolvedTo.get(name);
+    if (before === undefined || after === undefined || before.size === 0 || after.size === 0) return true;
+    if (before.size !== after.size) return true;
+    for (const [edge, beforeEntries] of before) {
+      const afterEntries = after.get(edge);
+      if (afterEntries === undefined || beforeEntries.size !== afterEntries.size) return true;
+      for (const sig of beforeEntries) if (!afterEntries.has(sig)) return true;
+    }
+    return false;
+  };
 
   return {
     lock,
     isWorkspace: (name) => dirOf.has(name),
     lockReach: (name) => [...packages].filter(([, pkg]) => has(pkg.reach, name)).map(([dir]) => dir),
+    lockEntryReach: (name) => [...packages].filter(([, pkg]) => changedForPackage(pkg, name)).map(([dir]) => dir),
     bundling: (name) => [...packages].filter(([, pkg]) => dirOf.has(name) && pkg.members.has(dirOf.get(name)!)).map(([dir]) => dir),
     rangeReach: (dir, field, name) => [...packages].filter(([other, pkg]) => pkg.members.has(dir) && (
       field === "devDependencies"
@@ -305,6 +359,110 @@ async function workspaces(from: Tree, to: Tree, released: Map<string, string>): 
     )).map(([other]) => other),
     unknown,
   };
+}
+
+/** Splits a bun.lock package key into package-name segments (`@scope/pkg` stays one segment). */
+function splitLockKey(key: string): string[] {
+  const parts = key.split("/");
+  const segments: string[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i]!;
+    if (part.startsWith("@") && i + 1 < parts.length) {
+      segments.push(`${part}/${parts[++i]!}`);
+    } else if (part !== "") {
+      segments.push(part);
+    }
+  }
+  return segments;
+}
+
+/** Resolves `depName` from `parentKey` (or workspace name) using bun.lock's nested key layout. */
+function resolveLockKey(packages: Record<string, LockEntry>, parentKey: string | null, depName: string): string | null {
+  if (parentKey !== null) {
+    const segments = splitLockKey(parentKey);
+    for (let len = segments.length; len >= 1; len--) {
+      const candidate = `${segments.slice(0, len).join("/")}/${depName}`;
+      if (candidate in packages) return candidate;
+    }
+  }
+  return depName in packages ? depName : null;
+}
+
+/**
+ * Walks the dependency graph in `lock` starting from `memberDirs` and `extraRoots`,
+ * recording each resolved `(consumer, dep) -> LockEntry` edge grouped by target package name.
+ * Walks all present peerDependencies (including optionalPeers when installed in the lockfile).
+ */
+function resolvedEdges(
+  lock: Lock,
+  memberDirs: ReadonlySet<string>,
+  extraRoots: readonly string[],
+): Map<string, Map<string, Set<string>>> {
+  const packages = lock.packages ?? {};
+  const lockWorkspaces = lock.workspaces ?? {};
+  const visited = new Set<string>();
+  const queue: string[] = [];
+  const byName = new Map<string, Map<string, Set<string>>>();
+
+  const recordEdge = (edgeKey: string, targetKey: string | null) => {
+    if (targetKey === null) return;
+    const entry = packages[targetKey];
+    if (entry === undefined) return;
+    const name = nameOf(entry[0]);
+    let edges = byName.get(name);
+    if (edges === undefined) {
+      edges = new Map();
+      byName.set(name, edges);
+    }
+    let values = edges.get(edgeKey);
+    if (values === undefined) {
+      values = new Set();
+      edges.set(edgeKey, values);
+    }
+    values.add(JSON.stringify(entry));
+    if (!visited.has(targetKey)) {
+      visited.add(targetKey);
+      queue.push(targetKey);
+    }
+  };
+
+  for (const dir of memberDirs) {
+    const ws = lockWorkspaces[dir];
+    if (ws === undefined) continue;
+    const wsParent = ws.name ?? null;
+    for (const field of FIELDS) {
+      for (const dep of Object.keys(ws[field] ?? {})) {
+        recordEdge(`ws:${dir}->${dep}`, resolveLockKey(packages, wsParent, dep));
+      }
+    }
+  }
+  for (const root of extraRoots) {
+    for (const dir of memberDirs) {
+      const wsName = lockWorkspaces[dir]?.name ?? null;
+      if (wsName !== null) {
+        recordEdge(`root:${dir}->${root}`, resolveLockKey(packages, wsName, root));
+      }
+    }
+    recordEdge(`root:->${root}`, resolveLockKey(packages, null, root));
+  }
+
+  while (queue.length > 0) {
+    const key = queue.pop()!;
+    const entry = packages[key];
+    const info = entry?.[2];
+    if (entry === undefined || info === undefined) continue;
+    const consumer = entry[0];
+    const deps = new Set([
+      ...Object.keys(info.dependencies ?? {}),
+      ...Object.keys(info.optionalDependencies ?? {}),
+      ...Object.keys(info.peerDependencies ?? {}),
+    ]);
+    for (const dep of deps) {
+      recordEdge(`pkg:${consumer}->${dep}`, resolveLockKey(packages, key, dep));
+    }
+  }
+
+  return byName;
 }
 
 /** Every package name `roots` depend on through bun.lock. */
