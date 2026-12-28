@@ -40,8 +40,15 @@ function languageModel(connection: Ready, fetch: typeof globalThis.fetch, baseUR
       return createGoogle({ apiKey: apiKey ?? "", baseURL, fetch })(connection.model);
     case "gateway":
       // Without a key the Gateway would look for a Vercel OIDC token in the environment.
+      // Even with a key, @ai-sdk/gateway >=4.0.177 attaches x-vercel-oidc-token from the
+      // Vercel runtime environment on the default Gateway origin unless cleared.
       if (!apiKey) throw new AiError("config", "Vercel AI Gateway needs an API key.");
-      return createGateway({ apiKey, baseURL, fetch })(connection.model);
+      return createGateway({
+        apiKey,
+        baseURL,
+        fetch,
+        headers: { "x-vercel-oidc-token": undefined as unknown as string },
+      })(connection.model);
     case "openrouter":
       // OpenRouter speaks the OpenAI-compatible API at its own address, which Critiqs sets.
       return createOpenAICompatible({ name: "openrouter", baseURL, apiKey: apiKey ?? "", fetch, supportsStructuredOutputs: true })(connection.model);

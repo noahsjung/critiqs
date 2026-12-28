@@ -222,6 +222,59 @@ describe("reported costs", () => {
   });
 });
 
+test("Vercel AI Gateway never forwards a Vercel OIDC token from the environment or request context", async () => {
+  const seen: Seen[] = [];
+  const originalFetch = globalThis.fetch;
+  const originalVercel = process.env.VERCEL;
+  const originalOidc = process.env.VERCEL_OIDC_TOKEN;
+  const contextKey = Symbol.for("@vercel/request-context");
+  const globals = globalThis as Record<PropertyKey, unknown>;
+  const originalContext = globals[contextKey];
+
+  const intercept = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+    const headers = Object.fromEntries(new Headers(init?.headers).entries());
+    const entry: Seen = {
+      method: init?.method ?? "GET",
+      path: url.pathname,
+      headers,
+      body: typeof init?.body === "string" ? JSON.parse(init.body) : null,
+    };
+    seen.push(entry);
+    return answer("gateway", JSON.stringify({ status: "ok" }), entry);
+  }) as typeof globalThis.fetch;
+
+  try {
+    globalThis.fetch = intercept;
+    process.env.VERCEL = "1";
+    process.env.VERCEL_OIDC_TOKEN = "fake-env-oidc-token";
+    delete globals[contextKey];
+
+    const defaultGateway: Ready = { ready: true, mode: "own", provider: "gateway", model: "test-model", baseUrl: null, apiKey: KEY, trustedEndpoint: true, epoch: 0 };
+    await createStructuredModel(defaultGateway).generate(testRequest());
+
+    delete process.env.VERCEL;
+    delete process.env.VERCEL_OIDC_TOKEN;
+    globals[contextKey] = { get: () => ({ headers: { "x-vercel-oidc-token": "fake-context-oidc-token" } }) };
+    await createStructuredModel(defaultGateway).generate(testRequest());
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalVercel === undefined) delete process.env.VERCEL;
+    else process.env.VERCEL = originalVercel;
+    if (originalOidc === undefined) delete process.env.VERCEL_OIDC_TOKEN;
+    else process.env.VERCEL_OIDC_TOKEN = originalOidc;
+    if (originalContext === undefined) delete globals[contextKey];
+    else globals[contextKey] = originalContext;
+  }
+
+  expect(seen).toHaveLength(2);
+  for (const request of seen) {
+    expect(request.path).toBe("/v4/ai/language-model");
+    expect(request.headers.authorization).toBe(`Bearer ${KEY}`);
+    expect(request.headers["x-vercel-oidc-token"]).toBeUndefined();
+  }
+});
+
 test("a model's search interpretation is checked against the project's own tags and groups", async () => {
   const { base } = provider((request) =>
     answer(
