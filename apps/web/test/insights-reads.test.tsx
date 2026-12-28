@@ -3,14 +3,15 @@ import type { MockupSummary, ThreadSummary } from "@critiqs/core";
 import { ConvexProvider, type ConvexReactClient } from "convex/react";
 import { getFunctionName } from "convex/server";
 import { act } from "react";
-import { type BackendFeatures, convexBackend } from "../src/backend.ts";
+import { convexBackend } from "../src/backend.ts";
 import { render, rerender } from "./render.tsx";
+import { backendFeatures } from "./web-harness.tsx";
 
 // What the insights page asks a Convex backend for: on one that reports
 // `insights`, only the pages it shows, newest created first, and every
 // screen's mockups by name; on an older one, every page, ordered here.
 
-const FEATURES: BackendFeatures = { createKeys: false, addressEdits: false, developerResends: false, workspace: true, sites: true, siteLookup: false, thumbnails: false, customThumbnails: false, mockups: true, insights: true, projectDeletion: false, startupVisibility: false, reviewLinks: null };
+const FEATURES = backendFeatures({ workspace: true, sites: true, mockups: true, insights: true });
 
 type Args = { paginationOpts: { numItems: number; cursor: string | null }; order?: string; scope?: unknown };
 
@@ -20,7 +21,6 @@ function fakeClient(total: number, failAt: number | null = null) {
   /** Each page subscribed, by its cursor, in order: a page read again is listed again. */
   const subscribed: (string | null)[] = [];
   let failing = failAt;
-  const listeners = new Set<() => void>();
   const client = {
     watchQuery(query: unknown, args: Args) {
       const name = getFunctionName(query as never);
@@ -34,13 +34,11 @@ function fakeClient(total: number, failAt: number | null = null) {
           if (start === failing) throw new Error("Something went wrong.");
           return result;
         },
-        onUpdate: (callback: () => void) => {
+        onUpdate: () => {
           watched.set(key, { name, args });
           subscribed.push(args.paginationOpts.cursor);
-          listeners.add(callback);
           return () => {
             watched.delete(key);
-            listeners.delete(callback);
           };
         },
         journal: () => undefined,

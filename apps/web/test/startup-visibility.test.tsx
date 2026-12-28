@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { act } from "react";
 import type { ProjectInfo } from "@critiqs/core";
-import { CritiqsRequestError, type PanelOptions } from "../src/shared.ts";
-import { type ReviewHost, ReviewHostContext, ReviewPage } from "../src/ui/ReviewPage.tsx";
+import { CritiqsRequestError } from "../src/shared.ts";
+import { ReviewPage } from "../src/ui/ReviewPage.tsx";
 import { SetupPage } from "../src/ui/SetupPage.tsx";
 import { fakeAuth, fakeBackend, render } from "./render.tsx";
+import { createReviewHost, reviewPageNode, stubFrameContentWindow } from "./web-harness.tsx";
 
 function sampleProject(overrides: Partial<ProjectInfo> = {}): ProjectInfo {
   return {
@@ -33,15 +34,15 @@ const sampleProjectSetup = {
   },
 };
 
-const realContentWindow = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "contentWindow");
-const fakeFrameWindow = { postMessage: () => {} };
+let restoreFrames: (() => void) | null = null;
 
 beforeEach(() => {
-  Object.defineProperty(HTMLIFrameElement.prototype, "contentWindow", { configurable: true, get: () => fakeFrameWindow });
+  restoreFrames = stubFrameContentWindow();
 });
 
-afterEach(async () => {
-  if (realContentWindow !== undefined) Object.defineProperty(HTMLIFrameElement.prototype, "contentWindow", realContentWindow);
+afterEach(() => {
+  restoreFrames?.();
+  restoreFrames = null;
 });
 
 describe("apps/web startup visibility setting", () => {
@@ -124,32 +125,10 @@ describe("apps/web startup visibility setting", () => {
 
   test("ReviewPage forwards public startupVisibility and hashed review-link scope to mounted panel when signed out", async () => {
     const linkKey = "abcdefghijklmnopqrstuvwxyz".replace(/[0189]/g, "a");
-    let capturedOptions: PanelOptions | null = null;
-    const host: ReviewHost = {
-      deployment: {
-        backendUrl: "https://backend.convex.cloud",
-        siteUrl: "https://backend.convex.site",
-        signInUrl: "https://backend.convex.site",
-        transport: "convex",
-        signIn: null,
-        startupVisibility: true,
-      },
-      session: {
-        subscribe: () => () => {},
-        getSnapshot: () => ({ reviewer: null }),
-        signIn: async () => {},
-        signOut: async () => {},
-        setDisplayName: async () => true,
-        fetchAccessToken: async () => null,
-        acceptPanelSignIn: () => {},
-      },
-      mountPanel: async () => (_container, options) => {
-        capturedOptions = options;
-        return { ready: Promise.resolve(), update: () => {}, destroy: () => {} };
-      },
-      extensionUrl: null,
+    const { host, mounted } = createReviewHost({
+      deployment: { startupVisibility: true },
       framePolicy: async () => "frame-src https://*.review.example",
-    };
+    });
     const backend = fakeBackend({
       startupVisibility: true,
       openReviewLink: async () => ({
@@ -168,13 +147,9 @@ describe("apps/web startup visibility setting", () => {
         source: { kind: "site" as const, origin: "https://proto.example" },
       }),
     });
-    await render(
-      <ReviewHostContext.Provider value={host}>
-        <ReviewPage linkKey={linkKey} />
-      </ReviewHostContext.Provider>,
-      { backend, auth: fakeAuth(null) },
-    );
+    await render(reviewPageNode(host, <ReviewPage linkKey={linkKey} />), { backend, auth: fakeAuth(null) });
     for (let i = 0; i < 4; i++) await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+    const capturedOptions = mounted[0]?.options ?? null;
     expect(capturedOptions).not.toBeNull();
     expect(capturedOptions!.review?.startupVisibility).toBe("hidden");
     expect(capturedOptions!.review?.visibilityScope).toMatch(/^review-link:[0-9a-f]{16}$/);

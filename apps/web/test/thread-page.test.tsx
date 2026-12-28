@@ -6,6 +6,7 @@ import type { QueryState } from "../src/shared.ts";
 import { convexBackend } from "../src/backend.ts";
 import { extensionWay, threadPlace, ThreadPage, threadPeople } from "../src/ui/ThreadPage.tsx";
 import { button, click, fakeAuth, fakeBackend, fakeClipboard, refusingClipboard, render, rerender, settle, text } from "./render.tsx";
+import { backendFeatures, follows, setLocationUrl } from "./web-harness.tsx";
 
 // The thread page at /t/<key> in each state its link can open in.
 
@@ -169,19 +170,6 @@ describe("the thread page", () => {
     }
   });
 
-  /** Clicks `link`; true when the page let the browser follow it, which it never does here. */
-  async function follows(link: Element | undefined): Promise<boolean> {
-    let followed = false;
-    const after = (event: Event) => {
-      followed = !event.defaultPrevented;
-      event.preventDefault();
-    };
-    document.addEventListener("click", after);
-    await act(async () => void link?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })));
-    document.removeEventListener("click", after);
-    return followed;
-  }
-
   test("where Critiqs isn't known to be installed, Open on <host> asks first; installed there, it opens at once", async () => {
     const notInstalled = { ...THREAD, prototype: { ...THREAD.prototype, installed: false } };
     // Not installed on the thread's site: the dialog, with Install on the site for the project's owners only.
@@ -320,7 +308,7 @@ describe("the thread page", () => {
 
   test("Copy link copies the page's own address", async () => {
     const clipboard = fakeClipboard();
-    (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL(`https://critiqs.app/t?from=email#${KEY}`);
+    setLocationUrl(`https://critiqs.app/t?from=email#${KEY}`);
     const page = await render(<ThreadPage pageKey={KEY} />, { backend: fakeBackend({ threadPageState: ready(THREAD) }) });
     await click(button(page, "Copy link"));
     expect(clipboard.text).toBe(`https://critiqs.app/t#${KEY}`);
@@ -425,7 +413,7 @@ describe("the thread page", () => {
 
   test("when the browser won't copy, Copy link shows the link to select", async () => {
     refusingClipboard();
-    (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL(`https://critiqs.app/t#${KEY}`);
+    setLocationUrl(`https://critiqs.app/t#${KEY}`);
     const page = await render(<ThreadPage pageKey={KEY} />, { backend: fakeBackend({ threadPageState: ready(THREAD) }) });
     await click(button(page, "Copy link"));
     expect(page.querySelector<HTMLTextAreaElement>(".copy-fallback textarea")?.value).toBe(`https://critiqs.app/t#${KEY}`);
@@ -523,11 +511,11 @@ describe("the thread page", () => {
 });
 
 describe("loading a thread page's image from Convex", () => {
-  const load = async (getToken: () => Promise<string | null>, answer: () => Promise<Response>) => {
+  const load = async (getToken: () => Promise<string | null>, answer: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>) => {
     const original = globalThis.fetch;
-    globalThis.fetch = (async () => answer()) as unknown as typeof fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => answer(input, init)) as unknown as typeof fetch;
     try {
-      return await convexBackend({} as never, null, { siteUrl: "https://site.example", getToken }, { createKeys: false, addressEdits: false, developerResends: false, workspace: false, sites: false, siteLookup: false, thumbnails: false, customThumbnails: false, mockups: false, insights: false, projectDeletion: false, startupVisibility: false, reviewLinks: null }).loadThreadPageCapture(KEY);
+      return await convexBackend({} as never, null, { siteUrl: "https://site.example", getToken }, backendFeatures()).loadThreadPageCapture(KEY);
     } finally {
       globalThis.fetch = original;
     }
@@ -535,17 +523,11 @@ describe("loading a thread page's image from Convex", () => {
   const token = async () => "token";
 
   test("the page key goes in a request header, never in the image's address, which servers and their logs record", async () => {
-    const original = globalThis.fetch;
     const asked: { url: string; headers: Headers }[] = [];
-    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    await load(token, async (url, init) => {
       asked.push({ url: String(url), headers: new Headers(init?.headers) });
       return new Response(new Uint8Array([137]), { status: 200 });
-    }) as unknown as typeof fetch;
-    try {
-      await convexBackend({} as never, null, { siteUrl: "https://site.example", getToken: token }, { createKeys: false, addressEdits: false, developerResends: false, workspace: false, sites: false, siteLookup: false, thumbnails: false, customThumbnails: false, mockups: false, insights: false, projectDeletion: false, startupVisibility: false, reviewLinks: null }).loadThreadPageCapture(KEY);
-    } finally {
-      globalThis.fetch = original;
-    }
+    });
     expect(asked.map((each) => each.url)).toEqual(["https://site.example/capture"]);
     expect(asked[0]!.headers.get("X-Critiqs-Thread-Page")).toBe(KEY);
     expect(asked[0]!.headers.get("Authorization")).toBe("Bearer token");

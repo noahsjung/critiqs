@@ -1,34 +1,23 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { type PanelSignIn, PanelSignInError } from "@critiqs/core";
 import { act } from "react";
-import type { ReviewOpen } from "../src/backend.ts";
 import type { PanelOptions } from "../src/shared.ts";
-import { type ReviewHost, ReviewHostContext, ReviewPage } from "../src/ui/ReviewPage.tsx";
+import type { ReviewHost } from "../src/ui/ReviewPage.tsx";
 import { button, click, fakeAuth, fakeBackend, render, settle, text, type } from "./render.tsx";
+import { createReviewHost, readyReviewOpen, reviewPageNode, stubFrameContentWindow } from "./web-harness.tsx";
 
 // A review link's in-page sign-in, for an address whose organization signs in
 // only through its own sign-in page (`sso-required`): the dialog offers the
 // website's sign-in window instead of ending at an error, and the page goes on
 // as it would after an email code.
 
-// The test DOM loads no frames: each frame gets a window of its own that only takes messages.
-const frameWindows = new WeakMap<HTMLIFrameElement, { postMessage(): void }>();
-Object.defineProperty(HTMLIFrameElement.prototype, "contentWindow", {
-  configurable: true,
-  get(this: HTMLIFrameElement) {
-    if (!frameWindows.has(this)) frameWindows.set(this, { postMessage() {} });
-    return frameWindows.get(this);
-  },
+let restoreFrames: (() => void) | null = null;
+beforeEach(() => {
+  restoreFrames = stubFrameContentWindow();
 });
-
-const KEY = "e3wpz767dgupur6kns2ox725mg";
-const FRAME = `http://v-${"abcdefghijklmnopqrstuvwxyz"}.review.localhost:5960`;
-const ready = (): ReviewOpen => ({
-  kind: "ready",
-  entry: { origin: FRAME, path: "/products/42", leaseId: "lease-1", renewalSecret: "renewal-secret", expiresAt: Date.now() + 600_000, renewEveryMs: 300_000 },
-  projectId: null,
-  projectName: null,
-  source: { kind: "site", origin: "https://shop.example.com" },
+afterEach(() => {
+  restoreFrames?.();
+  restoreFrames = null;
 });
 
 // The sign-in service's answer (`panelSsoRequired` in the backend's http.ts).
@@ -45,32 +34,18 @@ function fakeWindow() {
   return { opened, signIn };
 }
 
-function fakeHost(signInClient: Partial<PanelSignIn>, signIn: () => Promise<void>) {
-  const mounted: { options: PanelOptions }[] = [];
-  const accepted: unknown[] = [];
-  const host: ReviewHost = {
-    deployment: { backendUrl: "https://backend.convex.cloud", siteUrl: "https://backend.convex.site", signInUrl: "https://backend.convex.site", transport: "convex", signIn: null },
-    session: { acceptPanelSignIn: (tokens: unknown) => void accepted.push(tokens), signIn } as unknown as ReviewHost["session"],
-    mountPanel: async () => (_container, options) => {
-      mounted.push({ options });
-      return { ready: Promise.resolve(), update: () => {}, destroy: () => {} };
-    },
-    signInClient: signInClient as PanelSignIn,
-    extensionUrl: null,
-    framePolicy: async () => "frame-ancestors 'none'; frame-src http://*.review.localhost:5960",
-  };
-  return { host, mounted, accepted };
-}
+const fakeHost = (signInClient: Partial<PanelSignIn>, signIn: () => Promise<void>) =>
+  createReviewHost({ signInClient, signIn });
 
 async function openPage(host: ReviewHost, adopted: string[] = []) {
   const backend = fakeBackend({
-    openReviewLink: async () => ready(),
+    openReviewLink: async () => readyReviewOpen(),
     adoptReviewLease: async (leaseId: string) => {
       adopted.push(leaseId);
       return { kind: "adopted", projectId: "project-1", projectName: "Acme" };
     },
   });
-  const container = await render(<ReviewHostContext.Provider value={host}><ReviewPage linkKey={KEY} /></ReviewHostContext.Provider>, { backend, auth: fakeAuth(null) });
+  const container = await render(reviewPageNode(host), { backend, auth: fakeAuth(null) });
   await settle();
   await settle();
   return container;

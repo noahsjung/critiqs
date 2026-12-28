@@ -1,11 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import type { BillingStatus, DeletedProject, WorkspaceProject } from "@critiqs/core";
-import { act } from "react";
 import { CritiqsRequestError } from "../src/shared.ts";
 import { ProjectPage } from "../src/ui/ProjectPage.tsx";
 import { SetupPage } from "../src/ui/SetupPage.tsx";
 import { Workspace } from "../src/ui/Workspace.tsx";
-import { fakeBackend, render } from "./render.tsx";
+import { click, fakeBackend, render, type } from "./render.tsx";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -50,20 +49,6 @@ const FREE_BILLING: BillingStatus = {
   },
   subscription: null,
 };
-
-async function click(element: Element) {
-  await act(async () => {
-    element.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-  });
-}
-
-async function type(input: HTMLInputElement, value: string) {
-  await act(async () => {
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
-    setter.call(input, value);
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-}
 
 describe("Project soft delete & restore UI (approved D1–D7 spec)", () => {
   test("Workspace More menu places Delete project last after a divider for owners only when supported", async () => {
