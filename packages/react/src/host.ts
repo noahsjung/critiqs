@@ -78,11 +78,12 @@ export interface CritiqsProps {
   /**
    * Runs AI requests the reviewer starts (search, mockup turns, ticket drafts)
    * through AI subscriptions signed in on their own computer, by the
-   * unmodified CLIs (Claude Code, Codex, Antigravity, Gemini CLI), where the
-   * project allows it. Given by hosts that can reach those CLIs, such as
-   * Critiqs Desktop; without it, Critiqs works as in any browser. The CLIs'
-   * sign-ins and tokens never leave the computer, and the reviewer's choice
-   * is kept on this device only.
+   * unmodified CLIs that support running with all tools disabled (Claude Code
+   * and Codex; Antigravity and Gemini CLI are available for interactive agent
+   * handoff only), where the project allows it. Given by hosts that can reach
+   * those CLIs, such as Critiqs Desktop; without it, Critiqs works as in any
+   * browser. The CLIs' sign-ins and tokens never leave the computer, and the
+   * reviewer's choice is kept on this device only.
    */
   localAi?: CritiqsLocalAiBridge;
 }

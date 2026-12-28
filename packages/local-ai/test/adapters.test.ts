@@ -11,17 +11,19 @@ const path = "/official";
 const find = async (name: string) => `${path}/${name}`;
 const defaults = { path, find, cwd: process.cwd(), env: {} };
 
-test("Claude uses the subscription-compatible structured flags and stdin", async () => {
+test("Claude uses the subscription-compatible structured flags, safe/no-chrome isolation, and stdin", async () => {
   const model = createLocalStructuredModel({
-    ...defaults, provider: "claude", model: "sonnet",
+    ...defaults, env: { CLAUDE_CODE_ENABLE_CFC: "1", HOME: "/test/home" }, provider: "claude", model: "sonnet",
     runner: runner({ async runCommand(command, args, options) {
       expect(command).toBe("/official/claude");
       expect(args).toEqual([
         "-p", "--output-format", "json", "--json-schema", JSON.stringify(request.schema),
         "--system-prompt", request.system, "--tools", "", "--no-session-persistence",
-        "--strict-mcp-config", "--model=sonnet",
+        "--strict-mcp-config", "--safe-mode", "--no-chrome", "--model=sonnet",
       ]);
       expect(args).not.toContain("--bare");
+      expect(options?.env?.CLAUDE_CODE_ENABLE_CFC).toBeUndefined();
+      expect(options?.env?.HOME).toBe("/test/home");
       expect(options?.input).toBe(request.prompt);
       return result(JSON.stringify({ type: "result", structured_output: answer }));
     } }),

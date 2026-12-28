@@ -32,7 +32,7 @@ export async function runCodex(request: StructuredRequest<unknown>, options: Cod
         "--disable", "hooks", "--disable", "image_generation", "--disable", "in_app_browser",
         "-c", 'web_search="disabled"',
         ...modelArgs(options.model), "-",
-      ], promptWithSystem(request, false), runOptions);
+      ], promptWithSystem(request), runOptions);
       const file = await open(output, "r").catch(() => { throw new ProcessFailure("parse"); });
       try {
         const buffer = Buffer.alloc(MAX_OUTPUT_BYTES + 1);
