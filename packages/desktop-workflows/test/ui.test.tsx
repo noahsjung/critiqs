@@ -998,6 +998,45 @@ describe("DevServerDrawer", () => {
       await click(getButton(container, "Restart"));
       expect(restartCalls[0]).toBe("sess-1");
 
+      // Editing the command override while running must keep displaying the active
+      // command until Restart is clicked, and Restart must apply the edited command.
+      await act(async () => {
+        listener?.({
+          kind: "status",
+          sessionId: "sess-1",
+          status: "running",
+          state: {
+            sessionId: "sess-1",
+            folderPath: "/repo/app",
+            status: "running",
+            url: "http://localhost:5173",
+            pid: 9002,
+            command: {
+              kind: "custom",
+              command: "npm",
+              args: ["run", "dev", "--", "--port", "4000"],
+              displayCommand: "npm run dev -- --port 4000",
+              cwd: "/repo/app",
+              packageManager: "npm",
+            },
+            exitCode: null,
+            signal: null,
+            error: null,
+            startedAt: 4100,
+            stoppedAt: null,
+          },
+          timestamp: 4200,
+        });
+      });
+      await flush();
+
+      await setInputValue(findInputByLabel(container, "Command override"), "npm run dev -- --port 5000");
+      expect(container.querySelector(".cdw-code-inline")?.textContent).toBe("npm run dev -- --port 4000");
+
+      await click(getButton(container, "Restart"));
+      expect(startedCommand).toBe("npm run dev -- --port 5000");
+      expect(container.querySelector(".cdw-code-inline")?.textContent).toBe("npm run dev -- --port 5000");
+
       await click(getButton(container, "Stop"));
       expect(stopCalls[0]).toBe("sess-1");
 

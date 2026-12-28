@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { next as nextAdapter } from "../../critiqs/bin/frameworks/next.mjs";
@@ -848,5 +848,32 @@ describe("createProject", () => {
       });
     }
     expect(saved).toHaveLength(1);
+  });
+
+  test("refuses to overwrite through pre-existing symlinks when allowNonEmpty is true", async () => {
+    const outer = makeTempDir("critiqs-symlink-outer-");
+    const targetDir = join(outer, "app");
+    const outsideFile = join(outer, "outside.txt");
+    mkdirSync(targetDir, { recursive: true });
+    writeFileSync(outsideFile, "ORIGINAL_OUTSIDE_CONTENT", "utf8");
+    symlinkSync(outsideFile, join(targetDir, "index.html"));
+
+    const result = await createProject({
+      name: "Symlink Escape Test",
+      storage: "local-sqlite",
+      target: {
+        kind: "starter-template",
+        templateId: "plain-html",
+        targetDir,
+        allowNonEmpty: true,
+        installPackages: false,
+      },
+    });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.reason).toBe("path-traversal");
+    }
+    expect(readFileSync(outsideFile, "utf8")).toBe("ORIGINAL_OUTSIDE_CONTENT");
   });
 });

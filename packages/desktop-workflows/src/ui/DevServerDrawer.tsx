@@ -68,6 +68,7 @@ export function DevServerDrawer({
   const [serverState, setServerState] = useState<DevServerState | null>(null);
   const [detectedCommand, setDetectedCommand] = useState<DetectedDevCommand | null>(null);
   const [customCommand, setCustomCommand] = useState(initialCustomCommand);
+  const lastSubmittedCommandRef = useRef(initialCustomCommand.trim());
   const [logs, setLogs] = useState<DevServerLogLine[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [streamFilter, setStreamFilter] = useState<StreamFilter>("all");
@@ -206,22 +207,26 @@ export function DevServerDrawer({
   const statusMeta = STATUS_META[status];
   const isActive = status === "starting" || status === "running";
   const detectedUrl = serverState?.url ?? null;
-  const activeCommand =
-    customCommand.trim() !== ""
-      ? customCommand.trim()
+  const trimmedCustomCommand = customCommand.trim();
+  const activeCommand = isActive
+    ? (serverState?.command?.displayCommand ?? detectedCommand?.displayCommand ?? null)
+    : trimmedCustomCommand !== ""
+      ? trimmedCustomCommand
       : (serverState?.command?.displayCommand ?? detectedCommand?.displayCommand ?? null);
   const errorText = actionError ?? (status === "error" ? serverState?.error ?? null : null);
 
   async function handleStart() {
     setBusyAction("start");
     setActionError(null);
+    const submitted = customCommand.trim();
     try {
       const next = await client.startDevServer({
         sessionId,
         folderPath,
-        customCommand: customCommand.trim() || undefined,
+        customCommand: submitted || undefined,
       });
       if (!mountedRef.current) return;
+      lastSubmittedCommandRef.current = submitted;
       sawLiveStatusRef.current = true;
       setServerState(next);
     } catch (error) {
@@ -251,9 +256,18 @@ export function DevServerDrawer({
   async function handleRestart() {
     setBusyAction("restart");
     setActionError(null);
+    const submitted = customCommand.trim();
     try {
-      const next = await client.restartDevServer(sessionId);
+      const next =
+        submitted !== lastSubmittedCommandRef.current
+          ? await client.startDevServer({
+              sessionId,
+              folderPath,
+              customCommand: submitted || undefined,
+            })
+          : await client.restartDevServer(sessionId);
       if (!mountedRef.current) return;
+      lastSubmittedCommandRef.current = submitted;
       sawLiveStatusRef.current = true;
       setServerState(next);
     } catch (error) {

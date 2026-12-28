@@ -74,28 +74,36 @@ function runShellPathProbe(
   flag: "-ilc" | "-lc",
   env: NodeJS.ProcessEnv,
   timeoutMs: number,
-): string | null {
+): { path: string | null; timedOut: boolean } {
   try {
     const result = spawnSync(shell, [flag, PATH_PROBE_SCRIPT], {
       env,
       encoding: "utf8",
       timeout: timeoutMs,
+      killSignal: "SIGKILL",
       stdio: ["ignore", "pipe", "ignore"],
     });
-    if (result.status !== 0 || typeof result.stdout !== "string") return null;
-    return extractMarkedPath(result.stdout);
+    const timedOut =
+      result.signal === "SIGKILL" ||
+      (result.error !== undefined &&
+        "code" in result.error &&
+        result.error.code === "ETIMEDOUT");
+    if (timedOut || result.status !== 0 || typeof result.stdout !== "string") {
+      return { path: null, timedOut };
+    }
+    return { path: extractMarkedPath(result.stdout), timedOut: false };
   } catch {
-    return null;
+    return { path: null, timedOut: false };
   }
 }
 
 function probeLoginShellPath(shell: string, env: NodeJS.ProcessEnv, timeoutMs: number): string | null {
   // Interactive login shell (-ilc) picks up ~/.zshrc / ~/.bashrc toolchain
-  // managers such as nvm and fnm; fall back to non-interactive -lc if needed.
-  return (
-    runShellPathProbe(shell, "-ilc", env, timeoutMs) ??
-    runShellPathProbe(shell, "-lc", env, timeoutMs)
-  );
+  // managers such as nvm and fnm; fall back to non-interactive -lc if it fails
+  // quickly (not on timeout, so a slow startup file never double-blocks).
+  const interactive = runShellPathProbe(shell, "-ilc", env, timeoutMs);
+  if (interactive.path !== null || interactive.timedOut) return interactive.path;
+  return runShellPathProbe(shell, "-lc", env, timeoutMs).path;
 }
 
 /**

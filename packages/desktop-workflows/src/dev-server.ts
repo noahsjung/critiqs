@@ -503,10 +503,26 @@ function sendPlainResponse(res: ServerResponse, statusCode: number, body: string
   res.end(body);
 }
 
+const LOCAL_HOST_HEADER_RE = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/i;
+
+function isAllowedLocalHostHeader(hostHeader: string | undefined): boolean {
+  if (hostHeader === undefined) return true;
+  return LOCAL_HOST_HEADER_RE.test(hostHeader.trim());
+}
+
+function hasHiddenPathSegment(decodedPath: string): boolean {
+  return decodedPath.split("/").some((segment) => segment.startsWith("."));
+}
+
 function handleStaticRequest(canonicalRoot: string, req: IncomingMessage, res: ServerResponse): void {
   const method = req.method ?? "GET";
   if (method !== "GET" && method !== "HEAD") {
     sendPlainResponse(res, 405, "Method Not Allowed", { Allow: "GET, HEAD" });
+    return;
+  }
+
+  if (!isAllowedLocalHostHeader(req.headers.host)) {
+    sendPlainResponse(res, 403, "Forbidden");
     return;
   }
 
@@ -520,6 +536,11 @@ function handleStaticRequest(canonicalRoot: string, req: IncomingMessage, res: S
 
   if (!decodedPath.startsWith("/") || decodedPath.includes("\0")) {
     sendPlainResponse(res, 400, "Bad Request");
+    return;
+  }
+
+  if (hasHiddenPathSegment(decodedPath)) {
+    sendPlainResponse(res, 403, "Forbidden");
     return;
   }
 
@@ -727,6 +748,7 @@ export class DevServerManager {
   private readonly baseEnv: NodeJS.ProcessEnv | undefined;
   private readonly sessions = new Map<string, SessionRecord>();
   private exitHookRegistered = false;
+  private disposed = false;
   private readonly onProcessExit = (): void => {
     this.killAllSync();
   };
@@ -800,6 +822,7 @@ export class DevServerManager {
 
   /** Stops all active sessions, unregisters process exit hooks, and clears subscribers. */
   async dispose(): Promise<void> {
+    this.disposed = true;
     try {
       await this.stopAll();
     } finally {
@@ -843,7 +866,11 @@ export class DevServerManager {
   private emit(session: SessionRecord, event: DevServerEvent): void {
     const listeners = Array.from(session.listeners);
     for (const listener of listeners) {
-      listener(event);
+      try {
+        listener(event);
+      } catch {
+        // Isolate subscriber exceptions so child lifecycle handlers always stay attached.
+      }
     }
   }
 
@@ -928,6 +955,9 @@ export class DevServerManager {
   }
 
   private async startInternal(session: SessionRecord, input: StartDevServerInput): Promise<DevServerState> {
+    if (this.disposed) {
+      return this.failStart(session, resolve(input.folderPath), null, "DevServerManager has been disposed.");
+    }
     if (session.activeHandle !== null) {
       await this.stopInternal(session);
     }

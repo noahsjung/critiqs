@@ -689,4 +689,73 @@ describe("DevServerManager lifecycle and process-group management", () => {
       packageManager: "pip",
     });
   });
+
+  test("static server denies dotfiles and non-local Host headers, and disposed manager refuses start", async () => {
+    const dir = createTempDir("critiqs-static-hardening-");
+    writeFile(join(dir, "index.html"), "<!doctype html><h1>Safe</h1>");
+    writeFile(join(dir, ".env"), "SECRET_TOKEN=nope\n");
+
+    const manager = createManager();
+    const started = await manager.start({
+      sessionId: "hardened-static",
+      folderPath: dir,
+      port: 0,
+    });
+    expect(started.status).toBe("running");
+    const baseUrl = started.url!;
+
+    const envRes = await rawHttpGet(`${baseUrl}.env`);
+    expect(envRes.status).toBe(403);
+    expect(envRes.body).not.toContain("SECRET_TOKEN");
+
+    const parsed = new URL(baseUrl);
+    const rebindStatus = await new Promise<number>((resolveStatus, rejectStatus) => {
+      const req = httpRequest(
+        {
+          hostname: parsed.hostname,
+          port: Number(parsed.port),
+          path: "/",
+          method: "GET",
+          headers: { Host: "evil.example.com" },
+        },
+        (res) => {
+          res.resume();
+          res.on("end", () => resolveStatus(res.statusCode ?? 0));
+        },
+      );
+      req.on("error", rejectStatus);
+      req.end();
+    });
+    expect(rebindStatus).toBe(403);
+
+    await manager.dispose();
+    const afterDispose = await manager.start({
+      sessionId: "post-dispose",
+      folderPath: dir,
+      port: 0,
+    });
+    expect(afterDispose.status).toBe("error");
+    expect(afterDispose.error).toContain("disposed");
+  });
+
+  test("isolates throwing subscriber listeners during start without breaking child lifecycle", async () => {
+    const dir = createTempDir("critiqs-throwing-listener-");
+    const manager = createManager({ stopTimeoutMs: 500 });
+    manager.subscribe("throw-session", () => {
+      throw new Error("subscriber boom");
+    });
+
+    const started = await manager.start({
+      sessionId: "throw-session",
+      folderPath: dir,
+      customCommand: `${JSON.stringify(process.execPath)} -e "setInterval(() => {}, 1000)"`,
+    });
+    expect(started.status).toBe("starting");
+    expect(started.pid).not.toBeNull();
+    trackedPids.push(started.pid!);
+
+    const stopped = await manager.stop("throw-session");
+    expect(stopped.status).toBe("stopped");
+    assertPidDead(started.pid!);
+  });
 });

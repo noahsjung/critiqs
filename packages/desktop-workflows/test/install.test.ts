@@ -939,4 +939,75 @@ describe("previewCritiqsInstall and applyCritiqsInstall", () => {
     expect(resolved).not.toContain("MOTD");
     expect(resolved).not.toContain("__CDW_PATH_");
   });
+
+  test("terminates a slow interactive login shell probe within timeout using SIGKILL", () => {
+    const dir = makeTempDir("critiqs-slow-shell-");
+    writeFileSync(join(dir, ".bash_profile"), "sleep 8\n", "utf8");
+    const bashPath = existsSync("/bin/bash") ? "/bin/bash" : "/usr/bin/bash";
+    if (!existsSync(bashPath)) return;
+
+    resetLoginShellPathCache();
+    const start = Date.now();
+    const resolved = resolveLoginShellPath({
+      platform: "linux",
+      home: dir,
+      timeoutMs: 300,
+      bypassCache: true,
+      env: { SHELL: bashPath, PATH: "/usr/bin:/bin", HOME: dir },
+    });
+    const elapsedMs = Date.now() - start;
+
+    expect(elapsedMs).toBeLessThan(2000);
+    expect(resolved.split(":")).toContain("/usr/bin");
+  });
+
+  test("keeps a requirements reminder after pip install on Django while dropping it after uv add", async () => {
+    const pipDir = makeTempDir("critiqs-django-pip-next-");
+    writeFiles(pipDir, {
+      "manage.py":
+        'import os\nfrom django.core.management import execute_from_command_line\nos.environ.setdefault("DJANGO_SETTINGS_MODULE", "demo.settings")\n',
+      "requirements.txt": "Django==5.2\n",
+      "demo/__init__.py": "",
+      "demo/settings.py": 'INSTALLED_APPS = [\n    "django.contrib.staticfiles",\n]\nTEMPLATES = [{"DIRS": ["templates"]}]\n',
+      "templates/base.html": "<!doctype html><html><body></body></html>\n",
+    });
+
+    const pipResult = await applyCritiqsInstall(
+      { folderPath: pipDir, projectId: VALID_PROJECT_ID, backendUrl: MOCK_BACKEND_URL },
+      {
+        fetchFn: createPassingDoctorFetch(),
+        runInstallCommand: async () => ({ exitCode: 0, output: "Successfully installed django-critiqs\n" }),
+      },
+    );
+    expect(pipResult.ok).toBe(true);
+    if (pipResult.ok) {
+      expect(pipResult.installPlan?.packageManager).toBe("pip");
+      expect(pipResult.nextSteps.some((step) => step.includes("Add django-critiqs to the app's requirements"))).toBe(true);
+      expect(pipResult.nextSteps.some((step) => step.includes("pip install django-critiqs"))).toBe(false);
+    }
+
+    const uvDir = makeTempDir("critiqs-django-uv-next-");
+    writeFiles(uvDir, {
+      "manage.py":
+        'import os\nfrom django.core.management import execute_from_command_line\nos.environ.setdefault("DJANGO_SETTINGS_MODULE", "demo.settings")\n',
+      "pyproject.toml": '[project]\nname = "demo"\ndependencies = ["django>=5.0"]\n\n[tool.uv]\n',
+      "uv.lock": "version = 1\n",
+      "demo/__init__.py": "",
+      "demo/settings.py": 'INSTALLED_APPS = [\n    "django.contrib.staticfiles",\n]\nTEMPLATES = [{"DIRS": ["templates"]}]\n',
+      "templates/base.html": "<!doctype html><html><body></body></html>\n",
+    });
+
+    const uvResult = await applyCritiqsInstall(
+      { folderPath: uvDir, projectId: VALID_PROJECT_ID, backendUrl: MOCK_BACKEND_URL },
+      {
+        fetchFn: createPassingDoctorFetch(),
+        runInstallCommand: async () => ({ exitCode: 0, output: "Added django-critiqs\n" }),
+      },
+    );
+    expect(uvResult.ok).toBe(true);
+    if (uvResult.ok) {
+      expect(uvResult.installPlan?.packageManager).toBe("uv");
+      expect(uvResult.nextSteps.some((step) => step.includes("django-critiqs"))).toBe(false);
+    }
+  });
 });

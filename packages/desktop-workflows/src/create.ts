@@ -1,8 +1,8 @@
 // Project creation and starter-template scaffolding engine for Critiqs Desktop.
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { lstatSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { MAX_PROJECT_NAME_LENGTH } from "../../core/src/project-name.ts";
 import {
   type ApplyCritiqsInstallInput,
@@ -84,6 +84,20 @@ function resolveSafeChildPath(baseDir: string, relativePath: string): string | n
   const rel = relative(resolvedBase, resolvedTarget);
   if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) {
     return null;
+  }
+  // Reject any existing symlink along the path (directory segment or target file)
+  // so scaffolding with `allowNonEmpty: true` can never overwrite files outside baseDir.
+  let current = resolvedBase;
+  for (const segment of rel.split(sep)) {
+    current = join(current, segment);
+    try {
+      if (lstatSync(current).isSymbolicLink()) return null;
+    } catch (error) {
+      if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") {
+        break;
+      }
+      return null;
+    }
   }
   return resolvedTarget;
 }

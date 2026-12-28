@@ -1280,10 +1280,18 @@ export async function applyCritiqsInstall(
   emit({ kind: "done", ok: true, message: written.message, timestamp: Date.now() });
 
   const rawNextSteps = written.next ?? [];
-  const nextSteps =
-    packageInstall.attempted && packageInstall.succeeded
-      ? rawNextSteps.filter((step) => !isPackageInstallStep(step, wiring.adapter))
-      : rawNextSteps;
+  let nextSteps = rawNextSteps;
+  if (packageInstall.attempted && packageInstall.succeeded) {
+    if (installPlan?.packageManager === "pip") {
+      // `pip install` installs into the environment but does not update requirements.txt / pyproject.toml.
+      const requirementsStep = `Add ${installPlan.missingPackages.join(" and ")} to the app's requirements (such as requirements.txt).`;
+      nextSteps = rawNextSteps.map((step) =>
+        isPackageInstallStep(step, wiring.adapter) ? requirementsStep : step,
+      );
+    } else {
+      nextSteps = rawNextSteps.filter((step) => !isPackageInstallStep(step, wiring.adapter));
+    }
+  }
 
   return {
     ok: true,
