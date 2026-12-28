@@ -15,6 +15,6 @@
     "@critiqs/server": "workspace:*"
   },
   "devDependencies": {
-    "@types/bun": "^1.4.5"
+    "@types/bun": "^1.5.0"
   }
 }

@@ -173,6 +173,26 @@ describe("ci-changes path detection", () => {
     expect(flags.site_pages).toBe(false);
   });
 
+  test("packages/local-ai-only PR runs typecheck, adapters tests, and test-release, skipping postgres, react, packaging, consumers, and frameworks", () => {
+    const flags = detectAffectedJobs(["packages/local-ai/src/bridge-server.ts"], workspaces);
+    expect(flags.typecheck).toBe(true);
+    expect(flags.test_packages_adapters).toBe(true);
+    expect(flags.test_release).toBe(true);
+    expect(flags.test_postgres).toBe(false);
+    expect(flags.test_react).toBe(false);
+    expect(flags.test_packages_core_server).toBe(false);
+    expect(flags.test_packages_apps).toBe(false);
+    expect(flags.check_package).toBe(false);
+    expect(flags.check_bundled).toBe(false);
+    expect(flags.consumers).toBe(false);
+    expect(flags.frameworks_svelte).toBe(false);
+    expect(flags.frameworks_solid).toBe(false);
+    expect(flags.frameworks_angular_astro).toBe(false);
+    expect(flags.frameworks_nuxt_vue).toBe(false);
+    expect(flags.frameworks_core_polyglot).toBe(false);
+    expect(flags.site_pages).toBe(false);
+  });
+
   test("single framework adapter change (packages/svelte) runs only its own framework shard and skips unrelated shards", () => {
     const flags = detectAffectedJobs(["packages/svelte/src/lib/Critiqs.svelte"], workspaces);
     expect(flags.typecheck).toBe(true);

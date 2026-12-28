@@ -21,6 +21,23 @@ test("extracts login PATH after shell startup output and merges inherited and fa
   ]);
 });
 
+test("falls back to non-interactive login shell (-lc) when -ilc fails and rejects relative SHELL", async () => {
+  const seen: Array<{ command: string; args: readonly string[] }> = [];
+  const path = await resolveLoginShellPath({
+    env: { SHELL: "relative/zsh", PATH: "/bin" }, home: "/test/home", platform: "linux",
+    runner: runner({ async runCommand(command, args) {
+      seen.push({ command, args });
+      if (args[0] === "-ilc") throw new Error("timeout");
+      return result("__PATH__/from-lc:/usr/bin__PATH__");
+    } }),
+  });
+  expect(seen).toEqual([
+    { command: "/bin/sh", args: ["-ilc", 'printf "__PATH__%s__PATH__" "$PATH"'] },
+    { command: "/bin/sh", args: ["-lc", 'printf "__PATH__%s__PATH__" "$PATH"'] },
+  ]);
+  expect(path.split(":").slice(0, 3)).toEqual(["/from-lc", "/usr/bin", "/bin"]);
+});
+
 test("uses newest nvm directories first when login probe fails", async () => {
   const home = await mkdtemp(join(tmpdir(), "critiqs-path-test-"));
   try {

@@ -299,7 +299,7 @@ export function detectAffectedJobs(paths: readonly string[], workspaces: readonl
     const ws = byName.get(pkg);
     const nonShipped =
       ws !== undefined &&
-      (ws.dir === "packages/extension" || ws.dir === "packages/desktop-workflows" || ws.dir === "packages/workspace-ui");
+      (ws.dir === "packages/extension" || ws.dir === "packages/desktop-workflows" || ws.dir === "packages/workspace-ui" || ws.dir === "packages/local-ai");
     if (ws && ws.dir.startsWith("packages/") && !nonShipped) {
       flags.check_package = true;
       flags.check_bundled = true;
@@ -313,7 +313,7 @@ export function detectAffectedJobs(paths: readonly string[], workspaces: readonl
     else if (
       ws &&
       ws.dir.startsWith("packages/") &&
-      !["packages/core", "packages/server", "packages/backend", "packages/react", "packages/extension", "packages/desktop-workflows", "packages/workspace-ui"].includes(ws.dir)
+      !["packages/core", "packages/server", "packages/backend", "packages/react", "packages/extension", "packages/desktop-workflows", "packages/workspace-ui", "packages/local-ai"].includes(ws.dir)
     ) {
       flags.frameworks_core_polyglot = true;
     }

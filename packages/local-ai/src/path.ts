@@ -17,16 +17,39 @@ function envValue(env: NodeJS.ProcessEnv, name: string, platform: NodeJS.Platfor
   return Object.entries(env).find(([key]) => key.toUpperCase() === name)?.[1];
 }
 
+const LOGIN_PATH_SCRIPT = 'printf "__PATH__%s__PATH__" "$PATH"';
+
+function extractMarkedPath(stdout: string): string | undefined {
+  return [...stdout.matchAll(/__PATH__([^\r\n]*?)__PATH__/g)].at(-1)?.[1];
+}
+
+async function probeLoginShellPath(
+  shell: string,
+  env: NodeJS.ProcessEnv,
+  runner: ProcessRunner,
+  signal: AbortSignal | undefined,
+): Promise<string | undefined> {
+  // Prefer interactive login shell (-ilc) for version managers loaded from ~/.zshrc or ~/.bashrc;
+  // fall back to non-interactive login shell (-lc) if interactive startup fails or times out.
+  for (const flag of ["-ilc", "-lc"] as const) {
+    if (signal?.aborted) return undefined;
+    const found = await runner.runCommand(shell, [flag, LOGIN_PATH_SCRIPT], {
+      env, signal, timeoutMs: 2_000, maxOutputBytes: 64 * 1024,
+    }).then(({ stdout, exitCode }) => exitCode === 0 ? extractMarkedPath(stdout) : undefined).catch(() => undefined);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
 export async function resolveLoginShellPath(options: PathOptions = {}): Promise<string> {
   const { env = process.env, platform = process.platform, runner = nodeProcessRunner, signal } = options;
   const inherited = envValue(env, "PATH", platform) ?? "";
   if (platform === "win32") return inherited;
   const home = options.home ?? (env.HOME || homedir());
+  const shell = env.SHELL && posix.isAbsolute(env.SHELL) ? env.SHELL : "/bin/sh";
   const nvm = posix.join(env.NVM_DIR || posix.join(home, ".nvm"), "versions/node");
   const [loginPath, versions] = await Promise.all([
-    runner.runCommand(env.SHELL || "/bin/sh", ["-ilc", 'printf "__PATH__%s__PATH__" "$PATH"'], {
-      env, signal, timeoutMs: 2_000, maxOutputBytes: 64 * 1024,
-    }).then(({ stdout, exitCode }) => exitCode === 0 ? [...stdout.matchAll(/__PATH__([^\r\n]*?)__PATH__/g)].at(-1)?.[1] : undefined).catch(() => undefined),
+    probeLoginShellPath(shell, env, runner, signal),
     readdir(nvm, { withFileTypes: true }).catch(() => []),
   ]);
   const nvmBins = versions.filter((entry) => entry.isDirectory() && /^v\d+\.\d+\.\d+$/.test(entry.name))

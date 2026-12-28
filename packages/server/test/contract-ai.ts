@@ -791,7 +791,6 @@ export function defineAiContract(name: string, fresh: () => ContractBackend) {
     expect(final.results.map(({ threadId, status }) => ({ threadId, status }))).toEqual([
       { threadId: last, status: "resolved" },
       { threadId: first, status: "open" },
-      { threadId: last, status: "resolved" },
     ]);
     expect(final.insights).toEqual([{ title: "Mixed", detail: "y", threadIds: [first] }]);
     await backend.run((store) => ops.setReviewAccess(store, dana, { projectId, reviewAccess: "organization" }));

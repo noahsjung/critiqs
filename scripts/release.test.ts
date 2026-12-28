@@ -485,6 +485,13 @@ describe("unusual paths", () => {
     expect(await repo.check()).toMatchObject({ ok: true, messages: [".changeset/docs.md: no release"] });
   });
 
+  test("a no-release note covers the private local-ai package, which no published package bundles", async () => {
+    const repo = await fixture();
+    await repo.branch("feature");
+    await repo.commit({ "packages/local-ai/src/bridge-server.ts": "export const b = 1;\n", ...noRelease });
+    expect(await repo.check()).toMatchObject({ ok: true, messages: [".changeset/docs.md: no release"] });
+  });
+
   test("accepts a new note with a non-ASCII name and rejects editing one", async () => {
     const repo = await fixture();
     await repo.branch("feature");
