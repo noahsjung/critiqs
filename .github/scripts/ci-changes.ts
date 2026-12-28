@@ -102,11 +102,16 @@ export function loadWorkspaces(root: string): WorkspaceInfo[] {
       // - Ruby and Python packages vendor critiqs's built element bundle.
       // - critiqs bundles packages/react/src/mount.tsx directly.
       // - web, review-proxy, and extension import packages/react/src directly.
+      // - desktop-workflows imports packages/critiqs/bin/* and packages/core/src/* directly.
       if (["critiqs-rails", "critiqs-django", "critiqs-flask"].includes(manifest.name)) {
         deps.add("critiqs");
       }
       if (["critiqs", "@critiqs/web", "@critiqs/review-proxy", "@critiqs/extension"].includes(manifest.name)) {
         deps.add("critiqs-react");
+      }
+      if (manifest.name === "@critiqs/desktop-workflows") {
+        deps.add("critiqs");
+        deps.add("@critiqs/core");
       }
       result.push({ dir, name: manifest.name, deps: [...deps] });
     }
@@ -281,7 +286,8 @@ export function detectAffectedJobs(paths: readonly string[], workspaces: readonl
 
     // Any released package or bundled private workspace triggers packaging + bundled-deps checks.
     const ws = byName.get(pkg);
-    if (ws && ws.dir.startsWith("packages/") && ws.dir !== "packages/extension") {
+    const nonShipped = ws !== undefined && (ws.dir === "packages/extension" || ws.dir === "packages/desktop-workflows");
+    if (ws && ws.dir.startsWith("packages/") && !nonShipped) {
       flags.check_package = true;
       flags.check_bundled = true;
     }
@@ -291,7 +297,7 @@ export function detectAffectedJobs(paths: readonly string[], workspaces: readonl
     else if (pkg === "critiqs-solid") flags.frameworks_solid = true;
     else if (pkg === "critiqs-angular" || pkg === "critiqs-astro") flags.frameworks_angular_astro = true;
     else if (pkg === "critiqs-nuxt" || pkg === "critiqs-vue") flags.frameworks_nuxt_vue = true;
-    else if (ws && ws.dir.startsWith("packages/") && !["packages/core", "packages/server", "packages/backend", "packages/react", "packages/extension"].includes(ws.dir)) {
+    else if (ws && ws.dir.startsWith("packages/") && !["packages/core", "packages/server", "packages/backend", "packages/react", "packages/extension", "packages/desktop-workflows"].includes(ws.dir)) {
       flags.frameworks_core_polyglot = true;
     }
   }

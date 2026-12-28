@@ -7,10 +7,8 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import {
   chooseWiring,
   envTargetOf,
-  installStep,
   isFile,
   isFolder,
-  locateApp,
   readLocalValue,
   shown,
   UNRECOGNIZED,
@@ -291,8 +289,8 @@ function inspectWorkspaceApps(
     const framework = detectApp(dir);
     let hasCritiqs = false;
     try {
-      const located = locateApp(dir, root);
-      hasCritiqs = located.usages.length > 0;
+      const wiring = chooseWiring(dir, { cwd: root });
+      hasCritiqs = wiring.usages.length > 0;
     } catch {
       hasCritiqs = false;
     }
@@ -996,6 +994,17 @@ export function runPackageInstallCommand(
   });
 }
 
+function isPackageInstallStep(step: string, adapter: FrameworkAdapter): boolean {
+  const { install } = adapter;
+  if (install.ecosystem === "npm") {
+    return step.startsWith("Install ") && step.includes(" with the app's package manager");
+  }
+  if (install.ecosystem === "rubygems") {
+    return step.startsWith(`Add the ${install.gem} gem`);
+  }
+  return step.startsWith(`Install ${install.package} and add it to the app's requirements`);
+}
+
 function addUniquePath(list: string[], seen: Set<string>, filePath: string): void {
   const abs = resolve(filePath);
   if (seen.has(abs)) return;
@@ -1174,7 +1183,6 @@ export async function applyCritiqsInstall(
     }
   }
 
-  const preInstallStep = installStep(wiring.adapter, root, root);
   const installPlan = planPackageInstall(root, wiring.adapter);
   let packageInstall: {
     attempted: boolean;
@@ -1273,8 +1281,8 @@ export async function applyCritiqsInstall(
 
   const rawNextSteps = written.next ?? [];
   const nextSteps =
-    packageInstall.attempted && packageInstall.succeeded && preInstallStep !== null
-      ? rawNextSteps.filter((step) => step !== preInstallStep)
+    packageInstall.attempted && packageInstall.succeeded
+      ? rawNextSteps.filter((step) => !isPackageInstallStep(step, wiring.adapter))
       : rawNextSteps;
 
   return {

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { next as nextAdapter } from "../../critiqs/bin/frameworks/next.mjs";
 import { react as reactAdapter } from "../../critiqs/bin/frameworks/react.mjs";
-import { MAX_PROJECT_NAME_LENGTH } from "../../critiqs/bin/setup.mjs";
+import { MAX_PROJECT_NAME_LENGTH } from "../../core/src/project-name.ts";
 import {
   type ApplyCritiqsInstallInput,
   type ApplyCritiqsInstallResult,

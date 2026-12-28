@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
-import { MAX_PROJECT_NAME_LENGTH } from "../../critiqs/bin/setup.mjs";
+import { MAX_PROJECT_NAME_LENGTH } from "../../core/src/project-name.ts";
 import {
   type ApplyCritiqsInstallInput,
   type ApplyCritiqsInstallResult,
