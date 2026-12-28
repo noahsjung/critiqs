@@ -5,9 +5,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { App, type ReviewSurface } from "../src/App.tsx";
 import { PageLink } from "../src/page-layer/link.ts";
 import { type ReviewFrame, reviewEndpoint } from "../src/page-layer/review.ts";
-import { Session } from "../src/session.ts";
 import { TransportContext } from "../src/transport.ts";
 import type { Mode } from "../src/ui/Toolbar.tsx";
+import { createSignedInTokens, createTestSession, flushFrames, seedSignedInSession } from "./app-harness.tsx";
 import { type FakeBackend, fakeTransport } from "./fake-transport.tsx";
 import { scriptedPage } from "./scripted-page.tsx";
 
@@ -81,11 +81,6 @@ afterEach(async () => {
   delete (window as { critiqsRan?: unknown }).critiqsRan;
 });
 
-const tokens = () => {
-  const payload = btoa(JSON.stringify({ sub: "dana", name: "Dana", email: "dana@example.com" }));
-  return { accessToken: `header.${payload}.signature`, refreshToken: "fixture", expiresAt: Date.now() + 900_000 };
-};
-
 /** The review page's frame: an element in its own container, at `FRAME_BOX`. */
 function frameElement() {
   frameArea = document.body.appendChild(document.createElement("div"));
@@ -105,8 +100,8 @@ async function reviewPanel(options: { signedIn?: boolean; copy?: () => Promise<P
   const endpoint = reviewEndpoint(page.endpoint, frameInfo);
   const link = new PageLink(endpoint, { initial: { ...frameState(), url: "https://shop.example.com/pilot" } });
   const signedIn = options.signedIn ?? true;
-  if (signedIn) localStorage.setItem(`critiqs:session:${SIGN_IN}`, JSON.stringify(tokens()));
-  const session = new Session(SIGN_IN, localStorage, async () => new Response(null, { status: 204 }));
+  if (signedIn) seedSignedInSession(SIGN_IN);
+  const session = createTestSession(SIGN_IN);
   const backend: FakeBackend = {
     project: { _id: "project", name: "Acme", tags: [], createdAt: 1, reviewUrl: null, isOwner: false },
     threads: [],
@@ -159,7 +154,7 @@ async function reviewPanel(options: { signedIn?: boolean; copy?: () => Promise<P
     endpoint,
     async signIn() {
       await act(async () => {
-        session.acceptPanelSignIn(tokens());
+        session.acceptPanelSignIn(createSignedInTokens());
         projectId = "project";
         render();
       });
@@ -168,9 +163,7 @@ async function reviewPanel(options: { signedIn?: boolean; copy?: () => Promise<P
   };
 }
 
-async function frames(count = 4) {
-  for (let i = 0; i < count; i++) await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
-}
+const frames = (count = 4) => flushFrames(count);
 
 async function press(key: string) {
   const event = new KeyboardEvent("keydown", { key, bubbles: true, composed: true, cancelable: true });

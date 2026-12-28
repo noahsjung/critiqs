@@ -1,14 +1,10 @@
 import { beforeEach, expect, test } from "bun:test";
 import { convexClient } from "../src/convex/client.ts";
 import { Session } from "../src/session.ts";
+import { token } from "./session-token.ts";
 
 const SIGN_IN = "https://auth.example";
 const ZERO_TS = "AAAAAAAAAAA=";
-
-function token(claims: Record<string, unknown>) {
-  const encode = (value: object) => btoa(JSON.stringify(value)).replace(/=+$/, "");
-  return `${encode({ alg: "ES256" })}.${encode(claims)}.signature`;
-}
 
 /** A Convex deployment that accepts every token it is sent, or rejects the first when asked. */
 function fakeDeployment({ rejectFirst = false } = {}) {

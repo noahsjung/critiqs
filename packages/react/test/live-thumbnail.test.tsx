@@ -2,12 +2,12 @@ import { afterEach, expect, test } from "bun:test";
 import { type PageState, type ProjectSite, type ProjectThumbnail, THUMBNAIL_RULES } from "@critiqs/core";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { App, type MockupPlace, type ReviewSurface, type SupplyCapture } from "../src/App.tsx";
+import { App, type ReviewSurface, type SupplyCapture } from "../src/App.tsx";
 import { inDocumentPage } from "../src/page-layer/in-document.ts";
 import { PageLink } from "../src/page-layer/link.ts";
 import { useLiveThumbnail } from "../src/thumbnail.ts";
-import { Session } from "../src/session.ts";
 import { TransportContext } from "../src/transport.ts";
+import { createTestSession, seedSignedInSession } from "./app-harness.tsx";
 import { fakeTransport } from "./fake-transport.tsx";
 import { pageState, scriptedPage } from "./scripted-page.tsx";
 
@@ -26,20 +26,20 @@ const SITES: ProjectSite[] = [
   { origin: SITE, name: null, primary: true, linked: false },
   { origin: "https://qa.shop.example", name: "QA", primary: false, linked: false },
 ];
-const tokens = () => {
-  const payload = btoa(JSON.stringify({ sub: "dana", name: "Dana", email: "dana@example.com" }));
-  return { accessToken: `header.${payload}.signature`, refreshToken: "fixture", expiresAt: Date.now() + 900_000 };
-};
 
 const mounted: { root: Root; host: HTMLElement }[] = [];
-let restoreBrowser = () => {};
+let restoreBrowser: (() => void) | undefined;
 afterEach(async () => {
-  for (const { root, host } of mounted.splice(0)) {
-    await act(async () => root.unmount());
-    host.remove();
+  try {
+    for (const { root, host } of mounted.splice(0)) {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  } finally {
+    restoreBrowser?.();
+    restoreBrowser = undefined;
+    localStorage.clear();
   }
-  localStorage.clear();
-  restoreBrowser();
 });
 
 /** A browser that draws images: each capture decodes as 2560 × 1600 and encodes as a small JPEG. */
@@ -52,7 +52,7 @@ function drawingBrowser() {
   HTMLCanvasElement.prototype.toBlob = function (callback: BlobCallback, type?: string) {
     callback(new Blob(["jpeg"], { type: type ?? "image/png" }));
   };
-  restoreBrowser = () => {
+  return () => {
     Object.assign(globalThis, { createImageBitmap: saved.createImageBitmap });
     HTMLCanvasElement.prototype.getContext = saved.getContext;
     HTMLCanvasElement.prototype.toBlob = saved.toBlob;
@@ -74,13 +74,12 @@ async function livePanel(
     /** The workspace's thumbnail, or `unlisted` when the workspace leaves the project out. */
     thumbnail?: ProjectThumbnail | null | "unlisted";
     review?: boolean;
-    mockups?: MockupPlace;
     supplyCapture?: SupplyCapture;
     /** The page layer doesn't answer `conceal` in time, as in a tab that paints no frames. */
     concealFails?: boolean;
   } = {},
 ) {
-  drawingBrowser();
+  restoreBrowser ??= drawingBrowser();
   const log: string[] = [];
   let version = 1;
   let shown: PageState = { ...pageState("page-a", version), url: options.url ?? `${SITE}/home?ref=ad`, viewport: { width: options.width ?? 1280, height: 800 } };
@@ -94,8 +93,8 @@ async function livePanel(
     capture: async ({ image }) => (log.push(image === null ? "capture" : "capture:screenshot"), { status: "captured", image: new Blob(["png"]) }),
   });
   const link = new PageLink(page.endpoint, { initial: shown });
-  localStorage.setItem(`critiqs:session:${SIGN_IN}`, JSON.stringify(tokens()));
-  const session = new Session(SIGN_IN, localStorage, async () => new Response(null, { status: 204 }));
+  seedSignedInSession(SIGN_IN);
+  const session = createTestSession(SIGN_IN);
   let thumbnail = options.thumbnail ?? null;
   let reads = 0;
   const transport = {
@@ -124,7 +123,7 @@ async function livePanel(
   await act(async () =>
     root.render(
       <TransportContext.Provider value={transport}>
-        <App props={{ projectId: "project" }} deployment={deployment} session={session} host={host} shadow={host.shadowRoot!} page={link} supplyCapture={options.supplyCapture} review={review} mockups={options.mockups} />
+        <App props={{ projectId: "project" }} deployment={deployment} session={session} host={host} shadow={host.shadowRoot!} page={link} supplyCapture={options.supplyCapture} review={review} />
       </TransportContext.Provider>,
     ),
   );
