@@ -374,7 +374,6 @@ export function defineTicketContract(name: string, fresh: () => ContractBackend)
     ]);
   });
 
-  // -------------------------------------------------------------------------
   // Your trackers: the rules over this storage.
 
   const KEY = "operator-encryption-key-".padEnd(48, "x");

@@ -1,22 +1,18 @@
-import { expect, mock, test } from "bun:test";
-import { createApp, defineComponent, h, nextTick, reactive, Suspense } from "vue";
+import { afterAll, expect, spyOn, test } from "bun:test";
+import { createApp, defineComponent, h, reactive, Suspense } from "vue";
+import * as critiqs from "critiqs";
 import type { CritiqsOptions } from "critiqs";
+import { settle } from "./settle.ts";
 
 // What <Critiqs> hands the shared package: every setting on mount, each change
 // as an update (function settings included), and destroy on unmount.
 const calls: Array<[string, CritiqsOptions?]> = [];
-mock.module("critiqs", () => ({
-  mountCritiqs(options: CritiqsOptions) {
-    calls.push(["mount", options]);
-    return { update: (next: CritiqsOptions) => calls.push(["update", next]), destroy: () => calls.push(["destroy"]) };
-  },
-}));
+const mount = spyOn(critiqs, "mountCritiqs").mockImplementation((options = {}) => {
+  calls.push(["mount", options]);
+  return { update: (next: CritiqsOptions) => calls.push(["update", next]), setContext: () => calls.push(["setContext"]), destroy: () => calls.push(["destroy"]) };
+});
+afterAll(() => mount.mockRestore());
 const { Critiqs, MASK_ATTRIBUTE } = await import("../src/index.ts");
-
-const settle = async () => {
-  await nextTick();
-  await new Promise((resolve) => setTimeout(resolve, 0));
-};
 
 test("passes every setting through, updates on any change, and destroys on unmount", async () => {
   const first = () => ({ screen: "home" });

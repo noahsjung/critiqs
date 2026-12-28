@@ -119,8 +119,8 @@ class CritiqsTagTest < ActionView::TestCase
   test "the context script reports the attribute whenever it changes, Turbo or not" do
     script = Rails.application.assets.load_path.find("critiqs/context.js").content
     assert_includes script, "data-critiqs-context"
-    assert_includes script, "MutationObserver"
-    assert_includes script, "setContext"
+    assert_match(/new MutationObserver\(report\)\.observe\([^;]*\battributes:\s*true\b/, script)
+    assert_match(/\.setContext\(\s*JSON\.parse\(\w+\)\s*\)/, script)
   end
 
   # As the critiqs package's routeContext stores a repeated parameter, so routePath reads it back.

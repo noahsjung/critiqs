@@ -9,7 +9,6 @@ import { addGithubIssue, addGithubRepository, githubIssueWebhook, githubStandIn,
 // repositories that would add qualifiers). Each test names what it guards.
 
 type Adapter = ReturnType<typeof githubAdapter>;
-type Endpoint = Parameters<typeof githubAdapter>[0];
 const PAT = { method: "token" as const, value: "github_pat_dana" };
 /** Ticket text and addresses as Critiqs makes them; plain strings at run time. */
 const md = <T>(value: string) => value as unknown as T;
@@ -29,7 +28,7 @@ function recorded(options: { timeoutMs?: number } = {}) {
     sent.push({ url: request.url, authorization: request.headers.get("Authorization") });
     return await standIn.fetchFn(input, init);
   }) as typeof fetch;
-  const github: Adapter = githubAdapter({ fetch: fetchFn, baseUrl: standIn.origin, ...options } as Endpoint);
+  const github: Adapter = githubAdapter({ fetch: fetchFn, baseUrl: standIn.origin, ...options });
   return { standIn, sent, github };
 }
 
@@ -85,7 +84,7 @@ afterAll(() => {
   hostile.stop(true);
   elsewhere.stop(true);
 });
-const hostileGithub = (options: { timeoutMs?: number } = {}) => githubAdapter({ baseUrl: `http://127.0.0.1:${hostile.port}`, ...options } as Endpoint);
+const hostileGithub = (options: { timeoutMs?: number } = {}) => githubAdapter({ baseUrl: `http://127.0.0.1:${hostile.port}`, ...options });
 
 test("GitHub attack: an over-long title in a created issue is cut to what Critiqs shows", async () => {
   const { standIn, github } = recorded();

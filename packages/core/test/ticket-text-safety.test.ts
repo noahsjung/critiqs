@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { ExportThread } from "../src/export.ts";
-import { ticketBody, ticketLinkComment, ticketText } from "../src/tickets.ts";
+import { aiTicketText, draftedSections, ticketBody, ticketLinkComment, ticketOutline, ticketText } from "../src/tickets.ts";
 import { webAddress } from "../src/web-address.ts";
 import { githubReferences, render, renderGfm, TICKET_TAGS } from "./markdown-oracle.ts";
 
@@ -125,8 +125,7 @@ test("an open script, style, or textarea in a draft is closed by its own tag, so
   }
 });
 
-test("a tracker template's headings render as written in a Critiqs AI draft, so the thread's link stays its only link", async () => {
-  const { aiTicketText, draftedSections, ticketOutline } = await import("../src/tickets.ts");
+test("a tracker template's headings render as written in a Critiqs AI draft, so the thread's link stays its only link", () => {
   const template = "## <img src=x onerror=alert(1)>\n\nBody\n\n## [Phish](https://evil.example)\n\nFoo ###\n===\n\n[a]: /url\n===\n";
   const outline = ticketOutline(template);
   const sections = draftedSections(outline, outline.sections.map((section) => ({ heading: section.name, text: "Text", items: [], numbered: false })));

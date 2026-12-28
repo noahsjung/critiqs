@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { releasePackages, workingTree } from "./release.ts";
+import { registryName, releasedVersion } from "./support-window.ts";
 
 const ROOT = join(import.meta.dir, "..");
 
@@ -81,25 +82,14 @@ export function releaseDocProblems(packages: readonly ReleasedDocEntry[], docs: 
   return problems;
 }
 
-/** Resolves the published registry name for a workspace package (PyPI uses `<framework>-critiqs`). */
-function publishedNameOf(workspaceName: string, registry: string | null): string {
-  if (registry === "pypi" && workspaceName.startsWith("critiqs-")) {
-    return `${workspaceName.slice("critiqs-".length)}-critiqs`;
-  }
-  return workspaceName;
-}
-
 test("README.md and release docs match the released packages and carry no stale unpublished claims", async () => {
   const packages = await releasePackages(workingTree(ROOT));
   const entries: ReleasedDocEntry[] = await Promise.all(
-    packages.map(async (pkg) => {
-      const changelog = await Bun.file(join(ROOT, pkg.dir, "CHANGELOG.md")).text().catch(() => "");
-      return {
-        workspaceName: pkg.name,
-        publishedName: publishedNameOf(pkg.name, pkg.registry),
-        hasStableRelease: /^## \d+\.\d+\.\d+\s*$/m.test(changelog),
-      };
-    }),
+    packages.map(async (pkg) => ({
+      workspaceName: pkg.name,
+      publishedName: await registryName(ROOT, pkg),
+      hasStableRelease: (await releasedVersion(ROOT, pkg)) !== null,
+    })),
   );
   const [readme, releasing, firstRelease, technicalDirection] = await Promise.all([
     Bun.file(join(ROOT, "README.md")).text(),

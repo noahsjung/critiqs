@@ -1,20 +1,13 @@
 import { expect, test } from "bun:test";
 import { type ExportPageLoader, loadExport } from "../src/export-pages.ts";
+import type { Page } from "../src/protocol.ts";
 
 type RequestArgs = Parameters<ExportPageLoader>[0];
+type TestPage = Page<{ _id?: string; body: string }> & { projectName: string; thread: { _id: string } | null };
+type Pending = { args: RequestArgs; gate: ReturnType<typeof Promise.withResolvers<TestPage>> };
 
-function client(query: (args: Record<string, any>) => Promise<any>): ExportPageLoader {
-  return async (args) => query(args);
-}
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (reason?: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
+function pageLoader(query: (args: RequestArgs) => Promise<TestPage>): ExportPageLoader {
+  return query as ExportPageLoader;
 }
 
 async function trackUnhandledRejections(run: () => Promise<void>): Promise<unknown[]> {
@@ -34,8 +27,8 @@ async function trackUnhandledRejections(run: () => Promise<void>): Promise<unkno
 
 test("export assembles every message page, deduplicates selected threads and omits deleted ones", async () => {
   const requests: RequestArgs[] = [];
-  const service = client(async args => {
-    requests.push(args as RequestArgs);
+  const service = pageLoader(async args => {
+    requests.push(args);
     if (args.threadIndex === 1) return { projectName: "Pilot", thread: null, page: [], isDone: true, continueCursor: "" };
     return { projectName: "Pilot", thread: { _id: "a" },
       page: [{ _id: args.paginationOpts.cursor === null ? "first" : "last", body: "Text" }],
@@ -54,7 +47,7 @@ test("export assembles every message page, deduplicates selected threads and omi
 });
 
 test("a failure on a later export page rejects the collection instead of returning partial history", async () => {
-  const service = client(async args => {
+  const service = pageLoader(async args => {
     if (args.paginationOpts.cursor !== null) throw new Error("network failed");
     return { projectName: "Pilot", thread: { _id: "a" }, page: [{ body: "First" }], isDone: false, continueCursor: "next" };
   });
@@ -62,13 +55,13 @@ test("a failure on a later export page rejects the collection instead of returni
 });
 
 test("a thread deleted between export pages is omitted entirely", async () => {
-  const service = client(async args => ({ projectName: "Pilot", thread: args.paginationOpts.cursor === null ? { _id: "a" } : null,
+  const service = pageLoader(async args => ({ projectName: "Pilot", thread: args.paginationOpts.cursor === null ? { _id: "a" } : null,
     page: [{ body: "First" }], isDone: args.paginationOpts.cursor !== null, continueCursor: "next" }));
   expect((await loadExport(service, "project", ["a"], () => false)).threads).toEqual([]);
 });
 
 test("a repeated export cursor fails and closing the dialog cancels further requests", async () => {
-  const service = client(async () => ({ projectName: "Pilot", thread: { _id: "a" }, page: [], isDone: false, continueCursor: "same" }));
+  const service = pageLoader(async () => ({ projectName: "Pilot", thread: { _id: "a" }, page: [], isDone: false, continueCursor: "same" }));
   await expect(loadExport(service, "project", ["a"], () => false)).rejects.toThrow("did not advance");
   await expect(loadExport(service, "project", ["a"], () => true)).rejects.toThrow("cancelled");
 });
@@ -80,10 +73,10 @@ test("keeps selected thread order when answers arrive out of order and pages eac
   const cursorsByThread = new Map<number, (string | null)[]>();
   const requests: RequestArgs[] = [];
 
-  const service = client(async (args) => {
-    requests.push(args as RequestArgs);
+  const service = pageLoader(async (args) => {
+    requests.push(args);
     const index: number = args.threadIndex;
-    const id: string = args.threadIds[index];
+    const id = args.threadIds[index]!;
     const cursor: string | null = args.paginationOpts.cursor;
     expect(activeForThread.has(index)).toBe(false);
     activeForThread.add(index);
@@ -138,13 +131,13 @@ test("loads four threads concurrently and never opens more than four requests at
   const ids = Array.from({ length: 10 }, (_, i) => `t${i}`);
   let open = 0;
   let peak = 0;
-  const pending: { args: RequestArgs; gate: ReturnType<typeof deferred<any>> }[] = [];
+  const pending: Pending[] = [];
 
-  const service = client((args) => {
+  const service = pageLoader((args) => {
     open++;
     peak = Math.max(peak, open);
-    const gate = deferred<any>();
-    pending.push({ args: args as RequestArgs, gate });
+    const gate = Promise.withResolvers<TestPage>();
+    pending.push({ args, gate });
     return gate.promise.finally(() => {
       open--;
     });
@@ -177,11 +170,11 @@ test("loads four threads concurrently and never opens more than four requests at
 
 test("first failure starts no more requests, surfaces the same error, and leaves no unhandled rejection", async () => {
   const ids = Array.from({ length: 8 }, (_, i) => `t${i}`);
-  const pending: { args: RequestArgs; gate: ReturnType<typeof deferred<any>> }[] = [];
+  const pending: Pending[] = [];
 
-  const service = client((args) => {
-    const gate = deferred<any>();
-    pending.push({ args: args as RequestArgs, gate });
+  const service = pageLoader((args) => {
+    const gate = Promise.withResolvers<TestPage>();
+    pending.push({ args, gate });
     return gate.promise;
   });
 
@@ -220,11 +213,11 @@ test("first failure starts no more requests, surfaces the same error, and leaves
 test("cancelling mid-export starts no more requests and leaves no unhandled rejection", async () => {
   const ids = Array.from({ length: 8 }, (_, i) => `t${i}`);
   let isCancelled = false;
-  const pending: { args: RequestArgs; gate: ReturnType<typeof deferred<any>> }[] = [];
+  const pending: Pending[] = [];
 
-  const service = client((args) => {
-    const gate = deferred<any>();
-    pending.push({ args: args as RequestArgs, gate });
+  const service = pageLoader((args) => {
+    const gate = Promise.withResolvers<TestPage>();
+    pending.push({ args, gate });
     return gate.promise;
   });
 
@@ -268,8 +261,8 @@ test("omits threads deleted immediately or between pages while preserving surrou
   const ids = ["t0", "deleted-p1", "t2", "deleted-p2", "t4"];
   const delays: Record<string, number> = { t0: 30, "deleted-p1": 5, t2: 20, "deleted-p2": 10, t4: 1 };
 
-  const service = client(async (args) => {
-    const id: string = args.threadIds[args.threadIndex];
+  const service = pageLoader(async (args) => {
+    const id = args.threadIds[args.threadIndex]!;
     const cursor: string | null = args.paginationOpts.cursor;
     await Bun.sleep(delays[id]!);
     if (id === "deleted-p1") {
@@ -301,10 +294,10 @@ test("preserves the full threadIds list so 201 threads is still refused", async 
   const ids = Array.from({ length: 201 }, (_, i) => `t${i}`);
   const requests: RequestArgs[] = [];
 
-  const service = client(async (args) => {
-    requests.push(args as RequestArgs);
+  const service = pageLoader(async (args) => {
+    requests.push(args);
     if (args.threadIds.length > 200) throw new Error("Export up to 200 threads at a time.");
-    return { projectName: "Pilot", thread: { _id: args.threadIds[args.threadIndex] }, page: [], isDone: true, continueCursor: "" };
+    return { projectName: "Pilot", thread: { _id: args.threadIds[args.threadIndex]! }, page: [], isDone: true, continueCursor: "" };
   });
 
   const unhandled = await trackUnhandledRejections(async () => {

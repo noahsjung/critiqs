@@ -190,8 +190,7 @@ test("preserves sso-required from every panel sign-in step", async () => {
     () => client.checkCode("attempt-1", "123456"),
     () => client.chooseName("attempt-1", "Alice"),
   ]) {
-    const error = await call().then(() => null, (thrown) => thrown);
-    expect(error).toBeInstanceOf(PanelSignInError);
+    const error = await rejection(call());
     expect({ code: error.code, message: error.message }).toEqual({ code: "sso-required", message });
   }
 });

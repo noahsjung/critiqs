@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Glob } from "bun";
+import { domWorkspaces } from "./test/dom-workspaces.ts";
 
 const ROOT = join(import.meta.dir, "..");
 const GUARD = join(import.meta.dir, "dom-isolation-guard.ts");
@@ -17,28 +18,7 @@ const ISOLATE_FLAG_EXEMPT = new Set(["packages/core"]);
 /** Finds workspaces under `root` that use Happy DOM without preloading `dom-isolation-guard.ts` or isolating test files. */
 export async function workspacesMissingDomIsolation(root: string): Promise<string[]> {
   const missing: string[] = [];
-  const workspaces = new Set<string>();
-  for (const pattern of ["packages/*/package.json", "apps/*/package.json", "examples/*/package.json"]) {
-    for await (const manifest of new Glob(pattern).scan(root)) {
-      workspaces.add(manifest.slice(0, -"/package.json".length));
-    }
-  }
-  for (const workspace of [...workspaces].sort()) {
-    const manifest = (await Bun.file(join(root, workspace, "package.json")).json()) as {
-      scripts?: Record<string, string>;
-      dependencies?: Record<string, string>;
-      devDependencies?: Record<string, string>;
-    };
-    const hasHappyDomDep =
-      "@happy-dom/global-registrator" in (manifest.dependencies ?? {}) ||
-      "@happy-dom/global-registrator" in (manifest.devDependencies ?? {});
-    const bunfigPath = join(root, workspace, "bunfig.toml");
-    const bunfigText = (await Bun.file(bunfigPath).exists()) ? await readFile(bunfigPath, "utf8") : "";
-    const preloads = [...bunfigText.matchAll(/"(\.\/[^"]+)"/g)].map((match) => match[1]!);
-    const sources = await Promise.all(preloads.map((path) => readFile(join(root, workspace, path), "utf8")));
-    const loadsDom = hasHappyDomDep || sources.some((source) => source.includes("GlobalRegistrator"));
-    if (!loadsDom) continue;
-
+  for await (const { workspace, sources, testScript } of domWorkspaces(root)) {
     const loadsGuard = sources.some((source) => source.includes(GUARD_IMPORT));
     if (!loadsGuard) {
       missing.push(
@@ -46,7 +26,6 @@ export async function workspacesMissingDomIsolation(root: string): Promise<strin
       );
     }
 
-    const testScript = manifest.scripts?.test ?? "";
     const hasIsolate = /(?:^|\s)--isolate(?:\s|$)/.test(testScript);
     if (!ISOLATE_FLAG_EXEMPT.has(workspace) && !hasIsolate) {
       missing.push(
