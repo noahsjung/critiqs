@@ -7,7 +7,6 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { Page } from "./browser.ts";
-import { Missing } from "./overlay.ts";
 
 export type Outcome = "pass" | "fail" | "not run" | "not automatable";
 export interface Result {
@@ -67,7 +66,7 @@ export class Run {
       await this.shoot(id, shots);
     } catch (error) {
       outcome = error instanceof NotRun ? "not run" : error instanceof NotAutomatable ? "not automatable" : "fail";
-      measured = error instanceof Error ? (error instanceof Missing || error instanceof NotRun || error instanceof NotAutomatable ? error.message : `${error.message}`) : String(error);
+      measured = String(error instanceof Error ? error.message : error);
       if (outcome === "fail") await this.shoot(`${id}-failed`, shots);
     }
     const result: Result = { id, check, outcome, measured, ms: Date.now() - started, shots };

@@ -20,9 +20,7 @@
 // (some cases only, such as `A4.3,A7`), CRITIQS_SITES_PORT and
 // CRITIQS_DEVTOOLS_PORT (fixed ports), CRITIQS_CHROME_FLAGS. Exits with 1 when
 // a case fails.
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { api } from "@critiqs/backend/api";
 import type { ConvexHttpClient } from "convex/browser";
 import { Browser, EXTENSION_ID, waitUntil } from "./acceptance/browser.ts";
@@ -30,26 +28,12 @@ import { NotRun, Run } from "./acceptance/cases.ts";
 import { beside, capturePixel, clickForToolbar, comment, commentMode, framePoint, type Open, openPage, pageView, savedThread, showCritiqs } from "./acceptance/flows.ts";
 import { box, describe, gap, Missing, type Overlay, type Seen } from "./acceptance/overlay.ts";
 import { asStoredReviewer, createProject, deployment, firstText, postThread, seedSession, signInDirectly, storedSession, thread, threadPage, threads } from "./acceptance/people.ts";
+import { prepareExtension } from "./acceptance/setup.ts";
 import { silence } from "./acceptance/silencer.ts";
-import { scratchRoot, startSites, TEAL } from "./acceptance/sites.ts";
+import { startSites, TEAL } from "./acceptance/sites.ts";
 import { SignInFrame } from "./acceptance/tier2.ts";
 
-const here = fileURLToPath(new URL("../", import.meta.url));
-const backend = process.env.CRITIQS_BACKEND ?? "";
-if (backend === "") throw new Error("Set CRITIQS_BACKEND to a local Convex deployment with development sign-in.");
-const scratch = await mkdtemp(join(scratchRoot(), "critiqs-checklist-"));
-process.once("exit", () => void rm(scratch, { recursive: true, force: true }));
-const evidence = process.env.CRITIQS_EVIDENCE_DIR ?? join(scratch, "evidence");
-await mkdir(evidence, { recursive: true });
-
-let extensionDir = process.env.CRITIQS_EXTENSION_DIR ?? "";
-if (extensionDir === "") {
-  extensionDir = join(scratch, "extension");
-  // The real build, as a person loads it: no test hooks and no site granted at install.
-  const built = Bun.spawn(["bun", "scripts/build.ts"], { cwd: here, env: { ...process.env, CRITIQS_TEST: "", CRITIQS_EXTENSION_OUT: extensionDir }, stderr: "inherit" });
-  if ((await built.exited) !== 0) throw new Error("The extension didn't build.");
-}
-const manifest = await Bun.file(join(extensionDir, "manifest.json")).json();
+const { here, backend, scratch, evidence, extensionDir, manifest } = await prepareExtension("checklist");
 
 const where = await deployment(backend);
 const elementScript = await Bun.file(join(here, "../critiqs/dist/element.js")).text().catch(() => "");
@@ -1010,12 +994,15 @@ await run.case("A7.4", "Back to the first site with the Back button (Chrome rest
 await run.person("A7.5", "Show comments here automatically → on: Chrome asks for that one site; a new tab on the site shows Critiqs within 3 s with no click", "Chrome's own permission prompt can't be answered through DevTools.");
 await run.person("A7.6", "→ off: reloading shows nothing until a click, and Details → Site access no longer lists the site", "Follows A7.5, which needs Chrome's own prompt; whether Site access drops a site allowed through the prompt needs that prompt.");
 
-await run.case("A7.11", "On a site the person allowed (Show comments here automatically), Back from another site keeps Critiqs, working: a comment's capture is captured", async () => {
+async function backOnAllowedSite(mode: "ordinary" | "silenced") {
+  const silenced = mode === "silenced";
   // A test build: Chrome's prompt can't be answered by a script, so the run's sites are granted at install and the
   // run turns one on through the worker's own function, as the prompt's answer would.
   const testBuild = join(scratch, "extension-test");
-  const built = Bun.spawn(["bun", "scripts/build.ts"], { cwd: here, env: { ...process.env, CRITIQS_TEST: "1", CRITIQS_TEST_HOSTS: "https://*.critiqs.test/*", CRITIQS_EXTENSION_OUT: testBuild }, stderr: "inherit" });
-  if ((await built.exited) !== 0) throw new Error("The test build didn't build.");
+  if (!silenced || !(await Bun.file(join(testBuild, "manifest.json")).exists())) {
+    const built = Bun.spawn(["bun", "scripts/build.ts"], { cwd: here, env: { ...process.env, CRITIQS_TEST: "1", CRITIQS_TEST_HOSTS: "https://*.critiqs.test/*", CRITIQS_EXTENSION_OUT: testBuild }, stderr: "inherit" });
+    if ((await built.exited) !== 0) throw new Error("The test build didn't build.");
+  }
   const allowed = await Browser.launch({ extensionDir: testBuild, scratch });
   try {
     // Dana's session as the extension holds it, rather than another sign-in, which the service limits per address.
@@ -1027,22 +1014,27 @@ await run.case("A7.11", "On a site the person allowed (Show comments here automa
     if (on !== true) throw new Error(`The worker couldn't turn ${site("proto")} on.`);
     const open = await openPage(allowed, `${site("proto")}/`);
     run.page = open.tab.page;
+    if (silenced) await open.tab.page.evaluate(silence, ["*"]);
     await open.overlay.toolbar(10_000);
     await open.tab.page.goto(site("elsewhere"));
     // A page restored from the back-forward cache fires no load event: wait for the navigation to commit.
     await open.tab.page.goBack({ waitUntil: "commit" });
     await Bun.sleep(500);
     const restored = await open.tab.page.evaluate(() => (window as any).__restored === true);
-    await Bun.sleep(2000);
+    await Bun.sleep(silenced ? 3000 : 2000);
     const seen = await open.overlay.toolbar(5000);
-    const capture = await commentCaptured(open, "On the allowed site after Back");
+    if (silenced) await open.tab.page.evaluate(silence, []);
+    const capture = await commentCaptured(open, silenced ? "On the allowed site after Back, silenced" : "On the allowed site after Back");
     await open.tab.page.close();
     if (capture !== "captured") throw new Error(`After Back on the allowed site the comment's capture is ${capture}.`);
+    if (silenced) return `Restored from the back-forward cache: ${restored}; with every event type stopped Critiqs stayed (toolbar at ${box(seen.toolbar)}) 3.5 s later; a comment's capture ${capture}`;
     return `Restored from the back-forward cache: ${restored}; Critiqs still there (toolbar at ${box(seen.toolbar)}); a comment's capture ${capture}`;
   } finally {
     await allowed.close();
   }
-});
+}
+
+await run.case("A7.11", "On a site the person allowed (Show comments here automatically), Back from another site keeps Critiqs, working: a comment's capture is captured", () => backOnAllowedSite("ordinary"));
 
 /** The groups of event types a page could stop around Back and Forward, in turn, and all of them together. */
 const NAVIGATION_SILENCES = [["pageshow"], ["pagehide"], ["visibilitychange"], ["freeze", "resume"], ["focus", "blur", "focusin", "focusout"], ["*"]];
@@ -1096,39 +1088,7 @@ await run.case("A7.4s", "On a page whose silencer, installed at load, stops page
   return steps.join("; ");
 });
 
-await run.case("A7.11s", "On a site the person allowed, with the silencer stopping every event type: Back from another site keeps Critiqs, and a comment's capture is captured", async () => {
-  const testBuild = join(scratch, "extension-test");
-  if (!(await Bun.file(join(testBuild, "manifest.json")).exists())) {
-    const built = Bun.spawn(["bun", "scripts/build.ts"], { cwd: here, env: { ...process.env, CRITIQS_TEST: "1", CRITIQS_TEST_HOSTS: "https://*.critiqs.test/*", CRITIQS_EXTENSION_OUT: testBuild }, stderr: "inherit" });
-    if ((await built.exited) !== 0) throw new Error("The test build didn't build.");
-  }
-  const allowed = await Browser.launch({ extensionDir: testBuild, scratch });
-  try {
-    await ensureSignedIn();
-    const held = (await storedSession(browser, where))!;
-    await seedSession(allowed, where, held);
-    await Bun.sleep(1500);
-    const on = await allowed.inWorker((origin: string) => (globalThis as any).critiqsTest.enableSite(origin), site("proto"));
-    if (on !== true) throw new Error(`The worker couldn't turn ${site("proto")} on.`);
-    const open = await openPage(allowed, `${site("proto")}/`);
-    run.page = open.tab.page;
-    await open.tab.page.evaluate(silence, ["*"]);
-    await open.overlay.toolbar(10_000);
-    await open.tab.page.goto(site("elsewhere"));
-    await open.tab.page.goBack({ waitUntil: "commit" });
-    await Bun.sleep(500);
-    const restored = await open.tab.page.evaluate(() => (window as any).__restored === true);
-    await Bun.sleep(3000);
-    const seen = await open.overlay.toolbar(5000);
-    await open.tab.page.evaluate(silence, []);
-    const capture = await commentCaptured(open, "On the allowed site after Back, silenced");
-    await open.tab.page.close();
-    if (capture !== "captured") throw new Error(`After Back on the allowed site the comment's capture is ${capture}.`);
-    return `Restored from the back-forward cache: ${restored}; with every event type stopped Critiqs stayed (toolbar at ${box(seen.toolbar)}) 3.5 s later; a comment's capture ${capture}`;
-  } finally {
-    await allowed.close();
-  }
-});
+await run.case("A7.11s", "On a site the person allowed, with the silencer stopping every event type: Back from another site keeps Critiqs, and a comment's capture is captured", () => backOnAllowedSite("silenced"));
 
 await run.case("A7.7", "Two tabs, one project: a comment made in tab 1 appears as a pin in tab 2 within 5 s, with no click in tab 2", async () => {
   const one = await reviewing();
@@ -1190,16 +1150,21 @@ await run.case("A7.9", "A page Chrome protects (chrome://version): the icon open
   return `Popup: "${popupText.replace(/\s+/g, " ").slice(0, 120)}"; afterwards the icon showed the toolbar on a normal page in ${open.clickToToolbarMs} ms`;
 });
 
+async function reloadAndWait(open: Open, { silenced = false } = {}) {
+  const reloadedAt = Date.now();
+  await browser.reloadExtension();
+  await waitUntil("the old Critiqs to leave the page within 5 s", async () => (await pageView(open.tab)).roots === 0, 5000).catch(async () => {
+    const subject = silenced ? "With every event type stopped, the old Critiqs" : "The old Critiqs";
+    throw new Error(`${subject} is still on the page 5 s after the extension reloaded (${(await pageView(open.tab)).roots} Critiqs host elements).`);
+  });
+  return Date.now() - reloadedAt;
+}
+
 await run.case("A7.10", "The extension reloads while Critiqs is open: within 5 s the old Critiqs removes itself, no error repeats in the page's console, and clicking the icon starts the new one", async () => {
   const open = await reviewing();
   const errors: string[] = [];
   open.tab.page.on("console", (message: any) => message.type() === "error" && errors.push(message.text()));
-  const reloadedAt = Date.now();
-  await browser.reloadExtension();
-  await waitUntil("the old Critiqs to leave the page within 5 s", async () => (await pageView(open.tab)).roots === 0, 5000).catch(async () => {
-    throw new Error(`The old Critiqs is still on the page 5 s after the extension reloaded (${(await pageView(open.tab)).roots} Critiqs host elements).`);
-  });
-  const goneMs = Date.now() - reloadedAt;
+  const goneMs = await reloadAndWait(open);
   await Bun.sleep(3000);
   const repeated = [...new Set(errors)].filter((text) => errors.filter((other) => other === text).length > 1);
   if (repeated.length > 0) throw new Error(`Repeated console errors: ${repeated.slice(0, 3).join(" | ")}.`);
@@ -1214,12 +1179,7 @@ await run.case("A7.10s", "On a page whose silencer stops every event type: the e
   run.page = open.tab.page;
   await open.tab.page.evaluate(silence, ["*"]);
   await clickForToolbar(browser, open);
-  const reloadedAt = Date.now();
-  await browser.reloadExtension();
-  await waitUntil("the old Critiqs to leave the page within 5 s", async () => (await pageView(open.tab)).roots === 0, 5000).catch(async () => {
-    throw new Error(`With every event type stopped, the old Critiqs is still on the page 5 s after the extension reloaded (${(await pageView(open.tab)).roots} Critiqs host elements).`);
-  });
-  const goneMs = Date.now() - reloadedAt;
+  const goneMs = await reloadAndWait(open, { silenced: true });
   await Bun.sleep(1000);
   await clickForToolbar(browser, open);
   await open.tab.page.close();
