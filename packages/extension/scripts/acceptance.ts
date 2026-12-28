@@ -20,11 +20,9 @@ const here = fileURLToPath(new URL("../", import.meta.url));
 const evidence = process.env.CRITIQS_EVIDENCE_DIR ?? join(scratchRoot(), `critiqs-acceptance-${Date.now()}`);
 await mkdir(evidence, { recursive: true });
 
-/** Whether the plain command runs tier 2's cases too: sign-in and the Critiqs window are built. */
-const TIER2_BY_DEFAULT = true;
 const picked = (process.env.CRITIQS_CASES ?? "").split(",").map((part) => part.trim()).filter(Boolean);
 const tierA = picked.length === 0 || picked.some((part) => !part.startsWith("T"));
-const tier2 = picked.some((part) => part.startsWith("T")) || (picked.length === 0 && (TIER2_BY_DEFAULT || process.env.CRITIQS_TIER2 === "1"));
+const tier2 = picked.length === 0 || picked.some((part) => part.startsWith("T"));
 
 const summary: string[] = [];
 let failed = false;

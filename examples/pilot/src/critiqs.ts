@@ -29,7 +29,6 @@ export function useCritiqsIntegration(
   const [integration] = useState<CritiqsIntegration>(() => ({
     getContext: () => contextOf(latest.current.view),
     restoreContext: (request) => {
-      if (hasUnsavedChanges()) return false;
       const next = restoredView(latest.current.view, request);
       if (next === null) return false;
       latest.current.view = next;
@@ -38,14 +37,6 @@ export function useCritiqsIntegration(
     },
   }));
   return integration;
-}
-
-/**
- * The pilot has no editable forms. A host with unsaved edits would report them
- * here, so restoring a thread's view never discards someone's work.
- */
-function hasUnsavedChanges(): boolean {
-  return false;
 }
 
 /** The list scroll position is left out: it is not meaningful context. */

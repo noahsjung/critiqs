@@ -220,8 +220,6 @@ const CURSOR_SCRIPT = `
       wanders[id] = setTimeout(hop, 150 + Math.random() * 300);
     },
     still(id) { clearTimeout(wanders[id]); delete wanders[id]; },
-    hide(id) { cursors[id].style.opacity = "0"; },
-    show(id) { cursors[id].style.opacity = "1"; },
   };
 })();
 `;
@@ -238,8 +236,6 @@ export async function addCursor(page, who, x, y, { driver = false } = {}) {
   let pos = { x, y };
   if (driver) await page.mouse.move(x, y);
   const cursor = {
-    who,
-    get pos() { return pos; },
     /**
      * Moves along an eased path in about `ms` times PACE; a driver cursor also
      * moves the real pointer. Stops any idle wandering first.

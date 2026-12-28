@@ -376,7 +376,6 @@ export const copy = {
       title: "Sign in to Critiqs",
       toComment: "Sign in to post your comment. It stays here while you do.",
       toOpen: "Sign in to open this review link. If it's limited to a project's organization, use your work email.",
-      toSee: "Sign in to see this project's feedback.",
       email: "Email",
       sendCode: "Send code",
       checkEmail: "Check your email",

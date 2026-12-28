@@ -24,8 +24,6 @@ async function writeClipboard(text) {
 // Copy the install command. The button holds both icons and CSS shows one;
 // Safari doesn't redraw a sprite <use> whose href changes.
 for (const button of document.querySelectorAll("[data-copy]")) {
-  const label = button.querySelector(".copy-label");
-  const defaultLabel = label ? label.textContent : "";
   const defaultTitle = button.getAttribute("title");
   const defaultAriaLabel = button.getAttribute("aria-label");
   let timer;
@@ -34,7 +32,6 @@ for (const button of document.querySelectorAll("[data-copy]")) {
     if (status) status.textContent = "";
     try {
       await writeClipboard(button.dataset.copy ?? "");
-      if (label) label.textContent = "Copied";
       button.setAttribute("title", "Copied");
       button.setAttribute("aria-label", `Copied ${button.dataset.copy ?? "command"}`);
       button.classList.add("copied");
@@ -42,7 +39,6 @@ for (const button of document.querySelectorAll("[data-copy]")) {
         if (status) status.textContent = "Install command copied.";
       }, 50);
     } catch {
-      if (label) label.textContent = "Select and copy";
       button.setAttribute("title", "Select and copy");
       setTimeout(() => {
         if (status) status.textContent = "Couldn't copy. Select the command and copy it yourself.";
@@ -50,7 +46,6 @@ for (const button of document.querySelectorAll("[data-copy]")) {
     }
     clearTimeout(timer);
     timer = setTimeout(() => {
-      if (label) label.textContent = defaultLabel;
       if (defaultTitle === null) button.removeAttribute("title");
       else button.setAttribute("title", defaultTitle);
       if (defaultAriaLabel === null) button.removeAttribute("aria-label");
