@@ -105,6 +105,12 @@ export interface InviteAnswer {
   email?: "sent" | "not-sent" | "pending";
 }
 
+/** What resending a project invite did: the invite is good again, and `email` says what became of its email, as in `InviteAnswer`. */
+export interface ProjectInviteResendAnswer {
+  status: "invited";
+  email: "sent" | "not-sent" | "pending";
+}
+
 /**
  * How the interface reaches a Critiqs backend. The interface uses only these
  * operations and Critiqs's own types, so it works the same whether the backend
@@ -131,6 +137,8 @@ export interface CritiqsTransport {
   /** Invites someone by email; `projectId`, the project the admin is in, links the email to its prototype. */
   inviteMember(args: { organizationId: string; email: string; role: OrganizationRole; projectId?: string }): Promise<InviteAnswer>;
   revokeInvite(inviteId: string): Promise<void>;
+  /** Emails a project invite again and renews its expiry, for the organization's admins. Only for an invite with `expiresAt`: older backends have neither. */
+  resendProjectInvite(inviteId: string): Promise<ProjectInviteResendAnswer>;
   setMemberRole(args: { organizationId: string; userId: string; role: OrganizationRole }): Promise<void>;
   /** Removes someone from an organization, or, given the reviewer's own ID, leaves it. */
   removeMember(args: { organizationId: string; userId: string }): Promise<void>;

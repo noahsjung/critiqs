@@ -11,6 +11,11 @@ export function relativeTime(timestamp: number, now = Date.now()): string {
   if (elapsed < HOUR) return `${Math.floor(elapsed / MINUTE)}m`;
   if (elapsed < DAY) return `${Math.floor(elapsed / HOUR)}h`;
   if (elapsed < 7 * DAY) return `${Math.floor(elapsed / DAY)}d`;
+  return shortDate(timestamp);
+}
+
+/** A day without its year, such as "Jan 6". */
+export function shortDate(timestamp: number): string {
   return new Date(timestamp).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 

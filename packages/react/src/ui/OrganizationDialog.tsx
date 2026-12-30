@@ -4,6 +4,7 @@ import { CritiqsRequestError, type CritiqsTransport, errorMessage, type InviteAn
 import { OpenBillingContext, UpgradeButton } from "./BillingDialog.tsx";
 import { Avatar, copyText, Dialog } from "./common.tsx";
 import { Confirm, DialogHeader, NavRow, Select, SettingRow, Switch, usePageFocus } from "./ds.tsx";
+import { inviteExpiry, type ProjectInviteResends, ResendInvite, ResendOutcome, useProjectInviteResends } from "./ProjectInvites.tsx";
 
 type Page = { kind: "list" } | { kind: "organization" } | { kind: "name" } | { kind: "invite" } | { kind: "member"; userId: string } | { kind: "sso" };
 
@@ -32,11 +33,11 @@ export function inviteToast(address: string, result: InviteAnswer): string {
 
 /**
  * The reviewer's organization: its name, members and their roles, and, for
- * its admins, inviting people by email, pending invites, and changing or
- * removing members. Members see it read-only. Someone in several
- * organizations picks one first. `projectId` links invite emails to the
- * prototype the admin is in. Where the backend offers enterprise SSO, admins
- * also manage it here.
+ * its admins, inviting people by email, pending invites to it and to its
+ * projects, and changing or removing members. Members see it read-only.
+ * Someone in several organizations picks one first. `projectId` links invite
+ * emails to the prototype the admin is in. Where the backend offers
+ * enterprise SSO, admins also manage it here.
  */
 export function OrganizationDialog({
   projectOrganizationId,
@@ -52,6 +53,7 @@ export function OrganizationDialog({
 }) {
   const transport = useTransport();
   const mine = transport.useMyOrganizations(true);
+  const resends = useProjectInviteResends();
   const [chosen, setChosen] = useState<string | null>(null);
   const [opened, setOpened] = useState<{ organizationId: string; page: Page } | null>(null);
   const list = mine.status === "ready" ? mine.data : [];
@@ -132,6 +134,7 @@ export function OrganizationDialog({
           onBackToList={several ? backToList : undefined}
           visit={visit}
           ssoContext={ssoContext}
+          resends={resends}
           onLeft={() => {
             notify(`You left ${details.data.name}`);
             if (several) backToList();
@@ -153,6 +156,7 @@ function OrganizationPages({
   onBackToList,
   visit,
   ssoContext,
+  resends,
   onLeft,
   projectId,
   onClose,
@@ -165,6 +169,7 @@ function OrganizationPages({
   /** The dialog's count of page changes, which moving between these pages adds to. */
   visit: RefObject<number>;
   ssoContext: RefObject<SsoContext | null>;
+  resends: ProjectInviteResends;
   onLeft: () => void;
   projectId: string | null;
   onClose: () => void;
@@ -218,6 +223,7 @@ function OrganizationPages({
       </p>
     );
   const you = organization.members.find((member) => member.you);
+  const projectInvites = admin ? (organization.projectInvites ?? []) : [];
   const leave = (target: string) => attempt("leave", target, () => transport.removeMember({ organizationId: organization.id, userId: you!.userId }), onLeft);
 
   if (page.kind === "name" && admin) {
@@ -412,6 +418,23 @@ function OrganizationPages({
               </div>
               {errorLine(`invite:${invite._id}`, "withdraw")}
             </Fragment>
+          ))}
+        </div>
+      )}
+      {projectInvites.length > 0 && (
+        <div className="ds-group" role="group" aria-label="Invited to projects">
+          <h4 className="ds-group-label">Invited to projects</h4>
+          {projectInvites.map((invite) => (
+            <div key={invite._id} className="project-invite">
+              <div className="ds-row">
+                <span className="ds-row-label stacked wraps">
+                  <span>{invite.email}</span>
+                  <span className="note">{[invite.projectName, `invited by ${invite.invitedBy}`, inviteExpiry(invite)].filter((part) => part !== null).join(" · ")}</span>
+                </span>
+                <ResendInvite invite={invite} resends={resends} />
+              </div>
+              <ResendOutcome invite={invite} resends={resends} />
+            </div>
           ))}
         </div>
       )}

@@ -51,7 +51,7 @@ import type {
   WebhookView,
 } from "@critiqs/core";
 import { type ReactNode, useState } from "react";
-import type { BillingTransport, CritiqsTransport, InviteAnswer, MockupReply, MockupTransport, PagedList, QueryState, TicketTransport, WebhookTransport } from "../src/transport.ts";
+import type { BillingTransport, CritiqsTransport, InviteAnswer, MockupReply, MockupTransport, PagedList, ProjectInviteResendAnswer, QueryState, TicketTransport, WebhookTransport } from "../src/transport.ts";
 import { loadExport, type MockupListScope } from "@critiqs/core";
 
 /** Data a fake backend serves; `undefined` means still loading. Tests may change it between renders. */
@@ -229,6 +229,7 @@ export function fakeTransport(backend: FakeBackend): CritiqsTransport {
     renameOrganization: (organizationId, name) => organizationChange("renameOrganization", { organizationId, name }).then(() => undefined),
     inviteMember: async (args) => ((await organizationChange("inviteMember", args)) ?? { status: "invited", email: "sent" }) as InviteAnswer,
     revokeInvite: (inviteId) => organizationChange("revokeInvite", { inviteId }).then(() => undefined),
+    resendProjectInvite: async (inviteId) => ((await organizationChange("resendProjectInvite", { inviteId })) ?? { status: "invited", email: "sent" }) as ProjectInviteResendAnswer,
     setMemberRole: (args) => organizationChange("setMemberRole", args).then(() => undefined),
     removeMember: (args) => organizationChange("removeMember", args).then(() => undefined),
     useThreads: (projectId) => (projectId === null ? { status: "loading" } : ready(backend.threads)),

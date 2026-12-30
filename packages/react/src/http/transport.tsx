@@ -228,6 +228,7 @@ export function httpTransport(
     renameOrganization: (organizationId, name) => change("renameOrganization", { organizationId, name }),
     inviteMember: (args) => change("inviteMember", args),
     revokeInvite: (inviteId) => change("revokeInvite", { inviteId }),
+    resendProjectInvite: (inviteId) => change("resendProjectInvite", { inviteId }),
     setMemberRole: (args) => change("setMemberRole", args),
     removeMember: (args) => change("removeMember", args),
     useThreads: (projectId) => useQuery("threads", projectId === null ? "skip" : { projectId }),

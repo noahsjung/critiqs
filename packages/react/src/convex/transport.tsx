@@ -85,6 +85,7 @@ export function convexTransport(client: ConvexReactClient, deployment: Deploymen
     renameOrganization: (organizationId, name) => change(mutation(api.organizations.rename, { organizationId, name })),
     inviteMember: (args) => mutation(api.organizations.invite, args),
     revokeInvite: (inviteId) => change(mutation(api.organizations.revokeInvite, { inviteId })),
+    resendProjectInvite: (inviteId) => mutation(api.projects.resendInvite, { inviteId }),
     setMemberRole: (args) => change(mutation(api.organizations.setRole, args)),
     removeMember: (args) => change(mutation(api.organizations.removeMember, args)),
     useThreads: (projectId) =>

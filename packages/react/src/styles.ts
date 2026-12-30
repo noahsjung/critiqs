@@ -59,7 +59,7 @@ button { cursor: pointer; }
 .btn { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border); background: var(--surface);
   border-radius: 6px; padding: 5px 10px; font-weight: 500; line-height: 18px; white-space: nowrap; }
 .btn:hover { background: var(--hover); }
-.btn:disabled { opacity: 0.5; cursor: default; }
+.btn:disabled, .btn[aria-disabled="true"] { opacity: 0.5; cursor: default; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .btn.primary:hover { filter: brightness(1.08); }
 .btn.danger { color: var(--danger); }
@@ -430,6 +430,8 @@ button.hashtag { cursor: pointer; }
 .ds-divider + .warning { margin-top: var(--space-2); }
 .ds-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-height: var(--row-height); }
 .ds-row-label { min-width: 0; }
+.wraps { overflow-wrap: anywhere; }
+.project-invite + .project-invite { margin-top: var(--space-2); }
 .ds-row-control { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .ds-nav-row { display: flex; align-items: center; gap: var(--space-2); min-height: var(--row-height); width: calc(100% + 2 * var(--space-2));
   margin: 0 calc(-1 * var(--space-2)); padding: 0 var(--space-2); border: 0; border-radius: var(--radius-m); background: none; text-align: left; }

@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import type { OrganizationDetails, OrganizationSummary } from "@critiqs/core";
+import type { OrganizationDetails, OrganizationProjectInvite, OrganizationSummary } from "@critiqs/core";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { App } from "../src/App.tsx";
@@ -8,6 +8,7 @@ import { CritiqsRequestError, TransportContext } from "../src/transport.ts";
 import { OpenBillingContext } from "../src/ui/BillingDialog.tsx";
 import { OrganizationDialog } from "../src/ui/OrganizationDialog.tsx";
 import { Setup } from "../src/ui/Setup.tsx";
+import { shortDate } from "../src/ui/format.ts";
 import { type FakeBackend, fakeTransport } from "./fake-transport.tsx";
 
 // The Organization page, from the avatar menu where the backend keeps
@@ -355,6 +356,93 @@ test("a refused withdrawal shows beside the invite it was for", async () => {
   expect(errors.map((line) => line.textContent)).toEqual(["This invite was already accepted or withdrawn."]);
   expect(errors[0]!.previousElementSibling!.textContent).toContain("kim@example.com");
   expect(errors[0]!.closest('[role="group"]')!.getAttribute("aria-label")).toBe("Invited");
+});
+
+const DAY = 24 * 60 * 60_000;
+const projectInvites: OrganizationProjectInvite[] = [
+  { _id: "pilot-ana", projectId: "project", projectName: "Pilot", email: "ana@example.com", invitedBy: "Dana", createdAt: 1, expiresAt: Date.now() + DAY },
+  { _id: "docs-ben", projectId: "docs", projectName: "Docs", email: "ben@example.com", invitedBy: "Lee", createdAt: 1, expiresAt: Date.now() - DAY },
+];
+/** Each line of the project invites, then how its resend ended. */
+const projectInviteLines = (page: ParentNode) => [...(group(page, "Invited to projects")?.querySelectorAll(".ds-row-label, [role]") ?? [])].map((line) => line.textContent);
+
+test("an admin sees every project's invites and whether each has expired, and resends them; each confirmation stays as the page changes and the data reloads", async () => {
+  const data = backend({ organizationDetails: { acme: { ...asAdmin, projectInvites } } });
+  data.organizationChange = async (_, args) => {
+    const { inviteId } = args as { inviteId: string };
+    data.organizationDetails = {
+      acme: { ...asAdmin, projectInvites: data.organizationDetails!.acme!.projectInvites!.map((invite) => (invite._id === inviteId ? { ...invite, expiresAt: Date.now() + 7 * DAY } : invite)) },
+    };
+    return { status: "invited", email: inviteId === "docs-ben" ? "not-sent" : "pending" };
+  };
+  const page = await render(<Organization />, data);
+  expect(projectInviteLines(page)).toEqual([
+    `ana@example.comPilot · invited by Dana · expires ${shortDate(projectInvites[0]!.expiresAt!)}`,
+    `ben@example.comDocs · invited by Lee · expired ${shortDate(projectInvites[1]!.expiresAt!)}`,
+  ]);
+  await click(button(page, "Resend the invite to ben@example.com for Docs"));
+  await click(button(page, "Resend the invite to ana@example.com for Pilot"));
+  expect(data.calls).toEqual([
+    { name: "resendProjectInvite", args: { inviteId: "docs-ben" } },
+    { name: "resendProjectInvite", args: { inviteId: "pilot-ana" } },
+  ]);
+  const renewed = shortDate(Date.now() + 7 * DAY);
+  const resent = [
+    `ana@example.comPilot · invited by Dana · expires ${renewed}`,
+    "The invite email to ana@example.com is on its way",
+    `ben@example.comDocs · invited by Lee · expires ${renewed}`,
+    "No email went out. ben@example.com can still join by signing in to Critiqs with that address",
+  ];
+  expect(projectInviteLines(page)).toEqual(resent);
+  await click(navRow(page, "Lee"));
+  await click(button(page, "Back"));
+  expect(projectInviteLines(page)).toEqual(resent);
+  const { organizationDetails } = data;
+  data.organizationDetails = {};
+  await rerender(<Organization />, data);
+  expect(page.textContent).toContain("Loading…");
+  data.organizationDetails = organizationDetails;
+  await rerender(<Organization />, data);
+  expect(projectInviteLines(page)).toEqual(resent);
+});
+
+test("a resend under way is sent once and keeps focus; a refused one says why beside its invite, and can be tried again", async () => {
+  const data = backend({ organizationDetails: { acme: { ...asAdmin, projectInvites } } });
+  let refuse = (_error: Error) => {};
+  data.organizationChange = () => new Promise((_, reject) => (refuse = reject));
+  const page = await render(<Organization />, data);
+  const resend = button(page, "Resend the invite to ana@example.com for Pilot")!;
+  resend.focus();
+  await click(resend);
+  expect(resend.textContent).toBe("Sending…");
+  expect(resend.getAttribute("aria-disabled")).toBe("true");
+  expect(resend.disabled).toBe(false);
+  await click(resend);
+  expect(data.calls!.length).toBe(1);
+  await act(async () => refuse(new CritiqsRequestError("limit", "This organization has sent 50 invites today. Try again tomorrow.")));
+  await settle();
+  const alert = group(page, "Invited to projects")!.querySelector('[role="alert"]')!;
+  expect(alert.textContent).toBe("This organization has sent 50 invites today. Try again tomorrow.");
+  expect(alert.previousElementSibling!.textContent).toContain("ana@example.com");
+  expect(document.activeElement).toBe(resend);
+
+  data.organizationChange = undefined;
+  await click(resend);
+  expect(group(page, "Invited to projects")!.querySelector('[role="alert"]')).toBeNull();
+  expect(group(page, "Invited to projects")!.querySelector('[role="status"]')!.textContent).toBe("Invite sent again to ana@example.com");
+});
+
+test("project invites from a backend where they don't expire have no Resend, one without them shows no list, and members see none", async () => {
+  const older = projectInvites.map(({ expiresAt: _, ...invite }) => invite);
+  let page = await render(<Organization />, backend({ organizationDetails: { acme: { ...asAdmin, projectInvites: older } } }));
+  expect(projectInviteLines(page)).toEqual(["ana@example.comPilot · invited by Dana", "ben@example.comDocs · invited by Lee"]);
+  expect(group(page, "Invited to projects")!.querySelector("button")).toBeNull();
+  await act(async () => root!.unmount());
+  page = await render(<Organization />, backend());
+  expect(group(page, "Invited to projects")).toBeNull();
+  await act(async () => root!.unmount());
+  page = await render(<Organization />, backend({ organizations: [studio], organizationDetails: { studio: { ...asMember, projectInvites } } }));
+  expect(group(page, "Invited to projects")).toBeNull();
 });
 
 test("the plan opens Plan and billing where the deployment takes payment, otherwise links to Upgrade where it names a page", async () => {
