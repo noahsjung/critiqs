@@ -287,7 +287,7 @@ async function access(context) {
     await step("project-invite-renewed", page, async () => {
       await resend.focus();
       await page.keyboard.press("Enter");
-      await until("renewed deadline", () => readInvite().expiresAt > original.expiresAt);
+      await until("renewed deadline", async () => readInvite().expiresAt > original.expiresAt);
       await sleep(900);
       const confirmation = await card.locator('[role="status"]').allInnerTexts();
       if (!confirmation.length) throw new Error("resend confirmation disappeared on refresh");
