@@ -1,5 +1,46 @@
 # critiqs-nuxt
 
+## 0.9.0
+
+### Patch Changes
+
+- dec4209: Update bundled runtime and build dependencies (Convex 1.52.0, AI SDK 7.1.16 and providers, Svelte 5.63.0, and TypeScript 7.1.2 for non-Svelte packages while keeping TypeScript 6.x in critiqs-svelte), and prevent Vercel AI Gateway requests from forwarding an ambient `x-vercel-oidc-token` from the Vercel runtime environment alongside an explicit API key.
+- Updated dependencies [be48f4a]
+- Updated dependencies [d12310e]
+- Updated dependencies [540d8cb]
+- Updated dependencies [083e737]
+- Updated dependencies [1f2ac03]
+- Updated dependencies [8bb2b19]
+- Updated dependencies [966a513]
+- Updated dependencies [e095143]
+- Updated dependencies [c122787]
+- Updated dependencies [7a417e2]
+- Updated dependencies [0f69c57]
+- Updated dependencies [5f25de3]
+- Updated dependencies [9083d58]
+- Updated dependencies [a590b43]
+- Updated dependencies [805a89c]
+- Updated dependencies [dc7f25c]
+- Updated dependencies [dfc090a]
+- Updated dependencies [fbaab09]
+- Updated dependencies [34df762]
+- Updated dependencies [5c544ea]
+- Updated dependencies [23e5ecd]
+- Updated dependencies [dec4209]
+- Updated dependencies [6efef4e]
+- Updated dependencies [54c7092]
+- Updated dependencies [a47699f]
+- Updated dependencies [9d3eb4c]
+- Updated dependencies [8d06e66]
+- Updated dependencies [a0658ad]
+- Updated dependencies [1171f12]
+- Updated dependencies [51afc3c]
+- Updated dependencies [b1af100]
+- Updated dependencies [6361de3]
+- Updated dependencies [277e2dd]
+  - critiqs@0.9.0
+  - critiqs-vue@0.9.0
+
 ## 0.8.0
 
 ### Patch Changes
