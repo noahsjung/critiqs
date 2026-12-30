@@ -94,6 +94,7 @@ export function createDemoTransport(
     renameOrganization: async () => { throw readOnlyDemoError("Organization settings"); },
     inviteMember: async () => { throw readOnlyDemoError("Invites"); },
     revokeInvite: async () => { throw readOnlyDemoError("Invites"); },
+    resendProjectInvite: async () => { throw readOnlyDemoError("Invites"); },
     setMemberRole: async () => { throw readOnlyDemoError("Member roles"); },
     removeMember: async () => { throw readOnlyDemoError("Members"); },
 

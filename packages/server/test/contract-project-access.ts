@@ -213,6 +213,22 @@ export function defineProjectAccessContract(name: string, fresh: () => ContractB
     await expect(resend(suppressed + 1)).rejects.toMatchObject({ code: "not-found" });
   });
 
+  test(`${name}: selecting an already invited project gives the recipient a full week without replacing the invitation`, async () => {
+    const backend = fresh();
+    const { organizationId, seedProjectId: projectId, ids } = await setupOrg(backend);
+    const now = Date.now();
+    const email = sam.email!;
+    const createdAt = now - week + 1;
+    const old = await backend.run((s) => organizations.inviteToProject(s, dana, { projectId, email }, createdAt));
+    if (old.status !== "invited") throw new Error(old.status);
+    await backend.run((s) => organizations.inviteMember(s, morgan, {
+      organizationId, email, role: "member", projectScope: "specific", projectIds: [projectId],
+    }, now));
+    expect(await backend.run((s) => s.projectInvites.findPending(projectId, email))).toMatchObject({
+      _id: old.inviteId, createdAt, invitedBy: ids.dana, expiresAt: now + week,
+    });
+  });
+
   test(`${name}: inviting an expired address again works directly and with selected projects`, async () => {
     const backend = fresh();
     const { organizationId, seedProjectId: projectId } = await setupOrg(backend);

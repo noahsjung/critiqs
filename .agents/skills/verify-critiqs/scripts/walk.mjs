@@ -108,7 +108,16 @@ async function signInWindow(pop, email, name) {
 async function signInThrough(context, click, email, name) {
   const popup = context.waitForEvent("page", { timeout: 15_000 });
   await click();
-  await signInWindow(await popup, email, name);
+  const window = await popup;
+  try {
+    await signInWindow(window, email, name);
+  } finally {
+    // Keep the development sign-in code out of the saved recording.
+    if (window.video()) {
+      if (!window.isClosed()) await window.close();
+      await window.video().delete();
+    }
+  }
 }
 
 async function onboarding(context) {
@@ -268,20 +277,34 @@ async function access(context) {
       else if (await has(resend)) throw new Error("offered resend on an older server");
       return { email, resend: await has(resend) };
     });
+    async function checkWidths(name, container, button) {
+      for (const colorScheme of ["light", "dark"]) {
+        await page.emulateMedia({ colorScheme });
+        for (const width of [1280, 768, 375, 320]) {
+          await page.setViewportSize({ width, height: 860 });
+          await button.scrollIntoViewIfNeeded();
+          const overflow = await container.evaluate((el) => el.scrollWidth - el.clientWidth);
+          const rect = await button.boundingBox();
+          if (overflow > 0 || !rect || rect.x < 0 || rect.x + rect.width > width) throw new Error(`clipped invite at ${width}px`);
+        }
+        await step(`${name}-320-${colorScheme}`, page, async () => ({ widths: [320, 375, 768, 1280], overflow: 0 }));
+      }
+    }
     async function organizationDialog() {
       await page.setViewportSize({ width: 1280, height: 860 });
       await page.emulateMedia({ colorScheme: "light" });
+      const widget = widgetOf(page);
+      const dialog = widget.getByRole("dialog", { name: "Organization", exact: true });
+      const button = dialog.getByRole("button", { name: /resend/i });
       await step("project-invite-organization", page, async () => {
-        const widget = widgetOf(page);
         await widget.getByRole("button", { name: /Signed in as/ }).click();
         await widget.getByText("Organization…", { exact: true }).click();
-        const dialog = widget.getByRole("dialog", { name: "Organization", exact: true });
         await dialog.getByText("Members", { exact: true }).waitFor();
-        const button = dialog.getByRole("button", { name: /resend/i });
         if (config.projectInviteResend) await button.waitFor();
         else if (await has(button)) throw new Error("offered resend on an older server");
         return { resend: await has(button) };
       });
+      if (config.projectInviteResend) await checkWidths("project-invite-organization", dialog, button);
     }
     if (!config.projectInviteResend) return organizationDialog();
     await step("project-invite-renewed", page, async () => {
@@ -293,17 +316,7 @@ async function access(context) {
       if (!confirmation.length) throw new Error("resend confirmation disappeared on refresh");
       return { confirmation };
     });
-    for (const colorScheme of ["light", "dark"]) {
-      await page.emulateMedia({ colorScheme });
-      for (const width of [1280, 768, 375, 320]) {
-        await page.setViewportSize({ width, height: 860 });
-        await resend.scrollIntoViewIfNeeded();
-        const overflow = await card.evaluate((el) => el.scrollWidth - el.clientWidth);
-        const rect = await resend.boundingBox();
-        if (overflow > 0 || !rect || rect.x < 0 || rect.x + rect.width > width) throw new Error(`clipped invite at ${width}px`);
-      }
-      await step(`project-invite-320-${colorScheme}`, page, async () => ({ widths: [320, 375, 768, 1280], overflow: 0 }));
-    }
+    await checkWidths("project-invite", card, resend);
     return organizationDialog();
   }
 

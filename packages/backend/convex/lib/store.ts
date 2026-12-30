@@ -242,7 +242,7 @@ export function convexStore(ctx: QueryCtx | MutationCtx): Store {
           projectId: invite.projectId as Id<"projects">,
           invitedBy: invite.invitedBy as Id<"users">,
         }),
-      patch: async (id, changes) => await writer().patch(id as Id<"projectInvites">, changes),
+      patch: async (id, changes) => await writer().patch(id as Id<"projectInvites">, defined(changes)),
       delete: async (id) => await writer().delete(id as Id<"projectInvites">),
       pendingForProject: async (projectId, limit) => {
         const range = (legacy: boolean) => db.query("projectInvites").withIndex("by_project_pending", (q) => {

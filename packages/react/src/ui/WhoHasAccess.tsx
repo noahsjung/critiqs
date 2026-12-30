@@ -9,6 +9,8 @@ import { inviteExpiry, type ProjectInviteResends, ResendInvite, ResendOutcome, u
 
 const ANYONE = "Anyone who signs in while using this prototype can see and add comments. Control access by controlling who can reach the prototype.";
 
+const INVITED = "Only people invited to this project and organization admins can see and add comments.";
+
 const WHO_CAN_COMMENT: SelectOption[] = [
   { value: "organization", label: "Only people added here" },
   { value: "anyone", label: "Anyone who can reach the prototype" },
@@ -47,7 +49,7 @@ export function WhoHasAccess({
         <span className="note">
           {project.reviewAccess === "organization"
             ? "Only members of the project's organization can see and add comments. Invite people to the organization to let them review."
-            : ANYONE}
+            : project.reviewAccess === "invited" ? INVITED : ANYONE}
         </span>
         <ul className="people">
           <li>
@@ -188,6 +190,7 @@ function Members({
   };
 
   const access = savingAccess ?? project.reviewAccess ?? "anyone";
+  const accessOptions = access === "invited" ? [{ value: "invited", label: "Invited people and admins" }, ...WHO_CAN_COMMENT] : WHO_CAN_COMMENT;
   const you = organization.members.find((member) => member.you);
   const others = organization.members.filter((member) => !member.you);
   const memberIds = new Set(organization.members.map((member) => member.userId));
@@ -203,7 +206,7 @@ function Members({
     <section className="review-address" aria-label="Who has access">
       <strong>Who has access</strong>
       <span className="note">
-        {project.reviewAccess === "organization" ? `Only people added here, the members of ${organization.name}, can see and add comments.` : ANYONE}
+        {project.reviewAccess === "organization" ? `Only people added here, the members of ${organization.name}, can see and add comments.` : project.reviewAccess === "invited" ? INVITED : ANYONE}
       </span>
       <ul className="people managed">
         {you !== undefined && (
@@ -324,7 +327,7 @@ function Members({
           <span id={accessLabelId} className="field-label">
             Who can comment
           </span>
-          <Select value={access} options={WHO_CAN_COMMENT} labelledBy={accessLabelId} disabled={busy !== null} onChange={(next) => chooseAccess(next as ReviewAccess)} />
+          <Select value={access} options={accessOptions} labelledBy={accessLabelId} disabled={busy !== null} onChange={(next) => chooseAccess(next as ReviewAccess)} />
           {access === "anyone" && (
             <span className="note">While anyone who can reach the prototype can comment, removing someone here doesn't stop them. Only people added here does.</span>
           )}

@@ -3,10 +3,8 @@ import { useRef, useState } from "react";
 import { errorMessage, type ProjectInviteResendAnswer, useTransport } from "../transport.ts";
 import { shortDate } from "./format.ts";
 
-/** One invite's resend: under way, or how the last one ended. */
 type Resend = { status: "sending" } | { status: "sent" | "failed"; message: string };
 
-/** Each project invite's resend, by invite ID, and how to start one. */
 export interface ProjectInviteResends {
   byInvite: Readonly<Record<string, Resend>>;
   resend: (invite: OrganizationProjectInvite) => void;
@@ -17,9 +15,9 @@ function resendMessage(address: string, email: ProjectInviteResendAnswer["email"
     case "sent":
       return `Invite sent again to ${address}`;
     case "pending":
-      return `The invite email to ${address} is on its way`;
+      return `Invite email queued for ${address}`;
     case "not-sent":
-      return `No email went out. ${address} can still join by signing in to Critiqs with that address`;
+      return `Invite renewed without sending another email. ${address} can still join by signing in to Critiqs with that address`;
   }
 }
 
@@ -72,7 +70,6 @@ export function ResendInvite({ invite, resends }: { invite: OrganizationProjectI
   );
 }
 
-/** How a project invite's last resend ended, under its row. */
 export function ResendOutcome({ invite, resends }: { invite: OrganizationProjectInvite; resends: ProjectInviteResends }) {
   const last = resends.byInvite[invite._id];
   if (last === undefined || last.status === "sending") return null;

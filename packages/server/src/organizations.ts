@@ -593,7 +593,10 @@ export async function inviteMember(
   for (const projectId of validatedProjectIds) {
     const existing = await store.projectInvites.findPending(projectId, email);
     if (existing !== null) {
-      if (existing.organizationId === organization._id && !isProjectInviteExpired(existing, now)) continue;
+      if (existing.organizationId === organization._id && !isProjectInviteExpired(existing, now)) {
+        await store.projectInvites.patch(existing._id, { expiresAt: now + PROJECT_INVITE_TTL_MS });
+        continue;
+      }
       await store.projectInvites.delete(existing._id);
     }
     await store.projectInvites.insert({

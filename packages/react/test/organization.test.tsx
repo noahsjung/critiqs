@@ -389,9 +389,9 @@ test("an admin sees every project's invites and whether each has expired, and re
   const renewed = shortDate(Date.now() + 7 * DAY);
   const resent = [
     `ana@example.comPilot · invited by Dana · expires ${renewed}`,
-    "The invite email to ana@example.com is on its way",
+    "Invite email queued for ana@example.com",
     `ben@example.comDocs · invited by Lee · expires ${renewed}`,
-    "No email went out. ben@example.com can still join by signing in to Critiqs with that address",
+    "Invite renewed without sending another email. ben@example.com can still join by signing in to Critiqs with that address",
   ];
   expect(projectInviteLines(page)).toEqual(resent);
   await click(navRow(page, "Lee"));

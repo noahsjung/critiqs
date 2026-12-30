@@ -463,9 +463,12 @@ test("11. keyboard only: every control is reachable and named for its person, En
 
 test("12. an admin sees this project's invites with their expiry, not another project's, and resends one; the confirmation outlasts the list reloading", async () => {
   const other = { ...projectInvite, _id: "other", projectId: "elsewhere", projectName: "Elsewhere", email: "other@example.com" };
-  const { data, transport, refresh, calls } = world({ ...asAdmin, projectInvites: [projectInvite, other] }, project(), { email: "sent" });
+  const { data, transport, refresh, calls } = world({ ...asAdmin, projectInvites: [projectInvite, other] }, project({ reviewAccess: "invited" }), { email: "sent" });
   const shadow = await mount(transport);
   expect(card(shadow).textContent).not.toContain("other@example.com");
+  expect(card(shadow).textContent).toContain("Only people invited to this project and organization admins");
+  expect(card(shadow).textContent).toContain("Invited people and admins");
+  expect(card(shadow).textContent).not.toContain(ANYONE);
   expect(rows(card(shadow))).toContain(`ana@example.com · Invited to this project, expires ${shortDate(projectInvite.expiresAt!)}`);
   await click(button(card(shadow), "Resend the invite to ana@example.com for Pilot"));
   expect(calls("resendProjectInvite")).toEqual([{ inviteId: "project-invite" }]);
