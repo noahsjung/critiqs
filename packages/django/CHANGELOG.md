@@ -1,5 +1,41 @@
 # critiqs-django
 
+## 0.9.0
+
+### Minor Changes
+
+- a47699f: Unused project invitations expire seven days after the last send. Organization admins can resend an invitation before or after it expires. An expired project invitation no longer grants access or adds a private review address to an organization email. Organization invitations keep their existing behavior.
+  
+  Stop older self-hosted servers before upgrading a shared SQLite or Postgres database. SQLite schema 31 and Postgres schema 7 retire the old project invitation table name. Existing invitations keep their original deadline, and older app clients continue to work.
+- 9d3eb4c: Admins can invite people to individual projects and choose which projects organization members can access.
+  
+  - Add member project scopes (`all` | `specific`), project audience `invited` alongside `organization` and `anyone`, explicit `projectMemberships`, and project-scoped `projectInvites` across Convex, SQLite (v29 to v30), and Postgres (v5 to v6).
+  - Stop older self-hosted server processes before upgrading a shared SQL database. The migration retires the old access table names so a process left running fails closed. Existing app clients can continue using the upgraded server.
+  - Keep removed access revoked across sign-ins and repeated creator migrations. Include a project’s review address in an organization invitation only when the recipient will have access.
+  - Enforce unified `inProjectTeam` and `canReview` access rules across project reads, creation (`specific` org members cannot create projects in that org, while still allowed in their personal home org), workspace listing, sites/review links, extension address lookup, thread pages, `@mentions`, and mention/reply email delivery.
+  - Add `projects:access`, `projects:addMember`, `projects:removeMember`, `projects:invite`, `projects:withdrawInvite`, `organizations:memberProjects`, `organizations:setMemberProjectScope`, and extended `organizations:invite` (`projectScope` + `projectIds`) with split control (org admins manage external invites; non-admin project creators manage existing org members), permanent purge cleanup, and `/critiqs/config` capability `projectAccess: true`.
+
+### Patch Changes
+
+- be48f4a: Remove unused internal helpers, unreachable Jira pasted-token branches, and unused internal CLI type declarations with no behavior change for host apps.
+- 540d8cb: Harden self-hosted server security, reliability, and lifecycle: always use configured `publicUrl` (preserving proxy prefixes) for outbound email links and webhook capture URLs, reject malformed `Origin` headers with HTTP 403, avoid SQLite write locks on `/changes` polls and no-op version bumps, sweep expired unattached uploads and sign-in counters safely in bounded batches, memoize author lookups and reaction grouping, deterministically drain and close path-opened SQLite databases, bound Resend request timeouts with prompt delivery persistence, and sequence HTTP session refreshes with proper `loaded` notifications, poll timeouts, and unmount cleanup.
+- 083e737: Reduce widget rendering overhead and gate framework bundle loading:
+  
+  - Build a single `data-critiqs-id` index per page-layer measurement pass, keep `PageLink` state identity stable across unrelated DOM mutations while preserving activity notifications for thumbnail settling and re-drawing whenever anchor or trigger DOM nodes are replaced, and narrow `App` thread memo dependencies.
+  - Keep stable page-array and flattened summary references across unrelated UI re-renders in Convex pagination queries.
+  - Pause pin `requestAnimationFrame` polling while Critiqs is hidden (re-measuring immediately on show) and cache element and clipping-ancestor measurements within each frame.
+  - Switch sidebar thread grouping and message reaction aggregation to linear-time passes.
+  - Skip dynamically importing `critiqs` in `critiqs-solid`, `critiqs-angular`, and `critiqs-astro` when `requireProjectId` is enabled without a project ID.
+- 8bb2b19: With a self-hosted server, a tab shown again after 3 seconds or more checks for new comments at once instead of up to 3 seconds later, and a hidden tab keeps no timer running.
+- 5f25de3: Validate extra-credit overage caps against the allowed whole-number range (`0` to `100,000,000`) in the billing dialog and client transports so overflowing or out-of-range inputs are rejected before serialization instead of becoming `Infinity` or `null`.
+- 9083d58: Keep the first letters of a new comment when typing starts while Critiqs takes a screenshot. Letters such as M stay in the comment instead of opening Mockup mode.
+- dfc090a: Automatic captures keep a short page's resolved viewport background color below its content (including translucent `<html>` or `<body>` backgrounds without double-painting) and encode as pixel-exact lossless WebP (`VP8L`) when the browser supports it and the result is smaller than PNG, falling back to exact PNG otherwise.
+- dec4209: Update bundled runtime and build dependencies (Convex 1.52.0, AI SDK 7.1.16 and providers, Svelte 5.63.0, and TypeScript 7.1.2 for non-Svelte packages while keeping TypeScript 6.x in critiqs-svelte), and prevent Vercel AI Gateway requests from forwarding an ambient `x-vercel-oidc-token` from the Vercel runtime environment alongside an explicit API key.
+- 6efef4e: Show Critiqs one round trip sooner on pages that set `requireProjectId`: it now asks the backend for its settings and the project's status at the same time, instead of one after the other. Both requests stop when Critiqs is removed, or when its project or backend changes.
+- a0658ad: Refresh the bundled Public Suffix List used for project address patterns and `www` site grouping to snapshot `2026-12-23_14-22-00_UTC`.
+- 1171f12: With a self-hosted server, a page reloads its feedback once after a person's own change instead of twice: the server's answer to a change now names the new version in an `X-Critiqs-Version` header. Update both the server and the component to get it; either one with an older other works as before. Copying a thread page's link again also no longer reloads everyone's open pages.
+- b1af100: Load up to four selected threads at a time when exporting feedback from the panel, keeping the exported thread order, output, and 200-thread limit unchanged.
+
 ## 0.8.0
 
 ### Minor Changes

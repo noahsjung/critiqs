@@ -1,5 +1,88 @@
 # critiqs-react
 
+## 0.9.0
+
+### Minor Changes
+
+- dc7f25c: Add BYO Local AI subscription support (`CritiqsLocalAiBridge` on `<Critiqs />` / `mountCritiqs`, client-assisted Local AI search, mockup, and ticket draft flows gated on additive `localAi: true` in `/critiqs/config`, and the Local AI section in `YourAiDialog`). Backends without `localAi: true` and browser-only sessions stay unchanged.
+- 5c544ea: Add project discovery (`critiqs_projects`) and project detail inspection (`critiqs_project`) tools to the Critiqs MCP server (`npx critiqs mcp` / `npx critiqs-react mcp`), supporting `organization`, `invited`, and `anyone` review access modes, client-side organization/text/limit filtering, graceful degradation of role-restricted fields, and automatic acceptance of pending invitations during device sign-in.
+- a47699f: Unused project invitations expire seven days after the last send. Organization admins can resend an invitation before or after it expires. An expired project invitation no longer grants access or adds a private review address to an organization email. Organization invitations keep their existing behavior.
+  
+  Stop older self-hosted servers before upgrading a shared SQLite or Postgres database. SQLite schema 31 and Postgres schema 7 retire the old project invitation table name. Existing invitations keep their original deadline, and older app clients continue to work.
+- 9d3eb4c: Admins can invite people to individual projects and choose which projects organization members can access.
+  
+  - Add member project scopes (`all` | `specific`), project audience `invited` alongside `organization` and `anyone`, explicit `projectMemberships`, and project-scoped `projectInvites` across Convex, SQLite (v29 to v30), and Postgres (v5 to v6).
+  - Stop older self-hosted server processes before upgrading a shared SQL database. The migration retires the old access table names so a process left running fails closed. Existing app clients can continue using the upgraded server.
+  - Keep removed access revoked across sign-ins and repeated creator migrations. Include a project’s review address in an organization invitation only when the recipient will have access.
+  - Enforce unified `inProjectTeam` and `canReview` access rules across project reads, creation (`specific` org members cannot create projects in that org, while still allowed in their personal home org), workspace listing, sites/review links, extension address lookup, thread pages, `@mentions`, and mention/reply email delivery.
+  - Add `projects:access`, `projects:addMember`, `projects:removeMember`, `projects:invite`, `projects:withdrawInvite`, `organizations:memberProjects`, `organizations:setMemberProjectScope`, and extended `organizations:invite` (`projectScope` + `projectIds`) with split control (org admins manage external invites; non-admin project creators manage existing org members), permanent purge cleanup, and `/critiqs/config` capability `projectAccess: true`.
+
+### Patch Changes
+
+- be48f4a: Remove unused internal helpers, unreachable Jira pasted-token branches, and unused internal CLI type declarations with no behavior change for host apps.
+- 540d8cb: Harden self-hosted server security, reliability, and lifecycle: always use configured `publicUrl` (preserving proxy prefixes) for outbound email links and webhook capture URLs, reject malformed `Origin` headers with HTTP 403, avoid SQLite write locks on `/changes` polls and no-op version bumps, sweep expired unattached uploads and sign-in counters safely in bounded batches, memoize author lookups and reaction grouping, deterministically drain and close path-opened SQLite databases, bound Resend request timeouts with prompt delivery persistence, and sequence HTTP session refreshes with proper `loaded` notifications, poll timeouts, and unmount cleanup.
+- 083e737: Reduce widget rendering overhead and gate framework bundle loading:
+  
+  - Build a single `data-critiqs-id` index per page-layer measurement pass, keep `PageLink` state identity stable across unrelated DOM mutations while preserving activity notifications for thumbnail settling and re-drawing whenever anchor or trigger DOM nodes are replaced, and narrow `App` thread memo dependencies.
+  - Keep stable page-array and flattened summary references across unrelated UI re-renders in Convex pagination queries.
+  - Pause pin `requestAnimationFrame` polling while Critiqs is hidden (re-measuring immediately on show) and cache element and clipping-ancestor measurements within each frame.
+  - Switch sidebar thread grouping and message reaction aggregation to linear-time passes.
+  - Skip dynamically importing `critiqs` in `critiqs-solid`, `critiqs-angular`, and `critiqs-astro` when `requireProjectId` is enabled without a project ID.
+- 1f2ac03: Load the thread list faster on self-hosted servers that use Postgres when a project has more than 40 threads: the person's access is now checked once for each request, instead of again for every 40 threads.
+- 8bb2b19: With a self-hosted server, a tab shown again after 3 seconds or more checks for new comments at once instead of up to 3 seconds later, and a hidden tab keeps no timer running.
+- 966a513: Load @ mention suggestions and exact-name lookups faster on self-hosted servers by reading candidate user records in bounded batches instead of one by one.
+- 7a417e2: Preserve Jira connections when Atlassian's `/me` profile endpoint returns an ambiguous HTTP `403` (such as a proxy, CDN, or WAF block page) or unexpected `4xx` during personal data refreshes, erasing only on confirmed Atlassian OAuth/revocation or scope refusals.
+- 0f69c57: Preserve batch record IDs when deduplicating Jira privacy reporter candidates against `fallbackReporters`, require an explicit `invalid_grant` error from Atlassian's token endpoint before treating a refresh failure as a revocation, scope revocation erasure to the affected connection rather than sibling users' rows, and force one token refresh on a `401` from `/app/report-accounts/`.
+- 5f25de3: Validate extra-credit overage caps against the allowed whole-number range (`0` to `100,000,000`) in the billing dialog and client transports so overflowing or out-of-range inputs are rejected before serialization instead of becoming `Infinity` or `null`.
+- 9083d58: Keep the first letters of a new comment when typing starts while Critiqs takes a screenshot. Letters such as M stay in the comment instead of opening Mockup mode.
+- a590b43: Self-hosted servers that use Postgres through a database URL or `pgDriver` now make one round trip less in every store transaction, so each request waits less when the database is on another machine. Your own `PgDriver`, and `bunPgDriver`, get the same queries as before.
+- 805a89c: Load long thread lists faster on self-hosted servers that use Postgres: the server now reads a project's threads 200 at a time instead of 40, so a project with 41 or more takes fewer round trips to the database.
+- dfc090a: Automatic captures keep a short page's resolved viewport background color below its content (including translucent `<html>` or `<body>` backgrounds without double-painting) and encode as pixel-exact lossless WebP (`VP8L`) when the browser supports it and the result is smaller than PNG, falling back to exact PNG otherwise.
+- dec4209: Update bundled runtime and build dependencies (Convex 1.52.0, AI SDK 7.1.16 and providers, Svelte 5.63.0, and TypeScript 7.1.2 for non-Svelte packages while keeping TypeScript 6.x in critiqs-svelte), and prevent Vercel AI Gateway requests from forwarding an ambient `x-vercel-oidc-token` from the Vercel runtime environment alongside an explicit API key.
+- 6efef4e: Show Critiqs one round trip sooner on pages that set `requireProjectId`: it now asks the backend for its settings and the project's status at the same time, instead of one after the other. Both requests stop when Critiqs is removed, or when its project or backend changes.
+- 54c7092: Keep healthy pooled Postgres connections after application errors roll back cleanly, and drop connections when `ROLLBACK` fails or a transport/fatal connection error occurs.
+- 8d06e66: Open and export threads faster on self-hosted servers by reading each mentioned person, author, status changer, and reattacher once in bounded batches instead of per comment and mention.
+- a0658ad: Refresh the bundled Public Suffix List used for project address patterns and `www` site grouping to snapshot `2026-12-23_14-22-00_UTC`.
+- 1171f12: With a self-hosted server, a page reloads its feedback once after a person's own change instead of twice: the server's answer to a change now names the new version in an `X-Critiqs-Version` header. Update both the server and the component to get it; either one with an older other works as before. Copying a thread page's link again also no longer reloads everyone's open pages.
+- 51afc3c: Search feedback faster, most of all on self-hosted servers that use Postgres: a search now looks up the comments it found, and who wrote them, together instead of one at a time, about 20 queries for 50 results instead of more than 300. Results and their order are unchanged.
+- b1af100: Load up to four selected threads at a time when exporting feedback from the panel, keeping the exported thread order, output, and 200-thread limit unchanged.
+- 6361de3: Load the thread list faster on self-hosted servers that use Postgres: a page of up to 40 threads now takes a fixed number of queries instead of about two for each thread.
+- 277e2dd: Self-hosted servers with Critiqs's own sign-in now look up who is asking in the same database transaction that reads what they asked for. On Postgres, loading a project, its threads, or a screenshot makes 3 fewer round trips to the database, and the check each open tab repeats makes 4 fewer. Changes such as comments work as before.
+- Updated dependencies [be48f4a]
+- Updated dependencies [d12310e]
+- Updated dependencies [540d8cb]
+- Updated dependencies [083e737]
+- Updated dependencies [1f2ac03]
+- Updated dependencies [8bb2b19]
+- Updated dependencies [966a513]
+- Updated dependencies [e095143]
+- Updated dependencies [c122787]
+- Updated dependencies [7a417e2]
+- Updated dependencies [0f69c57]
+- Updated dependencies [5f25de3]
+- Updated dependencies [9083d58]
+- Updated dependencies [a590b43]
+- Updated dependencies [805a89c]
+- Updated dependencies [dc7f25c]
+- Updated dependencies [dfc090a]
+- Updated dependencies [fbaab09]
+- Updated dependencies [34df762]
+- Updated dependencies [5c544ea]
+- Updated dependencies [23e5ecd]
+- Updated dependencies [dec4209]
+- Updated dependencies [6efef4e]
+- Updated dependencies [54c7092]
+- Updated dependencies [a47699f]
+- Updated dependencies [9d3eb4c]
+- Updated dependencies [8d06e66]
+- Updated dependencies [a0658ad]
+- Updated dependencies [1171f12]
+- Updated dependencies [51afc3c]
+- Updated dependencies [b1af100]
+- Updated dependencies [6361de3]
+- Updated dependencies [277e2dd]
+  - critiqs@0.9.0
+
 ## 0.8.0
 
 ### Minor Changes
