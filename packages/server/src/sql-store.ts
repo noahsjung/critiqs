@@ -46,6 +46,7 @@ import type {
 } from "./store.ts";
 import type { PurgeStepOptions, PurgeStepResult, ServerRecords, SignInAttempt } from "./server-store.ts";
 import { IMAGE_HEADER_BYTES, readImageHeader } from "./image-header.ts";
+import { projectInviteExpiresAt } from "./project-invite-expiry.ts";
 import type { Plan } from "./limits.ts";
 import { isProjectPurgeEligible, releaseProjectCaptureBytes } from "./project-deletion.ts";
 
@@ -250,6 +251,8 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
     email: row.email,
     invitedBy: row.invited_by,
     createdAt: row.created_at,
+    expiresAt: row.expires_at,
+    generation: row.generation,
     ...(row.accepted_at === null ? {} : { acceptedAt: row.accepted_at }),
   });
   const developerSend = (row: DeveloperSendRow): DeveloperSendRecord => ({
@@ -700,12 +703,12 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
     },
     projectInvites: {
       get: async (id) => {
-        const row = await sql.get<ProjectInviteRow>("SELECT * FROM project_invites WHERE id = ?", [id]);
+        const row = await sql.get<ProjectInviteRow>("SELECT * FROM project_invites_with_expiry WHERE id = ?", [id]);
         return row === undefined ? null : projectInvite(row);
       },
       findPending: async (projectId, email) => {
         const row = await sql.get<ProjectInviteRow>(
-          "SELECT * FROM project_invites WHERE project_id = ? AND email = ? AND accepted_at IS NULL ORDER BY seq LIMIT 1",
+          "SELECT * FROM project_invites_with_expiry WHERE project_id = ? AND email = ? AND accepted_at IS NULL ORDER BY seq LIMIT 1",
           [projectId, email],
         );
         return row === undefined ? null : projectInvite(row);
@@ -713,41 +716,41 @@ export function sqlStore(sql: Sql, dialect: Dialect, options: SqlStoreOptions): 
       insert: async (record) => {
         const id = newId("projectInvites");
         await sql.run(
-          "INSERT INTO project_invites (id, organization_id, project_id, email, invited_by, created_at, accepted_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-          [id, record.organizationId, record.projectId, record.email, record.invitedBy, record.createdAt, record.acceptedAt ?? null],
+          "INSERT INTO project_invites_with_expiry (id, organization_id, project_id, email, invited_by, created_at, expires_at, generation, accepted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          [id, record.organizationId, record.projectId, record.email, record.invitedBy, record.createdAt, projectInviteExpiresAt(record), record.generation ?? 0, record.acceptedAt ?? null],
         );
         return id;
       },
-      patch: async (id, changes) => patch("project_invites", id, { accepted_at: changes.acceptedAt }),
-      delete: async (id) => sql.run("DELETE FROM project_invites WHERE id = ?", [id]),
+      patch: async (id, changes) => patch("project_invites_with_expiry", id, { accepted_at: changes.acceptedAt, expires_at: changes.expiresAt, generation: changes.generation }),
+      delete: async (id) => sql.run("DELETE FROM project_invites_with_expiry WHERE id = ?", [id]),
       pendingForProject: async (projectId, limit) =>
         (
           await sql.all<ProjectInviteRow>(
-            "SELECT * FROM project_invites WHERE project_id = ? AND accepted_at IS NULL ORDER BY seq LIMIT ?",
+            "SELECT * FROM project_invites_with_expiry WHERE project_id = ? AND accepted_at IS NULL ORDER BY expires_at DESC, seq DESC LIMIT ?",
             [projectId, limit],
           )
         ).map(projectInvite),
       pendingForOrganization: async (organizationId, limit) =>
         (
           await sql.all<ProjectInviteRow>(
-            `SELECT i.* FROM project_invites i
+            `SELECT i.* FROM project_invites_with_expiry i
              JOIN projects_with_access p ON p.id = i.project_id AND p.organization_id = i.organization_id
-             WHERE i.organization_id = ? AND i.accepted_at IS NULL AND p.deleted_at IS NULL ORDER BY i.seq LIMIT ?`,
+             WHERE i.organization_id = ? AND i.accepted_at IS NULL AND p.deleted_at IS NULL ORDER BY i.expires_at DESC, i.seq DESC LIMIT ?`,
             [organizationId, limit],
           )
         ).map(projectInvite),
-      activeForEmail: async (email, limit) =>
+      activeForEmail: async (email, limit, now) =>
         (
           await sql.all<ProjectInviteRow>(
-            `SELECT i.* FROM project_invites i
+            `SELECT i.* FROM project_invites_with_expiry i
              JOIN projects_with_access p ON p.id = i.project_id AND p.organization_id = i.organization_id
              JOIN organizations o ON o.id = i.organization_id
-             WHERE i.email = ? AND i.accepted_at IS NULL AND p.deleted_at IS NULL ORDER BY i.seq LIMIT ?`,
-            [email, limit],
+             WHERE i.email = ? AND i.accepted_at IS NULL AND i.expires_at > ? AND p.deleted_at IS NULL ORDER BY i.expires_at, i.seq LIMIT ?`,
+            [email, now, limit],
           )
         ).map(projectInvite),
       deletePendingForOrganizationEmail: async (organizationId, email) =>
-        sql.run("DELETE FROM project_invites WHERE organization_id = ? AND email = ? AND accepted_at IS NULL", [organizationId, email]),
+        sql.run("DELETE FROM project_invites_with_expiry WHERE organization_id = ? AND email = ? AND accepted_at IS NULL", [organizationId, email]),
     },
 
     developerSends: {
@@ -1842,6 +1845,8 @@ interface ProjectInviteRow {
   email: string;
   invited_by: string;
   created_at: number;
+  expires_at: number;
+  generation: number;
   accepted_at: number | null;
 }
 interface DeveloperSendRow {
@@ -2412,7 +2417,7 @@ export function sqlServerRecords(sql: Sql, store: Store): ServerRecords {
         "project_addresses",
         "opened_projects",
         "project_memberships",
-        "project_invites",
+        "project_invites_with_expiry",
         "webhook_deliveries",
         "webhooks",
         "project_agents",

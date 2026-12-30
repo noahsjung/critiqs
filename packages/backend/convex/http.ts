@@ -207,6 +207,7 @@ http.route({
         reviewAccess: true,
         startupVisibility: true,
         projectAccess: true,
+        projectInviteResend: true,
         threadPages: true,
         ...(threadPageWebsite() === null ? {} : { website: threadPageWebsite() }),
         panelSignIn: true,

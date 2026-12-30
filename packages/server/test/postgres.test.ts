@@ -1824,6 +1824,23 @@ async function definePostgresTests(adminUrl: string) {
     }
   });
 
+  test("Postgres: v6 project invitations keep their age and a running v6 reader fails closed", async () => {
+    const schema = freshSchema();
+    const old = `SELECT id FROM "${schema}".project_invites WHERE email = 'sam@example.com' AND accepted_at IS NULL`;
+    await shared.transaction(async (client) => {
+      await client.query(`CREATE SCHEMA "${schema}"`);
+      await client.query(`SET LOCAL search_path TO "${schema}", pg_temp`);
+      await client.query("CREATE TABLE critiqs_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+      for (const migration of MIGRATIONS.slice(0, 6)) await client.query(migration);
+      await client.query("INSERT INTO critiqs_meta (key, value) VALUES ('schema_version', '6')");
+      await client.query("INSERT INTO project_invites (id, organization_id, project_id, email, invited_by, created_at) VALUES ('one', 'org', 'proj', 'sam@example.com', 'admin', 42)");
+    });
+    expect(await shared.query(old)).toEqual([{ id: "one" }]);
+    const store = await PostgresStore.open(shared, { schema });
+    await expect(shared.query(old)).rejects.toThrow(/does not exist/);
+    expect(await store.transaction((s) => s.projectInvites.get("one"))).toMatchObject({ createdAt: 42, expiresAt: 604800042 });
+  });
+
   test("Postgres: pre-upgrade readers cannot use the old access rules after migration", async () => {
     const schema = freshSchema();
     const old = ["projects", "memberships", "invites"].map((name) => `SELECT * FROM "${schema}".${name} LIMIT 1`);
@@ -1974,8 +1991,8 @@ async function definePostgresTests(adminUrl: string) {
           ...s,
           projectInvites: {
             ...s.projectInvites,
-            activeForEmail: async (email, limit) => {
-              const rows = await s.projectInvites.activeForEmail(email, limit);
+            activeForEmail: async (email, limit, now) => {
+              const rows = await s.projectInvites.activeForEmail(email, limit, now);
               if (isFirst) {
                 readInvite();
                 await waitRemove;
@@ -2015,8 +2032,8 @@ async function definePostgresTests(adminUrl: string) {
           ...s,
           projectInvites: {
             ...s.projectInvites,
-            activeForEmail: async (email, limit) => {
-              const rows = await s.projectInvites.activeForEmail(email, limit);
+            activeForEmail: async (email, limit, now) => {
+              const rows = await s.projectInvites.activeForEmail(email, limit, now);
               if (isFirst) {
                 patRead();
                 await waitPatRevoked;
@@ -2133,7 +2150,7 @@ async function definePostgresTests(adminUrl: string) {
       s2.transaction((s) => organizations.inviteMember(s, morgan, { organizationId: orgId, email: riley.email!, role: "member", projectScope: "specific", projectIds: [dupTarget] }, now)),
     ]);
     const pendingRows = await shared.query<{ count: number }>(
-      `SELECT count(*)::int AS count FROM "${schema}".project_invites WHERE project_id = $1 AND email = $2 AND accepted_at IS NULL`,
+      `SELECT count(*)::int AS count FROM "${schema}".project_invites_with_expiry WHERE project_id = $1 AND email = $2 AND accepted_at IS NULL`,
       [dupTarget, riley.email!],
     );
     expect(pendingRows[0]!.count).toBe(1);
@@ -2178,7 +2195,7 @@ async function definePostgresTests(adminUrl: string) {
     expect(await s1.transaction((s) => s.projectMemberships.forUserInOrganization(patId, orgId, 50))).toEqual([]);
   }, 60_000);
 
-  test("Postgres: concurrent projects:withdrawInvite vs invite acceptance is strictly linearizable", async () => {
+  test("Postgres: concurrent withdrawal or resend cannot undo invitation acceptance", async () => {
     const dana = reviewer("Dana");
     const riley = reviewer("Riley");
 
@@ -2203,8 +2220,8 @@ async function definePostgresTests(adminUrl: string) {
           ...s,
           projectInvites: {
             ...s.projectInvites,
-            activeForEmail: async (email, limit) => {
-              const rows = await s.projectInvites.activeForEmail(email, limit);
+            activeForEmail: async (email, limit, now) => {
+              const rows = await s.projectInvites.activeForEmail(email, limit, now);
               if (isFirst) {
                 readDone();
                 await waitWithdrawn;
@@ -2225,8 +2242,8 @@ async function definePostgresTests(adminUrl: string) {
       await expect(s1.transaction((s) => operations.getProject(s, riley, { projectId: projId }))).rejects.toMatchObject({ code: "forbidden" });
     }
 
-    // Order B: withdrawProjectInvite reads the invite, then syncReviewer commits first -> withdrawProjectInvite fails not-found.
-    {
+    // Acceptance commits after the admin reads the pending invitation but before the write.
+    for (const action of ["withdraw", "resend"]) {
       const schema = freshSchema();
       const s1 = new PostgresStore(shared, { schema });
       const s2 = new PostgresStore(shared, { schema });
@@ -2238,7 +2255,7 @@ async function definePostgresTests(adminUrl: string) {
       let accepted!: () => void;
       const waitAccepted = new Promise<void>((resolve) => (accepted = resolve));
       let first = true;
-      const withdrawing = s2.transaction(async (s) => {
+      const managing = s2.transaction(async (s) => {
         const isFirst = first;
         first = false;
         const wrapped: typeof s = {
@@ -2255,12 +2272,14 @@ async function definePostgresTests(adminUrl: string) {
             },
           },
         };
-        return await organizations.withdrawProjectInvite(wrapped, dana, { inviteId: invited.inviteId });
+        const args = { inviteId: invited.inviteId };
+        if (action === "resend") return organizations.resendProjectInvite(wrapped, dana, args, Date.now());
+        return organizations.withdrawProjectInvite(wrapped, dana, args);
       });
       await waitRead;
       await s1.transaction((s) => operations.syncReviewer(s, riley));
       accepted();
-      await expect(withdrawing).rejects.toMatchObject({ code: "not-found" });
+      await expect(managing).rejects.toMatchObject({ code: "not-found" });
       expect((await s1.transaction((s) => operations.getProject(s, riley, { projectId: projId }))).name).toBe("Vault");
     }
 
@@ -2286,7 +2305,7 @@ async function definePostgresTests(adminUrl: string) {
     }
   }, 60_000);
 
-  test("Postgres: an active pre-upgrade v5 reader waits atomically across live v5 -> v6 upgrade and fails closed afterward", async () => {
+  test("Postgres: an active pre-upgrade v5 reader waits atomically across a live upgrade and fails closed afterward", async () => {
     const schema = freshSchema();
     const dana = reviewer("Dana");
     const danaId = `u_${"1".repeat(32)}`;

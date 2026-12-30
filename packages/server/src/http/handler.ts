@@ -93,6 +93,7 @@ import {
   removeMember,
   removeProjectMember,
   renameOrganization,
+  resendProjectInvite,
   revokeInvite,
   setMemberProjectScope,
   setMemberRole,
@@ -744,6 +745,20 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     updateWebhook: (args: WebhookUpdateInput) => (s, id) => updateWebhook(s, id, args, { allowLocalUrls: allowLocalWebhooks, now: Date.now() }),
     deleteWebhook: (args) => (s, id) => deleteWebhook(s, id, args, Date.now()),
   };
+
+  async function sendProjectInvite(inviteId: string, generation: number) {
+    const message = mailer === null ? null : await store.transaction((s) => claimProjectInviteEmail(s, { inviteId, generation }, Date.now()));
+    if (mailer && message) {
+      try {
+        await mailer.send(message);
+        return { status: "invited", email: "sent" };
+      } catch (error) {
+        console.error("Critiqs couldn't send a project invite email:", error instanceof Error ? error.message : "unknown error");
+      }
+    }
+    return { status: "invited", email: "not-sent" };
+  }
+
   /** Calls that run in several transactions, with work between them such as a model request or an email, or that bump the version conditionally. */
   const actions: Record<string, (args: any, identity: Identity | null) => Promise<unknown>> = {
     sync: async (_args, identity) => {
@@ -792,14 +807,11 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
         (invite) => invite.status === "invited" || invite.status === "added",
       );
       if (result.status !== "invited") return { status: result.status };
-      const message = mailer === null ? null : await store.transaction((s) => claimProjectInviteEmail(s, { inviteId: result.inviteId }, Date.now()));
-      const sent =
-        message !== null &&
-        (await mailer!.send(message).then(
-          () => true,
-          (error) => (console.error("Critiqs couldn't send a project invite email:", error instanceof Error ? error.message : "unknown error"), false),
-        ));
-      return { status: "invited", email: sent ? "sent" : "not-sent" } as const;
+      return sendProjectInvite(result.inviteId, 0);
+    },
+    resendProjectInvite: async (args: { inviteId: string }, identity) => {
+      const result = await change((s) => resendProjectInvite(s, identity, args, Date.now()));
+      return sendProjectInvite(result.inviteId, result.generation);
     },
     search: (args: { projectId: string; question: string; scope: SearchScope }, identity) =>
       runSearch({
@@ -931,6 +943,7 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
     "deleteProject",
     "inviteMember",
     "inviteToProject",
+    "resendProjectInvite",
     "saveAiSettings",
     "savePersonalAiSettings",
     "createWebhook",
@@ -1626,6 +1639,7 @@ export async function createCritiqsHandler(options: CritiqsHandlerOptions): Prom
         reviewAccess: true,
         startupVisibility: true,
         projectAccess: true,
+        projectInviteResend: true,
         threadPages: true,
         addressLists: true,
         addressEdits: true,

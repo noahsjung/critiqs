@@ -269,7 +269,7 @@ export function defineSqlProjectPurgeTests(name: string, fresh: (plans?: Record<
       "project_addresses",
       "opened_projects",
       "project_memberships",
-      "project_invites",
+      "project_invites_with_expiry",
       "project_creations",
       "threads",
       "participants",

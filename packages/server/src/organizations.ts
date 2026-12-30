@@ -33,10 +33,12 @@ import {
   usageSummary,
   utcDay,
 } from "./limits.ts";
+import { readableTime } from "./mention-email.ts";
 import { isLocalReviewAddress } from "./notify.ts";
 import { currentReviewer, requireProject, requireUser } from "./operations.ts";
+import { PROJECT_INVITE_TTL_MS, projectInviteExpiresAt } from "./project-invite-expiry.ts";
 import { escapeHtml, type MailMessage, normalizeEmail } from "./signin.ts";
-import type { Identity, InviteRecord, MembershipRecord, OrganizationRecord, OverageCapChoice, ProjectMembershipRecord, ProjectRecord, Store, ThreadRecord, UserRecord } from "./store.ts";
+import type { Identity, InviteRecord, MembershipRecord, OrganizationRecord, OverageCapChoice, ProjectInviteRecord, ProjectMembershipRecord, ProjectRecord, Store, ThreadRecord, UserRecord } from "./store.ts";
 
 // Organizations own projects and the Critiqs Cloud plan.
 
@@ -509,6 +511,7 @@ export async function getOrganization(store: Store, identity: Identity | null, a
         email: invite.email,
         invitedBy: await inviterName(invite.invitedBy),
         createdAt: invite.createdAt,
+        expiresAt: projectInviteExpiresAt(invite),
       });
     }
   }
@@ -588,15 +591,19 @@ export async function inviteMember(
     createdAt: now,
   });
   for (const projectId of validatedProjectIds) {
-    if ((await store.projectInvites.findPending(projectId, email)) === null) {
-      await store.projectInvites.insert({
-        organizationId: organization._id,
-        projectId,
-        email,
-        invitedBy: user._id,
-        createdAt: now,
-      });
+    const existing = await store.projectInvites.findPending(projectId, email);
+    if (existing !== null) {
+      if (existing.organizationId === organization._id && !isProjectInviteExpired(existing, now)) continue;
+      await store.projectInvites.delete(existing._id);
     }
+    await store.projectInvites.insert({
+      organizationId: organization._id,
+      projectId,
+      email,
+      invitedBy: user._id,
+      createdAt: now,
+      expiresAt: now + PROJECT_INVITE_TTL_MS,
+    });
   }
   return { status: "invited", inviteId };
 }
@@ -747,7 +754,8 @@ export async function acceptPendingInvites(store: Store, user: UserRecord, now: 
   const pending = await store.invites.pendingForEmail(email, MAX_ACCEPTED);
   for (const invite of pending) await join(invite.organizationId, invite);
   let changed = pending.length > 0;
-  for (const invite of await store.projectInvites.activeForEmail(email, MAX_ACCEPTED_PROJECT_INVITES)) {
+  for (const invite of await store.projectInvites.activeForEmail(email, MAX_ACCEPTED_PROJECT_INVITES, now)) {
+    if (isProjectInviteExpired(invite, now)) continue;
     // An organization invite beyond the batch still determines the role and scope.
     const organizationInvite = pending.length === MAX_ACCEPTED ? await store.invites.findPending(invite.organizationId, email) : null;
     await join(invite.organizationId, organizationInvite);
@@ -797,19 +805,42 @@ export async function claimInviteEmail(store: Store, args: { inviteId: string; p
     project.organizationId === organization._id &&
     project.reviewUrl !== undefined &&
     !isLocalReviewAddress(project.reviewUrl) &&
-    (hasImplicitAccess(project, invite) || (await store.projectInvites.findPending(project._id, invite.email))?.organizationId === organization._id);
+    (hasImplicitAccess(project, invite) || (await hasActiveProjectInvite(store, project._id, organization._id, invite.email, now)));
   const link = canLinkProject ? project.reviewUrl! : null;
   return inviteMessage({ to: invite.email, organization: organization.name, inviter, role: invite.role, link, idempotencyKey: `critiqs-invite:${invite._id}` });
+}
+
+function isProjectInviteExpired(invite: ProjectInviteRecord, now: number): boolean {
+  return now >= projectInviteExpiresAt(invite);
+}
+
+async function hasActiveProjectInvite(
+  store: Store,
+  projectId: string,
+  organizationId: string,
+  email: string,
+  now: number,
+): Promise<boolean> {
+  const pending = await store.projectInvites.findPending(projectId, email);
+  return pending !== null && pending.organizationId === organizationId && !isProjectInviteExpired(pending, now);
 }
 
 /**
  * The email for a project-level invite, counted against its inbox's daily limit
  * and the deployment's hourly limit. Copy references only that project and never
- * promises access to other projects in the organization.
+ * promises access to other projects in the organization. Returns null once the
+ * invite is accepted, withdrawn, expired, superseded by a newer resend, or past
+ * an email limit.
  */
-export async function claimProjectInviteEmail(store: Store, args: { inviteId: string }, now: number): Promise<MailMessage | null> {
+export async function claimProjectInviteEmail(
+  store: Store,
+  args: { inviteId: string; generation?: number },
+  now: number,
+): Promise<MailMessage | null> {
   const invite = await store.projectInvites.get(args.inviteId);
-  if (invite === null || invite.acceptedAt !== undefined) return null;
+  if (invite === null || invite.acceptedAt !== undefined || isProjectInviteExpired(invite, now)) return null;
+  const generation = invite.generation ?? 0;
+  if (args.generation !== undefined && args.generation !== generation) return null;
   const project = await store.projects.get(invite.projectId);
   if (project === null || isProjectDeleted(project) || project.organizationId !== invite.organizationId) return null;
   const organization = await store.organizations.get(invite.organizationId);
@@ -826,12 +857,14 @@ export async function claimProjectInviteEmail(store: Store, args: { inviteId: st
     organization: organization.name,
     inviter,
     link,
-    idempotencyKey: `critiqs-project-invite:${invite._id}`,
+    expiresAt: projectInviteExpiresAt(invite),
+    idempotencyKey: generation === 0 ? `critiqs-project-invite:${invite._id}` : `critiqs-project-invite:${invite._id}:${generation}`,
   });
 }
 
 function projectInviteMessage(parts: {
   to: string;
+  expiresAt: number;
   project: string;
   organization: string;
   inviter: string;
@@ -841,7 +874,7 @@ function projectInviteMessage(parts: {
   const project = shorten(parts.project);
   const organization = shorten(parts.organization);
   const inviter = shorten(parts.inviter);
-  const join = `Sign in to Critiqs with this address (${parts.to}) and you'll get access to ${project} automatically.`;
+  const join = `To review ${project}, sign in to Critiqs with ${parts.to} before ${readableTime(parts.expiresAt)}.`;
   const ignore = "If you didn't expect this, you can ignore this email.";
   return {
     to: parts.to,
@@ -934,12 +967,14 @@ export async function getProjectAccess(store: Store, identity: Identity | null, 
   if (isOrgAdmin && organization !== null) {
     const inviterNames = new Map<string, string>();
     for (const invite of await store.projectInvites.pendingForProject(project._id, MAX_PENDING_INVITES)) {
+      if (invite.organizationId !== organization._id) continue;
       if (!inviterNames.has(invite.invitedBy)) inviterNames.set(invite.invitedBy, (await store.users.get(invite.invitedBy))?.name ?? "Someone");
       pendingInvites.push({
         _id: invite._id,
         email: invite.email,
         invitedBy: inviterNames.get(invite.invitedBy)!,
         createdAt: invite.createdAt,
+        expiresAt: projectInviteExpiresAt(invite),
       });
     }
   }
@@ -1112,20 +1147,53 @@ export async function inviteToProject(
   if (existingOrgMember !== null) {
     return grantProjectAccess(store, { organizationId, projectId: project._id, userId: existingOrgMember.userId, addedBy: user._id, createdAt: now });
   }
-  if ((await store.projectInvites.findPending(project._id, email)) !== null) {
+  const existing = await store.projectInvites.findPending(project._id, email);
+  if (existing !== null && existing.organizationId === organizationId && !isProjectInviteExpired(existing, now)) {
     return { status: "pending" };
   }
   if (!(await countWithinAll(store, [inviteLimit(organizationId, now)]))) {
     fail("limit", `This organization has sent ${MAX_INVITES_PER_DAY} invites today. Try again tomorrow.`);
   }
+  if (existing !== null) await store.projectInvites.delete(existing._id);
   const inviteId = await store.projectInvites.insert({
     organizationId,
     projectId: project._id,
     email,
     invitedBy: user._id,
     createdAt: now,
+    expiresAt: now + PROJECT_INVITE_TTL_MS,
   });
   return { status: "invited", inviteId };
+}
+
+async function requireUnusedProjectInvite(store: Store, identity: Identity | null, inviteId: string): Promise<ProjectInviteRecord> {
+  const user = await requireUser(store, identity);
+  const id = store.normalizeId("projectInvites", inviteId);
+  const invite = id === null ? null : await store.projectInvites.get(id);
+  const orgMembership = invite === null || invite.acceptedAt !== undefined ? null : await store.memberships.find(invite.organizationId, user._id);
+  if (invite === null || orgMembership?.role !== "admin") fail("not-found", "This invite was already accepted or withdrawn.");
+  return invite;
+}
+
+/** Renew the same invitation. A new delivery number invalidates earlier queued mail, even for simultaneous resends. */
+export async function resendProjectInvite(
+  store: Store,
+  identity: Identity | null,
+  args: { inviteId: string },
+  now = Date.now(),
+): Promise<{ status: "invited"; inviteId: string; generation: number }> {
+  const invite = await requireUnusedProjectInvite(store, identity, args.inviteId);
+  const organization = await store.organizations.get(invite.organizationId);
+  const project = await store.projects.get(invite.projectId);
+  if (organization === null || project === null || isProjectDeleted(project) || project.organizationId !== invite.organizationId) {
+    fail("not-found", "This invite was already accepted or withdrawn.");
+  }
+  if (!(await countWithinAll(store, [inviteLimit(invite.organizationId, now)]))) {
+    fail("limit", `This organization has sent ${MAX_INVITES_PER_DAY} invites today. Try again tomorrow.`);
+  }
+  const generation = (invite.generation ?? 0) + 1;
+  await store.projectInvites.patch(invite._id, { expiresAt: now + PROJECT_INVITE_TTL_MS, generation });
+  return { status: "invited", inviteId: invite._id, generation };
 }
 
 /**
@@ -1138,13 +1206,7 @@ export async function withdrawProjectInvite(
   identity: Identity | null,
   args: { inviteId: string },
 ): Promise<void> {
-  const user = await requireUser(store, identity);
-  const id = store.normalizeId("projectInvites", args.inviteId);
-  const invite = id === null ? null : await store.projectInvites.get(id);
-  const orgMembership = invite === null || invite.acceptedAt !== undefined ? null : await store.memberships.find(invite.organizationId, user._id);
-  if (invite === null || orgMembership?.role !== "admin") {
-    fail("not-found", "This invite was already accepted or withdrawn.");
-  }
+  const invite = await requireUnusedProjectInvite(store, identity, args.inviteId);
   await store.projectInvites.delete(invite._id);
 }
 

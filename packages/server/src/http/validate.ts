@@ -186,6 +186,7 @@ export const ARGUMENTS: Record<string, Check> = {
   addProjectMember: object({ projectId: string, userId: string }),
   removeProjectMember: object({ projectId: string, userId: string }),
   inviteToProject: object({ projectId: string, email: string }),
+  resendProjectInvite: object({ inviteId: string }),
   withdrawProjectInvite: object({ inviteId: string }),
   threads: object({ projectId: string, "order?": literal("newest") }),
   thread: object({ threadId: string }),

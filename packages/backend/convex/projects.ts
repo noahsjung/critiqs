@@ -21,6 +21,7 @@ import {
   recordProjectOpened,
   removeProjectAddress,
   removeProjectMember,
+  resendProjectInvite,
   resetProjectThumbnail,
   restoreProject,
   setProjectAddresses,
@@ -147,7 +148,24 @@ export const invite = mutation({
     run(async () => {
       const result = await inviteToProject(convexStore(ctx), await identityOf(ctx), args, Date.now());
       if (result.status !== "invited") return { status: result.status };
-      await ctx.scheduler.runAfter(0, internal.organizationEmails.sendProjectInvite, { inviteId: result.inviteId as Id<"projectInvites"> });
+      await ctx.scheduler.runAfter(0, internal.organizationEmails.sendProjectInvite, {
+        inviteId: result.inviteId as Id<"projectInvites">,
+        generation: 0,
+      });
+      return { status: result.status, email: emailConfigured() ? ("pending" as const) : ("not-sent" as const) };
+    }),
+});
+
+/** An organization admin can renew an unused invitation, even after it expires. */
+export const resendInvite = mutation({
+  args: { inviteId: v.string() },
+  handler: async (ctx, args) =>
+    run(async () => {
+      const result = await resendProjectInvite(convexStore(ctx), await identityOf(ctx), args, Date.now());
+      await ctx.scheduler.runAfter(0, internal.organizationEmails.sendProjectInvite, {
+        inviteId: result.inviteId as Id<"projectInvites">,
+        generation: result.generation,
+      });
       return { status: result.status, email: emailConfigured() ? ("pending" as const) : ("not-sent" as const) };
     }),
 });
@@ -158,9 +176,12 @@ export const withdrawInvite = mutation({
   handler: async (ctx, args) => run(async () => withdrawProjectInvite(convexStore(ctx), await identityOf(ctx), args)),
 });
 
-/** A new project invite's email, counted against invite email limits; null once accepted/withdrawn or past a limit. */
+/** A project invite's email, counted against invite email limits; null once accepted, expired, superseded, withdrawn, or past a limit. */
 export const claimProjectInviteEmail = internalMutation({
-  args: { inviteId: v.id("projectInvites") },
+  args: {
+    inviteId: v.id("projectInvites"),
+    generation: v.optional(v.number()),
+  },
   handler: async (ctx, args) => await claimProjectInviteEmailOf(convexStore(ctx), args, Date.now()),
 });
 

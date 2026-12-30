@@ -16,7 +16,7 @@ export { ID_PATTERN, PREFIX } from "../sql-store.ts";
 // transaction, and operations on one database run one at a time.
 
 /** Schema version this code writes. Each migration below moves one version forward. */
-export const SCHEMA_VERSION = 30;
+export const SCHEMA_VERSION = 31;
 
 // The schema version advances in the same transaction as the grants. After that,
 // a missing grant can mean revocation, even for a creator who is still a member.
@@ -679,6 +679,19 @@ export const MIGRATIONS: Migration[] = [
   CREATE INDEX project_invites_by_organization_pending ON project_invites (organization_id, accepted_at, seq);
   CREATE INDEX project_invites_by_email_pending ON project_invites (email, accepted_at, seq);
   ${BACKFILL_CREATOR_MEMBERSHIPS}
+  `,
+  // Retiring the table name fences running servers that would still accept expired invitations.
+  `
+  ALTER TABLE project_invites RENAME TO project_invites_with_expiry;
+  ALTER TABLE project_invites_with_expiry ADD COLUMN expires_at BIGINT NOT NULL DEFAULT 0;
+  ALTER TABLE project_invites_with_expiry ADD COLUMN generation INTEGER NOT NULL DEFAULT 0;
+  UPDATE project_invites_with_expiry SET expires_at = created_at + 604800000;
+  DROP INDEX project_invites_by_project_pending;
+  DROP INDEX project_invites_by_organization_pending;
+  DROP INDEX project_invites_by_email_pending;
+  CREATE INDEX project_invites_by_project_pending ON project_invites_with_expiry (project_id, accepted_at, expires_at, seq);
+  CREATE INDEX project_invites_by_organization_pending ON project_invites_with_expiry (organization_id, accepted_at, expires_at, seq);
+  CREATE INDEX project_invites_by_email_pending ON project_invites_with_expiry (email, accepted_at, expires_at, seq);
   `,
 ];
 
