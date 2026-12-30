@@ -60,6 +60,194 @@ export function defineProjectAccessContract(name: string, fresh: () => ContractB
     return { organizationId, seedProjectId, ids };
   }
 
+  const week = 7 * 24 * 60 * 60 * 1000;
+
+  test(`${name}: a project invitation works until exactly seven days, including for an existing account`, async () => {
+    const backend = fresh();
+    const { organizationId, ids, seedProjectId: projectId } = await setupOrg(backend);
+    const now = Date.now();
+    const samUser = await backend.run((s) => ops.requireUser(s, sam));
+    const invite = await backend.run((s) => organizations.inviteToProject(s, dana, { projectId, email: sam.email! }, now));
+    if (invite.status !== "invited") throw new Error(invite.status);
+    const deadline = now + week;
+    const claim = (time: number) => backend.run((s) => organizations.claimProjectInviteEmail(s, invite, time));
+    expect(await claim(deadline - 1)).not.toBeNull();
+    expect(await claim(deadline)).toBeNull();
+    const accept = (time: number) => backend.run((s) => organizations.acceptPendingInvites(s, samUser, time));
+    await accept(deadline);
+    await accept(deadline + 1);
+    expect(await backend.run((s) => s.memberships.find(organizationId, ids.sam))).toBeNull();
+    expect(await backend.run((s) => s.projectMemberships.find(projectId, ids.sam))).toBeNull();
+
+    const resend = (actor: Identity, time: number) => backend.run((s) => organizations.resendProjectInvite(s, actor, { inviteId: invite.inviteId }, time));
+    await resend(morgan, deadline + 1);
+    const refreshed = await backend.run((s) => s.projectInvites.get(invite.inviteId));
+    expect(refreshed).toMatchObject({ invitedBy: ids.dana, createdAt: now, expiresAt: deadline + 1 + week });
+    expect(await claim(deadline + 1)).not.toBeNull();
+    await accept(deadline + week);
+    expect(await backend.run((s) => s.projectMemberships.find(projectId, ids.sam))).not.toBeNull();
+    await expect(resend(dana, deadline + week)).rejects.toMatchObject({ code: "not-found" });
+  });
+
+  test(`${name}: expired paired invite neither links nor grants the private project, but preserves the organization role`, async () => {
+    const backend = fresh();
+    const { organizationId, ids } = await setupOrg(backend);
+    const reviewUrl = "https://vault.example/private";
+    const projectId = await backend.run((s) => ops.createProject(s, dana, { organizationId, name: "Vault", reviewAccess: "invited", reviewUrl }));
+    const email = sam.email!;
+    const sent = Date.now() - week;
+    const invite = await backend.run((s) => organizations.inviteMember(s, dana, {
+      organizationId, email, role: "member", projectScope: "specific", projectIds: [projectId],
+    }, sent));
+    if (invite.status !== "invited") throw new Error(invite.status);
+    for (const offset of [-1, 0, 1]) {
+      const message = await backend.run((s) => organizations.claimInviteEmail(s, { inviteId: invite.inviteId, projectId }, sent + week + offset));
+      expect(message!.text.includes(reviewUrl)).toBe(offset < 0);
+      expect(message!.html!.includes(reviewUrl)).toBe(offset < 0);
+    }
+    await signIn(backend, sam);
+    expect(await backend.run((s) => s.memberships.find(organizationId, ids.sam))).toMatchObject({ role: "member", projectScope: "specific" });
+    await expect(backend.run((s) => ops.getProject(s, sam, { projectId }))).rejects.toMatchObject({ code: "forbidden" });
+    const pending = await backend.run((s) => s.projectInvites.findPending(projectId, email));
+    await backend.run((s) => organizations.resendProjectInvite(s, dana, { inviteId: pending!._id }, Date.now()));
+    await signIn(backend, sam);
+    expect((await backend.run((s) => ops.getProject(s, sam, { projectId })))._id).toBe(projectId);
+    expect((await backend.run((s) => s.memberships.find(organizationId, ids.sam)))?.projectScope).toBe("specific");
+  });
+
+  test(`${name}: a non-admin creator cannot distinguish a pending project invite from a withdrawn one`, async () => {
+    const backend = fresh();
+    const { organizationId } = await setupOrg(backend);
+    const projectId = await backend.run((s) => ops.createProject(s, lee, { organizationId, name: "Vault" }));
+    const now = Date.now();
+    const result = await backend.run((s) => organizations.inviteToProject(s, dana, { projectId, email: riley.email! }, now));
+    if (result.status !== "invited") throw new Error(result.status);
+    const args = { inviteId: result.inviteId };
+    const resend = (actor: Identity) => outcome(backend.run((s) => organizations.resendProjectInvite(s, actor, args, now + week)));
+    const denied = await resend(lee);
+    expect(denied).toStartWith("not-found:");
+    expect((await backend.run((s) => s.projectInvites.get(result.inviteId)))?.expiresAt).toBe(now + week);
+    await backend.run((s) => organizations.withdrawProjectInvite(s, dana, args));
+    expect(await resend(lee)).toBe(denied);
+    expect(await resend(dana)).toBe(denied);
+  });
+
+  test(`${name}: expired invitations cannot hide a live invitation in either admin view or at sign-in`, async () => {
+    const backend = fresh();
+    const { organizationId, seedProjectId: projectId, ids } = await setupOrg(backend);
+    const now = Date.now();
+    const email = sam.email!;
+    await backend.run(async (s) => {
+      for (let i = 0; i < 201; i++) {
+        const expired = { organizationId, invitedBy: ids.dana, createdAt: now - week - i };
+        await s.projectInvites.insert({ ...expired, projectId, email: `old${i}@example.com` });
+        if (i < 101) {
+          const other = await s.projects.insert({ organizationId, name: `Other ${i}`, createdBy: ids.dana, createdAt: now, tags: [] });
+          await s.projectInvites.insert({ ...expired, projectId: other, email });
+        }
+      }
+    });
+    await backend.run((s) => organizations.inviteToProject(s, dana, { projectId, email }, now));
+    const project = await backend.run((s) => organizations.getProjectAccess(s, dana, { projectId }));
+    const org = await backend.run((s) => organizations.getOrganization(s, dana, { organizationId }));
+    for (const list of [project.pendingInvites, org.projectInvites!]) {
+      expect(list.length).toBeLessThanOrEqual(200);
+      expect(list.find((row) => row.email === email)).toMatchObject({ expiresAt: now + week });
+    }
+    await signIn(backend, sam);
+    expect(await backend.run((s) => s.projectMemberships.find(projectId, ids.sam))).not.toBeNull();
+    expect(await backend.run((s) => s.projectMemberships.forUserInOrganization(ids.sam, organizationId, 2))).toHaveLength(1);
+  });
+
+  test(`${name}: simultaneous resends supersede old mail without extending the exact deadline`, async () => {
+    const backend = fresh();
+    const { seedProjectId: projectId } = await setupOrg(backend);
+    const now = Date.now();
+    const result = await backend.run((s) => organizations.inviteToProject(s, dana, { projectId, email: riley.email! }, now));
+    if (result.status !== "invited") throw new Error(result.status);
+    const args = { inviteId: result.inviteId };
+    const claim = (generation: number) => backend.run((s) => organizations.claimProjectInviteEmail(s, { ...args, generation }, now));
+    const resend = () => backend.run((s) => organizations.resendProjectInvite(s, dana, args, now));
+    const original = await claim(0);
+    const first = await resend();
+    const next = await resend();
+    expect(await claim(0)).toBeNull();
+    expect(await claim(first.generation)).toBeNull();
+    const latest = await claim(next.generation);
+    expect(latest).not.toBeNull();
+    expect(latest!.idempotencyKey).not.toBe(original!.idempotencyKey);
+    expect((await backend.run((s) => s.projectInvites.get(args.inviteId)))?.expiresAt).toBe(now + week);
+  });
+
+  test(`${name}: resend shares the organization, inbox and deployment budgets and skips deleted projects`, async () => {
+    const backend = fresh();
+    const { organizationId, seedProjectId: projectId } = await setupOrg(backend);
+    const now = Date.UTC(2026, 1, 1);
+    const email = riley.email!;
+    const result = await backend.run((s) => organizations.inviteToProject(s, dana, { projectId, email }, now));
+    if (result.status !== "invited") throw new Error(result.status);
+    const args = { inviteId: result.inviteId };
+    const resend = (time: number) => backend.run((s) => organizations.resendProjectInvite(s, dana, args, time));
+    const claim = (time: number) => backend.run((s) => organizations.claimProjectInviteEmail(s, args, time));
+    const fill = ([key, count]: [string, number]) => backend.run((s) => s.usage.insert({ key, count }));
+    const tomorrow = now + 86400000;
+    await fill(organizations.inviteLimit(organizationId, tomorrow));
+    await expect(resend(tomorrow)).rejects.toMatchObject({ code: "limit" });
+    expect((await backend.run((s) => s.projectInvites.get(args.inviteId)))?.expiresAt).toBe(now + week);
+    const later = now + week;
+    await fill(organizations.inviteEmailLimits(email, later).hour);
+    await resend(later);
+    expect(await claim(later)).toBeNull();
+    const mail = await claim(later + 3600000);
+    expect(mail!.text).toContain("15 Feb 2026, 00:00 UTC");
+    expect(mail!.html).toContain("15 Feb 2026, 00:00 UTC");
+    const nextDay = later + 86400000;
+    await fill(organizations.inviteEmailLimits(organizations.inboxOf(email), nextDay).inbox);
+    await resend(nextDay);
+    expect(await claim(nextDay)).toBeNull();
+    const suppressed = nextDay + 86400000;
+    await backend.run((s) => s.emailSuppressions.add(organizations.inboxOf(email), suppressed));
+    await resend(suppressed);
+    expect(await claim(suppressed)).toBeNull();
+    await backend.run((s) => deleteProject(s, dana, { projectId }, suppressed));
+    await expect(resend(suppressed + 1)).rejects.toMatchObject({ code: "not-found" });
+  });
+
+  test(`${name}: selecting an already invited project gives the recipient a full week without replacing the invitation`, async () => {
+    const backend = fresh();
+    const { organizationId, seedProjectId: projectId, ids } = await setupOrg(backend);
+    const now = Date.now();
+    const email = sam.email!;
+    const createdAt = now - week + 1;
+    const old = await backend.run((s) => organizations.inviteToProject(s, dana, { projectId, email }, createdAt));
+    if (old.status !== "invited") throw new Error(old.status);
+    await backend.run((s) => organizations.inviteMember(s, morgan, {
+      organizationId, email, role: "member", projectScope: "specific", projectIds: [projectId],
+    }, now));
+    expect(await backend.run((s) => s.projectInvites.findPending(projectId, email))).toMatchObject({
+      _id: old.inviteId, createdAt, invitedBy: ids.dana, expiresAt: now + week,
+    });
+  });
+
+  test(`${name}: inviting an expired address again works directly and with selected projects`, async () => {
+    const backend = fresh();
+    const { organizationId, seedProjectId: projectId } = await setupOrg(backend);
+    const now = Date.now();
+    for (const who of [sam, riley]) {
+      const email = who.email!;
+      const old = await backend.run((s) => organizations.inviteToProject(s, dana, { projectId, email }, now - week));
+      if (old.status !== "invited") throw new Error(old.status);
+      const result = who === sam
+        ? await backend.run((s) => organizations.inviteToProject(s, dana, { projectId, email }, now))
+        : await backend.run((s) => organizations.inviteMember(s, dana, { organizationId, email, role: "member", projectScope: "specific", projectIds: [projectId] }, now));
+      expect(result.status).toBe("invited");
+      expect((await backend.run((s) => s.projectInvites.findPending(projectId, email)))?.expiresAt).toBe(now + week);
+      await signIn(backend, who);
+      expect((await backend.run((s) => ops.getProject(s, who, { projectId })))._id).toBe(projectId);
+      expect(await backend.run((s) => s.projectInvites.findPending(projectId, email))).toBeNull();
+    }
+  });
+
   for (const grant of ["by ID", "by email", "existing grant"] as const) {
     test(`${name}: revocation survives two syncs after restore and direct access (${grant})`, async () => {
       const backend = fresh();
@@ -711,7 +899,7 @@ export function defineProjectAccessContract(name: string, fresh: () => ContractB
 
     // Org details exposes both pending project invites to admins, empty to members.
     const orgAsAdmin = await backend.run((store) => organizations.getOrganization(store, dana, { organizationId }));
-    expect(orgAsAdmin.projectInvites?.map((i) => [i.projectName, i.email])).toEqual([
+    expect(orgAsAdmin.projectInvites?.map((i) => [i.projectName, i.email]).sort()).toEqual([
       ["Alpha", "riley@example.com"],
       ["Beta", "riley@example.com"],
     ]);

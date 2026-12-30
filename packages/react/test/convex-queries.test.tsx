@@ -2,6 +2,7 @@ import { afterEach, expect, mock, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { ConvexReactClient } from "convex/react";
+import { getFunctionName } from "convex/server";
 import type { Page, ReactionRow, ThreadDetail, ThreadDetailPage, ThreadSummary } from "@critiqs/core";
 import type { TokenSession } from "../src/session.ts";
 import type { QueryState } from "../src/transport.ts";
@@ -284,4 +285,25 @@ test("convexTransport.setOverageCap refuses non-finite and out-of-range caps bef
     { organizationId: "org-1", cap: "default" },
   ]);
   expect(Object.is((sent[0] as { cap: number }).cap, 0)).toBe(true);
+});
+
+test("convexTransport.resendProjectInvite calls projects:resendInvite with the invite's ID and passes on its answer", async () => {
+  const sent: unknown[] = [];
+  const client = {
+    mutation: async (ref: Parameters<typeof getFunctionName>[0], args: unknown) => {
+      sent.push([getFunctionName(ref), args]);
+      return { status: "invited", email: "pending" };
+    },
+  } as unknown as ConvexReactClient;
+  const deployment = { backendUrl: "https://backend.convex.cloud", siteUrl: "https://backend.convex.site", signInUrl: "https://auth.example", transport: "convex" as const, signIn: null };
+  const session: TokenSession = {
+    subscribe: () => () => {},
+    getSnapshot: () => ({ reviewer: null }),
+    fetchAccessToken: async () => null,
+    signIn: async () => {},
+    signOut: async () => {},
+    setDisplayName: async () => true,
+  };
+  expect(await convexTransport(client, deployment, session).resendProjectInvite("invite")).toEqual({ status: "invited", email: "pending" });
+  expect(sent).toEqual([["projects:resendInvite", { inviteId: "invite" }]]);
 });

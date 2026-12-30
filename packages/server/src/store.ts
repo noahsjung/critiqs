@@ -215,6 +215,9 @@ export interface ProjectInviteRecord {
   email: string;
   invitedBy: string;
   createdAt: number;
+  expiresAt?: number;
+  /** The original delivery is zero. Each resend replaces the previous queued email. */
+  generation?: number;
   acceptedAt?: number;
 }
 
@@ -1015,14 +1018,14 @@ export interface Store {
     /** Pending invite for this project and normalized address, if any. */
     findPending(projectId: string, email: string): Promise<ProjectInviteRecord | null>;
     insert(invite: New<ProjectInviteRecord>): Promise<string>;
-    patch(id: string, changes: Pick<ProjectInviteRecord, "acceptedAt">): Promise<void>;
+    patch(id: string, changes: Pick<ProjectInviteRecord, "acceptedAt" | "expiresAt" | "generation">): Promise<void>;
     delete(id: string): Promise<void>;
-    /** Pending invites for a project, oldest first; at most `limit`. */
+    /** Unused invites for a project, latest expiry first; at most `limit`. */
     pendingForProject(projectId: string, limit: number): Promise<ProjectInviteRecord[]>;
-    /** Pending invites to active projects in an organization, oldest first; at most `limit`. */
+    /** Unused invites to active projects in an organization, latest expiry first; at most `limit`. */
     pendingForOrganization(organizationId: string, limit: number): Promise<ProjectInviteRecord[]>;
-    /** Oldest pending invites for active projects still in the inviting organization. */
-    activeForEmail(email: string, limit: number): Promise<ProjectInviteRecord[]>;
+    /** Unexpired invites for active projects still in the inviting organization. */
+    activeForEmail(email: string, limit: number, now: number): Promise<ProjectInviteRecord[]>;
     /** Removes all pending project invites for `(organizationId, email)`. */
     deletePendingForOrganizationEmail(organizationId: string, email: string): Promise<void>;
   };

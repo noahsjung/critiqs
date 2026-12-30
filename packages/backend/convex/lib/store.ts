@@ -4,6 +4,8 @@ import {
   type Identity,
   type PageResult,
   PAGE_SIZE,
+  PROJECT_INVITE_TTL_MS,
+  projectInviteExpiresAt,
   type StoredCapture,
   type Store,
   type ThreadRecord,
@@ -41,6 +43,11 @@ export function convexStore(ctx: QueryCtx | MutationCtx): Store {
     }
     return active;
   };
+  // Rows written before expiry was introduced are ordered by creation time within
+  // the missing-expiry range. Bound each range before merging the two deadlines.
+  const latestInvites = async (current: Promise<Doc<"projectInvites">[]>, legacy: Promise<Doc<"projectInvites">[]>, limit: number) =>
+    (await Promise.all([current, legacy])).flat().sort((a, b) => projectInviteExpiresAt(b) - projectInviteExpiresAt(a)).slice(0, limit);
+
   // Update only the affected member. A sign-in, grant, removal or restore
   // changes the count and the authoritative rows in the same transaction.
   const adjustProjectCount = async (organizationId: Id<"organizations">, userId: Id<"users">, delta: 1 | -1) => {
@@ -235,22 +242,32 @@ export function convexStore(ctx: QueryCtx | MutationCtx): Store {
           projectId: invite.projectId as Id<"projects">,
           invitedBy: invite.invitedBy as Id<"users">,
         }),
-      patch: async (id, changes) => await writer().patch(id as Id<"projectInvites">, { acceptedAt: changes.acceptedAt }),
+      patch: async (id, changes) => await writer().patch(id as Id<"projectInvites">, defined(changes)),
       delete: async (id) => await writer().delete(id as Id<"projectInvites">),
-      pendingForProject: async (projectId, limit) =>
-        await db
-          .query("projectInvites")
-          .withIndex("by_project_pending", (q) => q.eq("projectId", projectId as Id<"projects">).eq("acceptedAt", undefined))
-          .take(limit),
-      pendingForOrganization: async (organizationId, limit) => {
-        const pending = db.query("projectInvites").withIndex("by_organization_pending", (q) =>
-          q.eq("organizationId", organizationId as Id<"organizations">).eq("acceptedAt", undefined),
-        );
-        return activeInvites(pending, limit);
+      pendingForProject: async (projectId, limit) => {
+        const range = (legacy: boolean) => db.query("projectInvites").withIndex("by_project_pending", (q) => {
+          const pending = q.eq("projectId", projectId as Id<"projects">).eq("acceptedAt", undefined);
+          return legacy ? pending.eq("expiresAt", undefined) : pending.gt("expiresAt", undefined);
+        }).order("desc").take(limit);
+        return latestInvites(range(false), range(true), limit);
       },
-      activeForEmail: async (email, limit) => {
-        const pending = db.query("projectInvites").withIndex("by_email_pending", (q) => q.eq("email", email).eq("acceptedAt", undefined));
-        return activeInvites(pending, limit);
+      pendingForOrganization: async (organizationId, limit) => {
+        const range = (legacy: boolean) => db.query("projectInvites").withIndex("by_organization_pending", (q) => {
+          const pending = q.eq("organizationId", organizationId as Id<"organizations">).eq("acceptedAt", undefined);
+          return legacy ? pending.eq("expiresAt", undefined) : pending.gt("expiresAt", undefined);
+        }).order("desc");
+        return latestInvites(activeInvites(range(false), limit), activeInvites(range(true), limit), limit);
+      },
+      activeForEmail: async (email, limit, now) => {
+        const legacy = db.query("projectInvites").withIndex("by_email_pending", (q) =>
+          q.eq("email", email).eq("acceptedAt", undefined).eq("expiresAt", undefined).gt("createdAt", now - PROJECT_INVITE_TTL_MS),
+        );
+        const rows = await activeInvites(legacy, limit);
+        if (rows.length === limit) return rows;
+        const current = db.query("projectInvites").withIndex("by_email_pending", (q) =>
+          q.eq("email", email).eq("acceptedAt", undefined).gt("expiresAt", now),
+        );
+        return rows.concat(await activeInvites(current, limit - rows.length));
       },
       deletePendingForOrganizationEmail: async (organizationId, email) => {
         const rows = await db

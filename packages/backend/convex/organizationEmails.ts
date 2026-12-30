@@ -32,12 +32,18 @@ export const sendInvite = internalAction({
  * they sign in with the invited address.
  */
 export const sendProjectInvite = internalAction({
-  args: { inviteId: v.id("projectInvites") },
+  args: {
+    inviteId: v.id("projectInvites"),
+    generation: v.optional(v.number()),
+  },
   handler: async (ctx, args) => {
     if (!emailConfigured()) return;
     const apiKey = process.env.RESEND_API_KEY!;
     const from = process.env.CRITIQS_EMAIL_FROM!;
-    const message = await ctx.runMutation(internal.projects.claimProjectInviteEmail, args);
+    const message = await ctx.runMutation(internal.projects.claimProjectInviteEmail, {
+      inviteId: args.inviteId,
+      generation: args.generation ?? 0,
+    });
     if (message === null) return;
     try {
       await resendMailer({ apiKey, from }).send(message);

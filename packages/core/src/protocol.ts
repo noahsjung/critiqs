@@ -187,14 +187,9 @@ export interface OrganizationInvite {
 }
 
 /** A pending project-level invitation in an organization, visible to its admins. */
-export interface OrganizationProjectInvite {
-  _id: string;
+export interface OrganizationProjectInvite extends ProjectPendingInvite {
   projectId: string;
   projectName: string;
-  email: string;
-  /** Who sent it, by name. */
-  invitedBy: string;
-  createdAt: number;
 }
 
 /** An organization as one of its members sees it. Only admins see its pending invites. */
@@ -235,6 +230,8 @@ export interface ProjectPendingInvite {
   /** Who sent it, by name. */
   invitedBy: string;
   createdAt: number;
+  /** Exclusive deadline in milliseconds since the epoch. Older servers omit it and cannot resend. */
+  expiresAt?: number;
 }
 
 /** Another organization member not yet in `explicitMembers`, offered to project managers/admins for autocomplete. */

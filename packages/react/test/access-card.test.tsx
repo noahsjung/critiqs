@@ -1,16 +1,17 @@
 import { afterEach, expect, test } from "bun:test";
-import type { OrganizationDetails, ParticipantInfo, ProjectInfo, ReviewAccess } from "@critiqs/core";
+import type { OrganizationDetails, OrganizationProjectInvite, ParticipantInfo, ProjectInfo, ReviewAccess } from "@critiqs/core";
 import { act, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { App } from "../src/App.tsx";
 import { Session } from "../src/session.ts";
 import { type CritiqsTransport, CritiqsRequestError, type InviteAnswer, TransportContext } from "../src/transport.ts";
+import { shortDate } from "../src/ui/format.ts";
 import { type FakeBackend, fakeTransport } from "./fake-transport.tsx";
 
 // The project panel's "Who has access" card. Everyone sees who can comment
 // and the people; an admin of the project's organization, on a backend that
 // keeps organizations' members, also adds people by email, removes members,
-// withdraws invites, and chooses who can comment. A backend without members
+// withdraws invites, resends invites to this project, and chooses who can comment. A backend without members
 // shows the card as before.
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -46,6 +47,10 @@ const asMember: OrganizationDetails = {
   ],
   invites: [],
 };
+
+const DAY = 24 * 60 * 60_000;
+/** An invite to this project alone, from a backend whose project invites expire. */
+const projectInvite: OrganizationProjectInvite = { _id: "project-invite", projectId: "project", projectName: "Pilot", email: "ana@example.com", invitedBy: "Dana", createdAt: 1, expiresAt: Date.now() + DAY };
 
 /** Lee commented and is a member; Kim commented and isn't. */
 const commenters: ParticipantInfo[] = [
@@ -136,6 +141,11 @@ function world(details: OrganizationDetails, info: ProjectInfo, options: Options
       update({ invites: current.invites.filter((invite) => invite._id !== inviteId) });
       return undefined;
     }
+    if (name === "resendProjectInvite") {
+      const { inviteId } = args as { inviteId: string };
+      update({ projectInvites: current.projectInvites!.map((invite) => (invite._id === inviteId ? { ...invite, expiresAt: Date.now() + 7 * DAY } : invite)) });
+      return { status: "invited", email: options.email ?? "pending" };
+    }
     throw new Error(`Unexpected ${name}`);
   };
   data.setReviewAccess = async ({ reviewAccess }) => {
@@ -150,7 +160,7 @@ function world(details: OrganizationDetails, info: ProjectInfo, options: Options
     useOrganization: (organizationId) => (watch(), base.useOrganization(organizationId)),
     useParticipants: (projectId, query, threadId) => (watch(), base.useParticipants(projectId, query, threadId)),
   };
-  return { data, transport, update, calls: (name: string) => data.calls!.filter((call) => call.name === name).map((call) => call.args) };
+  return { data, transport, update, refresh: changed, calls: (name: string) => data.calls!.filter((call) => call.name === name).map((call) => call.args) };
 }
 
 /** The whole interface with the side panel open in Browse mode, signed in as Dana. */
@@ -449,4 +459,46 @@ test("11. keyboard only: every control is reachable and named for its person, En
   expect(active(shadow)).toBe(button(section, "Remove Lee"));
   // Escape closed only the confirmation, not the side panel.
   expect(shadow.querySelector('section[aria-label="Who has access"]')).not.toBeNull();
+});
+
+test("12. an admin sees this project's invites with their expiry, not another project's, and resends one; the confirmation outlasts the list reloading", async () => {
+  const other = { ...projectInvite, _id: "other", projectId: "elsewhere", projectName: "Elsewhere", email: "other@example.com" };
+  const { data, transport, refresh, calls } = world({ ...asAdmin, projectInvites: [projectInvite, other] }, project({ reviewAccess: "invited" }), { email: "sent" });
+  const shadow = await mount(transport);
+  expect(card(shadow).textContent).not.toContain("other@example.com");
+  expect(card(shadow).textContent).toContain("Only people invited to this project and organization admins");
+  expect(card(shadow).textContent).toContain("Invited people and admins");
+  expect(card(shadow).textContent).not.toContain(ANYONE);
+  expect(rows(card(shadow))).toContain(`ana@example.com · Invited to this project, expires ${shortDate(projectInvite.expiresAt!)}`);
+  await click(button(card(shadow), "Resend the invite to ana@example.com for Pilot"));
+  expect(calls("resendProjectInvite")).toEqual([{ inviteId: "project-invite" }]);
+  const confirmations = () => [...card(shadow).querySelectorAll('[role="status"]')].map((line) => line.textContent);
+  expect(rows(card(shadow))).toContain(`ana@example.com · Invited to this project, expires ${shortDate(Date.now() + 7 * DAY)}`);
+  expect(confirmations()).toEqual(["Invite sent again to ana@example.com"]);
+
+  // The organization stops loading for a moment, as when a reload fails, then loads again.
+  const { organizationDetails } = data;
+  data.organizationDetails = {};
+  await act(async () => refresh());
+  expect(card(shadow).textContent).not.toContain("ana@example.com");
+  data.organizationDetails = organizationDetails;
+  await act(async () => refresh());
+  expect(confirmations()).toEqual(["Invite sent again to ana@example.com"]);
+});
+
+test("13. a backend whose project invites don't expire lists them without Resend, one without project invites shows none, and members see none", async () => {
+  const { expiresAt: _, ...older } = projectInvite;
+  let shadow = await mount(world({ ...asAdmin, projectInvites: [older] }, project()).transport);
+  expect(rows(card(shadow))).toContain("ana@example.com · Invited to this project");
+  expect(controls(card(shadow)).map(nameOf).filter((name) => name.startsWith("Resend"))).toEqual([]);
+  await act(async () => root!.unmount());
+  host!.remove();
+
+  shadow = await mount(world(asAdmin, project()).transport);
+  expect(rows(card(shadow))).toEqual(["Dana (you, project owner, admin)", "Lee", "riley@example.com · Invited", "Kim · commented"]);
+  await act(async () => root!.unmount());
+  host!.remove();
+
+  shadow = await mount(world({ ...asMember, projectInvites: [projectInvite] }, project({ isOwner: false })).transport);
+  expect(card(shadow).textContent).not.toContain("ana@example.com");
 });

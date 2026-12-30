@@ -35,6 +35,12 @@ button open the side panel. The card is the second section.
   for the second person after the owner removed them (**access-owner-confirms-removal**,
   **access-owner-removed-second**).
 
+Run `walk.sh --feature project-invites` for project-only invitations. After the owner sets up the
+project, the walk calls `projects:invite` on the local instance as that owner. On an older server
+the panel has no Resend button. With resend support, the walk presses Enter on Resend and checks
+the saved deadline, the confirmation after refresh, and the layout at 320 to 1280 px in both color schemes.
+The local instance has no mail service. Use the mail tests to verify delivery.
+
 ## Gotchas
 
 - The sample app has no project ID in its code, so the second and third people open the owner's project as a

@@ -1242,3 +1242,20 @@ test("SQLite: pre-upgrade readers cannot use the old access rules after migratio
   for (const statement of old) expect(() => statement.all("old")).toThrow(/no such table/);
   db.close();
 });
+
+test("SQLite: v30 invitations keep their age and a running v30 reader fails closed", async () => {
+  const db = new Database(":memory:");
+  const driver = bunDriver(db);
+  for (const migration of MIGRATIONS.slice(0, 30)) {
+    if (typeof migration === "string") driver.exec(migration);
+    else migration(driver);
+  }
+  driver.exec("PRAGMA user_version = 30");
+  driver.exec("INSERT INTO project_invites (id, organization_id, project_id, email, invited_by, created_at) VALUES ('one', 'org', 'proj', 'sam@example.com', 'admin', 42)");
+  const old = db.query("SELECT id FROM project_invites WHERE email = ? AND accepted_at IS NULL");
+  expect(old.all("sam@example.com")).toEqual([{ id: "one" }]);
+  const store = new SqliteStore(driver);
+  expect(() => old.all("sam@example.com")).toThrow(/no such table/);
+  expect(await store.transaction((s) => s.projectInvites.get("one"))).toMatchObject({ createdAt: 42, expiresAt: 604800042 });
+  db.close();
+});

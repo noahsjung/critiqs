@@ -1,13 +1,13 @@
 // Browser walks for one verify-critiqs instance. Run through walk.sh, which sets Node 24 and the tools path.
-//   walk.sh --data DIR --feature onboarding|comment|access|workspace|all --out DIR
+//   walk.sh --data DIR --feature onboarding|comment|access|project-invites|workspace|all --out DIR
 // Each step saves a screenshot to OUT and a line to OUT/results.json: { step, ok, file, shown }.
 // Exit code 1 when any step fails. Steps assert on visible text, never on rendered elements themselves.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-const FEATURES = ["onboarding", "comment", "access", "workspace"];
-const usage = "usage: walk.sh --data DIR --feature onboarding|comment|access|workspace|all --out DIR";
+const FEATURES = ["onboarding", "comment", "access", "project-invites", "workspace"];
+const usage = "usage: walk.sh --data DIR --feature onboarding|comment|access|project-invites|workspace|all --out DIR";
 const argv = process.argv.slice(2);
 const args = {};
 for (let i = 0; i < argv.length; i += 2) {
@@ -108,7 +108,16 @@ async function signInWindow(pop, email, name) {
 async function signInThrough(context, click, email, name) {
   const popup = context.waitForEvent("page", { timeout: 15_000 });
   await click();
-  await signInWindow(await popup, email, name);
+  const window = await popup;
+  try {
+    await signInWindow(window, email, name);
+  } finally {
+    // Keep the development sign-in code out of the saved recording.
+    if (window.video()) {
+      if (!window.isClosed()) await window.close();
+      await window.video().delete();
+    }
+  }
 }
 
 async function onboarding(context) {
@@ -247,6 +256,69 @@ async function access(context) {
     await card.getByLabel("Add people").waitFor({ timeout: 15_000 });
     return { projectId, people: await lines(page) };
   });
+
+  if (FEATURE === "project-invites") {
+    const email = "alexandra.long-address+project-review@design-partners.example";
+    const config = await (await fetch(`http://127.0.0.1:${env.SITE_PORT}/critiqs/config`)).json();
+    const resend = card.getByRole("button", { name: /resend/i });
+    const readInvite = () => convexData("projectInvites").find((row) => row.projectId === projectId && row.email === email);
+    let original;
+    await step("project-invite", page, async () => {
+      // The widget's Add people field creates organization invitations.
+      const user = convexData("users").find((row) => row.email === owner.email);
+      const [issuer, subject] = user.tokenIdentifier.split("|");
+      if (issuer !== `http://127.0.0.1:${env.SITE_PORT}`) throw new Error("expected the local sign-in service");
+      const identity = { issuer, subject, name: owner.name, email: owner.email, email_verified: true };
+      execFileSync("bunx", ["convex", "run", "projects:invite", JSON.stringify({ projectId, email }), "--identity", JSON.stringify(identity)],
+        { cwd: BACKEND, encoding: "utf8" });
+      original = readInvite();
+      if (!original) throw new Error("the project invite wasn't saved");
+      if (config.projectInviteResend) await resend.waitFor({ timeout: 10000 });
+      else if (await has(resend)) throw new Error("offered resend on an older server");
+      return { email, resend: await has(resend) };
+    });
+    async function checkWidths(name, container, button) {
+      for (const colorScheme of ["light", "dark"]) {
+        await page.emulateMedia({ colorScheme });
+        for (const width of [1280, 768, 375, 320]) {
+          await page.setViewportSize({ width, height: 860 });
+          await button.scrollIntoViewIfNeeded();
+          const overflow = await container.evaluate((el) => el.scrollWidth - el.clientWidth);
+          const rect = await button.boundingBox();
+          if (overflow > 0 || !rect || rect.x < 0 || rect.x + rect.width > width) throw new Error(`clipped invite at ${width}px`);
+        }
+        await step(`${name}-320-${colorScheme}`, page, async () => ({ widths: [320, 375, 768, 1280], overflow: 0 }));
+      }
+    }
+    async function organizationDialog() {
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await page.emulateMedia({ colorScheme: "light" });
+      const widget = widgetOf(page);
+      const dialog = widget.getByRole("dialog", { name: "Organization", exact: true });
+      const button = dialog.getByRole("button", { name: /resend/i });
+      await step("project-invite-organization", page, async () => {
+        await widget.getByRole("button", { name: /Signed in as/ }).click();
+        await widget.getByText("Organization…", { exact: true }).click();
+        await dialog.getByText("Members", { exact: true }).waitFor();
+        if (config.projectInviteResend) await button.waitFor();
+        else if (await has(button)) throw new Error("offered resend on an older server");
+        return { resend: await has(button) };
+      });
+      if (config.projectInviteResend) await checkWidths("project-invite-organization", dialog, button);
+    }
+    if (!config.projectInviteResend) return organizationDialog();
+    await step("project-invite-renewed", page, async () => {
+      await resend.focus();
+      await page.keyboard.press("Enter");
+      await until("renewed deadline", async () => readInvite().expiresAt > original.expiresAt);
+      await sleep(900);
+      const confirmation = await card.locator('[role="status"]').allInnerTexts();
+      if (!confirmation.length) throw new Error("resend confirmation disappeared on refresh");
+      return { confirmation };
+    });
+    await checkWidths("project-invite", card, resend);
+    return organizationDialog();
+  }
 
   // Another person's browser that had this project open before.
   const personPage = async (person) => {
@@ -404,8 +476,11 @@ const browser = await chromium.launch({ executablePath: process.env.CRITIQS_CHRO
 let failed = false;
 try {
   for (const [name, walk] of [["onboarding", onboarding], ["comment", comment], ["access", access], ["workspace", workspace]]) {
-    if (FEATURE !== "all" && FEATURE !== name) continue;
-    const context = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+    if (FEATURE === "project-invites" ? name !== "access" : FEATURE !== "all" && FEATURE !== name) continue;
+    const context = await browser.newContext({
+      viewport: { width: 1280, height: 860 },
+      ...(FEATURE === "project-invites" ? { recordVideo: { dir: OUT, size: { width: 1280, height: 860 } } } : {}),
+    });
     try {
       await walk(context);
     } catch {

@@ -90,6 +90,7 @@ test("reports itself as a server in the host app, current with the component", a
     reviewAccess: true,
     startupVisibility: true,
     projectAccess: true,
+    projectInviteResend: true,
     threadPages: true,
     addressLists: true,
     addressEdits: true,
@@ -2300,6 +2301,7 @@ test("self-hosted HTTP API exposes project-level access, member scope switching,
   const accessBefore = (await dana.api("projectAccess", { projectId: projectA })).body.value;
   expect(accessBefore.pendingInvites).toHaveLength(1);
   expect((await dana.api("withdrawProjectInvite", { inviteId: accessBefore.pendingInvites[0]._id })).status).toBe(200);
+  expect((await dana.api("resendProjectInvite", { inviteId: accessBefore.pendingInvites[0]._id })).status).toBe(404);
   expect((await dana.api("projectAccess", { projectId: projectA })).body.value.pendingInvites).toEqual([]);
 
   // Admin adds/removes Lee on Beta and switches member project scope.
@@ -2341,4 +2343,40 @@ test("HTTP applies the invitation limit to distinct project IDs", async () => {
   expect((await invite(Array(101).fill(projectId))).status).toBe(200);
   expect((await invite(Array.from({ length: 101 }, (_, i) => String(i)))).body.error?.message).toContain("at most 100 projects");
   expect((await dana.api("projectAccess", { projectId })).body.value.pendingInvites).toHaveLength(1);
+});
+
+test("HTTP resend renews only unused project invitations and sends within the inbox limit", async () => {
+  const database = new Database(":memory:");
+  const { handler, sent } = await server({ database });
+  const dana = await signIn(handler, sent, "dana@example.com", "Dana");
+  const lee = await signIn(handler, sent, "lee@example.com", "Lee");
+  const projectId = (await dana.api("createProject", { name: "Vault", reviewAccess: "invited" })).body.value;
+  const pending = async () => (await dana.api("projectAccess", { projectId })).body.value.pendingInvites;
+  const email = "lee@example.com";
+  sent.length = 0;
+  await dana.api("inviteToProject", { projectId, email });
+  const [invite] = await pending();
+  expect(invite.expiresAt - invite.createdAt).toBe(604800000);
+  database.run("UPDATE project_invites_with_expiry SET expires_at = ? WHERE id = ?", [Date.now(), invite._id]);
+  await lee.api("sync", {});
+  expect((await lee.api("project", { projectId })).status).toBe(403);
+  const args = { inviteId: invite._id };
+  expect((await lee.api("resendProjectInvite", args)).status).toBe(404);
+  expect((await dana.api("resendProjectInvite", { inviteId: 1 })).status).toBe(400);
+  expect(sent).toHaveLength(1);
+  const before = Date.now();
+  for (let i = 0; i < 5; i++) {
+    const response = await dana.api("resendProjectInvite", args);
+    expect(response.body.value).toEqual({ status: "invited", email: i === 4 ? "not-sent" : "sent" });
+  }
+  expect(sent).toHaveLength(5);
+  expect(new Set(sent.map((m) => m.idempotencyKey)).size).toBe(5);
+  expect(sent.at(-1)).toMatchObject({ to: email, subject: expect.stringContaining("Vault") });
+  const [renewed] = await pending();
+  expect(renewed.createdAt).toBe(invite.createdAt);
+  expect(renewed.expiresAt).toBeGreaterThanOrEqual(before + 604800000);
+  await lee.api("sync", {});
+  expect((await lee.api("project", { projectId })).status).toBe(200);
+  expect((await dana.api("resendProjectInvite", args)).status).toBe(404);
+  expect(await pending()).toEqual([]);
 });

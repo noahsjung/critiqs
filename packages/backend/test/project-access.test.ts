@@ -25,6 +25,7 @@ test("Convex /critiqs/config advertises projectAccess: true", async () => {
   const config = await response.json();
   expect(config.reviewAccess).toBe(true);
   expect(config.projectAccess).toBe(true);
+  expect(config.projectInviteResend).toBe(true);
 });
 
 test("Convex project-level access functions, split control, member scope, and project invite emails work end-to-end", async () => {
@@ -103,6 +104,7 @@ test("Convex project-level access functions, split control, member scope, and pr
   expect(accessBefore.pendingInvites).toHaveLength(1);
   const inviteId = accessBefore.pendingInvites[0]!._id;
   await danaClient.mutation(api.projects.withdrawInvite, { inviteId });
+  await expect(danaClient.mutation(api.projects.resendInvite, { inviteId })).rejects.toThrow("already accepted or withdrawn");
   expect((await danaClient.query(api.projects.access, { projectId: projectA })).pendingInvites).toEqual([]);
 
   // Re-invite Riley and let Riley sign in -> joins as specific member with access to Alpha only.
@@ -235,3 +237,58 @@ test("Convex organization removal with 501 projects does not read the other gran
   expect(people.some((person) => person.userId === users[0])).toBe(false);
   expect(people.find((person) => person.userId === users[1])?.projectCount).toBe(501);
 }, 60_000);
+
+test("Convex: a legacy invite expires before sign-in, and only an admin can renew it and queue fresh mail", async () => {
+  const { sent, restore } = mockResendFetch();
+  restoreResend = restore;
+  const t = setup({ limits: true });
+  const admin = t.withIdentity(dana);
+  const guest = t.withIdentity(riley);
+  const projectId = await admin.mutation(api.projects.create, { name: "Vault", reviewAccess: "invited", reviewUrl: "https://vault.example/private" });
+  const { organizationId, createdBy } = await t.run(async (ctx) => (await ctx.db.get(projectId))!);
+  const createdAt = Date.now() - 604800000;
+  const inviteId = await t.run((ctx) => ctx.db.insert("projectInvites", {
+    organizationId: organizationId!, projectId, invitedBy: createdBy, email: "riley@example.com", createdAt,
+  }));
+  const list = async () => (await admin.query(api.projects.access, { projectId })).pendingInvites;
+  expect((await list())[0]?.expiresAt).toBe(createdAt + 604800000);
+  await guest.mutation(api.users.sync, {});
+  await expect(guest.query(api.projects.get, { projectId })).rejects.toThrow("limited to people invited");
+  await expect(guest.mutation(api.projects.resendInvite, { inviteId })).rejects.toThrow("already accepted or withdrawn");
+  expect(await t.mutation(internal.projects.claimProjectInviteEmail, { inviteId })).toBeNull();
+  const before = Date.now();
+  for (let i = 0; i < 6; i++) {
+    expect(await admin.mutation(api.projects.resendInvite, { inviteId })).toEqual({ status: "invited", email: "pending" });
+    await t.finishAllScheduledFunctions(() => undefined);
+  }
+  const [renewed] = await list();
+  expect(renewed).toMatchObject({ _id: inviteId, createdAt, invitedBy: "Dana" });
+  expect(renewed!.expiresAt!).toBeGreaterThanOrEqual(before + 604800000);
+  expect(sent).toHaveLength(5);
+  expect(new Set(sent.map((m) => m.idempotencyKey)).size).toBe(5);
+  expect(sent[0]!.body.text).toContain("https://vault.example/private");
+  await guest.mutation(api.users.sync, {});
+  expect((await guest.query(api.projects.get, { projectId })).name).toBe("Vault");
+  await expect(admin.mutation(api.projects.resendInvite, { inviteId })).rejects.toThrow("already accepted or withdrawn");
+});
+
+test("Convex: expired rows cannot crowd a still-valid legacy invite out of either list or the acceptance batch", async () => {
+  const t = setup({ limits: true });
+  const admin = t.withIdentity(dana);
+  const projectId = await admin.mutation(api.projects.create, { name: "Vault", reviewAccess: "invited" });
+  const { organizationId, createdBy } = await t.run(async (ctx) => (await ctx.db.get(projectId))!);
+  const now = Date.now();
+  const email = "riley@example.com";
+  const inviteId = await t.run(async (ctx) => {
+    const common = { organizationId: organizationId!, projectId, invitedBy: createdBy };
+    for (let i = 0; i < 201; i++) {
+      await ctx.db.insert("projectInvites", { ...common, createdAt: now - 604800000, expiresAt: now, email: `old${i}@example.com` });
+    }
+    return ctx.db.insert("projectInvites", { ...common, email, createdAt: now });
+  });
+  expect((await admin.query(api.projects.access, { projectId })).pendingInvites[0]?._id).toBe(inviteId);
+  expect((await admin.query(api.organizations.get, { organizationId: organizationId! })).projectInvites?.[0]?._id).toBe(inviteId);
+  const guest = t.withIdentity(riley);
+  await guest.mutation(api.users.sync, {});
+  expect((await guest.query(api.projects.get, { projectId })).name).toBe("Vault");
+});

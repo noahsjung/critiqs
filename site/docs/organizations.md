@@ -61,6 +61,12 @@ When email is configured, Critiqs sends an invitation email (including a link to
 
 > **Note:** Pending invites appear under **Invited** for admins. Click **Withdraw** beside an email address to cancel an invite before it is accepted. An organization can send up to 50 invites per UTC day, and a single inbox can receive up to 5 invite emails per UTC day across organizations.
 
+## Resend a project invitation
+
+An unused invitation to a project expires after seven days. If someone was also invited to the organization, they can still join it after the project invitation expires.
+
+As an organization admin, open **Organization…** and find **Invited to projects**, or open **Who has access** in the project. Click **Resend** next to the address, even if the invitation has expired. The person has seven more days to sign in with that address. The same email limits apply to resends.
+
 ## Change a member's role or remove a member
 
 Only admins can change roles or remove other members.

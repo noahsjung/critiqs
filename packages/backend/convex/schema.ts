@@ -129,12 +129,14 @@ export default defineSchema({
     email: v.string(),
     invitedBy: v.id("users"),
     createdAt: v.number(),
+    expiresAt: v.optional(v.number()),
+    generation: v.optional(v.number()),
     acceptedAt: v.optional(v.number()),
   })
     .index("by_project_email", ["projectId", "email"])
-    .index("by_project_pending", ["projectId", "acceptedAt"])
-    .index("by_organization_pending", ["organizationId", "acceptedAt"])
-    .index("by_email_pending", ["email", "acceptedAt"]),
+    .index("by_project_pending", ["projectId", "acceptedAt", "expiresAt", "createdAt"])
+    .index("by_organization_pending", ["organizationId", "acceptedAt", "expiresAt", "createdAt"])
+    .index("by_email_pending", ["email", "acceptedAt", "expiresAt", "createdAt"]),
 
   /** The setup email a project sent to one developer's address; see `DeveloperSendRecord` in @critiqs/server. */
   developerSends: defineTable({

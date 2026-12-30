@@ -5,8 +5,11 @@ import { errorMessage, useTransport } from "../transport.ts";
 import { Avatar } from "./common.tsx";
 import { Confirm, Select, type SelectOption } from "./ds.tsx";
 import { inviteToast } from "./OrganizationDialog.tsx";
+import { inviteExpiry, type ProjectInviteResends, ResendInvite, ResendOutcome, useProjectInviteResends } from "./ProjectInvites.tsx";
 
 const ANYONE = "Anyone who signs in while using this prototype can see and add comments. Control access by controlling who can reach the prototype.";
+
+const INVITED = "Only people invited to this project and organization admins can see and add comments.";
 
 const WHO_CAN_COMMENT: SelectOption[] = [
   { value: "organization", label: "Only people added here" },
@@ -18,8 +21,8 @@ const WHO_CAN_COMMENT: SelectOption[] = [
  * people. Where the backend keeps organizations' members and the reviewer is
  * in the project's organization, it lists its members, its invites, and the
  * others who commented; its admins add people by email, remove members,
- * withdraw invites, and choose who can comment. Elsewhere it lists the
- * reviewer and who commented most recently.
+ * withdraw invites, resend invites to this project, and choose who can
+ * comment. Elsewhere it lists the reviewer and who commented most recently.
  */
 export function WhoHasAccess({
   project,
@@ -38,6 +41,7 @@ export function WhoHasAccess({
   const commenters = people.status === "ready" ? people.data : [];
   const organizationId = organizationMembers ? (project.organization?.id ?? null) : null;
   const details = transport.useOrganization(organizationId);
+  const resends = useProjectInviteResends();
   if (organizationId === null || details.status !== "ready") {
     return (
       <section className="review-address" aria-label="Who has access">
@@ -45,7 +49,7 @@ export function WhoHasAccess({
         <span className="note">
           {project.reviewAccess === "organization"
             ? "Only members of the project's organization can see and add comments. Invite people to the organization to let them review."
-            : ANYONE}
+            : project.reviewAccess === "invited" ? INVITED : ANYONE}
         </span>
         <ul className="people">
           <li>
@@ -65,7 +69,7 @@ export function WhoHasAccess({
       </section>
     );
   }
-  return <Members project={project} organization={details.data} commenters={commenters} notify={notify} />;
+  return <Members project={project} organization={details.data} commenters={commenters} resends={resends} notify={notify} />;
 }
 
 /** What an admin did here, so each failure shows beside what it acted on. */
@@ -75,11 +79,13 @@ function Members({
   project,
   organization,
   commenters,
+  resends,
   notify,
 }: {
   project: ProjectInfo;
   organization: OrganizationDetails;
   commenters: ParticipantInfo[];
+  resends: ProjectInviteResends;
   notify: (message: string) => void;
 }) {
   const transport = useTransport();
@@ -184,9 +190,11 @@ function Members({
   };
 
   const access = savingAccess ?? project.reviewAccess ?? "anyone";
+  const accessOptions = access === "invited" ? [{ value: "invited", label: "Invited people and admins" }, ...WHO_CAN_COMMENT] : WHO_CAN_COMMENT;
   const you = organization.members.find((member) => member.you);
   const others = organization.members.filter((member) => !member.you);
   const memberIds = new Set(organization.members.map((member) => member.userId));
+  const projectInvites = admin ? (organization.projectInvites ?? []).filter((invite) => invite.projectId === project._id) : [];
   const onlyCommented = commenters.filter((person) => !memberIds.has(person._id));
   const youSay = [
     "you",
@@ -198,7 +206,7 @@ function Members({
     <section className="review-address" aria-label="Who has access">
       <strong>Who has access</strong>
       <span className="note">
-        {project.reviewAccess === "organization" ? `Only people added here, the members of ${organization.name}, can see and add comments.` : ANYONE}
+        {project.reviewAccess === "organization" ? `Only people added here, the members of ${organization.name}, can see and add comments.` : project.reviewAccess === "invited" ? INVITED : ANYONE}
       </span>
       <ul className="people managed">
         {you !== undefined && (
@@ -267,6 +275,17 @@ function Members({
               {outcomeLine(`invite:${each._id}`)}
             </PersonRow>
           ))}
+        {projectInvites.map((each) => (
+          <PersonRow
+            key={each._id}
+            name={each.email}
+            imageUrl={null}
+            detail={["· Invited to this project", inviteExpiry(each)].filter((part) => part !== null).join(", ")}
+            action={<ResendInvite invite={each} resends={resends} />}
+          >
+            <ResendOutcome invite={each} resends={resends} />
+          </PersonRow>
+        ))}
         {onlyCommented.map((person) => (
           <PersonRow key={person._id} name={person.name} imageUrl={person.imageUrl} detail="· commented" />
         ))}
@@ -308,7 +327,7 @@ function Members({
           <span id={accessLabelId} className="field-label">
             Who can comment
           </span>
-          <Select value={access} options={WHO_CAN_COMMENT} labelledBy={accessLabelId} disabled={busy !== null} onChange={(next) => chooseAccess(next as ReviewAccess)} />
+          <Select value={access} options={accessOptions} labelledBy={accessLabelId} disabled={busy !== null} onChange={(next) => chooseAccess(next as ReviewAccess)} />
           {access === "anyone" && (
             <span className="note">While anyone who can reach the prototype can comment, removing someone here doesn't stop them. Only people added here does.</span>
           )}

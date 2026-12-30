@@ -275,6 +275,36 @@ test("setOverageCap refuses non-finite and out-of-range numbers before JSON seri
   ]);
 });
 
+test("resendProjectInvite sends the invite's ID, answers what became of the email, and reloads the organization shown", async () => {
+  let expiresAt = 1;
+  const resent: unknown[] = [];
+  const fetchFn = async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/changes")) return Response.json({ version: 1 });
+    if (url.endsWith("/me")) return Response.json({ reviewer: { id: "u1", name: "Dana", email: "d@example.com", pictureUrl: null } });
+    if (url.endsWith("/api/organization")) return Response.json({ value: { projectInvites: [{ _id: "invite", expiresAt }] } });
+    if (!url.endsWith("/api/resendProjectInvite")) return Response.json({ error: { code: "not-found", message: "Unknown request." } }, { status: 404 });
+    resent.push(JSON.parse(String(init?.body)));
+    expiresAt = 2;
+    return Response.json({ value: { status: "invited", email: "sent" } });
+  };
+  const transport = httpTransport(deployment, new CookieSession(deployment.backendUrl, "email", fetchFn), fetchFn);
+  let shown: number | undefined;
+  function Organization() {
+    const state = transport.useOrganization("acme");
+    if (state.status === "ready") shown = state.data.projectInvites?.[0]?.expiresAt;
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  await act(async () => root.render(<Organization />));
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+  expect(shown).toBe(1);
+  await act(async () => expect(await transport.resendProjectInvite("invite")).toEqual({ status: "invited", email: "sent" }));
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+  expect(resent).toEqual([{ inviteId: "invite" }]);
+  expect(shown).toBe(2);
+  await act(async () => root.unmount());
+});
+
 test("sites are asked for only from a server that reports them; it serves no review links, so none opens one", async () => {
   const asked: string[] = [];
   const sites = [{ origin: "https://app.acme.com", name: "Production", primary: true, linked: false }];

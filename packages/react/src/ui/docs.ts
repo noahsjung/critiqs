@@ -47,7 +47,7 @@ export const DOCS: DocTopic[] = [
     steps: [
       "Comments: how many threads are open and unread. Show comments switches to Comment mode.",
       "Who has access: new projects limit comments to members of the project's organization, unless the project's owners open it to anyone who signs in while using this prototype. It lists the organization's members and others who commented recently; the organization's admins also see people invited who haven't joined yet.",
-      "Admins of the project's organization add people by email (they join when they sign in with that address), remove members, withdraw invites, and choose who can comment: only people added here, or anyone who can reach the prototype. While anyone can comment, removing someone doesn't stop them. The organization's other members see whom to ask.",
+      "Admins of the project's organization add people by email (they join when they sign in with that address), remove members, withdraw invites, and choose who can comment: only people added here, or anyone who can reach the prototype. They also see invites to this project alone, and, where the Critiqs backend offers it, when each expires, with Resend to email it again. While anyone can comment, removing someone doesn't stop them. The organization's other members see whom to ask.",
       "Your email notifications: choose which emails you get about this project.",
       "Plan usage: the project's usage against its plan, such as comments this month and Critiqs AI credits today, shown to the project's owners: its organization's admins, and the person who created it.",
       "Project ID: copy it, or open Project setup.",
@@ -228,6 +228,7 @@ export const DOCS: DocTopic[] = [
     steps: [
       "Admins manage the organization's members, its plan, and every project in it; members create projects and manage the ones they created.",
       "Admins invite people by email, as a member or an admin. The person joins when they sign in to Critiqs with that address. Invited shows invites no one has accepted yet; Withdraw cancels one.",
+      "Invited to projects shows admins the invites to single projects that no one has used yet. Where the Critiqs backend offers it, an unused one expires after 7 days; Resend emails it again and gives it another 7 days.",
       "Admins open a member to change their role or remove them. An organization always keeps at least one admin.",
       "Members see who is in the organization, and can leave it.",
     ],
